@@ -1,0 +1,291 @@
+# Mori — Foundation Plan
+
+The foundation covers Phases 0 and 1 of the design: a corpus of 25 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check.
+
+Read `docs/design.md` for the language itself and `CLAUDE.md` for the working rules.
+
+## Scope and locked decisions
+
+The foundation is done when every corpus program parses, formats and type-checks, and every program that needs only the interpreter runs. Supervisors, the multicore scheduler, the C backend, packages and networking wait for later phases.
+
+### In scope
+
+- **Phase 0:** the corpus, the grammar and the decisions log.
+- **Phase 1:** lexer, parser, diagnostics, formatter, name resolution, type checker, core IR and a tree-walking interpreter.
+- **A minimal single-threaded actor runtime (M8).** "Objects are actors" is the design's riskiest bet, so it should meet real code early.
+
+### Out of scope
+
+- Supervisors, links, monitors, simulation testing and the M:N scheduler (Phase 2).
+- Perceus reference counting and C code generation (Phase 3). The interpreter relies on OCaml's garbage collector for now.
+- Package manager, registry, language server, tree-sitter grammar, WASM and a networking stdlib (Phase 4).
+
+### Locked decisions
+
+Locked decisions change only with Josh's approval.
+
+| Decision | Choice | Source |
+| --- | --- | --- |
+| Name | Mori (森); CLI `mori`; files end in `.mori` | Open-question answer |
+| Block syntax | Braces | Open-question answer |
+| Clause-head functions | None; `match` only until a real need appears | Open-question answer |
+| Cast versus call | Implicit by return type, plus an explicit `send` for casts | Open-question answer |
+| Metaprogramming | `comptime` and `derive` only | Open-question answer |
+| Records | Nominal only | Open-question answer |
+| Capabilities | Passed explicitly; no implicit context parameters | Open-question answer |
+| Distribution | Local actors in version 1; network distribution, including Durable Objects, afterwards | Open-question answer |
+| Hot upgrades | Dev only in version 1 | Open-question answer |
+| Predicate names | `is_empty`-style helpers; no `?` or `!` suffixes | Open-question answer |
+| Bootstrap language | OCaml 5, with native modules in C, C++ or Rust where needed (stdlib, FFI) | Open-question answer |
+| Parser | Hand-written recursive descent, with Pratt parsing for expressions | Plan default |
+| Build and tests | dune, opam lockfile, cram tests, ppx_expect, QCheck | Plan default |
+| CLI and JSON | cmdliner; yojson for JSON output | Plan default |
+| Interpreter concurrency | OCaml 5 effect handlers for yield, receive and call | Plan default |
+
+The parser is hand-written because error recovery and message quality drive the agent-first goal, and a generator makes both harder.
+
+## Architecture
+
+Source runs through seven stages, and each stage is its own dune library with dependencies flowing one way. Every stage returns diagnostics instead of raising for user errors, so one run can report many problems.
+
+1. **Lexer** (`lib/syntax`) turns bytes into tokens with spans, keeping comments and doc comments as trivia. It lexes on demand, so the parser can ask for a regex token wherever an expression can start.
+2. **Parser** (`lib/syntax`) turns tokens into an AST with spans. It recovers from errors and keeps going.
+3. **Formatter** (`lib/fmt`) turns the AST and its trivia into canonical text. It branches off here and never needs types.
+4. **Resolver** (`lib/resolve`) binds every name to a definition, builds module and scope tables, and checks visibility and argument labels.
+5. **Type checker** (`lib/types`) infers types using levels, resolves protocols, checks exhaustiveness, types regex captures and reports holes. It outputs a typed AST.
+6. **Lowering** (`lib/core`) turns the typed AST into Core IR: desugared, with explicit protocol dictionaries and patterns compiled to decision trees. Phase 3's C backend starts from Core, so Core must stay backend-neutral.
+7. **Interpreter** (`lib/interp`) evaluates Core. Actor operations are OCaml 5 effects, which the M8 scheduler handles.
+
+`lib/diag` serves every stage: the diagnostic type, the error-code registry, and the human and JSON renderers.
+
+### Repo layout
+
+```
+mori/
+├── CLAUDE.md                 # working rules for Claude Code
+├── PLAN.md                   # this file
+├── README.md
+├── dune-project              # generates mori.opam
+├── mori.opam.locked          # pinned dependencies (opam lock)
+├── bin/main.ml               # the mori CLI (cmdliner)
+├── lib/
+│   ├── syntax/               # span, token, lexer, ast, parser
+│   ├── diag/                 # diagnostics, codes, renderers
+│   ├── fmt/                  # formatter
+│   ├── resolve/              # names, modules, scopes
+│   ├── types/                # types, unify, infer, protocols, exhaustiveness
+│   ├── core/                 # Core IR and lowering
+│   └── interp/               # values, evaluator, prelude, scheduler
+├── stdlib/prelude.mori       # stdlib written in Mori where possible
+├── native/                   # C, C++ or Rust stubs; empty until needed
+├── examples/                 # the corpus, each with expected output
+├── docs/
+│   ├── design.md             # the language design
+│   ├── grammar.md            # EBNF; the source of truth for syntax
+│   ├── decisions.md          # numbered decision records
+│   └── errors/               # one page per error code, E0001.md onward
+└── test/
+    ├── cram/                 # CLI golden tests (*.t)
+    └── unit/                 # ppx_expect and QCheck tests
+```
+
+## Grammar rules to settle in M1
+
+The design's examples hide several parsing ambiguities, and each needs a written rule in `docs/grammar.md` before the parser exists. The defaults below follow Swift, Go and Rust, which hit the same problems.
+
+| Ambiguity | Example | Default rule |
+| --- | --- | --- |
+| Where a statement ends | `let total = orders` with `.sum()` on the next line | A newline ends a statement, except inside brackets, after a binary operator or comma, or before a line that starts with `.`, `?.`, `??` or the pipe operator. Indentation never matters. |
+| Regex or division | `a / b` versus `/^GET/ -> serve()` in a match arm | `/` starts a regex only where an expression can begin; elsewhere it divides. The parser tells the lexer which. |
+| Blocks in control-flow heads | `for x in xs.filter { it > 1 } { ... }` | No trailing blocks or record literals in `if`, `for` or `match` heads, so the first `{` always opens the body. Parentheses lift the restriction. |
+| What a brace starts | `Frame { version, body }`, `{ ..user, name: "Ada" }`, `xs.map { u -> u.name }` | After a call on the same line, `{` starts a trailing block. `Name {` constructs a record, `{ ..` updates one, `{ field:` builds one typed from context, and any other `{` is a block expression. |
+| Generics or indexing | `json.decode[NewLink](body)` versus `handlers[0](req)` | Parse `e[...]` as one index-or-apply node; the resolver decides from what `e` names, as Go does. |
+| `<<` and `>>` | `<<0xCA, len: u16be>>` | Binary literals and patterns only. There are no shift operators; shifts are methods such as `x.shl(3)`. |
+| Labels | `transfer(50.00d, from: a, to: b)`, `Response.created(json: body)` | The first parameter is unlabeled unless declared with a label, and the rest are labeled by default. A function's identity includes its labels: `transfer(_:from:to:)`. |
+| Postfix guards | `return false if tokens == 0` | `if` after a complete expression on the same line is a guard, allowed only after `return`, `break`, `continue` and `panic`. |
+| Implicit `it` | `xs.map { it * 2 }` | `it` exists only in a block with no declared parameters, and never inside another block that already uses `it`. |
+| `send` | `send limiter.reset()` | `send` before a message makes it a cast whatever the handler returns, and any reply is discarded. |
+
+The script-mode example in `docs/design.md` follows the control-flow-heads rule by wrapping its block in parentheses.
+
+## M0–M1: harness and paper language
+
+### M0 · Repo harness
+
+This milestone produces an empty compiler that builds, tests and runs in CI.
+
+- Create an opam switch on the latest OCaml 5 release and a dune project named `mori`, and commit `mori.opam.locked`.
+- Add `bin/main.ml` with cmdliner subcommands `parse`, `check`, `fmt`, `run`, `test`, `explain` and `version`. Each prints "not implemented" and exits with code 2 until its milestone lands.
+- Add the `lib/` libraries as empty modules, in the dependency order from Architecture.
+- Add GitHub Actions with `ocaml/setup-ocaml`: build, `dune runtest`, and a `dune fmt` check (ocamlformat).
+- Commit the provided `CLAUDE.md`, `PLAN.md` and `docs/design.md`, plus empty `docs/grammar.md` and `docs/decisions.md`.
+
+**Gate:** CI is green on a clean clone, `mori --help` lists every subcommand, and a cram test covers `mori version`.
+
+### M1 · Paper language (design Phase 0)
+
+This milestone produces 25 programs that show what Mori feels like, plus a grammar precise enough to build a parser from. Claude Code drafts the programs, and Josh reviews and rewrites them.
+
+- Each program lives in `examples/NAME.mori`, opens with a comment stating its purpose, and has its expected output in `examples/NAME.out`.
+- A program that needs a later phase starts with `// requires: phase2` or `// requires: phase4`, and the test runner skips it.
+- `docs/grammar.md` gives EBNF for every construct the corpus uses, including the rules in the grammar table above. `docs/decisions.md` records each rule.
+- `docs/coverage.md` maps every design feature to the programs that use it.
+
+| # | Program | Exercises | Runs from |
+| --- | --- | --- | --- |
+| 1 | hello | Script mode, `print`, interpolation | M7 |
+| 2 | grep-lite | Script mode, regex literals, `stdin` | M7 |
+| 3 | word-count | `var` maps, mutable value semantics, `for` | M7 |
+| 4 | calc | ADTs, a recursive-descent parser written in Mori, `Result` and `?` | M7 |
+| 5 | json-pretty | ADTs, recursion, string building | M7 |
+| 6 | shapes | Protocols, generics, exhaustive `match` | M7 |
+| 7 | bank-transfer | Labeled arguments, `Decimal`, opaque `Money`, `Result` | M7 |
+| 8 | config-loader | Opaque types, sigils, `let ... else` | M7 |
+| 9 | csv-to-json | `derive(Json)`, collections, pipes | M7 |
+| 10 | log-analyzer | Regex captures, pipes, insertion-ordered maps | M7 |
+| 11 | markdown-lite | String processing, triple-quoted strings | M7 |
+| 12 | frame-parser | Binary patterns, sized integers, `Bytes` | M7 |
+| 13 | game-of-life | Lists, nested loops, `it` blocks | M7 |
+| 14 | todo-cli | The `fs` capability, attenuation, error handling | M7 |
+| 15 | inventory | Records, record update, `comptime`, `derive` | M7 |
+| 16 | string-ext | `extend` blocks, scoped imports | M7 |
+| 17 | list-props | `test` blocks, `forall`, doc examples | M7 |
+| 18 | rate-limiter | An actor, call, cast, `send`, the `clock` capability | M8 |
+| 19 | kv-store | Actor state, `try` calls, crashing on bad input | M8 |
+| 20 | job-queue | `async` fan-out, `Task.await_all` | M8 |
+| 21 | traffic-light | An actor as a state machine, durations | M8 |
+| 22 | chat-room | Many actors, broadcast, a supervisor | Phase 2 |
+| 23 | plugin-sandbox | `Mori.eval` with granted capabilities | Phase 2 |
+| 24 | url-shortener | The design's example, end to end | Phase 4 |
+| 25 | http-retry | The `net` capability, timeouts | Phase 4 |
+
+**Gate (Josh signs off):** every design feature appears in at least one program, and no program needs a feature the design lacks. Any feature no program needs is cut from the design.
+
+## M2–M4: syntax
+
+### M2 · Lexer
+
+This milestone turns every corpus file into tokens, with exact spans and no crashes on bad input.
+
+- A span is a file id plus a byte range. Line and column come from a per-file line table, computed on demand.
+- Tokens cover identifiers (lowercase and capitalized are different kinds), keywords, numbers with underscores, decimals (`19.99d`), durations (`250ms`, `5s`, `2h`), strings with nested `#{}` interpolation, triple-quoted and raw strings, sigils, regex literals (on the parser's request), `<<` and `>>`, and operators.
+- Each token records whether a newline came before it, which the parser uses to end statements. Comments and doc comments are kept as trivia for the formatter.
+- Lexical errors (unterminated string, bad escape, unknown suffix) become diagnostics, and lexing continues.
+- `mori parse --tokens FILE` dumps tokens for tests.
+
+**Gate:** every corpus file lexes without errors, five token dumps are cram tests, and a QCheck property shows the lexer never raises on random bytes.
+
+### M3 · Parser and diagnostics engine
+
+This milestone parses the whole corpus and builds the diagnostics system every later stage uses.
+
+- `Diagnostic.t` holds a code, severity, message, primary span, labeled secondary spans, notes and fixes. A fix is a title plus a list of text edits.
+- `lib/diag/codes.ml` registers every code with a title, and a test fails if a code has no `docs/errors/E####.md` page. `mori explain CODE` prints that page.
+- The human renderer is Rust-style, with source snippets, carets and color on a TTY. The JSON renderer emits an array whose schema is written down in `docs/diagnostics.md` and kept stable.
+- The parser uses recursive descent for items and statements and Pratt parsing for expressions, with the precedence table in `docs/grammar.md`.
+- On an error it records an error node, skips to the next statement boundary or closing brace, and continues.
+- Every AST node carries a span and a stable id, and doc comments attach to the item that follows them.
+- Syntax from other languages gets a targeted hint with a fix, such as `<T>` generics (suggest `[T]`), `null` or `nil` (suggest `None`), and a missing `#` in interpolation.
+- `mori parse FILE` prints the AST as an S-expression for golden tests.
+
+**Gate:** every corpus file parses with zero errors, at least 30 cram tests show recovery and error codes on malformed input, and a QCheck property shows the parser never raises.
+
+### M4 · Formatter
+
+This milestone gives Mori one canonical layout, with no options.
+
+- Use a Wadler-style document printer (the `pprint` library or a small one written in-house) with a 100-column limit.
+- Attach each comment to its nearest node as leading or trailing trivia, so nothing is lost.
+- `mori fmt` rewrites files, and `mori fmt --check` exits with code 1 if anything would change.
+
+**Gate:** formatting is idempotent on the corpus, a formatted file parses to the same AST as the original (ignoring spans), every corpus file is committed formatted, and CI runs `mori fmt --check examples/`.
+
+## M5–M6: meaning
+
+### M5 · Names and modules
+
+This milestone binds every name in the corpus to exactly one definition.
+
+- One file is one module, named by its `module` header. A file without a header is a script.
+- `import std/json` gives qualified access (`json.decode`), and `import std/http.{Request, Response}` brings names into scope. Imports resolve against `stdlib/` and the project's source directories.
+- Scopes cover `let` and `var` bindings, pattern bindings, block parameters, `it`, and regex captures bound in match arms.
+- `lib/syntax/regex.ml` parses regex syntax, rejects invalid patterns at compile time and extracts named captures. Matching itself waits for M7.
+- Functions are keyed by name plus labels, and a call resolves to one labeled identity.
+- `pub` controls visibility, opaque types can be constructed only inside their module, and `extend` blocks are visible only where imported.
+- Shadowing is allowed in a nested block, but redefining a name in the same block is an error. This is a plan default; record it in `docs/decisions.md`.
+- Unknown names, labels, fields and capture groups get did-you-mean suggestions with fixes.
+- `mori query def FILE:LINE:COL` prints a name's definition site. It is the first query command.
+
+**Gate:** the corpus resolves cleanly, and every resolution error code has a cram test showing its fix.
+
+### M6 · Type checker
+
+This is the largest milestone, so run it as eight steps with a commit and green tests after each.
+
+1. **Core inference.** Base types, functions and let-polymorphism, using levels as OCaml's own checker does. Annotations are checked bidirectionally, and a public function without a full signature is an error.
+2. **Data.** Nominal ADTs and records, constructors, field access, record update, `T?`, `Result`, and the `?`, `?.` and `??` operators.
+3. **Patterns.** Exhaustiveness and redundancy using Maranget's algorithm from "Warnings for pattern matching". A catch-all arm over your own types draws a lint warning.
+4. **Protocols.** Constraints such as `T: Ord`, impl resolution, the coherence rule and default methods. Record the chosen dictionaries for lowering.
+5. **Mori features.** Labeled functions, trailing blocks, `it`, methods through `self`, `extend`, opaque types, typed regex captures and binary patterns.
+6. **Built-ins that will later be user-extensible.** The checker validates the built-in sigils (`~d`, `~u`, `~v`) and generates the built-in derives (`Eq`, `Ord`, `Hash`, `Show`, `Json`) in OCaml. User-defined sigils and derives need `comptime`, which needs the M7 interpreter.
+7. **Actors.** Handler signatures, `Ref[T]`, call versus cast, `send`, `try` returning `Result[T, CallError]`, `async` returning `Task[T]`, and message protocols. This is type checking only; the runtime arrives in M8.
+8. **Holes.** `todo` reports its expected type and the in-scope values that fit, matching the example in `docs/design.md`.
+
+`mori check FILE` and `mori check --json` ship here, along with `mori query type FILE:LINE:COL`.
+
+**Gate:** every corpus program type-checks, every type error code has a negative cram test, and the hole report matches the design's example.
+
+## M7–M8: running code
+
+### M7 · Core IR and interpreter
+
+This milestone runs the first 17 corpus programs and prints their expected output.
+
+- Core IR is a small typed language: `let`, lambdas, application with labels resolved to positions, constructors, records, literals, primitives, decision-tree `match` and actor operations.
+- Lowering desugars pipes, methods, `?`, `?.`, `??`, `let ... else`, postfix guards, `for` loops, interpolation, record update, trailing blocks and `var` updates such as `xs[i] = v`.
+- Patterns compile to decision trees, following Maranget's "Compiling pattern matching to good decision trees".
+- `mori dump core FILE` prints Core for golden tests.
+- The interpreter walks Core with an environment. Mori's `Int` is 64-bit but OCaml's native `int` is 63-bit, so use `Int64` with checked arithmetic.
+- The prelude is written in Mori where possible, in `stdlib/prelude.mori`, with OCaml primitives underneath. It provides `Option`, `Result`, `List`, an insertion-ordered persistent `Map`, and string helpers such as `is_empty`.
+- Use `zarith` for `BigInt` and `Decimal`. For regex matching, use the `re` library if it covers named groups and the grammar's regex syntax; otherwise bind PCRE2 in `native/`.
+- `env` provides `fs`, `stdio`, `clock`, `random` and `vars`, with attenuation such as `dir(...)` and `read_only()`. `net` waits for Phase 4.
+- `comptime` functions run on the interpreter during checking, which enables user-defined sigils.
+- A panic, overflow or out-of-bounds index crashes with a Mori stack trace that points at source spans.
+- `mori run FILE` runs programs and scripts. `mori test` runs `test` blocks, `forall` over built-in types, and the examples in doc comments.
+
+**Gate:** every program marked M7 matches its `.out` file, `mori test` passes on list-props, and crash traces point at the right spans.
+
+### M8 · Minimal actors
+
+This milestone runs the four actor programs on a single-threaded scheduler, which tests the "objects are actors" bet on real code.
+
+- `spawn` creates a fiber using OCaml 5 effect handlers. A round-robin scheduler gives each actor a FIFO mailbox.
+- Effects cover send, call (suspend until the reply or a timeout), receive and yield. The interpreter yields every N reductions so a busy actor cannot starve the rest.
+- Cast, call (default timeout 5 s), `send`, `try`, `async` and `Task.await_all` behave as the message table in `docs/design.md` says.
+- A panic kills only its actor. A call to a dead actor crashes the caller, or returns `Err` under `try`. There are no supervisors yet, and a crash in `main` ends the program with a report naming the actor, message and span.
+- Every scheduling choice goes through one function, so Phase 2 can feed it a seed for simulation testing.
+
+**Gate:** the four M8 programs match their `.out` files, two runs of the same program produce identical output, and a test shows a crashed actor failing its caller's call while other actors keep running.
+
+## Testing strategy
+
+Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.
+
+| Layer | Tool | What it checks | Location |
+| --- | --- | --- | --- |
+| CLI golden tests | dune cram tests (`*.t`) | Exact output of `mori` commands, including every diagnostic | `test/cram/` |
+| Unit tests | ppx_expect | Internals such as line tables, unification and decision trees | `test/unit/` |
+| Corpus | A dune rule over `examples/` | Each program's output matches its `.out` file; programs marked `requires:` are skipped | `examples/` |
+| Round trips | A dune rule over `examples/` | Formatting is idempotent and preserves the AST | `examples/` |
+| Properties | QCheck | The lexer and parser never raise, and generated ASTs survive a format round trip | `test/unit/` |
+| Error docs | A unit test over the code registry | Every code has a page in `docs/errors/` and at least one negative test | `docs/errors/` |
+| CI | GitHub Actions | Everything above, plus `dune fmt` and `mori fmt --check` | `.github/workflows/` |
+
+`dune promote` accepts new golden output. Review the diff before committing it, because a promoted diff is a behavior change.
+
+## How sessions run
+
+- One milestone per session. M6 can take several sessions, one numbered step each.
+- Stop at every gate and report what was built, how to verify it, any decision this plan didn't cover, and anything in the plan that looks wrong. Don't start the next milestone until Josh says so.
+- In M1, deliver the 25 programs in batches of five, so the style can be steered early.
+- When a milestone closes, mark it done here and note any deviations at the end of its section.
