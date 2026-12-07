@@ -63,3 +63,4 @@ build: [
   ]
 ]
 x-maintenance-intent: ["(latest)"]
+license: "Apache-2.0"

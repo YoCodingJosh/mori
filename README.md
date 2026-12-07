@@ -20,3 +20,7 @@ dune exec mori -- --help
 ```
 
 `dune fmt` formats the OCaml sources, and CI fails if they are not formatted.
+
+## License
+
+Mori is licensed under the [Apache License 2.0](LICENSE).

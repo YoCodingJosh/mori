@@ -13,6 +13,8 @@
 
 (authors "Josh Kennedy")
 
+(license Apache-2.0)
+
 (package
  (name mori)
  (synopsis "Bootstrap compiler and interpreter for the Mori language")
