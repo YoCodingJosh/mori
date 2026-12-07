@@ -1,0 +1,3 @@
+(library
+ (name mori_syntax)
+ (libraries mori_diag))

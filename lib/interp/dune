@@ -1,0 +1,3 @@
+(library
+ (name mori_interp)
+ (libraries mori_core mori_diag))

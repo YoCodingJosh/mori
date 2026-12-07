@@ -1,0 +1,3 @@
+(library
+ (name mori_core)
+ (libraries mori_types mori_diag))

@@ -1,0 +1,65 @@
+opam-version: "2.0"
+name: "mori"
+version: "0.1.0-dev"
+synopsis: "Bootstrap compiler and interpreter for the Mori language"
+description:
+  "Mori is a statically typed, actor-based language. This package is its bootstrap front end and tree-walking interpreter, written in OCaml 5."
+authors: "Josh Kennedy"
+depends: [
+  "astring" {= "0.8.5" & with-dev-setup}
+  "base" {= "v0.17.3" & with-dev-setup}
+  "base-bigarray" {= "base"}
+  "base-domains" {= "base"}
+  "base-effects" {= "base"}
+  "base-nnp" {= "base"}
+  "base-threads" {= "base"}
+  "base-unix" {= "base"}
+  "camlp-streams" {= "5.0.1" & with-dev-setup}
+  "cmdliner" {= "2.1.2"}
+  "compiler-cloning" {= "enabled"}
+  "csexp" {= "1.5.2" & with-dev-setup}
+  "dune" {= "3.25.0"}
+  "dune-build-info" {= "3.25.0" & with-dev-setup}
+  "dune-configurator" {= "3.25.0" & with-dev-setup}
+  "either" {= "1.0.0" & with-dev-setup}
+  "fix" {= "20261126" & with-dev-setup}
+  "fpath" {= "0.7.3" & with-dev-setup}
+  "menhir" {= "20260209" & with-dev-setup}
+  "menhirCST" {= "20260209" & with-dev-setup}
+  "menhirGLR" {= "20260209" & with-dev-setup}
+  "menhirLib" {= "20260209" & with-dev-setup}
+  "menhirSdk" {= "20260209" & with-dev-setup}
+  "ocaml" {= "5.5.2"}
+  "ocaml-base-compiler" {= "5.5.2"}
+  "ocaml-compiler" {= "5.5.2"}
+  "ocaml-options-vanilla" {= "1"}
+  "ocaml-version" {= "4.1.6" & with-dev-setup}
+  "ocaml_intrinsics_kernel" {= "v0.17.3" & with-dev-setup}
+  "ocamlbuild" {= "0.16.1" & with-dev-setup}
+  "ocamlfind" {= "1.9.9~preview" & with-dev-setup}
+  "ocamlformat" {= "0.30.0" & with-dev-setup}
+  "ocamlformat-lib" {= "0.30.0" & with-dev-setup}
+  "ocp-indent" {= "1.10.0" & with-dev-setup}
+  "re" {= "1.14.0" & with-dev-setup}
+  "sexplib0" {= "v0.17.0" & with-dev-setup}
+  "stdio" {= "v0.17.0" & with-dev-setup}
+  "topkg" {= "1.1.1" & with-dev-setup}
+  "uucp" {= "18.0.0" & with-dev-setup}
+  "uuseg" {= "18.0.0" & with-dev-setup}
+  "uutf" {= "1.0.4" & with-dev-setup}
+]
+build: [
+  ["dune" "subst"] {dev}
+  [
+    "dune"
+    "build"
+    "-p"
+    name
+    "-j"
+    jobs
+    "@install"
+    "@runtest" {with-test}
+    "@doc" {with-doc}
+  ]
+]
+x-maintenance-intent: ["(latest)"]
