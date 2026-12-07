@@ -122,6 +122,14 @@ This milestone produces an empty compiler that builds, tests and runs in CI.
 
 **Gate:** CI is green on a clean clone, `mori --help` lists every subcommand, and a cram test covers `mori version`.
 
+**Done 2026-12-06.** Deviations and notes:
+
+- `lib/diag` depends on no Mori library, and `lib/syntax` depends on it, because the lexer and parser emit diagnostics. A diagnostic carries spans, so `Span` and the line table must live in `lib/diag` (or a smaller library beneath it), not in `lib/syntax` as the repo layout says. M2 settles where.
+- ppx_expect and QCheck are not dependencies yet; each arrives with its first test in M2. Both support OCaml 5.5.
+- Stub subcommands accept any arguments, so a call that will be valid later reaches the "not implemented" message instead of a usage error.
+- The GitHub repo uses SHA-256 object IDs. opam cannot pin a SHA-256 checkout, so CI sets `opam-pin: false` on setup-ocaml; the locked install needs no pin.
+- Mori is licensed under Apache 2.0 (`LICENSE`), at Josh's request.
+
 ### M1 · Paper language (design Phase 0)
 
 This milestone produces 25 programs that show what Mori feels like, plus a grammar precise enough to build a parser from. Claude Code drafts the programs, and Josh reviews and rewrites them.
