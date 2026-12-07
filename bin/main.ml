@@ -1,0 +1,86 @@
+(* The mori command line.
+
+   Every subcommand exists from M0 on, so `mori --help` already shows the whole tool.
+   Until its milestone lands, a subcommand is a stub that names that milestone and
+   exits with code 2. When one is implemented, replace its stub and update its line in
+   test/cram/stubs.t. *)
+
+open Cmdliner
+
+(* Exit code for a subcommand whose milestone has not landed. It is distinct from
+   cmdliner's own codes (123-125) so scripts can tell "not yet" from "failed". *)
+let exit_not_implemented = 2
+
+let exits =
+  Cmd.Exit.info exit_not_implemented ~doc:"when the subcommand is not implemented yet."
+  :: Cmd.Exit.defaults
+
+(* A stub accepts any arguments, so a call that will be valid later already
+   reaches the "not implemented" message instead of a usage error. *)
+let stub ~name ~milestone args =
+  let ignore_args = Term.(const (fun (_ : string list) -> ()) $ args) in
+  let run () =
+    Printf.eprintf "mori %s: not implemented yet (arrives in %s)\n%!" name milestone;
+    exit_not_implemented
+  in
+  Term.(const run $ ignore_args)
+
+(* Paths are plain strings, not cmdliner's [file] converter: a missing file is a
+   user error, and user errors are Mori diagnostics, not cmdliner usage errors. *)
+let files ~doc = Arg.(value & pos_all string [] & info [] ~docv:"FILE" ~doc)
+
+let parse_cmd =
+  let doc = "Print a file's tokens or syntax tree." in
+  Cmd.v (Cmd.info "parse" ~doc ~exits)
+    (stub ~name:"parse" ~milestone:"M2" (files ~doc:"The Mori source files to parse."))
+
+let check_cmd =
+  let doc = "Type-check files and report diagnostics." in
+  Cmd.v (Cmd.info "check" ~doc ~exits)
+    (stub ~name:"check" ~milestone:"M6" (files ~doc:"The Mori source files to check."))
+
+let fmt_cmd =
+  let doc = "Format files in Mori's canonical style." in
+  Cmd.v (Cmd.info "fmt" ~doc ~exits)
+    (stub ~name:"fmt" ~milestone:"M4" (files ~doc:"The Mori source files to format."))
+
+let run_cmd =
+  let doc = "Run a program or script." in
+  Cmd.v (Cmd.info "run" ~doc ~exits)
+    (stub ~name:"run" ~milestone:"M7" (files ~doc:"The program to run, then its arguments."))
+
+let test_cmd =
+  let doc = "Run test blocks, property tests and doc examples." in
+  Cmd.v (Cmd.info "test" ~doc ~exits)
+    (stub ~name:"test" ~milestone:"M7" (files ~doc:"The Mori source files to test."))
+
+let explain_cmd =
+  let doc = "Explain an error code, such as E0412, in long form." in
+  let codes = Arg.(value & pos_all string [] & info [] ~docv:"CODE" ~doc:"The error code.") in
+  Cmd.v (Cmd.info "explain" ~doc ~exits) (stub ~name:"explain" ~milestone:"M3" codes)
+
+let version_cmd =
+  let doc = "Print the version of mori." in
+  let run () =
+    print_endline ("mori " ^ Build_info.version);
+    0
+  in
+  Cmd.v (Cmd.info "version" ~doc) Term.(const run $ const ())
+
+let main_cmd =
+  let doc = "the Mori compiler and interpreter" in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Mori is a statically typed, actor-based language. This is its bootstrap compiler and \
+         interpreter. Subcommands that are not implemented yet exit with code 2.";
+    ]
+  in
+  let info = Cmd.info "mori" ~version:Build_info.version ~doc ~man ~exits in
+  (* With no subcommand, show the help instead of a usage error. *)
+  let default = Term.(ret (const (`Help (`Auto, None)))) in
+  Cmd.group info ~default
+    [ parse_cmd; check_cmd; fmt_cmd; run_cmd; test_cmd; explain_cmd; version_cmd ]
+
+let () = exit (Cmd.eval' main_cmd)

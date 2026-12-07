@@ -1,0 +1,14 @@
+(executable
+ (name main)
+ (public_name mori)
+ (package mori)
+ (libraries cmdliner))
+
+; The version lives once, in dune-project; this rule copies it into the binary.
+
+(rule
+ (target build_info.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (echo "let version = \"%{version:mori}\"\n"))))

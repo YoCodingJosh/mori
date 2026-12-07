@@ -1,0 +1,64 @@
+The help lists every subcommand and documents exit code 2 for stubs.
+
+  $ mori --help=plain
+  NAME
+         mori - the Mori compiler and interpreter
+  
+  SYNOPSIS
+         mori [COMMAND] …
+  
+  DESCRIPTION
+         Mori is a statically typed, actor-based language. This is its
+         bootstrap compiler and interpreter. Subcommands that are not
+         implemented yet exit with code 2.
+  
+  COMMANDS
+         check [OPTION]… [FILE]…
+             Type-check files and report diagnostics.
+  
+         explain [OPTION]… [CODE]…
+             Explain an error code, such as E0412, in long form.
+  
+         fmt [OPTION]… [FILE]…
+             Format files in Mori's canonical style.
+  
+         parse [OPTION]… [FILE]…
+             Print a file's tokens or syntax tree.
+  
+         run [OPTION]… [FILE]…
+             Run a program or script.
+  
+         test [OPTION]… [FILE]…
+             Run test blocks, property tests and doc examples.
+  
+         version [OPTION]…
+             Print the version of mori.
+  
+  COMMON OPTIONS
+         --help[=FMT] (default=auto)
+             Show this help in format FMT. The value FMT must be one of auto,
+             pager, groff or plain. With auto, the format is pager or plain
+             whenever the TERM env var is dumb or undefined.
+  
+         --version
+             Show version information.
+  
+  EXIT STATUS
+         mori exits with:
+  
+         0   on success.
+  
+         2   when the subcommand is not implemented yet.
+  
+         123 on indiscriminate errors reported on standard error.
+  
+         124 on command line parsing errors.
+  
+         125 on unexpected internal errors (bugs).
+  
+
+With no subcommand, mori shows the same help instead of a usage error.
+
+  $ TERM=dumb mori > bare.txt
+  $ mori --help=plain > help.txt
+  $ cmp bare.txt help.txt
