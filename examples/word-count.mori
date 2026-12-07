@@ -1,0 +1,20 @@
+// word-count: counts the words on standard input and prints the five most common, with
+// ties in alphabetical order. The counts live in a `var` map, which shows mutable value
+// semantics: assigning through a `var` rebinds it, and no other binding sees the change.
+
+var counts: Map[String, Int] = %{}
+for line in stdin.lines() {
+  for word in line.lower().scan(/[a-z]+/) {
+    counts[word] = counts.get(word, default: 0) + 1
+  }
+}
+
+let ranked = counts.entries().sort_by { (word, count) -> (-count, word) }
+for (word, count) in ranked.take(5) {
+  print("#{word}: #{count}")
+}
+
+// `snapshot` holds a value, not a reference, so the update to `counts` leaves it alone.
+let snapshot = counts
+counts["mori"] = 1
+print("#{counts.length()} distinct words, #{snapshot.length()} in the snapshot")

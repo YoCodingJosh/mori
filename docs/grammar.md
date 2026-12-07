@@ -3,4 +3,309 @@
 This file is the source of truth for Mori's syntax. Until it covers a construct,
 `docs/design.md` is the spec for it.
 
-The EBNF and the precedence table arrive in M1, alongside the corpus in `examples/`.
+**Status:** draft. The lexical structure covers the whole design. The syntax covers the
+constructs in corpus batch 1 (hello, grep-lite, word-count, calc and json-pretty); the
+section "Not yet specified" lists what later batches add. Rules marked `Dnnnn` are
+explained in `docs/decisions.md`.
+
+## Notation
+
+```
+rule      = alternative | alternative ;
+"if"      a token, written as it appears in source
+[ x ]     x is optional
+{ x }     x repeats zero or more times
+UPPER     a token class from the lexer, such as INT or LOWER_IDENT
+```
+
+## 1. Lexical structure
+
+### Source text
+
+A source file is UTF-8. If its first line begins with `#!`, the lexer skips that line
+(D0012).
+
+### Whitespace, newlines and comments
+
+Spaces, tabs and carriage returns separate tokens. A newline is not a token: instead, each
+token records whether a newline came before it, and the parser uses that flag to end
+statements (section 2).
+
+`//` starts a comment that runs to the end of the line. `///` starts a doc comment, which
+attaches to the item that follows it. Both are kept as trivia for the formatter. There are
+no block comments.
+
+### Identifiers
+
+```
+LOWER_IDENT = ( "a".."z" | "_" ) { letter | digit | "_" } ;
+UPPER_IDENT = "A".."Z" { letter | digit | "_" } ;
+```
+
+Lowercase identifiers name values, functions, fields, labels and modules. Capitalized
+identifiers name types, constructors, protocols and actors. `_` alone is the wildcard.
+Identifiers are ASCII.
+
+### Keywords
+
+```
+actor  assert  async  break  comptime  continue  derive  else  extend  extern  false
+fn  for  forall  if  impl  import  in  let  match  module  on  opaque  panic  protocol
+pub  return  self  send  spawn  state  test  todo  true  try  type  unsafe  var
+```
+
+`it` is an ordinary identifier with a special meaning inside blocks (D0009).
+
+### Numbers
+
+```
+INT      = digits | "0x" hex_digit { hex_digit | "_" } ;
+FLOAT    = digits "." digits [ exponent ] | digits exponent ;
+DECIMAL  = ( digits | digits "." digits ) "d" ;
+DURATION = digits ( "ns" | "us" | "ms" | "s" | "m" | "h" ) ;
+digits   = digit { digit | "_" } ;
+exponent = ( "e" | "E" ) [ "+" | "-" ] digits ;
+```
+
+`1_000`, `0xCA`, `4.5`, `19.99d` and `250ms` are examples. A float needs a digit on each
+side of its dot, so `1..10` lexes as a range. Any other letter directly after a number is
+an "unknown suffix" error, and lexing continues after it.
+
+### Strings
+
+```
+STRING = '"' { char | escape | interpolation } '"' ;
+escape = "\" ( '"' | "\" | "n" | "t" | "r" | "0" | "#" | "u{" hex_digit { hex_digit } "}" ) ;
+interpolation = "#{" expr "}" ;
+RAW_STRING = 'r"' { char } '"' ;
+TRIPLE_STRING = '"""' newline { line } indent '"""' ;
+SIGIL = "~" LOWER_IDENT STRING ;
+```
+
+- A string cannot contain a raw newline; triple-quoted strings can.
+- Inside `#{ }` the lexer reads ordinary tokens, counting braces, until the matching `}`.
+  The expression may contain strings, which may interpolate in turn:
+  `"#{counts.get("forest", default: 0)}"`.
+- `\#` writes a literal `#`, so `"\#{x}"` is the text `#{x}`. A `{` with no `#` before it is
+  plain text, which keeps JSON readable: `"{#{pairs.join(", ")}}"`.
+- A raw string has no escapes and no interpolation, and cannot contain `"`.
+- In a triple-quoted string, the whitespace before the closing `"""` is removed from the
+  start of every line, and the newlines right after the opening `"""` and right before the
+  closing one are dropped. Interpolation works as in other strings.
+- A sigil's string has no interpolation. The sigil's name chooses the compile-time check
+  (`~d` dates, `~u` URLs, `~v` versions).
+
+### Regex literals
+
+```
+REGEX = "/" regex_char { regex_char } "/" { "a".."z" } ;
+regex_char = any character except "/", "\" and newline | "\" any character except newline ;
+```
+
+The lexer produces a regex token only when the parser asks for one, which it does wherever
+an expression or pattern can begin (D0002). The text between the slashes follows the regex
+syntax in `lib/syntax/regex.ml` (M5): character classes, `\d \w \s` and their negations,
+anchors, quantifiers including `{m,n}`, non-capturing groups `(?:...)`, and named groups
+`(?<name>...)`. The trailing letters are flags; `i`, `m` and `s` are the only valid ones.
+
+### Operators and punctuation
+
+```
++   -   *   /   %   **   ==   !=   <   <=   >   >=   =~   &&   ||   !
+?   ?.  ??  |>  ..  =    +=   -=   *=   /=   ->  =>   .    ,    :    |
+(   )   [   ]   {   }    %{   <<   >>  ~    #
+```
+
+`<<` and `>>` only delimit binary literals and patterns (D0006).
+
+## 2. Where statements end (D0001)
+
+A newline ends a statement, except:
+
+- inside parentheses, square brackets, or the braces of a record or map literal;
+- after a binary operator or a comma;
+- before a line whose first token is `.`, `?.`, `??` or `|>`.
+
+Indentation never matters.
+
+## 3. Files
+
+```
+file          = [ module_header ] { import } { item | statement } ;
+module_header = "module" UPPER_IDENT ;
+import        = "import" module_path [ "." import_names ] ;
+module_path   = LOWER_IDENT { "/" LOWER_IDENT } ;
+import_names  = name | "{" name { "," name } [ "," ] "}" ;
+name          = LOWER_IDENT | UPPER_IDENT ;
+```
+
+A file with a module header is a module and holds items only. A file without one is a
+script, which may also hold statements (D0012). `import std/json` binds `json` for
+qualified access; `import std/http.{Request, Response}` brings names into scope.
+
+## 4. Items
+
+```
+item       = { doc_comment } [ "pub" ] ( fn_item | type_item ) ;
+
+fn_item    = "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
+fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT ;
+params     = param { "," param } [ "," ] ;
+param      = "self" | [ label ] LOWER_IDENT ":" type ;
+label      = LOWER_IDENT | "_" ;
+type_params = "[" type_param { "," type_param } "]" ;
+type_param = UPPER_IDENT [ ":" UPPER_IDENT { "+" UPPER_IDENT } ] ;
+
+type_item  = [ "opaque" ] "type" UPPER_IDENT [ type_params ] "=" type_body [ derive ] ;
+type_body  = variant { variant } | record_type | type ;
+variant    = "|" UPPER_IDENT [ "(" variant_field { "," variant_field } ")" ] ;
+variant_field = [ LOWER_IDENT ":" ] type ;
+record_type = "{" record_field { "," record_field } [ "," ] "}" ;
+record_field = LOWER_IDENT ":" type ;
+derive     = "derive" "(" UPPER_IDENT { "," UPPER_IDENT } ")" ;
+```
+
+- `fn T.name` defines a function in type `T`'s namespace; with `self` first it is a method
+  (D0013).
+- Labels follow D0007: `fn token(text: String, at column: Int)` is called
+  `token("+", at: 3)`.
+- Every variant starts with `|`, including the first.
+- `type_body = type` is allowed only with `opaque` until type aliases are decided.
+
+## 5. Statements
+
+```
+statement  = let_stmt | var_stmt | assign_stmt | for_stmt | jump_stmt | expr ;
+body       = "{" { statement } "}" ;
+
+let_stmt   = "let" pattern [ ":" type ] "=" expr [ "else" body ] ;
+var_stmt   = "var" pattern [ ":" type ] "=" expr ;
+assign_stmt = place ( "=" | "+=" | "-=" | "*=" | "/=" ) expr ;
+place      = LOWER_IDENT { "[" expr "]" } ;
+for_stmt   = "for" pattern "in" head_expr body ;
+jump_stmt  = jump [ "if" expr ] ;
+jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
+```
+
+- The patterns of `let` without `else`, `var` and `for` must be irrefutable (D0016). With
+  `else`, the pattern may fail, and the `else` body must leave the enclosing block.
+- `counts[word] = n` on a `var` binds a new map to `counts`; it never mutates a shared value.
+- `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
+  into a guard (D0008). Jumps are also expressions (D0015).
+- `for` is the only loop (D0020).
+
+## 6. Expressions
+
+### Precedence
+
+From tightest to loosest:
+
+| Level | Operators | Associativity |
+| --- | --- | --- |
+| Postfix | call `f(...)`, index-or-apply `e[...]`, `.name`, `?.name`, `?`, trailing block | left |
+| Power | `**` | right |
+| Prefix | `-`, `!` | none |
+| Multiplicative | `*`, `/`, `%` | left |
+| Additive | `+`, `-` | left |
+| Range | `..` | none |
+| Coalesce | `??` | right |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=`, `=~` | none |
+| And | `&&` | left |
+| Or | `\|\|` | left |
+| Pipe | `\|>` | left |
+
+- `-x ** 2` is `-(x ** 2)`, as in Python, and `-eval(e)?` is `-(eval(e)?)`.
+- Comparisons do not chain: `a < b < c` is an error.
+- `x |> f` is `f(x)`. Whether `x |> f(y)` passes `x` as the first argument, as Elixir does,
+  waits for a program that needs it.
+
+### Grammar
+
+```
+expr        = binary_expr | jump ;
+head_expr   = expr without a top-level trailing block or record literal (D0003) ;
+
+postfix     = primary { call_suffix | "[" args "]" | "." LOWER_IDENT | "?." LOWER_IDENT | "?" } ;
+call_suffix = "(" [ args ] ")" [ block ] | block ;
+args        = arg { "," arg } [ "," ] ;
+arg         = [ LOWER_IDENT ":" ] expr ;
+
+primary     = literal | LOWER_IDENT | qualified | "self"
+            | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
+            | "[" [ expr { "," expr } [ "," ] ] "]"
+            | "%{" [ entry { "," entry } [ "," ] ] "}"
+            | record_lit | block | if_expr | match_expr | "todo" ;
+qualified   = [ LOWER_IDENT "." ] UPPER_IDENT ;
+literal     = INT | FLOAT | DECIMAL | DURATION | STRING | RAW_STRING | TRIPLE_STRING
+            | SIGIL | REGEX | "true" | "false" ;
+entry       = expr "=>" expr ;
+
+record_lit  = qualified "{" [ field_init { "," field_init } [ "," ] ] "}"
+            | "{" ".." expr { "," field_init } [ "," ] "}"
+            | "{" LOWER_IDENT ":" expr { "," field_init } [ "," ] "}" ;
+field_init  = LOWER_IDENT [ ":" expr ] ;
+
+block       = "{" [ pattern { "," pattern } "->" ] { statement } "}" ;
+
+if_expr     = "if" ( head_expr | "let" pattern "=" head_expr ) body
+              [ "else" ( body | if_expr ) ] ;
+match_expr  = "match" head_expr "{" { arm } "}" ;
+arm         = pattern "->" ( body | expr ) ;
+```
+
+- A call's trailing block must start on the callee's line (D0004). A trailing block after
+  `(...)` becomes the last argument: `Server.listen(net, port: 8080) { req -> ... }`.
+- `.name` followed by `(` or a trailing block is a method call; otherwise it reads a field.
+- `field_init` without a value is a pun: `Parser { tokens, next: 0 }`.
+- A block is a closure (D0011). It has parameters if its first line, up to a top-level
+  `->`, parses as a list of patterns; otherwise it uses `it` or takes none.
+- An arm whose body starts with `{` takes that brace as a statement body (D0011). Arms are
+  separated by newlines.
+- `e[...]` is one node, read as indexing or type application by the resolver (D0005).
+
+## 7. Patterns
+
+```
+pattern     = "_" | LOWER_IDENT | literal_pat | REGEX
+            | qualified [ "(" pattern { "," pattern } [ "," ] ")" ]
+            | "(" pattern "," pattern { "," pattern } [ "," ] ")" ;
+literal_pat = [ "-" ] INT | [ "-" ] FLOAT | STRING | "true" | "false" ;
+```
+
+- A lowercase name binds; a capitalized name is a constructor, qualified by module when it
+  is imported that way (D0014).
+- Constructor patterns are positional, and take no labels (D0007).
+- A string pattern cannot interpolate.
+- A regex pattern matches a `String` and binds each named group as a variable: `String` when
+  the group always takes part in a match, `String?` when it sits inside an optional group or
+  one branch of an alternation. A regex pattern can fail, so it cannot appear where D0016
+  requires an irrefutable pattern.
+
+## 8. Types
+
+```
+type      = type_atom [ "?" ] ;
+type_atom = qualified [ "[" type { "," type } "]" ]
+          | "(" ")"
+          | "(" type "," type { "," type } [ "," ] ")"
+          | "(" [ type { "," type } ] ")" "->" type ;
+```
+
+`T?` is `Option[T]`, `()` is the unit type, and `(A, B) -> C` is the type of a function or
+block.
+
+## 9. Not yet specified
+
+Later batches bring these, and each gets its grammar when a program first uses it:
+
+- Actors: `actor`, header parameters, `state`, `on` handlers, `spawn`, `send`, `try`, `async`
+  (batch 4).
+- `protocol` and `impl`, including message protocols with `on` (batches 2 and 4).
+- `extend` blocks (batch 4, string-ext).
+- `test`, `forall` and `assert` (batch 4, list-props).
+- Binary literals and patterns, `<<...>>` (batch 3, frame-parser).
+- `comptime`, and `derive` beyond built-in names (batch 3, inventory).
+- Record patterns, assignment to a field, and whether `..` ranges include their end.
+- The leading-dot names the design writes as `.get` and `.bad_magic` (see the batch-1
+  summary).
+- Module-level constants, type aliases, `unsafe` and `extern`.

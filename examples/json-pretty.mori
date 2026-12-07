@@ -1,0 +1,68 @@
+// json-pretty: reads one JSON document from standard input and prints it indented by two
+// spaces a level, keeping any array or object that fits within 60 columns on one line.
+// A recursive walk over the `json.Value` ADT that builds its output from strings.
+
+import std/json
+
+/// Renders a value on one line, with a space after each comma and colon.
+fn compact(value: json.Value) -> String {
+  match value {
+    json.Null           -> "null"
+    json.Bool(b)        -> "#{b}"
+    json.Int(n)         -> "#{n}"
+    json.Float(x)       -> "#{x}"
+    json.String(s)      -> quote(s)
+    json.Array(items)   -> "[#{items.map(compact).join(", ")}]"
+    json.Object(fields) -> {
+      let pairs = fields.entries().map { (key, item) -> "#{quote(key)}: #{compact(item)}" }
+      "{#{pairs.join(", ")}}"
+    }
+  }
+}
+
+/// Renders a value that starts at `column` on a line indented `indent` levels. A value
+/// that fits stays compact; otherwise each element gets its own line, one level deeper.
+fn pretty(value: json.Value, indent: Int, column: Int) -> String {
+  let flat = compact(value)
+  return flat if fits(flat, at: column)
+  let inner = "  ".repeat(indent + 1)
+  let outer = "  ".repeat(indent)
+  match value {
+    json.Array(items) -> {
+      let lines = items.map { "#{inner}#{pretty(it, indent: indent + 1, column: inner.length())}" }
+      "[\n#{lines.join(",\n")}\n#{outer}]"
+    }
+    json.Object(fields) -> {
+      let lines = fields.entries().map { (key, item) ->
+        let prefix = "#{inner}#{quote(key)}: "
+        "#{prefix}#{pretty(item, indent: indent + 1, column: prefix.length())}"
+      }
+      "{\n#{lines.join(",\n")}\n#{outer}}"
+    }
+    _ -> flat
+  }
+}
+
+/// Lines stay within 60 columns where they can.
+fn fits(text: String, at column: Int) -> Bool {
+  column + text.length() <= 60
+}
+
+/// Quotes a string for JSON, escaping quotes, backslashes, newlines and tabs.
+fn quote(s: String) -> String {
+  let escaped = s.chars().map { c ->
+    match c {
+      "\"" -> "\\\""
+      "\\" -> "\\\\"
+      "\n" -> "\\n"
+      "\t" -> "\\t"
+      _    -> c
+    }
+  }
+  "\"#{escaped.join("")}\""
+}
+
+match json.parse(stdin.read_all()) {
+  Ok(document) -> print(pretty(document, indent: 0, column: 0))
+  Err(error)   -> print("not valid JSON: #{error}")
+}

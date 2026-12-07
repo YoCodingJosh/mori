@@ -1,0 +1,9 @@
+// hello: the smallest Mori program. A file with no `module` header is a script: it runs
+// top to bottom and has `print` in scope without importing anything.
+
+let name = "Mori"
+let meaning = "forest"
+
+print("Hello, world!")
+print("#{name} (森) means \"#{meaning}\".")
+print("#{name} has #{name.length()} letters, and 6 * 7 = #{6 * 7}.")

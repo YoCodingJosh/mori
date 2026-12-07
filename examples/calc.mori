@@ -1,0 +1,175 @@
+// calc: evaluates the arithmetic expressions on standard input, one per line, and prints
+// each value or the first error in it. The tokenizer and recursive-descent parser are
+// written in Mori: ADTs model tokens and syntax, and `Result` with `?` carries errors.
+
+type Token =
+  | Number(Int)
+  | Plus
+  | Minus
+  | Star
+  | Slash
+  | Open
+  | Close
+
+type Expr =
+  | Literal(Int)
+  | Negate(Expr)
+  | Binary(Op, Expr, Expr)
+
+type Op =
+  | Add
+  | Subtract
+  | Multiply
+  | Divide
+
+type CalcError =
+  | BadChar(String, at: Int)
+  | TooBig(String)
+  | Unexpected(Token)
+  | EndedEarly
+  | DivideByZero
+
+fn Token.text(self) -> String {
+  match self {
+    Number(n) -> "#{n}"
+    Plus      -> "+"
+    Minus     -> "-"
+    Star      -> "*"
+    Slash     -> "/"
+    Open      -> "("
+    Close     -> ")"
+  }
+}
+
+/// Splits a line into tokens: runs of digits, and any other single non-space character.
+fn tokenize(line: String) -> Result[List[Token], CalcError] {
+  /\d+|\S/.find_all(line).map { token(it.text(), at: it.start()) } |> Result.all
+}
+
+fn token(text: String, at column: Int) -> Result[Token, CalcError] {
+  match text {
+    "+"     -> Ok(Plus)
+    "-"     -> Ok(Minus)
+    "*"     -> Ok(Star)
+    "/"     -> Ok(Slash)
+    "("     -> Ok(Open)
+    ")"     -> Ok(Close)
+    /^\d+$/ -> text.to_int().map(Number).ok_or(TooBig(text))
+    _       -> Err(BadChar(text, at: column))
+  }
+}
+
+/// The tokens of one line, and the index of the next one to read.
+type Parser = { tokens: List[Token], next: Int }
+
+fn Parser.peek(self) -> Token? {
+  self.tokens.get(self.next)
+}
+
+fn Parser.skip(self) -> Parser {
+  { ..self, next: self.next + 1 }
+}
+
+// The grammar, one function per rule. Each returns what it parsed and the parser state
+// after it, so no parser state is ever mutated.
+//
+//   sum     := product (("+" | "-") product)*
+//   product := factor (("*" | "/") factor)*
+//   factor  := "-" factor | number | "(" sum ")"
+
+fn parse_sum(p: Parser) -> Result[(Expr, Parser), CalcError] {
+  let (left, rest) = parse_product(p)?
+  more_sum(rest, after: left)
+}
+
+fn more_sum(p: Parser, after left: Expr) -> Result[(Expr, Parser), CalcError] {
+  let op = match p.peek() {
+    Some(Plus)  -> Add
+    Some(Minus) -> Subtract
+    _           -> return Ok((left, p))
+  }
+  let (right, rest) = parse_product(p.skip())?
+  more_sum(rest, after: Binary(op, left, right))
+}
+
+fn parse_product(p: Parser) -> Result[(Expr, Parser), CalcError] {
+  let (left, rest) = parse_factor(p)?
+  more_product(rest, after: left)
+}
+
+fn more_product(p: Parser, after left: Expr) -> Result[(Expr, Parser), CalcError] {
+  let op = match p.peek() {
+    Some(Star)  -> Multiply
+    Some(Slash) -> Divide
+    _           -> return Ok((left, p))
+  }
+  let (right, rest) = parse_factor(p.skip())?
+  more_product(rest, after: Binary(op, left, right))
+}
+
+fn parse_factor(p: Parser) -> Result[(Expr, Parser), CalcError] {
+  match p.peek() {
+    Some(Minus) -> {
+      let (inner, rest) = parse_factor(p.skip())?
+      Ok((Negate(inner), rest))
+    }
+    Some(Number(n)) -> Ok((Literal(n), p.skip()))
+    Some(Open) -> {
+      let (inner, rest) = parse_sum(p.skip())?
+      match rest.peek() {
+        Some(Close) -> Ok((inner, rest.skip()))
+        Some(other) -> Err(Unexpected(other))
+        None        -> Err(EndedEarly)
+      }
+    }
+    Some(other) -> Err(Unexpected(other))
+    None        -> Err(EndedEarly)
+  }
+}
+
+fn eval(e: Expr) -> Result[Int, CalcError] {
+  match e {
+    Literal(n)    -> Ok(n)
+    Negate(inner) -> Ok(-eval(inner)?)
+    Binary(op, left, right) -> {
+      let a = eval(left)?
+      let b = eval(right)?
+      match op {
+        Add      -> Ok(a + b)
+        Subtract -> Ok(a - b)
+        Multiply -> Ok(a * b)
+        Divide   -> {
+          return Err(DivideByZero) if b == 0
+          Ok(a / b)
+        }
+      }
+    }
+  }
+}
+
+fn calculate(line: String) -> Result[Int, CalcError] {
+  let tokens = tokenize(line)?
+  let (expr, rest) = parse_sum(Parser { tokens, next: 0 })?
+  if let Some(extra) = rest.peek() {
+    return Err(Unexpected(extra))
+  }
+  eval(expr)
+}
+
+fn describe(error: CalcError) -> String {
+  match error {
+    BadChar(text, column) -> "unexpected `#{text}` at column #{column + 1}"
+    TooBig(digits)        -> "#{digits} does not fit in an Int"
+    Unexpected(token)     -> "unexpected `#{token.text()}`"
+    EndedEarly            -> "the expression ends too soon"
+    DivideByZero          -> "division by zero"
+  }
+}
+
+for line in stdin.lines() {
+  continue if line.trim().is_empty()
+  match calculate(line) {
+    Ok(value)  -> print("#{line} = #{value}")
+    Err(error) -> print("#{line}: #{describe(error)}")
+  }
+}

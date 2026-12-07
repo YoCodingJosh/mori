@@ -15,4 +15,226 @@ Use this shape:
 - **Consequences:** what it costs, and what it rules out
 ```
 
-No records yet.
+D0001 to D0010 record the parsing rules from the grammar table in `PLAN.md`, which follow
+Swift, Go and Rust. From D0011 on, each record comes from a corpus program that needed it.
+
+## D0001 · Where a statement ends
+
+- **Status:** accepted (plan default)
+- **Context:** `let total = orders` with `.sum()` on the next line could be one statement or two.
+- **Decision:** A newline ends a statement, except inside parentheses, square brackets and
+  the braces of a record or map literal; after a binary operator or a comma; and before a
+  line whose first token is `.`, `?.`, `??` or `|>`. Indentation never matters. The lexer
+  marks each token that follows a newline, and the parser applies this rule.
+- **Consequences:** A statement cannot begin with `.`, `?.`, `??` or `|>`, since such a line
+  continues the one before it.
+
+## D0002 · Regex or division
+
+- **Status:** accepted (plan default)
+- **Context:** `a / b` divides, and `/^GET/ -> serve()` in a match arm is a regex.
+- **Decision:** `/` starts a regex literal only where an expression or pattern can begin;
+  everywhere else it divides. The parser tells the lexer which it expects.
+- **Consequences:** The lexer cannot run ahead of the parser on `/`.
+
+## D0003 · Blocks in control-flow heads
+
+- **Status:** accepted (plan default)
+- **Context:** In `for x in xs.filter { it > 1 } { ... }`, either brace could open the body.
+- **Decision:** The heads of `if`, `for` and `match` contain no trailing blocks and no record
+  literals, so the first `{` at the head's top level opens the body. Parentheses lift the
+  restriction: `for line in lines.filter({ it =~ /ERROR/ }) { ... }`.
+- **Consequences:** A block argument in a head needs parentheses, as in grep-lite.
+
+## D0004 · What a brace starts
+
+- **Status:** accepted (plan default); D0011 says what a block is
+- **Context:** `Frame { version, body }`, `{ ..user, name: "Ada" }` and `xs.map { u -> u.name }`
+  all open with a brace.
+- **Decision:** After a callee on the same line, `{` starts a trailing block. `Name {` and
+  `module.Name {` construct a record, `{ ..` updates one, and `{ field:` builds one typed
+  from context. Any other `{` in expression position starts a block.
+- **Consequences:** A record literal always shows its type name, an update or a labeled
+  first field, so a block can never be mistaken for one.
+
+## D0005 · Generics or indexing
+
+- **Status:** accepted (plan default)
+- **Context:** `json.decode[NewLink](body)` applies a type, and `handlers[0](req)` indexes.
+- **Decision:** The parser reads `e[...]` as one index-or-apply node. The resolver decides
+  which it is from what `e` names, as Go does.
+- **Consequences:** The parser needs no type information; the resolver must handle both.
+
+## D0006 · `<<` and `>>`
+
+- **Status:** accepted (plan default)
+- **Context:** `<<0xCA, len: u16be>>` is a binary literal or pattern.
+- **Decision:** `<<` and `>>` delimit binary literals and patterns only. There are no shift
+  operators; shifts are methods such as `x.shl(3)`.
+- **Consequences:** `a >> b` is a syntax error with a fix suggesting `a.shr(b)`.
+
+## D0007 · Labels
+
+- **Status:** accepted (plan default)
+- **Context:** `transfer(50.00d, from: a, to: b)`, `Response.created(json: body)` and the
+  design's `min(capacity, tokens + earned)` label their arguments differently.
+- **Decision:** A parameter is written `[label] name: Type`. The first parameter is
+  unlabeled unless it declares a label (`json body: Json`); every later parameter is labeled
+  with its own name unless it declares another label (`from source: Account`) or `_`
+  (`_ b: Int`). `self` does not count, so in a method the first parameter after `self` is
+  the unlabeled one. A function's identity includes its labels: `transfer(_:from:to:)` and
+  `transfer(_:to:)` are different functions. A variant's fields follow the same rule when
+  it is constructed (`BadChar(text, at: column)`), and patterns are positional
+  (`BadChar(text, column)`).
+- **Consequences:** Calls read like the design's examples, and overloading by label is
+  allowed while overloading by type is not.
+
+## D0008 · Postfix guards
+
+- **Status:** accepted (plan default)
+- **Context:** `return false if tokens == 0` puts the condition last.
+- **Decision:** `if` after a complete `return`, `break`, `continue` or `panic` statement on
+  the same line makes it a guard. No other statement takes a postfix `if`. After `return`,
+  an `if` always starts a guard, so returning an `if` expression needs parentheses.
+- **Consequences:** A condition can hide at the end of a line only in front of a jump.
+
+## D0009 · Implicit `it`
+
+- **Status:** accepted (plan default)
+- **Context:** `xs.map { it * 2 }` names its parameter `it`.
+- **Decision:** `it` names the parameter of a block that declares no parameters. A block
+  that uses `it` may not contain another block that uses `it`.
+- **Consequences:** The error for nested `it` comes with a fix that names the outer
+  parameter.
+
+## D0010 · `send`
+
+- **Status:** accepted (plan default)
+- **Context:** `limiter.try_acquire()` is a call because its handler returns a value.
+- **Decision:** `send` before a message makes it a cast whatever the handler returns, and
+  any reply is discarded.
+- **Consequences:** Cast or call is visible at the send site even when the handler type is not.
+
+## D0011 · A block is a closure
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** D0004 calls any other `{` "a block expression", and the design passes
+  `{ it =~ /ERROR|FATAL/ }` to `filter` as an ordinary argument, so that block cannot run on
+  the spot. calc's match arms, such as `Some(Open) -> { ... }`, need braces that do run on
+  the spot.
+- **Decision:** In expression position, a block is a closure, as in Ruby, Smalltalk and
+  Swift: `{ body }`, `{ x -> body }` or `{ x, y -> body }`. The bodies of functions, `if`,
+  `else`, `for` and match arms are statement bodies, not expressions. A match arm whose
+  body starts with `{` takes the brace as a statement body; an arm that returns a closure
+  wraps it in parentheses.
+- **Consequences:** `{` has one meaning in expression position. There is no Rust-style
+  `let x = { ...; value }`; `if`, `match` or a helper function does that job.
+
+## D0012 · Script structure
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** calc and json-pretty define types and functions, and their script statements
+  call functions defined further down. json-pretty wanted a top-level `let width = 60` that
+  its functions could read.
+- **Decision:** A script mixes items (`import`, `type`, `fn`) and statements in any order.
+  Items are visible throughout the file, and statements run top to bottom. Functions see
+  items only, never the script's top-level `let` and `var` bindings. A `#!` first line is
+  ignored.
+- **Consequences:** Item order never matters, and a function's inputs are its parameters
+  and other items. A value several functions share becomes a function (`fits` in
+  json-pretty) until module-level constants are settled.
+
+## D0013 · Functions on your own types
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design defines `fn Code.generate(rng: Random) -> Code` at top level, calls
+  functions whose first parameter is `self` with a dot, and uses `extend` to add methods to
+  an existing type. calc needs `Parser.peek` and `Token.text`.
+- **Decision:** In the module that defines type `T`, `fn T.name(...)` puts a function in T's
+  namespace. With `self` as its first parameter it is a method, called `value.name(...)`;
+  without, it is called `T.name(...)`. `extend` is only for types defined in another
+  module.
+- **Consequences:** One way to write methods on your own types. Seeing `extend` always means
+  someone else's type.
+
+## D0014 · Constructors belong to their module
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** json-pretty matches on `json.Value` from `std/json`, and calc defines four
+  variant types in one script.
+- **Decision:** A variant constructor is a name in its module, like a type or function. Two
+  types in one module cannot share a constructor name. Outside its module, a constructor is
+  qualified with the module (`json.Null`) or imported by name
+  (`import std/json.{Value, Null}`). `Some`, `None`, `Ok` and `Err` come from the prelude.
+- **Consequences:** The resolver binds every constructor without types. Patterns over
+  imported types carry a qualifier on every arm; the leading-dot question in the batch-1
+  summary could remove it.
+
+## D0015 · Jumps are expressions
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** calc's `more_sum` returns from inside a match arm: `_ -> return Ok((left, p))`.
+- **Decision:** `return`, `break` and `continue` may appear wherever an expression may. They
+  never produce a value, so they fit any expected type. A postfix guard (D0008) applies
+  only when the jump is a whole statement.
+- **Consequences:** No `Never` type appears in source. The checker gives a jump a fresh type
+  variable, as OCaml types `raise`.
+
+## D0016 · Irrefutable patterns bind names
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** grep-lite iterates `lines.enumerate()` as `(index, line)`, word-count sorts
+  map entries with `{ (word, count) -> (-count, word) }`, and calc binds
+  `let (left, rest) = parse_product(p)?`.
+- **Decision:** `let`, `var`, `for` and block parameters bind patterns that cannot fail:
+  names, `_`, tuples, and record patterns made of these. A pattern that can fail belongs in
+  `match`, `if let` or `let ... else`. Function parameters stay plain names, because they
+  also carry labels.
+- **Consequences:** The checker reports a refutable pattern in these positions, with a fix
+  that rewrites it as `let ... else`.
+
+## D0017 · Interpolation calls `show`
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** Every batch-1 program interpolates Ints, Floats, Bools and strings.
+- **Decision:** `"#{e}"` requires `e`'s type to implement `Show` and inserts `e.show()`.
+  `String`'s `show` returns the string unchanged, and Float shows the shortest text that
+  reads back as the same number (`4.5`, `2.0`).
+- **Consequences:** Whether a derived `Show` quotes String fields is still open; the first
+  program that prints a derived `Show` settles it.
+
+## D0018 · No Char type
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** json-pretty escapes a string one character at a time, and the design never
+  mentions a character type.
+- **Decision:** `String.chars()` returns `List[String]`, one string per Unicode scalar value.
+  There is no `Char` type and no character literal; single characters are compared with
+  string literals and regexes.
+- **Consequences:** One fewer type and literal form. A one-character string costs more than
+  a char would, which the native backend can optimize later.
+
+## D0019 · The catch-all lint covers your own variant types
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design warns on a `_` arm over your own types. calc's `more_sum` matches
+  `Token?` with a `_` arm, and json-pretty matches `json.Value` and `String` with one.
+- **Decision:** The lint fires when the last arm of a match is a catch-all (`_` or a bare
+  name) and the scrutinee's type is a variant type defined in the current package. Matches
+  over Option, Result, String, tuples and other packages' types are not linted, even when a
+  nested pattern names your own constructors.
+- **Consequences:** The rule is predictable, and the corpus stays warning-free. A `_` under
+  `Some(...)` can still hide a new variant, as in calc's `more_sum`.
+
+## D0020 · One loop form; recursion runs in constant stack
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design promises "one way to loop", and the only loop it shows is
+  `for x in xs`. calc's parser loops until it runs out of operators, which has no collection
+  to iterate.
+- **Decision:** `for pattern in expr` is the only loop. A loop of unknown length is written
+  as recursion, and a function's call to itself in tail position runs in constant stack
+  space.
+- **Consequences:** The M7 interpreter and the Phase 3 C backend must both turn self tail
+  calls into jumps. Go's `for cond { }` is the alternative if recursion proves too awkward;
+  see the batch-1 summary.

@@ -1,0 +1,24 @@
+#!/usr/bin/env mori
+// grep-lite: prints the lines of a log on standard input that report an error, numbered
+// the way `grep -n` numbers them, then the time and message of each failure. A script
+// built on regex literals, the `=~` operator, typed named captures and `stdin`.
+
+let lines = stdin.lines()
+
+var count = 0
+for (index, line) in lines.enumerate() {
+  if line =~ /ERROR|FATAL/ {
+    print("#{index + 1}:#{line}")
+    count += 1
+  }
+}
+print("#{count} of #{lines.length()} lines matched")
+
+// Each named group is a typed field of the match, so a misspelling such as `m.mesage`
+// fails to compile instead of printing nothing.
+let failure = /^(?<time>\d\d:\d\d:\d\d) (?:ERROR|FATAL) (?<message>.*)$/
+
+// A block in a `for` head goes in parentheses, so the head always ends at the body's `{`.
+for m in lines.filter_map({ failure.find(it) }) {
+  print("#{m.time}  #{m.message}")
+}
