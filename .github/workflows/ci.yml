@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keep this version in step with ocaml-base-compiler in mori.opam.locked.
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.5.2
+
+      # The lockfile pins every dependency, including ocamlformat for the format check.
+      - run: opam install . --deps-only --with-test --with-dev-setup --locked
+
+      - run: opam exec -- dune build
+      - run: opam exec -- dune runtest
+      - run: opam exec -- dune build @fmt
