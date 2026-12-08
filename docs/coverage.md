@@ -57,7 +57,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `if let` | calc, shapes, frame-parser, game-of-life |
 | `if` as an expression | config-loader, log-analyzer, markdown-lite, game-of-life, todo-cli |
 | Postfix guards (D0008) | calc, json-pretty, bank-transfer, config-loader, frame-parser, game-of-life, todo-cli, inventory, string-ext, list-props, job-queue, traffic-light, chat-room, plugin-sandbox, http-retry |
-| Jumps as expressions (D0015) | calc, todo-cli, traffic-light (`continue`), http-retry (`return`) |
+| A jump as a whole match arm (D0015) | calc, todo-cli, http-retry |
 | `return` inside a block leaves the block (D0036) | kv-store |
 | Irrefutable patterns in `let`, `for` and block parameters (D0016) | every program except hello and shapes |
 | Constructors qualified by module (D0014) | json-pretty, csv-to-json |

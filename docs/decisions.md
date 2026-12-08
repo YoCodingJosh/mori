@@ -169,15 +169,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** The resolver binds every constructor without types. Patterns over
   imported types carry a qualifier on every arm, or a longer import list (D0022).
 
-## D0015 · Jumps are expressions
+## D0015 · A match arm may be a jump
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** calc's `more_sum` returns from inside a match arm: `_ -> return Ok((left, p))`.
-- **Decision:** `return`, `break` and `continue` may appear wherever an expression may. They
-  never produce a value, so they fit any expected type. A postfix guard (D0008) applies
-  only when the jump is a whole statement.
-- **Consequences:** No `Never` type appears in source. The checker gives a jump a fresh type
-  variable, as OCaml types `raise`.
+  Rust and Kotlin make every jump an expression, which also allows `f(return 1)` and
+  `x ?: return`. Josh chose the narrower rule, so early exits stay explicit.
+- **Decision:** `return`, `break`, `continue` and `panic` are statements. A match arm's
+  body may also be a single jump, which fits whatever type the other arms have. Nowhere
+  else is a jump an expression: not as an argument, an operand, or the right side of `??`.
+  A postfix guard (D0008) applies only to a jump that is a whole statement.
+- **Consequences:** An early exit always starts a statement or an arm. Bailing out of a
+  missing value is `let ... else`, the one way to write it. No `Never` type appears in
+  source; the checker gives a jump arm a fresh type variable, as OCaml types `raise`.
 
 ## D0016 · Irrefutable patterns bind names
 

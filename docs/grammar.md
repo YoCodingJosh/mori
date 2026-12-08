@@ -254,7 +254,7 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
 - A call to a `var self` method needs a place as its receiver, and stores the changed
   receiver back into that place (D0029).
 - `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
-  into a guard (D0008). Jumps are also expressions (D0015).
+  into a guard (D0008). A jump is not an expression, except as a whole match arm (D0015).
 - Inside a block, `return` ends that call of the block. `break` and `continue` belong to the
   nearest `for` within the same block or function body (D0036).
 - `forall` runs its body for generated values, and `assert` fails the test when its
@@ -293,7 +293,7 @@ From tightest to loosest:
 ### Grammar
 
 ```
-expr        = binary_expr | jump ;
+expr        = binary_expr ;
 head_expr   = expr without a top-level trailing block or record literal (D0003) ;
 
 postfix     = primary { call_suffix | "[" args "]" | "." LOWER_IDENT | "?." LOWER_IDENT | "?" } ;
@@ -325,7 +325,7 @@ block       = "{" [ pattern { "," pattern } "->" ] { statement } "}" ;
 if_expr     = "if" ( head_expr | "let" pattern "=" head_expr ) body
               [ "else" ( body | if_expr ) ] ;
 match_expr  = "match" head_expr "{" { arm } "}" ;
-arm         = pattern "->" ( body | expr ) ;
+arm         = pattern "->" ( body | jump | expr ) ;
 ```
 
 - A call's trailing block must start on the callee's line (D0004). A trailing block after
