@@ -63,8 +63,8 @@ fn status_lines(hits: List[Hit]) -> List[String] {
   }
 }
 
-fn slowest_lines(hits: List[Hit]) -> List[String] {
-  hits.sort_by { -it.millis }.take(3).map { "#{it.millis}ms #{it.method} #{it.path}" }
+fn slowest_lines(hits: List[Hit], count: Int) -> List[String] {
+  hits.sorted_by { -it.millis }.take(count).map { "#{it.millis}ms #{it.method} #{it.path}" }
 }
 
 fn section(lines: List[String]) -> String {
@@ -79,4 +79,4 @@ hits |> by_endpoint |> endpoint_lines |> section |> print
 print("")
 hits |> status_lines |> section |> print
 print("")
-hits |> slowest_lines |> section |> print
+hits |> slowest_lines(count: 3) |> section |> print

@@ -38,11 +38,11 @@ let header = cells(lines[0])
 var books: List[Book] = []
 for (index, line) in lines.drop(1).enumerate() {
   match to_book(header, row: cells(line)) {
-    Ok(book)   -> { books = books.append(book) }
+    Ok(book)   -> books.append(book)
     Err(error) -> print("line #{index + 2}: #{error}")
   }
 }
 
-for book in books.sort_by({ (-it.rating, it.title) }) {
+for book in books.sorted_by({ (-it.rating, it.title) }) {
   print(json.encode(book))
 }

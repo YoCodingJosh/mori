@@ -294,18 +294,29 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Running a sigil needs the M7 interpreter. Until then, M6 types a sigil
   literal as `T` without checking its text.
 
-## D0025 · A pipe calls a one-argument function
+## D0025 · What a pipe calls
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** csv-to-json pipes through `Map.from_list`, `json.Object` and
   `json.from_value[Book]`, and log-analyzer through its own functions and `print`. Every
-  pipe in the design names a function: `orders |> Orders.paid |> Money.sum`.
-- **Decision:** `x |> f` is `f(x)`. The right side is any expression whose value is a
-  function: a named function, a constructor, a function given type arguments, or a block.
-  `x |> f(y)` calls `f(y)` and pipes `x` into what it returns; it never inserts `x` as an
-  argument.
-- **Consequences:** A pipe has one meaning, and labels stay at call sites. If pipelines often
-  need extra arguments, Elixir's rule (`x |> f(y)` is `f(x, y)`) is the alternative.
+  pipe in the design names a function: `orders |> Orders.paid |> Money.sum`. Josh chose to
+  allow Elixir's argument insertion too, with the one-argument form as the house style.
+- **Decision:** `x |> f` is `f(x)`, where the right side is any expression whose value is a
+  one-argument function: a named function, a constructor, a function given type arguments,
+  or a block. When the right side is a call, meaning a callee followed by an argument list,
+  a trailing block or both, `x` becomes its first argument instead:
+  - `x |> f(y)` is `f(x, y)`, `x |> f(count: 3)` is `f(x, count: 3)`, and `x |> f { ... }`
+    is `f(x) { ... }`. `x` fills the first parameter, whatever its label, and the other
+    arguments follow the usual label rules (D0007).
+  - `x |> obj.m(y)` is `obj.m(x, y)`: the receiver stays the receiver, and `x` fills the
+    first parameter after `self`.
+  - Only the right side as written counts. To pipe into a function that a call returns,
+    parenthesize the call: `x |> (adder(1))`.
+  - `x |> f()` means `x |> f`, and the formatter writes the shorter form.
+- **Consequences:** The design, the docs and most of the corpus pipe into named one-argument
+  functions; insertion is for a step that needs one more argument, as in log-analyzer's
+  `hits |> slowest_lines(count: 3)`. A reader must look at whether the right side has
+  parentheses to know which rule applies, which is the cost of Elixir's rule.
 
 ## D0026 · A block without parameters takes its arity from the expected type
 
@@ -333,7 +344,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0028 · Operators on your own types wait for a program that needs them
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** bank-transfer's `Money` adds and subtracts, and subtraction can fail. The
   design writes `subtotal + todo` for `Money`, and `clock.now() - last` and `every * earned`
   for time values.
@@ -345,3 +356,38 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** bank-transfer reads `balance.minus(amount)`, which also makes the
   failure visible. rate-limiter (batch 4) needs time arithmetic and settles whether
   protocols such as `Add` let a type define operators.
+
+## D0029 · Methods that change a `var` (Swift's `mutating`)
+
+- **Status:** accepted
+- **Context:** csv-to-json collected its rows with `books = books.append(book)`, and the
+  design promises that appends to a list with one owner happen in place. Josh chose Swift's
+  mutating methods over rebinding and over `+=` on lists.
+- **Decision:** A method whose first parameter is `var self` can change its receiver.
+  - Inside it, `self` is a `var`: the method can assign it, assign its fields and elements,
+    and call other `var self` methods on it. `var self` is allowed wherever `self` is: in
+    `fn T.name`, `impl`, `extend` and protocol functions.
+  - Only `self` can be `var`. Every other parameter is a value, so a call changes exactly
+    one place and no argument can alias it.
+  - Calling one needs a place: a `var` binding or an actor's `state` field, followed by any
+    fields and indexes (`books.append(book)`, `grid[row].append(cell)`,
+    `self.lines.append(line)`). Calling one on a `let` binding, a parameter or a temporary
+    such as `rows().append(x)` is a compile error.
+  - `p.m(args)` evaluates the arguments, runs `m` with `p`'s value as `self`, and stores
+    `self` back into `p` when `m` returns. The call's value is what `m` returns, so
+    `stack.pop() -> T?` works. When `p`'s value has one owner the runtime changes it in
+    place, with no copy.
+  - Assigning a field of a place works the same way: `p.f = v` binds `p` to
+    `{ ..p, f: v }`, and `p.f += v` is `p.f = p.f + v`.
+  - `for x in xs` iterates over the value `xs` held when the loop began, even if the body
+    changes `xs`.
+  - When a type offers both forms, the method that changes the receiver is the verb
+    (`sort`, `append`) and the one that returns a changed copy is the participle (`sorted`,
+    `appended`), as in Swift. A copying method with no changing partner keeps its plain
+    name (`map`, `take`). The prelude's `sort_by` is therefore `sorted_by`.
+- **Consequences:** Collecting into a list reads `books.append(book)`, and actor state such
+  as a queue can be changed by the same methods. The checker must know which names are
+  `var`, which it already needs for assignment. Swift's `inout` parameters other than
+  `self` are ruled out until a program needs one. A copying call used as a statement, such
+  as `xs.sorted()`, does nothing; a warning for discarded results, as Swift gives, would
+  catch it and needs its own record.

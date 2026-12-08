@@ -156,7 +156,7 @@ item       = { doc_comment } [ "pub" ] ( fn_item | type_item | protocol_item | i
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
 params     = param { "," param } [ "," ] ;
-param      = "self" | [ label ] LOWER_IDENT ":" type ;
+param      = [ "var" ] "self" | [ label ] LOWER_IDENT ":" type ;
 label      = LOWER_IDENT | "_" ;
 type_params = "[" type_param { "," type_param } "]" ;
 type_param = UPPER_IDENT [ ":" UPPER_IDENT { "+" UPPER_IDENT } ] ;
@@ -176,7 +176,7 @@ fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] bo
 ```
 
 - `fn T.name` defines a function in type `T`'s namespace; with `self` first it is a method
-  (D0013).
+  (D0013). With `var self` first, the method can change its receiver (D0029).
 - `comptime fn ~name` defines a sigil (D0024).
 - A parameter list too long for one line puts each parameter on its own line, with a
   trailing comma, as bank-transfer's `transfer` does.
@@ -199,7 +199,7 @@ body       = "{" { statement } "}" ;
 let_stmt   = "let" pattern [ ":" type ] "=" expr [ "else" body ] ;
 var_stmt   = "var" pattern [ ":" type ] "=" expr ;
 assign_stmt = place ( "=" | "+=" | "-=" | "*=" | "/=" ) expr ;
-place      = LOWER_IDENT { "[" expr "]" } ;
+place      = ( LOWER_IDENT | "self" ) { "[" expr "]" | "." LOWER_IDENT } ;
 for_stmt   = "for" pattern "in" head_expr body ;
 jump_stmt  = jump [ "if" expr ] ;
 jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
@@ -208,6 +208,10 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
 - The patterns of `let` without `else`, `var` and `for` must be irrefutable (D0016). With
   `else`, the pattern may fail, and the `else` body must leave the enclosing block.
 - `counts[word] = n` on a `var` binds a new map to `counts`; it never mutates a shared value.
+  `p.f = v` binds `p` to `{ ..p, f: v }`. A place starts at a `var` binding, an actor's
+  `state` field, or `self` inside a `var self` method.
+- A call to a `var self` method needs a place as its receiver, and stores the changed
+  receiver back into that place (D0029).
 - `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
   into a guard (D0008). Jumps are also expressions (D0015).
 - `for` is the only loop (D0020).
@@ -234,8 +238,9 @@ From tightest to loosest:
 
 - `-x ** 2` is `-(x ** 2)`, as in Python, and `-eval(e)?` is `-(eval(e)?)`.
 - Comparisons do not chain: `a < b < c` is an error.
-- `x |> f` is `f(x)`. Whether `x |> f(y)` passes `x` as the first argument, as Elixir does,
-  waits for a program that needs it.
+- `x |> f` is `f(x)`. When the right side is a call, `x` becomes its first argument:
+  `x |> f(y)` is `f(x, y)`. Parenthesize a call to pipe into the function it returns
+  (D0025).
 
 ### Grammar
 
@@ -323,6 +328,6 @@ Later batches bring these, and each gets its grammar when a program first uses i
 - `test`, `forall` and `assert` (batch 4, list-props).
 - Binary literals and patterns, `<<...>>` (batch 3, frame-parser).
 - `comptime` beyond sigils, and `derive` beyond built-in names (batch 3, inventory).
-- Record patterns, assignment to a field, and whether `..` ranges include their end.
+- Record patterns, and whether `..` ranges include their end.
 - `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

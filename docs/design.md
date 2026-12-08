@@ -190,6 +190,7 @@ extend String {
 
 - A trailing block follows the call, as in Ruby and Swift. A one-parameter block may call its parameter `it`, but not inside another block that also uses `it`.
 - A function whose first parameter is `self` is called with a dot. Dots are for these methods; the pipe operator is for everything else.
+- `x |> f` calls `f(x)`. When the right side is a call, as in Elixir, `x` becomes its first argument: `hits |> slowest(count: 3)` is `slowest(hits, count: 3)`. Piping into a named one-argument function is the usual style.
 - `extend` adds methods to an existing type, like Objective-C categories. Extensions are visible only where they are imported, so there is no global monkeypatching.
 
 ### Protocols and generics
@@ -227,6 +228,8 @@ for word in text.words() {
   counts[word] = counts.get(word, default: 0) + 1
 }
 ```
+
+A method declared with `var self`, like Swift's `mutating`, changes the `var` it is called on: `books.append(book)` works on a `var` and is a compile error on a `let`. When a type has both forms, the changing method is the verb (`sort`) and the copying one the participle (`sorted`).
 
 You can write a loop when a loop is clearer, and no other code can change a value behind your back. Swift and Hylo popularized this model, and Koka's in-place reuse makes it fast.
 

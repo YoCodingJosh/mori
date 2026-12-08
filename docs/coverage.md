@@ -67,12 +67,14 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Labeled arguments, labels in identity (D0007) | every program except hello and grep-lite | |
 | `_` to unlabel a later parameter | log-analyzer | |
 | Methods through `self`, `fn T.name` (D0013) | calc, bank-transfer | |
+| `var self` methods, called on a place (D0029) | csv-to-json | inventory |
 | Static functions `fn T.name` without `self` | bank-transfer, config-loader | url-shortener |
 | Trailing blocks | word-count, calc, json-pretty, bank-transfer, config-loader, csv-to-json, log-analyzer | |
 | Blocks as closures (D0011) | every program except hello | |
 | `it` (D0009) | grep-lite, calc, json-pretty, shapes, bank-transfer, csv-to-json, log-analyzer | game-of-life |
 | A block that ignores its argument (D0026) | config-loader | |
-| Pipe `\|>` (D0025) | calc, bank-transfer, csv-to-json, log-analyzer | |
+| Pipe `\|>` into a function (D0025) | calc, bank-transfer, csv-to-json, log-analyzer | |
+| Pipe into a call, `x \|> f(y)` (D0025) | log-analyzer | |
 | Functions and constructors as values | calc, json-pretty, csv-to-json, log-analyzer | |
 | `extend` blocks, scoped by import | | string-ext |
 
@@ -206,9 +208,9 @@ to provide. Each entry names its first user.
 
 - `length()`, `get(_ index: Int) -> T?`, `take(_ count: Int)`, `drop(_ count: Int)`.
   `xs[i]` crashes when `i` is out of range. (grep-lite, calc, word-count, csv-to-json)
-- `map`, `filter_map`, `count`, `sort_by` (stable, by a key that implements `Ord`).
+- `map`, `filter_map`, `count`, `sorted_by` (stable, by a key that implements `Ord`).
   (calc, grep-lite, word-count, log-analyzer)
-- `append(_ item: T) -> List[T]` returns a new list. (csv-to-json)
+- `append(_ item: T)` is a `var self` method that adds to the end (D0029). (csv-to-json)
 - `enumerate() -> List[(Int, T)]`, counting from 0. (grep-lite)
 - `zip(_ other: List[U]) -> List[(T, U)]`, as long as the shorter list. (csv-to-json)
 - `group_by(_ key: (T) -> K) -> Map[K, List[T]]`, keys in the order they first appear.

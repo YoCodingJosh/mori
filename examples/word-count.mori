@@ -9,7 +9,7 @@ for line in stdin.lines() {
   }
 }
 
-let ranked = counts.entries().sort_by { (word, count) -> (-count, word) }
+let ranked = counts.entries().sorted_by { (word, count) -> (-count, word) }
 for (word, count) in ranked.take(5) {
   print("#{word}: #{count}")
 }
