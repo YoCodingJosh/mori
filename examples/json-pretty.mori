@@ -43,9 +43,11 @@ fn pretty(value: json.Value, indent: Int, column: Int) -> String {
   }
 }
 
-/// Lines stay within 60 columns where they can.
+/// Lines stay within this many columns where they can.
+const width = 60
+
 fn fits(text: String, at column: Int) -> Bool {
-  column + text.length() <= 60
+  column + text.length() <= width
 }
 
 /// Quotes a string for JSON, escaping quotes, backslashes, newlines and tabs.

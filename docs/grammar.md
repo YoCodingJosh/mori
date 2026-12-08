@@ -49,9 +49,9 @@ Identifiers are ASCII.
 ### Keywords
 
 ```
-actor  assert  async  break  comptime  continue  derive  else  extend  extern  false
-fn  for  forall  if  impl  import  in  let  match  module  on  opaque  panic  protocol
-pub  return  self  send  spawn  state  test  todo  true  try  type  unsafe  var
+actor  assert  async  break  comptime  const  continue  derive  else  extend  extern
+false  fn  for  forall  if  impl  import  in  let  match  module  on  opaque  panic
+protocol  pub  return  self  send  spawn  state  test  todo  true  try  type  unsafe  var
 ```
 
 `it` is an ordinary identifier with a special meaning inside blocks (D0009).
@@ -161,10 +161,11 @@ makes its `pub` extensions visible in the importing file (D0038).
 ```
 item       = { doc_comment } [ "pub" ]
              ( fn_item | type_item | protocol_item | impl_item | derive_item
-             | extend_item | actor_item | test_item ) ;
+             | extend_item | actor_item | test_item | const_item ) ;
 
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
+const_item = "const" LOWER_IDENT [ ":" type ] "=" expr ;
 params     = param { "," param } [ "," ] ;
 param      = [ "var" ] "self" | [ label ] LOWER_IDENT ":" type ;
 label      = LOWER_IDENT | "_" ;
@@ -198,6 +199,8 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 - `fn T.name` defines a function in type `T`'s namespace; with `self` first it is a method
   (D0013). With `var self` first, the method can change its receiver (D0029).
 - `comptime fn ~name` defines a sigil (D0024).
+- A `const` is computed while compiling, and every function in the file sees it. A
+  `pub const` gives its type (D0052).
 - A parameter list too long for one line puts each parameter on its own line, with a
   trailing comma, as bank-transfer's `transfer` does.
 - `opaque type T = R` declares a one-constructor type whose constructor is visible only in
@@ -396,4 +399,4 @@ No corpus program uses these yet. Each gets its grammar when a program first nee
 leaves the design at the M1 gate:
 
 - Record patterns.
-- Module-level constants, type aliases, `unsafe` and `extern`.
+- Type aliases, `unsafe` and `extern`.

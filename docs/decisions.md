@@ -141,8 +141,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   items only, never the script's top-level `let` and `var` bindings. A `#!` first line is
   ignored.
 - **Consequences:** Item order never matters, and a function's inputs are its parameters
-  and other items. A value several functions share becomes a function (`fits` in
-  json-pretty) until module-level constants are settled.
+  and other items. A value several functions share becomes a module-level constant, which
+  is an item (D0052).
 
 ## D0013 · Functions on your own types
 
@@ -857,3 +857,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   `stdio` and `vars`. Hot reload stays dev-only, as PLAN.md's locked decision says; it just
   cannot keep the state of an actor whose fields changed. Erlang's `code_change` is the
   model if a program needs that later.
+
+## D0052 · Module-level constants
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** json-pretty wanted a shared `let width = 60` and wrote a function instead,
+  because functions never see a script's top-level bindings (D0012). Josh likes the idea of
+  module-level constants.
+- **Decision:**
+  - `const name = expr` is an item, allowed in modules and scripts, so every function in
+    the file sees it. `pub const` must give its type, `pub const name: Type = expr`, as
+    public functions give theirs.
+  - The value is computed while compiling, as a `comptime` call is (D0033): the expression
+    may call any function, but its inputs are literals and other constants. Nothing holds a
+    capability at compile time, so a constant cannot do IO, and a panic is a build error.
+  - Names are lowercase, like other values. Constants that refer to each other in a cycle
+    are an error.
+- **Consequences:** A constant costs nothing at startup and can be any value, including a
+  regex, list or map. `const` is distinct from `let` because a script's top-level `let` is
+  a statement that functions cannot see. Gleam and Zig use the same keyword.

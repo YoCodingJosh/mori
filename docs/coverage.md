@@ -22,6 +22,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | --- | --- |
 | Script mode: no `module` header, statements run in order (D0012) | every program except bank-transfer, todo-cli, inventory, list-props, chat-room, url-shortener and http-retry |
 | `#!` first line | grep-lite |
+| Module-level constants, `const` (D0052) | json-pretty |
 | `print` and `stdin` in script scope | every script |
 | `module` header and `pub fn main(env: Env)` (D0027) | bank-transfer, todo-cli, inventory, url-shortener, http-retry |
 | `env.stdio` passed explicitly | bank-transfer, todo-cli, inventory, url-shortener, http-retry |
