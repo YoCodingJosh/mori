@@ -384,7 +384,7 @@ Time, randomness and scheduling all flow through capabilities and the runtime. A
 test "limiter never over-admits under contention" {
   simulate(runs: 1_000) { sim ->
     let limiter = spawn RateLimiter(capacity: 10, every: 1s, clock: sim.clock)
-    let results = (1..100).map { async limiter.try_acquire() } |> Task.await_all
+    let results = (1..=100).map { async limiter.try_acquire() } |> Task.await_all
     assert results.count { it } <= 10
   }
 }

@@ -68,7 +68,7 @@ exponent = ( "e" | "E" ) [ "+" | "-" ] digits ;
 ```
 
 `1_000`, `0xCA`, `4.5`, `19.99d` and `250ms` are examples. A float needs a digit on each
-side of its dot, so `1..10` lexes as a range. Any other letter directly after a number is
+side of its dot, so `1..<10` lexes as a range. Any other letter directly after a number is
 an "unknown suffix" error, and lexing continues after it. An integer literal takes any
 integer type that inference asks for, and is an `Int` otherwise (D0031).
 
@@ -122,7 +122,7 @@ branch can match the same text.
 
 ```
 +   -   *   /   %   **   ==   !=   <   <=   >   >=   =~   &&   ||   !
-?   ?.  ??  |>  ..  =    +=   -=   *=   /=   ->  =>   .    ,    :    |
+?   ?.  ??  |>  ..  ..<  ..=  =    +=   -=   *=   /=   ->  =>   .    ,    :    |
 (   )   [   ]   {   }    %{   <<   >>  ~    #
 ```
 
@@ -226,6 +226,8 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   receiver back into that place (D0029).
 - `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
   into a guard (D0008). Jumps are also expressions (D0015).
+- Inside a block, `return` ends that call of the block. `break` and `continue` belong to the
+  nearest `for` within the same block or function body (D0036).
 - `for` is the only loop (D0020). `comptime for` is not a loop at run time: inside a derive,
   it copies its body once per field of `T.fields` while compiling (D0034).
 
@@ -242,7 +244,7 @@ From tightest to loosest:
 | Prefix | `-`, `!` | none |
 | Multiplicative | `*`, `/`, `%` | left |
 | Additive | `+`, `-` | left |
-| Range | `..` | none |
+| Range | `..<`, `..=` | none |
 | Coalesce | `??` | right |
 | Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=`, `=~` | none |
 | And | `&&` | left |
@@ -299,7 +301,8 @@ arm         = pattern "->" ( body | expr ) ;
 - `a?.name` and `a?.m(...)` are `None` when `a` is `None`, and otherwise read the field or
   call the method on the value inside. A result that is already an option is not wrapped
   again, so `rows.get(r)?.get(c)` is a `Bool?`.
-- `a..b` is half-open: it runs from `a` up to but not including `b` (D0032).
+- `a..<b` stops before `b` and `a..=b` includes it. A bare `a..b` is an error with fixes
+  offering both; `..` alone only starts a record update's base (D0032).
 - In a binary literal, a segment's kind is `u8`, `i8`, `u16be` and the like, or `bytes`;
   `u8` is the default (D0030).
 - A call to a `comptime fn` runs while compiling, and its arguments must be constants
@@ -360,6 +363,5 @@ Later batches bring these, and each gets its grammar when a program first uses i
 - `extend` blocks (batch 4, string-ext).
 - `test`, `forall` and `assert` (batch 4, list-props).
 - Record patterns.
-- Whether `return` inside a block returns from the block or from the function around it.
 - `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

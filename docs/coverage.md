@@ -53,6 +53,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `if` as an expression | config-loader, log-analyzer, markdown-lite, game-of-life, todo-cli | |
 | Postfix guards (D0008) | calc, json-pretty, bank-transfer, config-loader, frame-parser, game-of-life, todo-cli, inventory | |
 | Jumps as expressions (D0015) | calc, todo-cli | |
+| `return` inside a block leaves the block (D0036) | | kv-store |
 | Irrefutable patterns in `let`, `for` and block parameters (D0016) | every program except hello and shapes | |
 | Constructors qualified by module (D0014) | json-pretty, csv-to-json | |
 | Protocols, `impl`, default methods | shapes, inventory | |
@@ -94,7 +95,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `continue` | calc, config-loader, frame-parser, game-of-life, inventory | |
 | `break` | game-of-life | |
 | Self tail recursion as a loop (D0020) | calc, frame-parser | |
-| Half-open ranges `a..b` (D0032) | game-of-life | |
+| Ranges `a..<b` and `a..=b` (D0032) | game-of-life | |
 
 ### Text and binaries
 

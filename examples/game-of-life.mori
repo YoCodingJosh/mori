@@ -16,8 +16,8 @@ fn Grid.alive(self, row: Int, col: Int) -> Bool {
 
 fn Grid.neighbours(self, row: Int, col: Int) -> Int {
   var count = 0
-  for r in (row - 1)..(row + 2) {
-    for c in (col - 1)..(col + 2) {
+  for r in (row - 1)..=(row + 1) {
+    for c in (col - 1)..=(col + 1) {
       continue if r == row && c == col
       if self.alive(r, col: c) { count += 1 }
     }
@@ -52,7 +52,7 @@ impl Show for Grid {
 
 var grid = Grid.parse(stdin.lines())
 var shown: List[Grid] = []
-for generation in 0..20 {
+for generation in 0..<20 {
   if let Some(earlier) = shown.index_of(grid) {
     print("generation #{generation} repeats generation #{earlier}")
     break

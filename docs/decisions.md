@@ -430,20 +430,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   needs no annotation. Values of different number types still need explicit conversions,
   such as `tenths.to_float()`, because operators take two operands of one type (D0028).
 
-## D0032 · Ranges are half-open
+## D0032 · Ranges say whether they include their end
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** game-of-life visits the rows around a cell, and its generations, with
-  ranges. The design's one range, `(1..100).map { ... }`, reads either way.
-- **Decision:** `a..b` is the integers from `a` up to but not including `b`, as in Rust,
-  Python's `range` and Swift's `..<`. Both ends are `Int`, and the range is empty when `b`
-  is not greater than `a`. A range is a value of type `Range`, which `for` iterates and
-  which has the list methods that do not change their receiver, such as `map`. There is no
-  inclusive form.
-- **Consequences:** `0..xs.length()` covers a list's indexes, and the cells around `row` are
-  `(row - 1)..(row + 2)`. Readers from Ruby, Elixir and Kotlin, where `..` includes its end,
-  will misread `1..100`, which here has 99 numbers. The design's limiter test then sends 99
-  requests, which its assertion does not mind.
+  ranges. The design's one range, `(1..100).map { ... }`, reads either way: `..` includes
+  its end in Ruby, Elixir and Kotlin, and excludes it in Rust, Zig and C#. Josh chose
+  Odin's pair of spellings.
+- **Decision:** `a..<b` runs from `a` up to but not including `b`, and `a..=b` runs from `a`
+  through `b`. There is no bare `a..b` range: the parser reports it as an error, with fixes
+  offering both forms. Both ends are `Int`, and a range whose end comes before its start is
+  empty. A range is a value of type `Range`, which `for` iterates and which has the list
+  methods that do not change their receiver, such as `map`. `..` alone still starts the
+  base of a record update, `{ ..r, f: v }`.
+- **Consequences:** Every range states its end, so no reader's habits mislead them.
+  `0..<xs.length()` covers a list's indexes, the cells around `row` are
+  `(row - 1)..=(row + 1)`, and the design's limiter test now reads `(1..=100)`.
 
 ## D0033 · Calling a `comptime` function
 
@@ -504,3 +506,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A library sees the arguments only if `main` passes them on, as with any
   other input. Parsing options is a library's job. In the corpus, `NAME.args` holds a
   program's arguments, one per line.
+
+## D0036 · `return` inside a block leaves the block
+
+- **Status:** accepted
+- **Context:** todo-cli first wrote `let ... else { return None }` inside a `filter_map`
+  block. Ruby, Smalltalk and Kotlin's inline lambdas make `return` there leave the
+  enclosing function; Swift makes it leave the block. Josh chose Swift's rule.
+- **Decision:** `return` inside a block ends that call of the block, with the value given,
+  as reaching the end of the block does. `break` and `continue` belong to the nearest `for`
+  inside the same block or function body, and cannot cross a block's edge; outside any
+  such `for` they are compile errors. A `for` body, an `if` or `else` body and a match arm
+  are not blocks (D0011), so `return` there leaves the function.
+- **Consequences:** A block can outlive its call, as an actor handler or an `async` task
+  does, and its `return` still has a meaning. Leaving a function early from a loop uses
+  `for`, whose body is not a block, or `?`, or a method that stops early such as `find`.
+  Mori has no `each`, so Ruby's `each { return ... }` cannot be written; a `return` that
+  meant to leave the function usually gives its block the wrong type, which the checker
+  reports.
