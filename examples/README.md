@@ -10,6 +10,9 @@ and `docs/coverage.md` maps each design feature to the programs that use it.
 - `NAME.out` is its exact expected output.
 - `NAME.in`, when present, is fed to the program as standard input.
 - `NAME.args`, when present, holds the program's command-line arguments, one per line.
+- A program with no `main` and no script statements is a library. The corpus runner checks
+  it with `mori test`, and its `.out` is the test report (D0039).
+- `lib/` holds modules that programs import (D0037). The runner does not run them.
 - A program runs in an empty temporary directory, so any files it writes start fresh on
   every run.
 - A program that needs a later phase starts with `// requires: phase2` or

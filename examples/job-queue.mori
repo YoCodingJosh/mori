@@ -1,0 +1,58 @@
+// job-queue: spreads the jobs on standard input over a pool of worker actors. `async`
+// sends every job at once, and `Task.await_all` collects the results in job order, however
+// the workers interleave. Each job counts the primes below a limit, and each worker counts
+// the jobs it ran.
+
+type Job = { id: Int, limit: Int }
+
+type Outcome = { job: Job, primes: Int, worker: String }
+
+actor Worker(name: String) {
+  state done: Int = 0
+
+  on run(job: Job) -> Outcome {
+    done += 1
+    Outcome { job, primes: count_primes(below: job.limit), worker: name }
+  }
+
+  on finished() -> Int {
+    done
+  }
+}
+
+/// Trial division, slow on purpose, so each job is real work.
+fn is_prime(n: Int) -> Bool {
+  for d in 2..<n {
+    break if d * d > n
+    return false if n % d == 0
+  }
+  n >= 2
+}
+
+fn count_primes(below limit: Int) -> Int {
+  var count = 0
+  for n in 2..<limit {
+    if is_prime(n) { count += 1 }
+  }
+  count
+}
+
+let names = ["ash", "birch", "cedar"]
+let workers = names.map { spawn Worker(name: it) }
+
+let jobs = stdin.lines().enumerate().filter_map { (index, line) ->
+  line.trim().to_int().map { Job { id: index + 1, limit: it } }
+}
+
+// Job n goes to worker (n - 1) mod 3. Every job is sent before any result is awaited.
+let outcomes = jobs.map { async workers[(it.id - 1) % workers.length()].run(it) }
+  |> Task.await_all
+
+for outcome in outcomes {
+  let job = outcome.job
+  print("job #{job.id}: #{outcome.primes} primes below #{job.limit} (#{outcome.worker})")
+}
+print("")
+for (name, worker) in names.zip(workers) {
+  print("#{name} ran #{worker.finished()} jobs")
+}

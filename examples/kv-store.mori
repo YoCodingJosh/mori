@@ -1,0 +1,98 @@
+// kv-store: a key-value store in an actor, driven by the commands on standard input. A
+// command that breaks the store's rules crashes the actor and nothing else. The script
+// makes every call with `try`, so a crash arrives as a value, and it starts a fresh store,
+// with empty state, as a supervisor would.
+
+actor Store {
+  state entries: Map[String, String] = %{}
+
+  on get(key: String) -> String? {
+    entries.get(key)
+  }
+
+  /// Returns the value the key held before, if any.
+  on set(key: String, to value: String) -> String? {
+    let previous = entries.get(key)
+    entries[key] = value
+    previous
+  }
+
+  on delete(key: String) -> Bool {
+    entries.remove(key) != None
+  }
+
+  /// Adds one to a number. A value that is not a number is a broken rule, so the store
+  /// crashes; so does a number at the top of `Int`'s range, because overflow is a crash.
+  on incr(key: String) -> Int {
+    let text = entries.get(key, default: "0")
+    let Some(number) = text.to_int() else {
+      panic("#{key} holds `#{text}`, which is not a number")
+    }
+    let next = number + 1
+    entries[key] = "#{next}"
+    next
+  }
+
+  on size() -> Int {
+    entries.length()
+  }
+}
+
+type Command =
+  | Get(String)
+  | Set(String, to: String)
+  | Delete(String)
+  | Incr(String)
+  | Size
+
+fn parse(line: String) -> Command? {
+  match line {
+    /^get (?<key>\S+)$/              -> Some(Get(key))
+    /^set (?<key>\S+) (?<value>.+)$/ -> Some(Set(key, to: value))
+    /^delete (?<key>\S+)$/           -> Some(Delete(key))
+    /^incr (?<key>\S+)$/             -> Some(Incr(key))
+    "size"                           -> Some(Size)
+    _                                -> None
+  }
+}
+
+/// Runs one command. `try` makes each call return `Result[T, CallError]` instead of
+/// crashing this script when the store crashes.
+fn run(command: Command, on store: Ref[Store]) -> Result[String, CallError] {
+  match command {
+    Get(key)        -> (try store.get(key)).map { it ?? "(none)" }
+    Set(key, value) -> (try store.set(key, to: value)).map { "ok" }
+    Delete(key)     -> (try store.delete(key)).map { if it { "deleted" } else { "(none)" } }
+    Incr(key)       -> (try store.incr(key)).map { "#{it}" }
+    Size            -> (try store.size()).map { "#{it}" }
+  }
+}
+
+/// Reads each key with plain calls, which would crash this script if the store failed.
+fn summary(keys: List[String], store: Ref[Store]) -> String {
+  keys.map { key ->
+    // `return` leaves this block only, with the text for this key (D0036).
+    let Some(value) = store.get(key) else { return "#{key}: (none)" }
+    "#{key}: #{value}"
+  }.join(", ")
+}
+
+var store = spawn Store()
+var crashes = 0
+for line in stdin.lines() {
+  let Some(command) = parse(line) else {
+    print("#{line}: not a command")
+    continue
+  }
+  match run(command, on: store) {
+    Ok(text)   -> print("#{line}: #{text}")
+    Err(error) -> {
+      print("#{line}: the store #{error}; starting a new one")
+      crashes += 1
+      store = spawn Store()
+    }
+  }
+}
+print("")
+print(summary(["colour", "name", "visits"], store: store))
+print("crashes: #{crashes}")

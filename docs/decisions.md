@@ -524,3 +524,127 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   Mori has no `each`, so Ruby's `each { return ... }` cannot be written; a `return` that
   meant to leave the function usually gives its block the wrong type, which the checker
   reports.
+
+## D0037 · A package's own modules
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** string-ext imports `inflect`, a module of its own rather than a `std` one, to
+  show that extensions are scoped by import. The design imports only `std` modules.
+- **Decision:** Each `.mori` file is one module. An import path that starts with `std/`
+  names a standard module; any other path names a file under the package's source root,
+  without the `.mori` extension: `import lib/inflect` reads `lib/inflect.mori`. A lone
+  program's source root is its own directory, so for the corpus it is `examples/`. The
+  last part of the path is the name for qualified access, as with `std/json`. A module's
+  header names it in UpperCamelCase after its file (`inflect.mori` holds `module Inflect`).
+  Imports cannot form a cycle.
+- **Consequences:** Corpus programs stay single files at the top of `examples/`, and modules
+  they share live in `examples/lib/`, which the corpus runner does not run. Packages,
+  manifests and `mori add` decide later where other packages' modules come from.
+
+## D0038 · Where extensions are visible
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design says extensions are visible only where they are imported. string-ext
+  uses `plural`, `title_case` and `ordinal` from `lib/inflect`, and declares `truncated`
+  itself.
+- **Decision:** `extend T { ... }` adds methods to `T`, with `self` or `var self` first. They
+  are visible in the file that declares them and, when marked `pub`, in every file that
+  imports that module, in any import form. An extension cannot add a method that `T`
+  already has, under the same name and labels, and two visible extensions that add the
+  same method make calls to it an error that names both modules. Extensions add methods
+  only: protocols are still implemented with `impl`.
+- **Consequences:** As in Swift and C#, the import list shows every module that could have
+  added a method. Kotlin imports each extension by name instead, which is more precise and
+  longer; that remains an option if module-wide visibility proves too loose.
+
+## D0039 · Tests and property tests
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** list-props needs `test`, `forall` and `assert`, which the design shows in one
+  example, and its expected output must be the test report.
+- **Decision:**
+  - `test "name" { ... }` is an item, allowed in modules and scripts. `mori run` skips
+    tests; `mori test` runs a file's doc examples (D0040) and tests in file order.
+  - `assert expr` is a statement. If `expr` is false the test fails, and the report shows
+    the source of `expr` and the values on both sides of a comparison.
+  - `forall x: T, y in e { ... }` runs its body for generated values. `x: T` draws from a
+    type: `Int`, `Float`, `String`, `Bool`, and lists, options and tuples of these.
+    `y in e` draws from a range or list. Each `forall` runs 100 cases, starting from
+    small values and growing, with a seed taken from the test's name, so a run repeats.
+    A failure is shrunk to a smallest failing case, and the report prints it with the
+    seed.
+  - The report has one line per example or test, `example at line 9 ... ok` or
+    `test "name" ... ok (100 cases)`, and ends with `N passed, M failed`.
+  - A corpus program with no `main` and no script statements is checked with `mori test`,
+    and its `.out` is the report.
+- **Consequences:** Property tests are deterministic, so their output can be a golden file.
+  Generators for your own types, and the `simulate` tests of phase 2, come later.
+
+## D0040 · Doc examples
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The plan asks for doc comment examples that run as tests, and the design does
+  not say how one is written.
+- **Decision:** In a doc comment, a line `/// > expr` is an example, and the doc line after
+  it holds the expected value, also an expression. `mori test` evaluates both in the
+  module's scope and passes when they are equal, so the type needs `Eq`. Each example is
+  reported by the line of its `>`.
+- **Consequences:** Examples read as a REPL transcript, as Elixir's doctests do, and the
+  documentation and the test cannot drift apart. An example that needs several statements
+  becomes a `test` instead.
+
+## D0041 · Actors
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** rate-limiter, kv-store and job-queue are the first actor programs. The design
+  shows an actor, the five ways to send to one, and a message protocol, and leaves the
+  details open.
+- **Decision:**
+  - `actor Name(params): P, Q { ... }` declares an actor. The header parameters are fixed
+    at spawn time. `state name: T = expr` declares a field, initialized in order when the
+    actor starts; the initializer can read the header and earlier fields. Inside the
+    actor, header parameters and fields are in scope by name, and fields are places that
+    handlers can assign and call `var self` methods on.
+  - `on name(params) -> T { ... }` is a handler. A plain `fn` inside an actor is private: it
+    runs in the actor, can change its fields, and cannot be called from outside. Handlers
+    run one at a time, each to completion.
+  - `spawn Name(label: value, ...)` starts an actor and returns a `Ref[Name]`. Every header
+    argument is labeled, as fields are in a record literal: `spawn RateLimiter(capacity:
+    3, every: 1s, clock: clock)`.
+  - A protocol member written `on name(...)` is a message. An actor that declares the
+    protocol after `:` must handle it, and a `Ref[Name]` converts to a `Ref[P]`.
+  - `ref.name(args)` is a call when the handler returns a value and a cast when it returns
+    nothing, as the design's table says. A call waits up to 5 s and crashes the caller if
+    it fails. `send`, `try` and `async` are prefix forms whose operand must be a message
+    send. They sit at the prefix level of precedence, so `(try store.get(key))?` needs its
+    parentheses. `try` and `async` need a handler that returns a value.
+  - Messages from one sender to one actor arrive in the order they were sent.
+  - A crash inside a handler (a panic, an overflow, a failed call, a bad index) ends the
+    actor. The runtime writes a crash report to standard error. The call that was running
+    fails with `Crashed(reason)`, and later calls fail with `Stopped`. `CallError` is
+    `Timeout`, `Crashed(String)` or `Stopped`, and shows as `timed out`,
+    `crashed: REASON` and `stopped`.
+  - `async` returns a `Task[T]`. `task.await()` waits for it and crashes if the call failed;
+    `Task.await_all(tasks)` waits for every task and returns the results in the tasks'
+    order.
+  - A program ends when its main process ends: the end of a script, or the return from
+    `main`. Actors still running then are stopped.
+- **Consequences:** Output stays deterministic as long as only one process prints and every
+  cross-actor ordering goes through calls. Links, monitors and supervisors arrive in
+  phase 2; until then a program restarts an actor itself, as kv-store does.
+
+## D0042 · Time arithmetic is built in
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** rate-limiter computes `(clock.now() - last) / every` and `last + every *
+  earned`, as the design does. D0028 limits operators to two operands of one type.
+- **Decision:** `Instant` and `Duration` get operators as the number types do. `Instant -
+  Instant` is a `Duration`; `Instant + Duration` and `Instant - Duration` are `Instant`s;
+  two `Duration`s add and subtract; `Duration * Int` and `Duration / Int` are `Duration`s;
+  and `Duration / Duration` is an `Int`, truncated. Both types are ordered. A `Duration`
+  counts whole nanoseconds, and overflow crashes. A duration shows in the largest unit
+  that holds it exactly: `1s`, `3500ms`, `0s`.
+- **Consequences:** User types still cannot define operators (D0028), so `Money` keeps
+  `plus` and `minus`. Same-type operator protocols, such as an `Add` with
+  `fn add(self, other: Self) -> Self`, would let it write `a + b`; they need `Self` in
+  protocols first.

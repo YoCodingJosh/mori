@@ -4,7 +4,7 @@ This file is the source of truth for Mori's syntax. Until it covers a construct,
 `docs/design.md` is the spec for it.
 
 **Status:** draft. The lexical structure covers the whole design. The syntax covers the
-constructs in corpus batches 1 to 3 (hello through inventory); the section "Not yet
+constructs in corpus batches 1 to 4 (hello through job-queue); the section "Not yet
 specified" lists what later batches add. Rules marked `Dnnnn` are explained in
 `docs/decisions.md`.
 
@@ -151,13 +151,17 @@ name          = LOWER_IDENT | UPPER_IDENT ;
 
 A file with a module header is a module and holds items only. A file without one is a
 script, which may also hold statements (D0012). `import std/json` binds `json` for
-qualified access; `import std/http.{Request, Response}` brings names into scope.
+qualified access; `import std/http.{Request, Response}` brings names into scope. A path
+that does not start with `std/` names a file under the package's source root:
+`import lib/inflect` reads `lib/inflect.mori` (D0037). Importing a module, in any form,
+makes its `pub` extensions visible in the importing file (D0038).
 
 ## 4. Items
 
 ```
 item       = { doc_comment } [ "pub" ]
-             ( fn_item | type_item | protocol_item | impl_item | derive_item ) ;
+             ( fn_item | type_item | protocol_item | impl_item | derive_item
+             | extend_item | actor_item | test_item ) ;
 
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
@@ -176,10 +180,19 @@ record_field = LOWER_IDENT ":" type ;
 derive     = "derive" "(" UPPER_IDENT { "," UPPER_IDENT } ")" ;
 
 protocol_item = "protocol" UPPER_IDENT "{" { protocol_fn } "}" ;
-protocol_fn   = { doc_comment } "fn" LOWER_IDENT "(" params ")" [ "->" type ] [ body ] ;
+protocol_fn   = { doc_comment } ( "fn" LOWER_IDENT "(" params ")" [ "->" type ] [ body ]
+                                | "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] ) ;
 impl_item     = "impl" qualified "for" type "{" { { doc_comment } fn_member } "}" ;
 fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] body ;
 derive_item   = "derive" UPPER_IDENT "for" UPPER_IDENT "{" { { doc_comment } fn_member } "}" ;
+extend_item   = "extend" type "{" { { doc_comment } [ "pub" ] fn_member } "}" ;
+test_item     = "test" STRING body ;
+
+actor_item    = "actor" UPPER_IDENT [ "(" [ params ] ")" ] [ ":" qualified { "," qualified } ]
+                "{" { { doc_comment } actor_member } "}" ;
+actor_member  = state_decl | handler | fn_member ;
+state_decl    = "state" LOWER_IDENT ":" type "=" expr ;
+handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 ```
 
 - `fn T.name` defines a function in type `T`'s namespace; with `self` first it is a method
@@ -194,6 +207,12 @@ derive_item   = "derive" UPPER_IDENT "for" UPPER_IDENT "{" { { doc_comment } fn_
   defines the protocol or the type.
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`.
+- A protocol member written `on` is a message, which an actor declaring the protocol
+  handles. Inside an actor, header parameters and `state` fields are in scope by name, and
+  fields are places (D0041).
+- `extend T` adds methods to `T`; each takes `self` or `var self` first (D0038).
+- In a doc comment, `/// > expr` followed by a line holding the expected value is an
+  example that `mori test` runs (D0040).
 - Every variant starts with `|`, including the first. A variant type's `derive` may go on
   its own line after the last variant. `derive (` continues the type, and `derive Name for`
   starts a new item.
@@ -204,7 +223,8 @@ derive_item   = "derive" UPPER_IDENT "for" UPPER_IDENT "{" { { doc_comment } fn_
 ## 5. Statements
 
 ```
-statement  = let_stmt | var_stmt | assign_stmt | for_stmt | comptime_for | jump_stmt | expr ;
+statement  = let_stmt | var_stmt | assign_stmt | for_stmt | comptime_for | jump_stmt
+           | assert_stmt | forall_stmt | expr ;
 body       = "{" { statement } "}" ;
 
 let_stmt   = "let" pattern [ ":" type ] "=" expr [ "else" body ] ;
@@ -213,6 +233,9 @@ assign_stmt = place ( "=" | "+=" | "-=" | "*=" | "/=" ) expr ;
 place      = ( LOWER_IDENT | "self" ) { "[" expr "]" | "." LOWER_IDENT } ;
 for_stmt   = "for" pattern "in" head_expr body ;
 comptime_for = "comptime" "for" pattern "in" head_expr body ;
+assert_stmt = "assert" expr ;
+forall_stmt = "forall" binding { "," binding } body ;
+binding    = LOWER_IDENT ":" type | LOWER_IDENT "in" head_expr ;
 jump_stmt  = jump [ "if" expr ] ;
 jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
 ```
@@ -228,6 +251,8 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   into a guard (D0008). Jumps are also expressions (D0015).
 - Inside a block, `return` ends that call of the block. `break` and `continue` belong to the
   nearest `for` within the same block or function body (D0036).
+- `forall` runs its body for generated values, and `assert` fails the test when its
+  expression is false. Both belong in tests (D0039).
 - `for` is the only loop (D0020). `comptime for` is not a loop at run time: inside a derive,
   it copies its body once per field of `T.fields` while compiling (D0034).
 
@@ -241,7 +266,7 @@ From tightest to loosest:
 | --- | --- | --- |
 | Postfix | call `f(...)`, index-or-apply `e[...]`, `.name`, `?.name`, `?`, trailing block | left |
 | Power | `**` | right |
-| Prefix | `-`, `!` | none |
+| Prefix | `-`, `!`, `send`, `try`, `async` | none |
 | Multiplicative | `*`, `/`, `%` | left |
 | Additive | `+`, `-` | left |
 | Range | `..<`, `..=` | none |
@@ -272,12 +297,13 @@ primary     = literal | LOWER_IDENT | qualified | "self"
             | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
             | "[" [ expr { "," expr } [ "," ] ] "]"
             | "%{" [ entry { "," entry } [ "," ] ] "}"
-            | record_lit | block | if_expr | match_expr | binary | "todo" ;
+            | record_lit | block | if_expr | match_expr | binary | spawn | "todo" ;
 qualified   = [ LOWER_IDENT "." ] UPPER_IDENT ;
 literal     = INT | FLOAT | DECIMAL | DURATION | STRING | RAW_STRING | TRIPLE_STRING
             | SIGIL | REGEX | "true" | "false" ;
 entry       = expr "=>" expr ;
 
+spawn       = "spawn" qualified "(" [ args ] ")" ;
 binary      = "<<" [ segment { "," segment } [ "," ] ] ">>" ;
 segment     = postfix [ ":" LOWER_IDENT ] ;
 
@@ -307,6 +333,9 @@ arm         = pattern "->" ( body | expr ) ;
   `u8` is the default (D0030).
 - A call to a `comptime fn` runs while compiling, and its arguments must be constants
   (D0033).
+- `send`, `try` and `async` take a message send, `ref.name(args)`. They bind as prefix
+  operators do, so `(try store.get(key))?` propagates the `CallError` and
+  `try store.get(key)?` is an error. In `spawn`, every argument is labeled (D0041).
 - `.name` followed by `(` or a trailing block is a method call; otherwise it reads a field.
 - `field_init` without a value is a pun: `Parser { tokens, next: 0 }`.
 - A block is a closure (D0011). It has parameters if its first line, up to a top-level
@@ -357,11 +386,9 @@ block.
 
 Later batches bring these, and each gets its grammar when a program first uses it:
 
-- Actors: `actor`, header parameters, `state`, `on` handlers, `spawn`, `send`, `try`, `async`
-  (batch 4).
-- Message protocols, whose members are `on` handlers (batch 4).
-- `extend` blocks (batch 4, string-ext).
-- `test`, `forall` and `assert` (batch 4, list-props).
+- Links, monitors and supervisors (phase 2, chat-room).
+- What a block sees of a `var` it captures: its value when the block was made, or the
+  variable. The corpus avoids capturing a `var` until this is settled.
 - Record patterns.
 - `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

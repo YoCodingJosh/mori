@@ -1,0 +1,11 @@
+[0s] try 5: +++--
+[0s] wait 1s
+[1s] try 2: +-
+[1s] wait 2500ms
+[3500ms] try 4: ++--
+[3500ms] reset
+[3500ms] try 2: ++
+[3500ms] burn 2
+[3500ms] wait 1s
+[4500ms] try 1: +
+0 of 3 tokens left, 6 refused

@@ -1,0 +1,11 @@
+job 1: 4 primes below 10 (ash)
+job 2: 25 primes below 100 (birch)
+job 3: 168 primes below 1000 (cedar)
+job 4: 1229 primes below 10000 (ash)
+job 5: 0 primes below 2 (birch)
+job 6: 95 primes below 500 (cedar)
+job 7: 2262 primes below 20000 (ash)
+
+ash ran 3 jobs
+birch ran 2 jobs
+cedar ran 2 jobs

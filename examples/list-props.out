@@ -1,0 +1,13 @@
+example at line 9 ... ok
+example at line 11 ... ok
+example at line 30 ... ok
+example at line 43 ... ok
+example at line 45 ... ok
+test "chunks rebuild the list" ... ok (100 cases)
+test "every chunk but the last is full" ... ok (100 cases)
+test "dedup leaves no equal neighbours" ... ok (100 cases)
+test "dedup changes nothing the second time" ... ok (100 cases)
+test "rotating there and back changes nothing" ... ok (100 cases)
+test "rotating an empty list" ... ok
+test "reverse twice is identity" ... ok (100 cases)
+12 passed, 0 failed

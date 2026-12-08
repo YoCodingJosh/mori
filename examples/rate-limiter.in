@@ -1,0 +1,10 @@
+try 5
+wait 1s
+try 2
+wait 2500ms
+try 4
+reset
+try 2
+burn 2
+wait 1s
+try 1

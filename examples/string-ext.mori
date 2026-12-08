@@ -1,0 +1,33 @@
+// string-ext: prints a table of contents from the chapter titles and page counts on
+// standard input. `extend` blocks add methods to existing types: `title_case`, `slug`,
+// `ordinal` and `counted` come from `lib/inflect` and are visible here because this file
+// imports it, while `truncated`, declared below, is visible in this file alone.
+
+import lib/inflect
+
+extend String {
+  /// Cuts the text to at most `width` scalar values, ending a cut with "…".
+  fn truncated(self, to width: Int) -> String {
+    return self if self.length() <= width
+    "#{self.take(width - 1).trim_end()}…"
+  }
+}
+
+type Chapter = { title: String, pages: Int }
+
+/// Reads a line such as `the forest floor | 12`.
+fn parse(line: String) -> Chapter? {
+  let Some(m) = /^(?<title>[^|]*[^|\s])\s*\|\s*(?<pages>\d+)$/.find(line) else { return None }
+  Some(Chapter { title: m.title.title_case(), pages: m.pages.to_int()? })
+}
+
+let chapters = stdin.lines().filter_map(parse)
+for (index, chapter) in chapters.enumerate() {
+  let number = (index + 1).ordinal().pad_right(4)
+  let title = chapter.title.truncated(to: 28).pad_right(28)
+  let pages = chapter.pages.counted("page").pad_right(8)
+  print("#{number} #{title}  #{pages}  /#{chapter.title.slug()}")
+}
+print("")
+let total = chapters.map { it.pages }.sum()
+print("#{chapters.length().counted("chapter")}, #{total.counted("page")}")

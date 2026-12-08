@@ -1,0 +1,64 @@
+// inflect: English word forms, as extensions on String and Int. Their methods are visible
+// only in files that import this module (D0038); string-ext does.
+
+module Inflect
+
+extend String {
+  /// The plural of a regular English noun.
+  ///
+  /// > "chapter".plural()
+  /// "chapters"
+  /// > "story".plural()
+  /// "stories"
+  pub fn plural(self) -> String {
+    match self {
+      /(?:s|x|z|ch|sh)$/ -> "#{self}es"
+      /[^aeiou]y$/       -> "#{self.drop_last(1)}ies"
+      _                  -> "#{self}s"
+    }
+  }
+
+  /// Capitalizes each word except short joining words, which stay lowercase unless they
+  /// come first.
+  ///
+  /// > "a history of moss".title_case()
+  /// "A History of Moss"
+  pub fn title_case(self) -> String {
+    let small = ["a", "an", "and", "at", "in", "of", "on", "or", "the", "to"]
+    self.split(" ").enumerate().map { (index, word) ->
+      if index > 0 && small.contains(word) { word } else { word.capitalized() }
+    }.join(" ")
+  }
+
+  /// Lowercase letters and digits, with a hyphen between runs: a URL path segment.
+  ///
+  /// > "Roots, Fungi & Moss".slug()
+  /// "roots-fungi-moss"
+  pub fn slug(self) -> String {
+    self.lower().scan(/[a-z0-9]+/).join("-")
+  }
+}
+
+extend Int {
+  /// > 2.ordinal()
+  /// "2nd"
+  /// > 13.ordinal()
+  /// "13th"
+  pub fn ordinal(self) -> String {
+    return "#{self}th" if (11..=13).contains(self % 100)
+    match self % 10 {
+      1 -> "#{self}st"
+      2 -> "#{self}nd"
+      3 -> "#{self}rd"
+      _ -> "#{self}th"
+    }
+  }
+
+  /// > 1.counted("page")
+  /// "1 page"
+  /// > 3.counted("story")
+  /// "3 stories"
+  pub fn counted(self, _ noun: String) -> String {
+    if self == 1 { "1 #{noun}" } else { "#{self} #{noun.plural()}" }
+  }
+}

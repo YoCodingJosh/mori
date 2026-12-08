@@ -1,0 +1,83 @@
+// rate-limiter: a token-bucket rate limiter in an actor, driven by the events on standard
+// input. The limiter reads time only through the `Clock` it is given, and the script gives
+// it a manual clock, so every run sees the same times. A handler that returns a value is
+// a call, one that returns nothing is a cast, and `send` casts explicitly.
+
+import std/time.{ManualClock}
+
+/// What callers need from a limiter. `admit` depends on this protocol, not on the actor.
+protocol Limiter {
+  on try_acquire() -> Bool
+}
+
+/// Holds up to `capacity` tokens and earns one back every `every`.
+actor RateLimiter(capacity: Int, every: Duration, clock: Clock): Limiter {
+  state tokens: Int = capacity
+  state last: Instant = clock.now()
+  state refused: Int = 0
+
+  on try_acquire() -> Bool {
+    refill()
+    if tokens == 0 {
+      refused += 1
+      return false
+    }
+    tokens -= 1
+    true
+  }
+
+  on reset() {
+    tokens = capacity
+  }
+
+  on report() -> String {
+    refill()
+    "#{tokens} of #{capacity} tokens left, #{refused} refused"
+  }
+
+  /// Credits the tokens earned since `last`, keeping the remainder for next time.
+  fn refill() {
+    let earned = (clock.now() - last) / every
+    tokens = min(capacity, tokens + earned)
+    last = last + every * earned
+  }
+}
+
+/// Makes `count` requests in turn, returning `+` for each one admitted and `-` for each
+/// one refused.
+fn admit(count: Int, through limiter: Ref[Limiter]) -> String {
+  (0..<count).map { if limiter.try_acquire() { "+" } else { "-" } }.join("")
+}
+
+let time = spawn ManualClock()
+let start = time.now()
+let limiter = spawn RateLimiter(capacity: 3, every: 1s, clock: time.clock())
+
+for line in stdin.lines() {
+  let at = "[#{time.now() - start}]"
+  match line {
+    /^try (?<count>\d+)$/ -> {
+      let marks = admit(count.to_int() ?? 0, through: limiter)
+      print("#{at} #{line}: #{marks}")
+    }
+    /^burn (?<count>\d+)$/ -> {
+      // Spends tokens without waiting for answers: each `send` is a cast.
+      for _ in 0..<(count.to_int() ?? 0) {
+        send limiter.try_acquire()
+      }
+      print("#{at} #{line}")
+    }
+    /^wait (?<span>\S+)$/ -> {
+      // `advance` returns the new time, so it is a call, and the clock has moved before
+      // the next line runs.
+      time.advance(by: span.to_duration() ?? 0s)
+      print("#{at} #{line}")
+    }
+    "reset" -> {
+      limiter.reset()
+      print("#{at} #{line}")
+    }
+    _ -> print("#{at} #{line}: not an event")
+  }
+}
+print(limiter.report())

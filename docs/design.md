@@ -530,7 +530,7 @@ Tests live next to the code in `test` blocks, as in Zig. Property tests generate
 ```mori
 test "reverse twice is identity" {
   forall xs: List[Int] {
-    assert xs.reverse().reverse() == xs
+    assert xs.reversed().reversed() == xs
   }
 }
 ```

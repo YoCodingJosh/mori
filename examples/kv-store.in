@@ -1,0 +1,15 @@
+set colour green
+get colour
+incr visits
+incr visits
+set name moss
+incr name
+get colour
+set big 9223372036854775807
+incr big
+incr visits
+frobnicate
+size
+delete visits
+get visits
+set colour teal

@@ -4,9 +4,10 @@ The M1 gate needs every design feature in at least one corpus program, and no pr
 using a feature the design lacks. This file tracks both. "Used by" lists programs that
 exist; "Planned" lists programs still to write that `PLAN.md` assigns the feature to.
 
-**Status:** batches 1 to 3 of 5 written: hello, grep-lite, word-count, calc, json-pretty,
+**Status:** batches 1 to 4 of 5 written: hello, grep-lite, word-count, calc, json-pretty,
 shapes, bank-transfer, config-loader, csv-to-json, log-analyzer, markdown-lite,
-frame-parser, game-of-life, todo-cli and inventory.
+frame-parser, game-of-life, todo-cli, inventory, string-ext, list-props, rate-limiter,
+kv-store and job-queue. `examples/lib/inflect.mori` is a module that string-ext imports.
 
 A few rows are checker or runtime behavior that a passing program cannot show, such as a
 lint or a crash. Those get negative cram tests in M6 and M7, and are marked "test".
@@ -17,48 +18,50 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
-| Script mode: no `module` header, statements run in order (D0012) | every program except bank-transfer, todo-cli and inventory | |
+| Script mode: no `module` header, statements run in order (D0012) | every program except bank-transfer, todo-cli, inventory and list-props | |
 | `#!` first line | grep-lite | |
 | `print` and `stdin` in script scope | every script | |
 | `module` header and `pub fn main(env: Env)` (D0027) | bank-transfer, todo-cli, inventory | url-shortener |
 | `env.stdio` passed explicitly | bank-transfer, todo-cli, inventory | |
 | `import std/x` for qualified access | json-pretty, csv-to-json, inventory | |
-| `import std/x.{A, B}` and `import std/x.Name` | todo-cli | url-shortener |
+| `import std/x.{A, B}` and `import std/x.Name` | todo-cli, rate-limiter | url-shortener |
+| A package's own modules, `import lib/inflect` (D0037) | string-ext | |
 | `pub` visibility | bank-transfer, inventory | |
 | `///` doc comments | every program except hello, grep-lite and word-count | |
-| Doc comment examples run as tests | | list-props |
+| Doc comment examples run as tests (D0040) | list-props, lib/inflect | |
 
 ### Values and types
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
-| Variant types (ADTs) | calc, json-pretty, shapes, bank-transfer, frame-parser, todo-cli, inventory | |
+| Variant types (ADTs) | calc, json-pretty, shapes, bank-transfer, frame-parser, todo-cli, inventory, kv-store | |
 | Variant fields with labels (D0007) | calc, shapes, bank-transfer, frame-parser, inventory | |
 | Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory | |
 | Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader, inventory | |
-| Tuples | every program except hello, json-pretty, shapes and inventory | |
+| Tuples | every program except hello, json-pretty, shapes, inventory, rate-limiter and kv-store | |
 | The unit type `()` | bank-transfer, todo-cli, inventory | |
 | `derive(...)` with built-in derives | csv-to-json (`Json`), game-of-life (`Eq`), inventory (`Show`, `Json`) | |
 | User-defined derives, `derive P for T` and `comptime for` (D0034) | inventory (`Row`) | |
 | `opaque type` (D0023) | bank-transfer, config-loader | |
-| Exhaustive `match` | calc, json-pretty, shapes, bank-transfer, markdown-lite, frame-parser, todo-cli, inventory | |
+| Exhaustive `match` | calc, json-pretty, shapes, bank-transfer, markdown-lite, frame-parser, todo-cli, inventory, kv-store | |
 | Catch-all lint on your own types (D0019) | test | |
 | `T?` and `Option` | calc, shapes, bank-transfer, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory | |
 | `Result` and `?` | calc, bank-transfer, config-loader, todo-cli, inventory | |
 | `?` on an `Option` | log-analyzer, inventory | |
 | `?.`, flattening an option result | game-of-life, todo-cli | |
 | `??` | csv-to-json, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli | |
-| `let ... else` | bank-transfer, config-loader, log-analyzer, frame-parser, todo-cli, inventory | |
+| `let ... else` | bank-transfer, config-loader, log-analyzer, frame-parser, todo-cli, inventory, string-ext, kv-store | |
 | `if let` | calc, shapes, frame-parser, game-of-life | |
 | `if` as an expression | config-loader, log-analyzer, markdown-lite, game-of-life, todo-cli | |
-| Postfix guards (D0008) | calc, json-pretty, bank-transfer, config-loader, frame-parser, game-of-life, todo-cli, inventory | |
+| Postfix guards (D0008) | calc, json-pretty, bank-transfer, config-loader, frame-parser, game-of-life, todo-cli, inventory, string-ext, list-props, job-queue | |
 | Jumps as expressions (D0015) | calc, todo-cli | |
-| `return` inside a block leaves the block (D0036) | | kv-store |
+| `return` inside a block leaves the block (D0036) | kv-store | |
 | Irrefutable patterns in `let`, `for` and block parameters (D0016) | every program except hello and shapes | |
 | Constructors qualified by module (D0014) | json-pretty, csv-to-json | |
 | Protocols, `impl`, default methods | shapes, inventory | |
+| A protocol of messages, `Ref[Protocol]` (D0041) | rate-limiter | |
 | `impl` of a built-in protocol (`Show`) | shapes, bank-transfer, config-loader, game-of-life | |
-| Generics with constraints `[T: Ord]` | shapes, inventory | |
+| Generics with constraints `[T: Ord]` | shapes, inventory, list-props | |
 | Function types `(T) -> K` | shapes | |
 | Coherence (impl only in the protocol's or type's package) | test | |
 
@@ -67,20 +70,20 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Feature | Used by | Planned |
 | --- | --- | --- |
 | Labeled arguments, labels in identity (D0007) | every program except hello and grep-lite | |
-| `_` to unlabel a later parameter | log-analyzer | |
+| `_` to unlabel a later parameter | log-analyzer, lib/inflect | |
 | Methods through `self`, `fn T.name` (D0013) | calc, bank-transfer, markdown-lite, game-of-life, todo-cli, inventory | |
-| `var self` methods, called on a place (D0029) | csv-to-json, markdown-lite, game-of-life, todo-cli, inventory | |
+| `var self` methods, called on a place (D0029) | csv-to-json, markdown-lite, game-of-life, todo-cli, inventory, list-props, kv-store | |
 | A copying method named as a participle (D0029) | frame-parser (`appended`), inventory (`repriced`) | |
 | Static functions `fn T.name` without `self` | bank-transfer, config-loader, game-of-life | url-shortener |
 | Trailing blocks | every program except hello and grep-lite | |
 | A trailing block filling a labeled parameter | markdown-lite (`replace(matches:with:)`) | |
 | Blocks as closures (D0011) | every program except hello | |
-| `it` (D0009) | every program except hello, word-count and config-loader | |
+| `it` (D0009) | every program except hello, word-count, config-loader and rate-limiter | |
 | A block that ignores its argument (D0026) | config-loader | |
-| Pipe `\|>` into a function (D0025) | calc, bank-transfer, csv-to-json, log-analyzer | |
+| Pipe `\|>` into a function (D0025) | calc, bank-transfer, csv-to-json, log-analyzer, job-queue | |
 | Pipe into a call, `x \|> f(y)` (D0025) | log-analyzer | |
-| Functions and constructors as values | calc, json-pretty, csv-to-json, log-analyzer, todo-cli | |
-| `extend` blocks, scoped by import | | string-ext |
+| Functions and constructors as values | calc, json-pretty, csv-to-json, log-analyzer, todo-cli, string-ext, job-queue | |
+| `extend` blocks, scoped by import (D0038) | string-ext, lib/inflect | |
 
 ### Mutable value semantics and loops
 
@@ -89,13 +92,13 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `let` and `var` | every program | |
 | Index assignment on a `var` (`counts[w] = n`) | word-count, bank-transfer, inventory | |
 | Assignment through fields and indexes (`self.items[i].done = true`, D0029) | markdown-lite, todo-cli, inventory | |
-| Compound assignment (`+=`, `-=`) | grep-lite, game-of-life, inventory | rate-limiter |
+| Compound assignment (`+=`, `-=`) | grep-lite, game-of-life, inventory, rate-limiter, kv-store, job-queue | |
 | A `let` copy unaffected by later `var` updates | word-count | |
 | `for pattern in expr` (D0020) | every program except hello, json-pretty and log-analyzer | |
 | `continue` | calc, config-loader, frame-parser, game-of-life, inventory | |
-| `break` | game-of-life | |
+| `break` | game-of-life, job-queue | |
 | Self tail recursion as a loop (D0020) | calc, frame-parser | |
-| Ranges `a..<b` and `a..=b` (D0032) | game-of-life | |
+| Ranges `a..<b` and `a..=b` (D0032) | game-of-life, lib/inflect, list-props, rate-limiter, job-queue | |
 
 ### Text and binaries
 
@@ -106,12 +109,12 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Escapes in strings | hello, json-pretty, csv-to-json, markdown-lite, frame-parser | |
 | Triple-quoted strings | markdown-lite | |
 | Raw strings `r"..."` | markdown-lite | |
-| Regex literals | every program except hello, json-pretty, shapes, frame-parser and game-of-life | |
+| Regex literals | every program except hello, json-pretty, shapes, frame-parser, game-of-life, list-props and job-queue | |
 | `=~` | grep-lite, config-loader | |
 | Named captures as typed fields | grep-lite, bank-transfer, config-loader, log-analyzer, markdown-lite, todo-cli | |
 | Optional captures typed `String?` | csv-to-json, todo-cli | |
-| Regex patterns in `match` | calc, csv-to-json, markdown-lite, inventory | |
-| Regex patterns binding captures | markdown-lite, inventory | url-shortener |
+| Regex patterns in `match` | calc, csv-to-json, markdown-lite, inventory, rate-limiter, kv-store, lib/inflect | |
+| Regex patterns binding captures | markdown-lite, inventory, rate-limiter, kv-store | url-shortener |
 | No `Char` type (D0018) | json-pretty, game-of-life | |
 | Built-in sigils `~d`, `~u`, `~v` | config-loader | |
 | User-defined sigils (D0024) | config-loader | |
@@ -124,30 +127,31 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | --- | --- | --- |
 | `Int` | hello, calc, log-analyzer | |
 | Integer literals typed by context (D0031) | frame-parser | |
-| Overflow crashes the process | test | |
+| Overflow crashes the process | kv-store (the store's actor), test | |
 | `Float` | json-pretty, shapes, csv-to-json, frame-parser | |
 | `Decimal` literals `19.99d` | bank-transfer, inventory | |
 | `BigInt` | | |
-| Durations `250ms` | | rate-limiter, traffic-light |
+| Durations `250ms` | rate-limiter | traffic-light |
+| `Instant` and `Duration` arithmetic (D0042) | rate-limiter | |
 | `**` and `PI` | shapes | |
 | List literals `[a, b]` | shapes, bank-transfer, config-loader, markdown-lite, frame-parser, game-of-life, inventory | |
 | Indexing `xs[i]` | csv-to-json, todo-cli | |
-| Map literals `%{ k => v }` | word-count (`%{}`), log-analyzer, inventory | |
+| Map literals `%{ k => v }` | word-count (`%{}`), log-analyzer, inventory, kv-store | |
 | Maps keep insertion order | json-pretty, bank-transfer, log-analyzer, inventory | |
 
 ### Actors
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
-| `actor` with header parameters and `state` | | rate-limiter, kv-store |
-| `on` handlers; private `fn` inside an actor | | rate-limiter |
-| `spawn`, `Ref[T]` | | rate-limiter |
-| Call or cast by return type | | rate-limiter |
-| `send` (D0010) | | rate-limiter |
-| `try` returning `Result[T, CallError]` | | kv-store |
-| `async` and `Task.await_all` | | job-queue |
-| Message protocols, `Ref[Protocol]` | | |
-| A panic crashes only its actor | | kv-store |
+| `actor` with header parameters and `state` (D0041) | rate-limiter, kv-store, job-queue | |
+| `on` handlers; private `fn` inside an actor | rate-limiter, kv-store, job-queue | |
+| `spawn`, `Ref[T]` | rate-limiter, kv-store, job-queue | |
+| Call or cast by return type | rate-limiter | |
+| `send` (D0010) | rate-limiter | |
+| `try` returning `Result[T, CallError]` | kv-store | |
+| `async` and `Task.await_all` | job-queue | |
+| Message protocols, `Ref[Protocol]` | rate-limiter | |
+| A panic crashes only its actor | kv-store | |
 | Supervisors, links and monitors | | chat-room (phase 2) |
 
 ### Capabilities and tooling
@@ -156,23 +160,24 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | --- | --- | --- |
 | `env.fs`, attenuation (`dir`, `read_only`) | todo-cli | |
 | `env.args` (D0035) | todo-cli | |
-| `env.clock` | | rate-limiter |
+| The `Clock` capability | rate-limiter (from a `ManualClock`) | traffic-light |
 | `env.random` | | url-shortener |
 | `env.net`, `only(hosts:)` | | url-shortener, http-retry (phase 4) |
 | `env.vars`, `env.os` | | |
 | `comptime` functions (D0033) | config-loader (a sigil), inventory | |
-| `test` blocks, `forall`, `assert` | | list-props |
+| `test` blocks, `forall`, `assert` (D0039) | list-props | |
 | `simulate` and seeds | | (phase 2) |
 | `Mori.eval` with granted capabilities | | plugin-sandbox (phase 2) |
 | `todo` holes | | |
 | `dbg(value)` | | |
-| `panic` | inventory (inside `comptime`) | kv-store |
+| `panic` | inventory (inside `comptime`), kv-store | |
 | `on upgrade` for hot reload | | |
 | `unsafe`, `extern "C"` | | |
 
 Rows with nothing under "Used by" or "Planned" need a program, or a decision to cut them,
-before the gate: message protocols, `BigInt`, `env.vars` and `env.os`, `todo`, `dbg`,
-`on upgrade`, `unsafe` and `extern "C"`.
+before the gate: `BigInt`, `env.vars` and `env.os`, `todo`, `dbg`, `on upgrade`, `unsafe`
+and `extern "C"`. Batch 5 (traffic-light, chat-room, plugin-sandbox, url-shortener and
+http-retry) can take some of them.
 
 ## Library surface
 
@@ -209,7 +214,11 @@ to provide. Each entry names its first user.
 ### String
 
 - `length() -> Int` counts Unicode scalar values. (hello)
-- `lower()`, `trim()`, `trim_end()`, `is_empty()`. (word-count, calc, inventory)
+- `lower()`, `trim()`, `trim_end()`, `is_empty()`, `capitalized()` (the first scalar value
+  uppercased). (word-count, calc, inventory, lib/inflect)
+- `take(_ count: Int)` and `drop_last(_ count: Int)`, counting scalar values. (string-ext,
+  lib/inflect)
+- `to_duration() -> Duration?` reads a duration literal such as `2500ms`. (rate-limiter)
 - `repeat(_ times: Int) -> String`. (json-pretty)
 - `pad_right(_ width: Int) -> String` adds spaces up to `width` scalar values.
   (bank-transfer)
@@ -250,6 +259,9 @@ to provide. Each entry names its first user.
 - `remove(at index: Int) -> T` is a `var self` method that takes an element out and returns
   it; it crashes when `index` is out of range. (todo-cli)
 - `fold(_ initial: A, _ step: (A, T) -> A) -> A`. (frame-parser)
+- `all(_ test: (T) -> Bool) -> Bool`, `last() -> T?`, `drop_last(_ count: Int)`,
+  `reversed()`, and `contains(_ item: T) -> Bool` for `T: Eq`. (list-props, lib/inflect)
+- `flatten()` on `List[List[T]]`. (list-props)
 - `index_of(_ item: T) -> Int?` for `T: Eq`, the first position. (game-of-life)
 - `enumerate() -> List[(Int, T)]`, counting from 0. (grep-lite)
 - `zip(_ other: List[U]) -> List[(T, U)]`, as long as the shorter list. (csv-to-json)
@@ -267,6 +279,8 @@ to provide. Each entry names its first user.
 - `Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]`. A repeated key keeps its first
   position and its last value. (bank-transfer)
 - `contains_key(_ key: K) -> Bool`. (inventory)
+- `remove(_ key: K) -> V?` is a `var self` method that returns the value it removed.
+  (kv-store)
 - Reading `m[k]` crashes when `k` is missing, as a list index does, so `m[k].count += 1`
   needs the key to exist. Assigning `m[k] = v` adds a missing key at the end. (inventory)
 
@@ -291,7 +305,23 @@ to provide. Each entry names its first user.
   `to_float()`. Their arithmetic is overflow-checked; `wrapping_add(_ other: Self) -> Self`
   wraps instead. (frame-parser)
 - Tuples implement `Ord` lexicographically, so they work as sort keys. (word-count)
-- A `Range` (D0032) iterates in `for` and has the copying list methods. (game-of-life)
+- A `Range` (D0032) iterates in `for` and has the copying list methods, plus
+  `contains(_ n: Int) -> Bool`. (game-of-life, lib/inflect)
+- `min(_ a: T, _ b: T) -> T` and `max` for `T: Ord` are prelude functions. (rate-limiter)
+
+### Time
+
+- `Instant`, `Duration` and their operators are described in D0042. (rate-limiter)
+- A `Clock` capability has `now() -> Instant`. (rate-limiter)
+- `std/time` exports `ManualClock`, an actor whose time moves only when told, so a run is
+  repeatable. `spawn ManualClock()` starts at a fixed instant; its handlers are
+  `now() -> Instant`, `advance(by: Duration) -> Instant` and `clock() -> Clock`, a `Clock`
+  that reads it. Making one needs no capability, because it grants none. (rate-limiter)
+
+### Actors
+
+- `CallError` and `Task` are described in D0041. (kv-store, job-queue)
+- `Task.await_all(_ tasks: List[Task[T]]) -> List[T]`, in the tasks' order. (job-queue)
 
 ### Bytes
 

@@ -1,0 +1,18 @@
+set colour green: ok
+get colour: green
+incr visits: 1
+incr visits: 2
+set name moss: ok
+incr name: the store crashed: name holds `moss`, which is not a number; starting a new one
+get colour: (none)
+set big 9223372036854775807: ok
+incr big: the store crashed: integer overflow; starting a new one
+incr visits: 1
+frobnicate: not a command
+size: 1
+delete visits: deleted
+get visits: (none)
+set colour teal: ok
+
+colour: teal, name: (none), visits: (none)
+crashes: 2

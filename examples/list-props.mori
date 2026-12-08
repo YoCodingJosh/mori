@@ -1,0 +1,97 @@
+// list-props: three list functions, checked three ways: doc examples, unit tests, and
+// property tests that `forall` feeds with generated values. The module has no `main`, so
+// the corpus runs it with `mori test`, and its expected output is the test report.
+
+module ListProps
+
+/// Splits a list into lists of `size` elements; the last may be shorter.
+///
+/// > chunked([1, 2, 3, 4, 5], size: 2)
+/// [[1, 2], [3, 4], [5]]
+/// > chunked(["a"], size: 3)
+/// [["a"]]
+pub fn chunked[T](items: List[T], size: Int) -> List[List[T]] {
+  panic("chunk size #{size} is not positive") if size < 1
+  var chunks: List[List[T]] = []
+  var current: List[T] = []
+  for item in items {
+    current.append(item)
+    if current.length() == size {
+      chunks.append(current)
+      current = []
+    }
+  }
+  if !current.is_empty() { chunks.append(current) }
+  chunks
+}
+
+/// Drops each element that equals the one before it.
+///
+/// > dedup([1, 1, 2, 3, 3, 3, 1])
+/// [1, 2, 3, 1]
+pub fn dedup[T: Eq](items: List[T]) -> List[T] {
+  var kept: List[T] = []
+  for item in items {
+    if kept.last() != Some(item) { kept.append(item) }
+  }
+  kept
+}
+
+/// Moves the first `count` elements to the end. A negative count moves elements from the
+/// end to the front, and a count longer than the list wraps around.
+///
+/// > rotated([1, 2, 3, 4, 5], by: 2)
+/// [3, 4, 5, 1, 2]
+/// > rotated([1, 2, 3], by: -1)
+/// [3, 1, 2]
+pub fn rotated[T](items: List[T], by count: Int) -> List[T] {
+  return items if items.is_empty()
+  let length = items.length()
+  // `%` truncates toward zero, so a negative count needs one more step to land in range.
+  let start = (count % length + length) % length
+  [items.drop(start), items.take(start)].flatten()
+}
+
+test "chunks rebuild the list" {
+  forall xs: List[Int], size in 1..=6 {
+    assert chunked(xs, size: size).flatten() == xs
+  }
+}
+
+test "every chunk but the last is full" {
+  forall xs: List[Int], size in 1..=6 {
+    let chunks = chunked(xs, size: size)
+    assert chunks.drop_last(1).all { it.length() == size }
+    assert chunks.all { !it.is_empty() && it.length() <= size }
+  }
+}
+
+test "dedup leaves no equal neighbours" {
+  forall xs: List[Int] {
+    let kept = dedup(xs)
+    assert kept.zip(kept.drop(1)).all { (a, b) -> a != b }
+  }
+}
+
+test "dedup changes nothing the second time" {
+  forall xs: List[String] {
+    assert dedup(dedup(xs)) == dedup(xs)
+  }
+}
+
+test "rotating there and back changes nothing" {
+  forall xs: List[Int], n: Int {
+    assert rotated(rotated(xs, by: n), by: -n) == xs
+  }
+}
+
+test "rotating an empty list" {
+  let empty: List[Int] = []
+  assert rotated(empty, by: 3) == empty
+}
+
+test "reverse twice is identity" {
+  forall xs: List[Int] {
+    assert xs.reversed().reversed() == xs
+  }
+}
