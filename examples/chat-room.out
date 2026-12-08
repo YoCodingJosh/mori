@@ -1,0 +1,5 @@
+test "everyone hears every line, in order" ... ok (200 runs)
+test "a newcomer hears the last three lines" ... ok (200 runs)
+test "a listener that crashes is dropped" ... ok (200 runs)
+test "a crashed room restarts empty" ... ok (200 runs)
+4 passed, 0 failed

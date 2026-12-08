@@ -1,0 +1,172 @@
+// requires: phase2
+// chat-room: a room that broadcasts each line to everyone in it, checked by simulation
+// tests. The room monitors its listeners and drops one that crashes, a link ties the room's
+// history to the room, and a supervisor restarts a crashed room with fresh state. Each test
+// runs under the simulated scheduler with many seeds, so its assertions must hold however
+// the actors interleave; the expected output is the test report.
+
+module ChatRoom
+
+import std/supervisor.{Supervisor, OneForOne}
+
+/// Anything that can sit in a room and hear what is said there.
+pub protocol Listener {
+  on hear(line: String)
+}
+
+/// A person in the room, who keeps every line they hear.
+pub actor Member(name: String): Listener {
+  state heard: List[String] = []
+
+  on hear(line: String) {
+    heard.append(line)
+  }
+
+  on transcript() -> List[String] {
+    heard
+  }
+}
+
+/// The room's last few lines, which a newcomer hears on joining.
+actor History(keep: Int) {
+  state lines: List[String] = []
+
+  on add(line: String) {
+    lines.append(line)
+    if lines.length() > keep { lines = lines.drop(1) }
+  }
+
+  on recent() -> List[String] {
+    lines
+  }
+}
+
+type Seat = { listener: Ref[Listener], watch: Monitor }
+
+pub actor Room {
+  /// Linked, so the history ends when the room does. A restarted room makes a new one.
+  state history: Ref[History] = link(spawn History(keep: 3))
+  state seats: Map[String, Seat] = %{}
+
+  /// Seats a listener under a name that is not taken yet. The room monitors it, so a crash
+  /// arrives here as `down` instead of leaving a dead seat that swallows every line.
+  on join(_ listener: Ref[Listener], as name: String) -> Bool {
+    return false if seats.contains_key(name)
+    for line in history.recent() {
+      listener.hear(line)
+    }
+    seats[name] = Seat { listener, watch: monitor(listener) }
+    broadcast("* #{name} joined")
+    true
+  }
+
+  on say(from name: String, text: String) {
+    return if !seats.contains_key(name)
+    broadcast("#{name}: #{text}")
+  }
+
+  /// A bug, kept on purpose: whispering to a name that has no seat indexes a missing key,
+  /// which crashes the room. Its supervisor restarts it.
+  on whisper(from name: String, to target: String, text: String) {
+    seats[target].listener.hear("#{name} (whispers): #{text}")
+  }
+
+  on leave(name: String) {
+    let Some(seat) = seats.remove(name) else { return }
+    demonitor(seat.watch)
+    broadcast("* #{name} left")
+  }
+
+  on names() -> List[String] {
+    seats.keys()
+  }
+
+  /// The runtime sends `down` when an actor this one monitors ends.
+  on down(watch: Monitor, reason: ExitReason) {
+    for (name, seat) in seats.entries() {
+      if seat.watch == watch {
+        seats.remove(name)
+        broadcast("* #{name} dropped: #{reason}")
+      }
+    }
+  }
+
+  fn broadcast(line: String) {
+    for seat in seats.values() {
+      seat.listener.hear(line)
+    }
+    history.add(line)
+  }
+}
+
+/// A listener that crashes when it hears "boom", for the tests.
+actor Fragile: Listener {
+  on hear(line: String) {
+    panic("heard #{line}") if line.ends_with("boom")
+  }
+}
+
+test "everyone hears every line, in order" {
+  simulate(runs: 200) { sim ->
+    let room = spawn Room()
+    let members = ["ada", "grace", "alan"].map { name -> (name, spawn Member(name)) }
+    for (name, member) in members {
+      assert room.join(member, as: name)
+    }
+    room.say(from: "ada", text: "hello")
+    room.say(from: "grace", text: "hi ada")
+    room.say(from: "nobody", text: "let me in")
+    sim.settle()
+    // The room handles one message at a time and sends to each member in order, so all
+    // three hear the same lines, whichever order the scheduler picks for everything else.
+    let (_, ada) = members[0]
+    assert ada.transcript() == [
+      "* ada joined", "* grace joined", "* alan joined", "ada: hello", "grace: hi ada",
+    ]
+    assert members.all { (_, member) -> member.transcript() == ada.transcript() }
+  }
+}
+
+test "a newcomer hears the last three lines" {
+  simulate(runs: 200) { sim ->
+    let room = spawn Room()
+    assert room.join(spawn Member(name: "ada"), as: "ada")
+    for text in ["one", "two", "three", "four"] {
+      room.say(from: "ada", text)
+    }
+    let late = spawn Member(name: "late")
+    assert room.join(late, as: "late")
+    sim.settle()
+    assert late.transcript() == ["ada: two", "ada: three", "ada: four", "* late joined"]
+  }
+}
+
+test "a listener that crashes is dropped" {
+  simulate(runs: 200) { sim ->
+    let room = spawn Room()
+    let ada = spawn Member(name: "ada")
+    assert room.join(ada, as: "ada")
+    assert room.join(spawn Fragile(), as: "glass")
+    room.say(from: "ada", text: "boom")
+    sim.settle()
+    assert room.names() == ["ada"]
+    assert ada.transcript().last() == Some("* glass dropped: crashed: heard ada: boom")
+  }
+}
+
+test "a crashed room restarts empty" {
+  simulate(runs: 200) { sim ->
+    let room = spawn Room()
+    let app = Supervisor.start(strategy: OneForOne, children: [room])
+    assert room.join(spawn Member(name: "ada"), as: "ada")
+    room.whisper(from: "ada", to: "nobody", text: "psst")
+    sim.settle()
+    // The same `Ref` reaches the new room, which has no seats and a new, empty history.
+    assert app.restarts() == 1
+    assert room.names() == []
+    let late = spawn Member(name: "late")
+    assert room.join(late, as: "late")
+    sim.settle()
+    assert late.transcript() == ["* late joined"]
+  }
+}

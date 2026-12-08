@@ -1,0 +1,5 @@
+POST /links -> 201 Created, with a code of 8 characters
+GET /CODE -> 302 Found, to https://example.com/forest
+GET /nothing -> 404 Not Found
+POST /links with a bad url -> 400 Bad Request: BadUrl: `forest` has no scheme
+POST /links with bad json -> 400 Bad Request

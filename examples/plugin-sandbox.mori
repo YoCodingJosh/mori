@@ -1,0 +1,48 @@
+// requires: phase2
+// plugin-sandbox: runs untrusted plugins with `Mori.eval`. Each plugin is a script read from
+// standard input. It runs in its own process, sees only the capabilities granted to it, and
+// stops when it spends its budget, so a plugin that loops forever, crashes or reaches for
+// the file system cannot hurt the host. Each plugin must end with a `String`, which the
+// host prints. One plugin computes with `BigInt`.
+
+type Plugin = { name: String, lines: List[String] }
+
+/// Splits the input into plugins, each starting at a `--- plugin NAME` line. Lines before
+/// the first plugin are ignored.
+fn read_plugins(lines: List[String]) -> List[Plugin] {
+  var plugins: List[Plugin] = []
+  for line in lines {
+    match line {
+      /^--- plugin (?<name>\S+)$/ -> plugins.append(Plugin { name, lines: [] })
+      _                           -> {
+        continue if plugins.is_empty()
+        plugins[plugins.length() - 1].lines.append(line)
+      }
+    }
+  }
+  plugins
+}
+
+fn describe(error: EvalError) -> String {
+  match error {
+    Rejected(problems) -> {
+      let reasons = problems.map { "line #{it.line}: #{it.message}" }
+      "rejected: #{reasons.join("; ")}"
+    }
+    OutOfBudget(limit) -> "stopped after #{limit}"
+    Crashed(reason)    -> "crashed: #{reason}"
+  }
+}
+
+// Plugins may print, and nothing else: no files, network, clock or randomness.
+let grants = [Stdio(env.stdio)]
+let budget = Budget { reductions: 1_000_000, bytes: 16_000_000 }
+
+for plugin in read_plugins(stdin.lines()) {
+  let source = plugin.lines.join("\n")
+  let outcome = match Mori.eval[String](source, caps: grants, budget) {
+    Ok(text)   -> text
+    Err(error) -> describe(error)
+  }
+  print("#{plugin.name}: #{outcome}")
+}

@@ -1,0 +1,115 @@
+// traffic-light: a traffic light controller as an actor whose state is a variant. Each
+// light lasts a fixed time, a pedestrian's button cuts a long green short, and a fault
+// switches to flashing red until a repair. A manual clock moves only on the `wait` events
+// on standard input, so every run is the same. One handler is still a typed hole.
+
+import std/time.{ManualClock}
+
+type Light =
+  | Red
+  | Green
+  | Yellow
+  | FlashingRed
+  derive(Eq, Show)
+
+/// How long the light lasts. Flashing red lasts until a repair.
+fn Light.duration(self) -> Duration? {
+  match self {
+    Red         -> Some(30s)
+    Green       -> Some(25s)
+    Yellow      -> Some(4s)
+    FlashingRed -> None
+  }
+}
+
+fn Light.next(self) -> Light {
+  match self {
+    Red         -> Green
+    Green       -> Yellow
+    Yellow      -> Red
+    FlashingRed -> FlashingRed
+  }
+}
+
+/// Every handler first catches up with the clock, then answers with the light it leaves
+/// showing.
+actor Signal(clock: Clock) {
+  state light: Light = Red
+  /// When the current light's time began. The button moves it back to end a green early.
+  state since: Instant = clock.now()
+  state changes: Int = 0
+
+  on light() -> Light {
+    catch_up()
+    light
+  }
+
+  /// A pedestrian pressed the button: a green with more than 5 s left ends 5 s from now.
+  on button() -> Light {
+    catch_up()
+    return light if light != Green
+    let Some(length) = light.duration() else { return light }
+    return light if length - (clock.now() - since) <= 5s
+    since = clock.now() + 5s - length
+    light
+  }
+
+  on fault() -> Light {
+    catch_up()
+    change(to: FlashingRed, at: clock.now())
+    light
+  }
+
+  on repair() -> Light {
+    change(to: Red, at: clock.now())
+    light
+  }
+
+  on changes() -> Int {
+    changes
+  }
+
+  /// Night mode is not designed yet. `todo` compiles, so the rest of the program runs;
+  /// `mori check` reports that it needs a `Light`, and calling this would crash the signal.
+  on night() -> Light {
+    todo
+  }
+
+  /// Makes every change the clock has passed. The self call is in tail position, so a long
+  /// wait costs no stack (D0020).
+  fn catch_up() {
+    let Some(length) = light.duration() else { return }
+    return if clock.now() - since < length
+    change(to: light.next(), at: since + length)
+    catch_up()
+  }
+
+  fn change(to next: Light, at moment: Instant) {
+    light = next
+    since = moment
+    changes += 1
+  }
+}
+
+let time = spawn ManualClock()
+let start = time.now()
+let signal = spawn Signal(clock: time.clock())
+
+for line in stdin.lines() {
+  let showing = match line {
+    /^wait (?<span>\S+)$/ -> {
+      // `advance` is a call, so the clock has moved before the signal is asked.
+      time.advance(by: span.to_duration() ?? 0s)
+      signal.light()
+    }
+    "button" -> signal.button()
+    "fault"  -> signal.fault()
+    "repair" -> signal.repair()
+    _        -> {
+      print("not an event: #{line}")
+      continue
+    }
+  }
+  print("[#{time.now() - start}] #{line}: #{showing}")
+}
+print("#{signal.changes()} changes")

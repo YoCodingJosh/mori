@@ -4,8 +4,8 @@ This file is the source of truth for Mori's syntax. Until it covers a construct,
 `docs/design.md` is the spec for it.
 
 **Status:** draft. The lexical structure covers the whole design. The syntax covers the
-constructs in corpus batches 1 to 4 (hello through job-queue); the section "Not yet
-specified" lists what later batches add. Rules marked `Dnnnn` are explained in
+constructs in all five corpus batches (hello through http-retry); the section "Not yet
+specified" lists what no program uses yet. Rules marked `Dnnnn` are explained in
 `docs/decisions.md`.
 
 ## Notation
@@ -133,7 +133,7 @@ branch can match the same text.
 A newline ends a statement, except:
 
 - inside parentheses, square brackets, or the braces of a record or map literal;
-- after a binary operator or a comma;
+- after a binary operator, a comma, or a match arm's `->` (D0050);
 - before a line whose first token is `.`, `?.`, `??` or `|>`.
 
 Indentation never matters.
@@ -392,8 +392,8 @@ block.
 
 ## 9. Not yet specified
 
-Later batches bring these, and each gets its grammar when a program first uses it:
+No corpus program uses these yet. Each gets its grammar when a program first needs it, or
+leaves the design at the M1 gate:
 
-- Links, monitors and supervisors (phase 2, chat-room).
 - Record patterns.
 - Module-level constants, type aliases, `unsafe` and `extern`.

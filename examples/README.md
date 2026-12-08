@@ -14,7 +14,7 @@ and `docs/coverage.md` maps each design feature to the programs that use it.
   it with `mori test`, and its `.out` is the test report (D0039).
 - `lib/` holds modules that programs import (D0037). The runner does not run them.
 - A program runs in an empty temporary directory, so any files it writes start fresh on
-  every run.
+  every run, and with no environment variables set (D0050).
 - A program that needs a later phase starts with `// requires: phase2` or
   `// requires: phase4`, and the corpus runner skips it.
 - Programs use only features in `docs/design.md`, read as `docs/decisions.md` settles it.

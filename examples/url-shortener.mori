@@ -1,0 +1,111 @@
+// requires: phase4
+// url-shortener: the design's example, end to end. A store actor holds the links, each
+// request runs in its own process, and `route` cannot touch files or stdout because it is
+// never handed them. Given the argument `demo`, `main` serves on a port the system picks
+// and plays a client against its own server, so the run ends, and its output stays the
+// same even though each code is random.
+
+module Shortener
+
+import std/http
+import std/http.{Request, Response, Server, Client, Get, Post}
+import std/json
+import std/random.{Random, UrlSafe}
+
+/// A short code of 6–10 URL-safe characters. Only this module can make one.
+opaque type Code = String derive(Eq, Json)
+
+fn Code.generate(rng: Random) -> Code {
+  Code(rng.string(length: 8, from: UrlSafe))
+}
+
+type NewLink = { url: String } derive(Json)
+
+type ApiError =
+  | BadJson(json.Error)
+  | BadUrl(UrlError)
+  derive(IntoResponse)
+
+/// Holds every link. One process; nothing else can touch its state.
+actor Store {
+  state links: Map[Code, Url] = %{}
+  state hits: Map[Code, Int] = %{}
+
+  // Returns nothing, so sending it is a cast.
+  on put(code: Code, url: Url) {
+    links[code] = url
+  }
+
+  // Returns a value, so sending it is a call.
+  on resolve(code: Code) -> Url? {
+    hits[code] = hits.get(code, default: 0) + 1
+    links.get(code)
+  }
+}
+
+fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiError] {
+  let body = json.decode[NewLink](req.body).map_err(BadJson)?
+  let url = Url.parse(body.url).map_err(BadUrl)?
+  let code = Code.generate(rng)
+  store.put(code, url)
+  Ok(Response.created(json: %{ "code" => code }))
+}
+
+fn route(req: Request, store: Ref[Store], rng: Random) -> Response {
+  match (req.method, req.path) {
+    (Get, /^\/(?<raw>[\w-]{6,10})$/) ->
+      match store.resolve(Code(raw)) {
+        Some(url) -> Response.redirect(url)
+        None      -> Response.not_found()
+      }
+    (Post, "/links") -> create(req, store, rng) |> Response.from_result
+    _                -> Response.not_found()
+  }
+}
+
+type AppError =
+  | Http(http.Error)
+  | Unexpected(String)
+  derive(Show)
+
+pub fn main(env: Env) -> Result[(), AppError] {
+  let store = spawn Store()
+  // Each request runs this block in its own process.
+  let handler = { req -> route(req, store, rng: env.random) }
+  match env.args.get(0) {
+    Some("demo") -> demo(env.net, handler, out: env.stdio)
+    _            -> Server.listen(env.net, port: 8080, handler).map_err(Http)
+  }
+}
+
+type Created = { code: String } derive(Json)
+
+/// Serves on a free port, then sends the server five requests as a client would.
+fn demo(net: Net, handler: (Request) -> Response, out: Stdio) -> Result[(), AppError] {
+  let server = Server.start(net, port: 0, handler).map_err(Http)?
+  let client = Client.new(net.only(hosts: ["localhost"]))
+  let base = "http://localhost:#{server.port()}"
+
+  let made = client.post("#{base}/links", json: %{ "url" => "https://example.com/forest" })
+    .map_err(Http)?
+  let Ok(created) = json.decode[Created](made.body) else {
+    return Err(Unexpected("POST /links answered #{made.body}"))
+  }
+  out.print("POST /links -> #{made.status}, with a code of #{created.code.length()} characters")
+
+  let found = client.get("#{base}/#{created.code}").map_err(Http)?
+  let target = found.header("location") ?? "nowhere"
+  out.print("GET /CODE -> #{found.status}, to #{target}")
+
+  let missing = client.get("#{base}/nothing").map_err(Http)?
+  out.print("GET /nothing -> #{missing.status}")
+
+  let bad_url = client.post("#{base}/links", json: %{ "url" => "forest" }).map_err(Http)?
+  out.print("POST /links with a bad url -> #{bad_url.status}: #{bad_url.body}")
+
+  let bad_json = client.post("#{base}/links", body: "{url:").map_err(Http)?
+  out.print("POST /links with bad json -> #{bad_json.status}")
+
+  server.stop()
+  Ok(())
+}

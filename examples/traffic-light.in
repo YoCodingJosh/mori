@@ -1,0 +1,14 @@
+wait 10s
+wait 25s
+button
+wait 3s
+wait 10s
+button
+honk
+fault
+wait 2m
+repair
+wait 31s
+wait 21s
+button
+wait 3s

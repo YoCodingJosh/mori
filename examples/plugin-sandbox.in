@@ -1,0 +1,21 @@
+--- plugin greet
+print("hello from inside the sandbox")
+"greeted"
+--- plugin factorial
+fn factorial(n: Int) -> BigInt {
+  (1..=n).fold(1) { product, k -> product * k.to_big_int() }
+}
+"30! = #{factorial(30)}"
+--- plugin peek
+let secrets = env.fs.dir(".").read("secrets.txt")
+"read #{secrets.length()} bytes"
+--- plugin spin
+fn spin(n: Int) -> Int {
+  spin(n + 1)
+}
+"spun to #{spin(0)}"
+--- plugin fifth-prime
+let primes = [2, 3, 5, 7]
+"the fifth prime is #{primes[4]}"
+--- plugin answer
+40 + 2

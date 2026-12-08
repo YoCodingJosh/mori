@@ -1,0 +1,15 @@
+[10s] wait 10s: Red
+[35s] wait 25s: Green
+[35s] button: Green
+[38s] wait 3s: Green
+[48s] wait 10s: Red
+[48s] button: Red
+not an event: honk
+[48s] fault: FlashingRed
+[168s] wait 2m: FlashingRed
+[168s] repair: Red
+[199s] wait 31s: Green
+[220s] wait 21s: Green
+[220s] button: Green
+[223s] wait 3s: Yellow
+7 changes

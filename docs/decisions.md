@@ -726,3 +726,114 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Labels stay part of a function's identity (D0007), and the stutter
   disappears. As with record punning, renaming a variable can change which label a call
   uses; the checker then reports the missing label.
+
+## D0047 · Supervisors, links and monitors
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design names links, monitors and supervisors and sketches
+  `Supervisor.start(strategy: supervisor.OneForOne, children: [worker(Store), ...])`, but
+  `worker(RateLimiter, capacity: 100, ...)` passes an actor and its arguments as values,
+  which no Mori function can accept. chat-room needs all three. Erlang restarts a child as a
+  new process with a new pid and finds it again by registered name; Akka Typed restarts it
+  behind the same `ActorRef`.
+- **Decision:**
+  - Every actor implements the empty protocol `Actor`, so any `Ref[T]` converts to
+    `Ref[Actor]` (D0041). That ref takes no messages, and can be linked, monitored and
+    supervised.
+  - `link(_ ref: Ref[T]) -> Ref[T]` ties the caller's life to `ref`'s: when either crashes,
+    the other crashes with the same reason. It returns its argument, so
+    `link(spawn History(keep: 3))` is one step. Linking to an actor that has already ended
+    crashes the caller at once.
+  - `monitor(_ ref: Ref[Actor]) -> Monitor` asks the runtime to send the caller
+    `down(watch: Monitor, reason: ExitReason)` when `ref` ends. An actor that calls
+    `monitor` must have that handler, and the checker reports one that lacks it.
+    `demonitor(_ watch: Monitor)` cancels it. `Monitor` has `Eq`.
+  - `ExitReason` is `Crashed(String) | Stopped`, shown as "crashed: REASON" and "stopped".
+  - `Supervisor.start(strategy: Strategy, children: List[Ref[Actor]]) -> Ref[Supervisor]`
+    from `std/supervisor`, with strategies `OneForOne`, `OneForAll` and `RestForOne` as in
+    Erlang. The supervisor links to each child.
+  - A supervisor restarts a crashed child in place, as Akka does: the same `Ref` and
+    mailbox, the same header arguments, and every `state` initializer run again. The
+    message being handled is lost, and its caller gets `Crashed`; later calls reach the new
+    state instead of failing with `Stopped` (amending D0041). A child already ended when the
+    supervisor starts is restarted at once.
+  - Links and monitors belong to one life of an actor. A restarted actor starts with none,
+    and signals from links its earlier life made are dropped, so the old history in
+    chat-room cannot crash the new room.
+  - More than 3 restarts within 5 seconds crash the supervisor itself, Erlang's default.
+    `restarts() -> Int` counts them.
+- **Consequences:** Holders of a `Ref` never need to look a restarted actor up again, so
+  Mori needs no registered names yet. The design's sketch would read
+  `Supervisor.start(strategy: OneForOne, children: [store, limiter, web])` after spawning
+  the three; `worker(...)` goes. Child specs with their own restart policies, such as
+  Erlang's `transient`, wait for a program that needs them.
+
+## D0048 · Simulation tests
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design's "Deterministic tests" section shows `simulate(runs: 1_000)` with
+  `sim.clock`. chat-room's tests need to wait until every message has been handled before
+  checking state.
+- **Decision:**
+  - `simulate(runs: Int, _ body: (Sim) -> ())` runs `body` that many times, each run under
+    a simulated scheduler that picks the order of deliveries from a seed. The seeds come from
+    the test's name and the run's number, so every `mori test` explores the same runs.
+  - `sim.clock` is a `Clock` that moves only when every actor is waiting on it, and
+    `sim.settle()` returns once every other actor in the run is idle with an empty mailbox.
+  - An `assert` that fails in any run fails the test, and the report prints that run's
+    seed. `mori test --seed S` replays it alone.
+  - The report line counts runs: `test "name" ... ok (200 runs)`.
+- **Consequences:** A test states what must hold under every interleaving, and the corpus
+  output stays fixed. Seeds are per test, so adding a test never changes another's runs.
+
+## D0049 · Sandboxed evaluation
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design promises `Mori.eval(code, caps: [...])` under a reduction and
+  memory budget. Mori has no type for "any capability", and the result needs a type.
+- **Decision:**
+  - `Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result[T, EvalError]`.
+    The code is a script, checked when `eval` runs; its last statement must be an
+    expression of type `T`.
+  - `Grant` is a variant with one constructor per capability: `Stdio(Stdio)`, `Clock(Clock)`,
+    `Random(Random)`, `Net(Net)`, `Dir(Dir)` and so on. Inside the script, `env` holds only
+    the granted capabilities, under their usual names, and `print` and `stdin` exist only
+    when `Stdio` is granted. Anything else is a compile error in the script.
+  - `Budget { reductions: Int, bytes: Int }` counts function calls and loop iterations, as
+    BEAM's reductions do, and live memory.
+  - The script runs in a new process, and `eval` waits for it. `EvalError` is
+    `Rejected(List[Diagnostic]) | OutOfBudget(Limit) | Crashed(String)`. A `Diagnostic`
+    has `line`, counted from the start of `code`, and `message`. `Limit` shows as
+    "1000000 reductions" or "16000000 bytes".
+- **Consequences:** A plugin's authority is exactly the list in the call. The checker and
+  interpreter must be available at run time, which the bootstrap interpreter gives for
+  free and the C backend must embed. Messages in `Rejected` are the compiler's own, so
+  plugin-sandbox's expected output fixes their wording until M4 settles it.
+
+## D0050 · The HTTP surface the corpus uses
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** url-shortener runs the design's example end to end, and http-retry needs
+  timeouts and a narrowed `Net`. The corpus runs offline, and its output must not change
+  between runs.
+- **Decision:**
+  - Both programs serve on port 0, which the system picks, and act as clients of their own
+    server. url-shortener does so when its first argument is `demo`; otherwise it serves on
+    port 8080 as the design's `main` does.
+  - `std/http` provides what coverage.md lists: `Server.start` and `Server.listen`, a
+    `Client` made from a `Net`, `Request`, `Response` and `Status`, which shows as
+    "404 Not Found". `http.Error` includes `TimedOut(Duration)` and `NotAllowed(String)`,
+    shown as "timed out after 250ms" and "not allowed: example.com".
+  - `derive(IntoResponse)` is built in, like `Json`, because D0034's derives cover records
+    only. On a variant type it answers 400 Bad Request with a text body naming the variant
+    and showing its fields: "BadUrl: `forest` has no scheme".
+  - A newline after a match arm's `->` continues the arm, as the design's `route` writes it.
+  - The corpus runs programs with no environment variables, so `env.vars` reads fall back
+    to their defaults.
+  - The design's example changes in five places: `Code` derives `Eq` and `Json`, because
+    it is a map key and appears in a JSON body; `BadUrl` holds the `UrlError` that
+    `Url.parse` returns (config-loader), not a `String`; `AppError` is defined; `main` gains
+    the `demo` mode; and `route(req, store, rng: env.random)` labels its last argument,
+    which is not a bare name. `store.put(code, url)` is valid as written (D0046).
+- **Consequences:** Both programs run in CI without the internet once Phase 4 brings the
+  library. Real-world timeouts make http-retry take about two seconds.

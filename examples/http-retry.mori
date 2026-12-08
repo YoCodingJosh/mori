@@ -1,0 +1,91 @@
+// requires: phase4
+// http-retry: fetches over HTTP with a timeout on every attempt, retrying timeouts and
+// server errors after a wait that doubles each time. The client gets a `Net` narrowed to one
+// host, so it cannot reach anything else. The program brings its own server, which follows a
+// plan of failures, so it needs no internet; `env.vars` can change the number of attempts.
+
+module HttpRetry
+
+import std/http
+import std/http.{Client, Response, Server, TimedOut}
+
+/// What the server does with each request it receives, in order.
+type Step =
+  | Fail(Int)
+  | Stall(Duration)
+  | Answer(String)
+
+actor Plan(steps: List[Step]) {
+  state served: Int = 0
+
+  /// The next step; once the plan runs out, every request fails.
+  on next() -> Step {
+    served += 1
+    steps.get(served - 1) ?? Fail(500)
+  }
+}
+
+type Policy = { attempts: Int, timeout: Duration, first_wait: Duration }
+
+/// Gets `url`, retrying a timeout or a 5xx status. Any other answer is final, because asking
+/// again would get the same one. The signature lists everything this can touch: one client,
+/// a clock to sleep on and a place to log.
+fn get_with_retry(
+  url: String,
+  client: Client,
+  policy: Policy,
+  clock: Clock,
+  log: Stdio,
+) -> Result[Response, String] {
+  var wait = policy.first_wait
+  for attempt in 1..=policy.attempts {
+    let problem = match client.get(url, timeout: policy.timeout) {
+      Ok(response) -> {
+        return Ok(response) if response.status.code < 500
+        "#{response.status}"
+      }
+      Err(TimedOut(after)) -> "timed out after #{after}"
+      Err(error)           -> return Err("#{error}")
+    }
+    return Err("gave up after #{attempt} attempts: #{problem}") if attempt == policy.attempts
+    log.print("  attempt #{attempt}: #{problem}; retrying in #{wait}")
+    clock.sleep(for: wait)
+    wait *= 2
+  }
+  Err("no attempts allowed")
+}
+
+pub fn main(env: Env) -> Result[(), http.Error] {
+  let plan = spawn Plan(steps: [
+    Fail(503), Stall(1s), Fail(502), Answer("a forest"),
+    Fail(404),
+    Fail(503), Fail(503), Fail(503), Fail(503),
+  ])
+  // The server ignores the path: it answers each request with the plan's next step.
+  let server = Server.start(env.net, port: 0) { _ ->
+    match plan.next() {
+      Fail(code)  -> Response.text("failed on purpose", status: code)
+      Stall(span) -> {
+        env.clock.sleep(for: span)
+        Response.text("too late")
+      }
+      Answer(text) -> Response.text(text)
+    }
+  }?
+
+  let client = Client.new(env.net.only(hosts: ["localhost"]))
+  let attempts = env.vars.get("RETRY_ATTEMPTS")?.to_int() ?? 4
+  let policy = Policy { attempts, timeout: 250ms, first_wait: 100ms }
+  let base = "http://localhost:#{server.port()}"
+  let urls = ["#{base}/trees", "#{base}/missing", "#{base}/busy", "http://example.com/"]
+
+  for url in urls {
+    env.stdio.print("GET #{url.replace(base, with: "")}")
+    match get_with_retry(url, client, policy, clock: env.clock, log: env.stdio) {
+      Ok(response) -> env.stdio.print("  #{response.status}: #{response.body}")
+      Err(problem) -> env.stdio.print("  #{problem}")
+    }
+  }
+  server.stop()
+  Ok(())
+}

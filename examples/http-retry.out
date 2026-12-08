@@ -1,0 +1,14 @@
+GET /trees
+  attempt 1: 503 Service Unavailable; retrying in 100ms
+  attempt 2: timed out after 250ms; retrying in 200ms
+  attempt 3: 502 Bad Gateway; retrying in 400ms
+  200 OK: a forest
+GET /missing
+  404 Not Found: failed on purpose
+GET /busy
+  attempt 1: 503 Service Unavailable; retrying in 100ms
+  attempt 2: 503 Service Unavailable; retrying in 200ms
+  attempt 3: 503 Service Unavailable; retrying in 400ms
+  gave up after 4 attempts: 503 Service Unavailable
+GET http://example.com/
+  not allowed: example.com

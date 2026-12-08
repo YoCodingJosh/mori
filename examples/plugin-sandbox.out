@@ -1,0 +1,7 @@
+hello from inside the sandbox
+greet: greeted
+factorial: 30! = 265252859812191058636308480000000
+peek: rejected: line 1: `env.fs` was not granted to this plugin
+spin: stopped after 1000000 reductions
+fifth-prime: crashed: index 4 is out of bounds for a list of length 4
+answer: rejected: line 1: the plugin must end with a `String`, not an `Int`
