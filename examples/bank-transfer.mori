@@ -1,0 +1,123 @@
+// bank-transfer: applies the transfer requests on standard input to a set of accounts,
+// printing a receipt or a refusal for each, then the closing balances. A module whose
+// `main` receives its capabilities, an opaque `Money` type over `Decimal`, labeled
+// arguments, and `Result` for every refusal.
+
+module Bank
+
+/// An amount of money: never negative, with at most two decimal places. The type is
+/// opaque, so code outside this module can only get one through `Money.parse`.
+opaque type Money = Decimal
+
+fn Money.parse(text: String) -> Result[Money, String] {
+  let Some(amount) = text.to_decimal() else { return Err("`#{text}` is not an amount") }
+  return Err("#{text} is negative") if amount < 0.00d
+  return Err("#{text} has more than two decimal places") if amount.places() > 2
+  Ok(Money(amount))
+}
+
+fn Money.plus(self, other: Money) -> Money {
+  let Money(a) = self
+  let Money(b) = other
+  Money(a + b)
+}
+
+/// Subtracts, or returns None when the result would be negative.
+fn Money.minus(self, other: Money) -> Money? {
+  let Money(a) = self
+  let Money(b) = other
+  return None if b > a
+  Some(Money(a - b))
+}
+
+fn Money.is_zero(self) -> Bool {
+  let Money(amount) = self
+  amount == 0.00d
+}
+
+impl Show for Money {
+  fn show(self) -> String {
+    let Money(amount) = self
+    "$#{amount.to_fixed(2)}"
+  }
+}
+
+type Account = { id: String, owner: String, balance: Money }
+
+type Request = { amount: Money, source: String, target: String }
+
+type Refusal =
+  | UnknownAccount(String)
+  | SameAccount(String)
+  | ZeroAmount
+  | Insufficient(Account, needs: Money)
+
+/// Moves money between two accounts. Accounts are values, so this returns both accounts
+/// as they stand afterwards and changes nothing else.
+fn transfer(
+  amount: Money,
+  from source: Account,
+  to target: Account,
+) -> Result[(Account, Account), Refusal] {
+  return Err(SameAccount(source.id)) if source.id == target.id
+  return Err(ZeroAmount) if amount.is_zero()
+  let Some(remaining) = source.balance.minus(amount) else {
+    return Err(Insufficient(source, needs: amount))
+  }
+  Ok(({ ..source, balance: remaining }, { ..target, balance: target.balance.plus(amount) }))
+}
+
+/// Reads a request such as `50.00 from chk-1 to sav-1`.
+fn parse_request(line: String) -> Result[Request, String] {
+  let Some(m) = /^(?<amount>\S+) from (?<source>\S+) to (?<target>\S+)$/.find(line) else {
+    return Err("expected `AMOUNT from ACCOUNT to ACCOUNT`")
+  }
+  let amount = Money.parse(m.amount)?
+  Ok(Request { amount, source: m.source, target: m.target })
+}
+
+fn settle(
+  request: Request,
+  using accounts: Map[String, Account],
+) -> Result[(Account, Account), Refusal] {
+  let source = accounts.get(request.source).ok_or(UnknownAccount(request.source))?
+  let target = accounts.get(request.target).ok_or(UnknownAccount(request.target))?
+  transfer(request.amount, from: source, to: target)
+}
+
+fn explain(refusal: Refusal) -> String {
+  match refusal {
+    UnknownAccount(id)           -> "there is no account #{id}"
+    SameAccount(id)              -> "#{id} cannot pay itself"
+    ZeroAmount                   -> "the amount is zero"
+    Insufficient(account, needs) -> "#{account.id} holds #{account.balance}, needs #{needs}"
+  }
+}
+
+fn opening_accounts() -> Map[String, Account] {
+  [
+    Account { id: "chk-1", owner: "Ada", balance: Money(120.00d) },
+    Account { id: "sav-1", owner: "Ada", balance: Money(2500.00d) },
+    Account { id: "chk-2", owner: "Grace", balance: Money(80.00d) },
+  ].map { (it.id, it) } |> Map.from_list
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  var accounts = opening_accounts()
+  for (index, line) in env.stdio.lines().enumerate() {
+    let request = parse_request(line).map_err { "line #{index + 1}: #{it}" }?
+    match settle(request, using: accounts) {
+      Ok((source, target)) -> {
+        accounts[source.id] = source
+        accounts[target.id] = target
+        env.stdio.print("sent #{request.amount} from #{source.id} to #{target.id}")
+      }
+      Err(refusal) -> env.stdio.print("refused #{request.amount}: #{explain(refusal)}")
+    }
+  }
+  env.stdio.print("")
+  for account in accounts.values() {
+    env.stdio.print("#{account.id} #{account.owner.pad_right(5)} #{account.balance}")
+  }
+  Ok(())
+}

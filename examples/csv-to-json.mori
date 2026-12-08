@@ -1,0 +1,48 @@
+// csv-to-json: converts CSV on standard input to JSON Lines, one object per row. Each row
+// is decoded into a record type that derives `Json`, so a row that does not fit is
+// reported instead of printed. The rest come out best-rated first.
+
+import std/json
+
+type Book = { title: String, author: String, year: Int, rating: Float } derive(Json)
+
+/// Splits one CSV line into cells. A quoted cell may hold commas, and `""` inside the
+/// quotes stands for one `"`. Each group sits in one branch of an alternation, so both
+/// captures are optional: `m.quoted` and `m.plain` have type `String?`.
+fn cells(line: String) -> List[String] {
+  /(?:^|,)(?:"(?<quoted>(?:[^"]|"")*)"|(?<plain>[^,]*))/.find_all(line).map { m ->
+    m.quoted.map { it.replace("\"\"", with: "\"") } ?? m.plain ?? ""
+  }
+}
+
+/// Reads a cell as the JSON value it looks like: a number if it parses as one, otherwise
+/// a string.
+fn cell_value(text: String) -> json.Value {
+  match text {
+    /^-?\d+$/      -> text.to_int().map(json.Int) ?? json.String(text)
+    /^-?\d+\.\d+$/ -> text.to_float().map(json.Float) ?? json.String(text)
+    _              -> json.String(text)
+  }
+}
+
+/// Pairs each cell with its column name and decodes the row as a Book.
+fn to_book(header: List[String], row: List[String]) -> Result[Book, json.Error] {
+  header.zip(row).map { (name, text) -> (name, cell_value(text)) }
+    |> Map.from_list
+    |> json.Object
+    |> json.from_value[Book]
+}
+
+let lines = stdin.lines()
+let header = cells(lines[0])
+var books: List[Book] = []
+for (index, line) in lines.drop(1).enumerate() {
+  match to_book(header, row: cells(line)) {
+    Ok(book)   -> { books = books.append(book) }
+    Err(error) -> print("line #{index + 2}: #{error}")
+  }
+}
+
+for book in books.sort_by({ (-it.rating, it.title) }) {
+  print(json.encode(book))
+}

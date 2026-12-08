@@ -1,0 +1,10 @@
+# linkly: settings for the link shortener
+name = linkly
+port = 80800
+base_url = https://links.example.com/api
+admin = ops-at-example.com
+
+release = 1.1.9
+launch = 2027-03-01
+retries = three
+timeout 30s

@@ -1,0 +1,110 @@
+// config-loader: reads a service's `key = value` settings from standard input into a typed
+// record, reporting each line it cannot use and keeping the default for it. Opaque types
+// make a checked `Port` and `Email`, sigils write checked constants, and `let ... else`
+// handles lines that do not fit.
+
+/// A TCP port from 1 to 65535. Opaque: only this file can make one without checking it.
+opaque type Port = Int
+
+fn Port.parse(text: String) -> Result[Port, String] {
+  let Some(number) = text.to_int() else { return Err("`#{text}` is not a port number") }
+  return Err("port #{number} is outside 1-65535") if number < 1 || number > 65535
+  Ok(Port(number))
+}
+
+/// A port literal checked while compiling: `~port"99999"` fails the build, not the run.
+comptime fn ~port(text: String) -> Result[Port, String] {
+  Port.parse(text)
+}
+
+impl Show for Port {
+  fn show(self) -> String {
+    let Port(number) = self
+    "#{number}"
+  }
+}
+
+/// An email address: a user, an `@`, and a host with a dot in it.
+opaque type Email = String
+
+fn Email.parse(text: String) -> Result[Email, String] {
+  if text =~ /^[^@\s]+@[^@\s]+\.[a-z]+$/ {
+    Ok(Email(text))
+  } else {
+    Err("`#{text}` is not an email address")
+  }
+}
+
+impl Show for Email {
+  fn show(self) -> String {
+    let Email(text) = self
+    text
+  }
+}
+
+type Config = {
+  name: String,
+  port: Port,
+  base_url: Url,
+  admin: Email,
+  release: Version,
+  launch: Date,
+}
+
+fn defaults() -> Config {
+  Config {
+    name: "service",
+    port: ~port"8080",
+    base_url: ~u"http://localhost:8080/",
+    admin: Email("root@localhost.localdomain"),
+    release: ~v"1.2.0",
+    launch: ~d"2027-01-01",
+  }
+}
+
+/// Releases older than this one used a different settings format.
+fn check_release(text: String) -> Result[Version, String] {
+  let Ok(version) = Version.parse(text) else { return Err("`#{text}` is not a version") }
+  let oldest = ~v"1.2.0"
+  return Err("release #{version} is older than #{oldest}") if version < oldest
+  Ok(version)
+}
+
+/// Returns the config with one setting changed, or why its value was rejected.
+fn apply(config: Config, key: String, text: String) -> Result[Config, String] {
+  match key {
+    "name"     -> Ok({ ..config, name: text })
+    "port"     -> Ok({ ..config, port: Port.parse(text)? })
+    "base_url" -> Ok({ ..config, base_url: Url.parse(text).map_err { "`#{text}` is not a URL" }? })
+    "admin"    -> Ok({ ..config, admin: Email.parse(text)? })
+    "release"  -> Ok({ ..config, release: check_release(text)? })
+    "launch"   -> Ok({ ..config, launch: Date.parse(text).map_err { "`#{text}` is not a date" }? })
+    _          -> Err("unknown key `#{key}`")
+  }
+}
+
+var config = defaults()
+for (index, line) in stdin.lines().enumerate() {
+  continue if line =~ /^\s*(?:#.*)?$/
+  let Some(m) = /^(?<key>[a-z_]+)\s*=\s*(?<value>.*)$/.find(line) else {
+    print("line #{index + 1}: expected `key = value`")
+    continue
+  }
+  match apply(config, key: m.key, text: m.value.trim()) {
+    Ok(updated)  -> { config = updated }
+    Err(problem) -> print("line #{index + 1}: #{problem}")
+  }
+}
+
+print("")
+let settings = [
+  ("name", config.name),
+  ("port", "#{config.port}"),
+  ("base_url", "#{config.base_url}"),
+  ("admin", "#{config.admin}"),
+  ("release", "#{config.release}"),
+  ("launch", "#{config.launch}"),
+]
+for (key, value) in settings {
+  print("#{key.pad_right(8)} = #{value}")
+}

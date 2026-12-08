@@ -1,0 +1,17 @@
+11 of 12 lines are requests
+
+GET /links: 3 hits, 0 failed, average 15ms, max 22ms
+POST /links: 3 hits, 1 failed, average 65ms, max 95ms
+GET /k3x9q2: 2 hits, 0 failed, average 7ms, max 8ms
+GET /export: 2 hits, 1 failed, average 840ms, max 1200ms
+GET /nope99: 1 hit, 0 failed, average 5ms, max 5ms
+
+200 OK: 4
+201 Created: 2
+302 Found: 2
+500 Internal Server Error: 2
+404 Not Found: 1
+
+1200ms GET /export
+480ms GET /export
+95ms POST /links

@@ -1,0 +1,82 @@
+// log-analyzer: summarizes a web server's access log from standard input: hits, failures
+// and timings per endpoint, in the order each endpoint first appears, then the status
+// codes and the slowest requests. Regex captures parse each line, maps keep insertion
+// order, and each report is a pipeline of functions.
+
+type Hit = { method: String, path: String, status: Int, millis: Int }
+
+type Endpoint = { name: String, hits: Int, failed: Int, total_ms: Int, max_ms: Int }
+
+/// Parses a line such as `09:00:01 GET /links 200 12ms`, or returns None.
+fn parse(line: String) -> Hit? {
+  let pattern = /^\S+ (?<method>[A-Z]+) (?<path>\S+) (?<status>\d{3}) (?<millis>\d+)ms$/
+  let Some(m) = pattern.find(line) else { return None }
+  Some(Hit {
+    method: m.method,
+    path: m.path,
+    status: m.status.to_int()?,
+    millis: m.millis.to_int()?,
+  })
+}
+
+fn parse_all(lines: List[String]) -> List[Hit] {
+  lines.filter_map(parse)
+}
+
+/// Totals the hits for each endpoint. `group_by` returns an insertion-ordered map, so the
+/// endpoints come out in the order the log first mentions them.
+fn by_endpoint(hits: List[Hit]) -> List[Endpoint] {
+  hits.group_by { "#{it.method} #{it.path}" }.entries().map { (name, group) ->
+    Endpoint {
+      name,
+      hits: group.length(),
+      failed: group.count { it.status >= 500 },
+      total_ms: group.map { it.millis }.sum(),
+      max_ms: group.map { it.millis }.max() ?? 0,
+    }
+  }
+}
+
+/// `pluralize(1, "hit")` is "1 hit", and `pluralize(3, "hit")` is "3 hits".
+fn pluralize(count: Int, _ noun: String) -> String {
+  if count == 1 { "1 #{noun}" } else { "#{count} #{noun}s" }
+}
+
+fn endpoint_lines(endpoints: List[Endpoint]) -> List[String] {
+  endpoints.map { e ->
+    let hits = pluralize(e.hits, "hit")
+    let average = e.total_ms / e.hits
+    "#{e.name}: #{hits}, #{e.failed} failed, average #{average}ms, max #{e.max_ms}ms"
+  }
+}
+
+fn status_lines(hits: List[Hit]) -> List[String] {
+  let names = %{
+    200 => "OK",
+    201 => "Created",
+    302 => "Found",
+    404 => "Not Found",
+    500 => "Internal Server Error",
+  }
+  hits.group_by { it.status }.entries().map { (status, group) ->
+    "#{status} #{names.get(status, default: "?")}: #{group.length()}"
+  }
+}
+
+fn slowest_lines(hits: List[Hit]) -> List[String] {
+  hits.sort_by { -it.millis }.take(3).map { "#{it.millis}ms #{it.method} #{it.path}" }
+}
+
+fn section(lines: List[String]) -> String {
+  lines.join("\n")
+}
+
+let lines = stdin.lines()
+let hits = lines |> parse_all
+print("#{hits.length()} of #{lines.length()} lines are requests")
+print("")
+hits |> by_endpoint |> endpoint_lines |> section |> print
+print("")
+hits |> status_lines |> section |> print
+print("")
+hits |> slowest_lines |> section |> print

@@ -1,0 +1,12 @@
+line 3: port 80800 is outside 1-65535
+line 5: `ops-at-example.com` is not an email address
+line 7: release 1.1.9 is older than 1.2.0
+line 9: unknown key `retries`
+line 10: expected `key = value`
+
+name     = linkly
+port     = 8080
+base_url = https://links.example.com/api
+admin    = root@localhost.localdomain
+release  = 1.2.0
+launch   = 2027-03-01

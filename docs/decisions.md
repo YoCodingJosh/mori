@@ -186,7 +186,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   map entries with `{ (word, count) -> (-count, word) }`, and calc binds
   `let (left, rest) = parse_product(p)?`.
 - **Decision:** `let`, `var`, `for` and block parameters bind patterns that cannot fail:
-  names, `_`, tuples, and record patterns made of these. A pattern that can fail belongs in
+  names, `_`, tuples, record patterns, and constructor patterns of a type with exactly one
+  constructor (`let Money(amount) = self`), each made of these. A pattern that can fail belongs in
   `match`, `if let` or `let ... else`. Function parameters stay plain names, because they
   also carry labels.
 - **Consequences:** The checker reports a refutable pattern in these positions, with a fix
@@ -264,3 +265,83 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Every constructor has one spelling in a given scope, the resolver needs
   no types to bind it, and a reader can find where a name comes from in the import list.
   Matches over imported types are wordier than Swift's.
+
+## D0023 · Opaque types are one-constructor types
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** bank-transfer's `Money`, config-loader's `Port` and `Email`, and the design's
+  `Code(raw)` all wrap another type and hide it.
+- **Decision:** `opaque type T = R` declares a new nominal type with one constructor, `T`,
+  which takes an `R`. Inside the declaring module, `T(r)` builds a value and the pattern
+  `T(r)` takes one apart; outside it, `T` is abstract and neither works. `T` and `R` are
+  different types even inside the module. Because `T` has one constructor, `let T(r) = t`
+  is irrefutable (D0016).
+- **Consequences:** The wrapper costs nothing at runtime, since a backend can erase it. In a
+  script the script is the module, so the protection only shows across modules.
+
+## D0024 · User-defined sigils
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** config-loader writes its default port as `~port"8080"`, checked while
+  compiling. The design says a user-defined sigil is a `comptime` function but gives no
+  syntax.
+- **Decision:** `comptime fn ~name(text: String) -> Result[T, String]` defines the sigil
+  `~name`. Compiling a literal `~name"..."` runs the function: `Ok(value)` becomes the
+  literal's value, of type `T`, and `Err(message)` is a compile error at the literal's span.
+  Sigil names have their own namespace, so `~port` never collides with a function `port`.
+  The prelude defines `~d`, `~u` and `~v` the same way. A `comptime` function receives no
+  capabilities, so it cannot do IO.
+- **Consequences:** Running a sigil needs the M7 interpreter. Until then, M6 types a sigil
+  literal as `T` without checking its text.
+
+## D0025 · A pipe calls a one-argument function
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** csv-to-json pipes through `Map.from_list`, `json.Object` and
+  `json.from_value[Book]`, and log-analyzer through its own functions and `print`. Every
+  pipe in the design names a function: `orders |> Orders.paid |> Money.sum`.
+- **Decision:** `x |> f` is `f(x)`. The right side is any expression whose value is a
+  function: a named function, a constructor, a function given type arguments, or a block.
+  `x |> f(y)` calls `f(y)` and pipes `x` into what it returns; it never inserts `x` as an
+  argument.
+- **Consequences:** A pipe has one meaning, and labels stay at call sites. If pipelines often
+  need extra arguments, Elixir's rule (`x |> f(y)` is `f(x, y)`) is the alternative.
+
+## D0026 · A block without parameters takes its arity from the expected type
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** config-loader passes `{ "`#{text}` is not a URL" }` to `map_err`, which
+  calls it with the error. The block never uses that error.
+- **Decision:** A block that declares no parameters takes as many as the function type
+  expected at its position, when that is zero or one. With one, the argument is `it`,
+  whether the body uses it or not. Where a function of two or more parameters is expected,
+  the block must declare them.
+- **Consequences:** This is Kotlin's rule. A block with no expected type, such as
+  `let f = { 1 }`, takes no parameters.
+
+## D0027 · A module program starts at `main`
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** bank-transfer is the first corpus program that is a module rather than a
+  script.
+- **Decision:** A module program starts at `pub fn main(env: Env) -> Result[(), E]`, where
+  `E` implements `Show`. If `main` returns `Err(e)`, the runtime prints `error: ` and
+  `e.show()` to standard error and exits with status 1. Code that `main` does not hand a
+  capability cannot do IO.
+- **Consequences:** A program's failure path is typed like any other. The exit status after
+  a crash waits for M7.
+
+## D0028 · Operators on your own types wait for a program that needs them
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** bank-transfer's `Money` adds and subtracts, and subtraction can fail. The
+  design writes `subtotal + todo` for `Money`, and `clock.now() - last` and `every * earned`
+  for time values.
+- **Decision:** For now, `+`, `-`, `*`, `/` and `%` work on the built-in number types, with
+  both operands of the same type, and `**` takes an `Int` exponent (`r ** 2` for a Float
+  `r`). `==` and the ordering operators come from `Eq` and `Ord`, which any type can
+  implement or derive. A type such as `Money` defines named methods (`plus`, `minus`)
+  instead of operators.
+- **Consequences:** bank-transfer reads `balance.minus(amount)`, which also makes the
+  failure visible. rate-limiter (batch 4) needs time arithmetic and settles whether
+  protocols such as `Add` let a type define operators.

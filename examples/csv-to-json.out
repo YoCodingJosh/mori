@@ -1,0 +1,7 @@
+line 6: rating: expected a number, found a string
+line 8: year: expected an integer, found a string
+{"title":"Dune","author":"Frank Herbert","year":1965,"rating":4.4}
+{"title":"Good Omens","author":"Terry Pratchett, Neil Gaiman","year":1990,"rating":4.3}
+{"title":"The Hobbit","author":"J.R.R. Tolkien","year":1937,"rating":4.3}
+{"title":"Snow Crash","author":"Neal Stephenson","year":1992,"rating":4.0}
+{"title":"The \"Moon\" Book","author":"Anon","year":2001,"rating":3.1}

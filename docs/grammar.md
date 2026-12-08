@@ -4,8 +4,8 @@ This file is the source of truth for Mori's syntax. Until it covers a construct,
 `docs/design.md` is the spec for it.
 
 **Status:** draft. The lexical structure covers the whole design. The syntax covers the
-constructs in corpus batch 1 (hello, grep-lite, word-count, calc and json-pretty); the
-section "Not yet specified" lists what later batches add. Rules marked `Dnnnn` are
+constructs in corpus batches 1 and 2 (hello through log-analyzer); the section "Not yet
+specified" lists what later batches add. Rules marked `Dnnnn` are
 explained in `docs/decisions.md`.
 
 ## Notation
@@ -108,6 +108,11 @@ syntax in `lib/syntax/regex.ml` (M5): character classes, `\d \w \s` and their ne
 anchors, quantifiers including `{m,n}`, non-capturing groups `(?:...)`, and named groups
 `(?<name>...)`. The trailing letters are flags; `i`, `m` and `s` are the only valid ones.
 
+Matching follows Perl's leftmost-first rule: of the matches that start earliest, the one
+the pattern reaches first wins, trying alternatives left to right and quantifiers
+greedily. csv-to-json depends on it, since its quoted-cell branch and its plain-cell
+branch can match the same text.
+
 ### Operators and punctuation
 
 ```
@@ -146,10 +151,10 @@ qualified access; `import std/http.{Request, Response}` brings names into scope.
 ## 4. Items
 
 ```
-item       = { doc_comment } [ "pub" ] ( fn_item | type_item ) ;
+item       = { doc_comment } [ "pub" ] ( fn_item | type_item | protocol_item | impl_item ) ;
 
-fn_item    = "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
-fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT ;
+fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
+fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
 params     = param { "," param } [ "," ] ;
 param      = "self" | [ label ] LOWER_IDENT ":" type ;
 label      = LOWER_IDENT | "_" ;
@@ -163,10 +168,23 @@ variant_field = [ LOWER_IDENT ":" ] type ;
 record_type = "{" record_field { "," record_field } [ "," ] "}" ;
 record_field = LOWER_IDENT ":" type ;
 derive     = "derive" "(" UPPER_IDENT { "," UPPER_IDENT } ")" ;
+
+protocol_item = "protocol" UPPER_IDENT "{" { protocol_fn } "}" ;
+protocol_fn   = { doc_comment } "fn" LOWER_IDENT "(" params ")" [ "->" type ] [ body ] ;
+impl_item     = "impl" qualified "for" type "{" { { doc_comment } fn_member } "}" ;
+fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] body ;
 ```
 
 - `fn T.name` defines a function in type `T`'s namespace; with `self` first it is a method
   (D0013).
+- `comptime fn ~name` defines a sigil (D0024).
+- A parameter list too long for one line puts each parameter on its own line, with a
+  trailing comma, as bank-transfer's `transfer` does.
+- `opaque type T = R` declares a one-constructor type whose constructor is visible only in
+  its module (D0023).
+- A protocol function with a body is a default method, which an `impl` may replace. Every
+  function in a protocol takes `self` first. An `impl` may appear only in the package that
+  defines the protocol or the type.
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`.
 - Every variant starts with `|`, including the first.
@@ -300,10 +318,11 @@ Later batches bring these, and each gets its grammar when a program first uses i
 
 - Actors: `actor`, header parameters, `state`, `on` handlers, `spawn`, `send`, `try`, `async`
   (batch 4).
-- `protocol` and `impl`, including message protocols with `on` (batches 2 and 4).
+- Message protocols, whose members are `on` handlers (batch 4).
 - `extend` blocks (batch 4, string-ext).
 - `test`, `forall` and `assert` (batch 4, list-props).
 - Binary literals and patterns, `<<...>>` (batch 3, frame-parser).
-- `comptime`, and `derive` beyond built-in names (batch 3, inventory).
+- `comptime` beyond sigils, and `derive` beyond built-in names (batch 3, inventory).
 - Record patterns, assignment to a field, and whether `..` ranges include their end.
+- `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

@@ -1,0 +1,12 @@
+09:00:01 GET /links 200 12ms
+09:00:02 POST /links 201 48ms
+09:00:02 GET /k3x9q2 302 8ms
+09:00:05 GET /links 200 22ms
+09:00:09 GET /export 200 480ms
+09:00:11 POST /links 500 95ms
+09:00:12 GET /nope99 404 5ms
+09:00:15 GET /k3x9q2 302 6ms
+09:00:20 GET /links 200 11ms
+09:00:21 POST /links 201 52ms
+connection reset by peer
+09:00:30 GET /export 500 1200ms

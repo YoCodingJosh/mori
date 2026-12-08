@@ -1,0 +1,8 @@
+circle r=1.0: area 3.14, perimeter 6.28, roundness 1.00
+rect 4.0x2.5: area 10.00, perimeter 13.00, roundness 0.74
+triangle 3.0/4.0/5.0: area 6.00, perimeter 12.00, roundness 0.52
+rect 3.0x3.0: area 9.00, perimeter 12.00, roundness 0.79
+total area 28.14
+largest: rect 4.0x2.5
+roundest: circle r=1.0
+longest name: cedar

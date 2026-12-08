@@ -1,0 +1,99 @@
+// shapes: measures a few shapes through a protocol, then finds the largest and the
+// roundest. A protocol with a default method, an `impl` of the built-in `Show`, generic
+// functions with protocol constraints, and exhaustive `match`.
+
+type Shape =
+  | Circle(radius: Float)
+  | Rect(width: Float, height: Float)
+  | Triangle(Float, Float, Float)
+
+/// Anything with an area and a perimeter.
+protocol Measured {
+  fn area(self) -> Float
+  fn perimeter(self) -> Float
+
+  /// How much area each unit of boundary encloses, scaled so a circle scores 1.0.
+  fn roundness(self) -> Float {
+    4.0 * PI * self.area() / self.perimeter() ** 2
+  }
+}
+
+// Adding a variant to Shape stops both methods compiling until they handle it.
+impl Measured for Shape {
+  fn area(self) -> Float {
+    match self {
+      Circle(r)         -> PI * r ** 2
+      Rect(w, h)        -> w * h
+      Triangle(a, b, c) -> {
+        // Heron's formula, from the three side lengths.
+        let s = (a + b + c) / 2.0
+        (s * (s - a) * (s - b) * (s - c)).sqrt()
+      }
+    }
+  }
+
+  fn perimeter(self) -> Float {
+    match self {
+      Circle(r)         -> 2.0 * PI * r
+      Rect(w, h)        -> 2.0 * (w + h)
+      Triangle(a, b, c) -> a + b + c
+    }
+  }
+}
+
+impl Show for Shape {
+  fn show(self) -> String {
+    match self {
+      Circle(r)         -> "circle r=#{r}"
+      Rect(w, h)        -> "rect #{w}x#{h}"
+      Triangle(a, b, c) -> "triangle #{a}/#{b}/#{c}"
+    }
+  }
+}
+
+/// The total area of anything measured.
+fn total_area[T: Measured](items: List[T]) -> Float {
+  items.map { it.area() }.sum()
+}
+
+/// The item with the highest score, or None for an empty list. The first one wins a tie.
+fn best[T, K: Ord](items: List[T], by score: (T) -> K) -> T? {
+  var winner: T? = None
+  for item in items {
+    let better = match winner {
+      Some(current) -> score(item) > score(current)
+      None          -> true
+    }
+    if better {
+      winner = Some(item)
+    }
+  }
+  winner
+}
+
+let shapes = [
+  Circle(1.0),
+  Rect(4.0, height: 2.5),
+  Triangle(3.0, 4.0, 5.0),
+  Rect(3.0, height: 3.0),
+]
+
+for shape in shapes {
+  let area = shape.area().to_fixed(2)
+  let perimeter = shape.perimeter().to_fixed(2)
+  let roundness = shape.roundness().to_fixed(2)
+  print("#{shape}: area #{area}, perimeter #{perimeter}, roundness #{roundness}")
+}
+print("total area #{total_area(shapes).to_fixed(2)}")
+
+if let Some(shape) = best(shapes, by: { it.area() }) {
+  print("largest: #{shape}")
+}
+if let Some(shape) = best(shapes, by: { it.roundness() }) {
+  print("roundest: #{shape}")
+}
+
+// `best` is generic: the same function ranks strings by length.
+if let Some(tree) = best(["fir", "oak", "cedar", "birch"], by: { it.length() }) {
+  print("longest name: #{tree}")
+}
