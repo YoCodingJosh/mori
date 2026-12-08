@@ -1,8 +1,9 @@
-// todo-cli: keeps a to-do list in `todo-data/todo.txt`, running the commands on standard
-// input (`add`, `done`, `undo`, `remove` and `list`) and saving the list at the end. `main`
-// narrows its file system access to one directory, and passes a read-only view of it to
-// the code that only reads. Every failure is a value: a bad command is reported and
-// skipped, and a file system error ends the program.
+// todo-cli: keeps a to-do list in `todo-data/NAME.txt`, where NAME is the first
+// command-line argument (`todo` if there is none). It runs the commands on standard input
+// (`add`, `done`, `undo`, `remove` and `list`) and saves the list at the end. `main` narrows
+// its file system access to one directory, and passes a read-only view of it to the code
+// that only reads. Every failure is a value: a bad command is reported and skipped, and a
+// file system error ends the program.
 
 module Todo
 
@@ -83,15 +84,15 @@ fn TodoList.render(self) -> String {
 }
 
 /// Saves one item per line: `[x] title` when it is done, `[ ] title` when it is not.
-fn TodoList.save(self, to dir: Dir) -> Result[(), FsError] {
+fn TodoList.save(self, to dir: Dir, file: String) -> Result[(), FsError] {
   let lines = self.items.map { "[#{it.mark()}] #{it.title}" }
-  dir.write("todo.txt", text: "#{lines.join("\n")}\n")
+  dir.write(file, text: "#{lines.join("\n")}\n")
 }
 
 /// Loads the saved list, or an empty one when there is no file yet. A line that is not an
 /// item is skipped.
-fn load(dir: Dir[Read]) -> Result[TodoList, FsError] {
-  let text = match dir.read("todo.txt") {
+fn load(dir: Dir[Read], file: String) -> Result[TodoList, FsError] {
+  let text = match dir.read(file) {
     Ok(text)         -> text
     Err(NotFound(_)) -> ""
     Err(error)       -> return Err(error)
@@ -105,9 +106,10 @@ fn parse_item(line: String) -> Item? {
 }
 
 pub fn main(env: Env) -> Result[(), FsError] {
+  let file = "#{env.args.get(0) ?? "todo"}.txt"
   let home = env.fs.dir("todo-data")
   home.create()?
-  var list = load(home.read_only())?
+  var list = load(home.read_only(), file: file)?
   for line in env.stdio.lines() {
     env.stdio.print("> #{line}")
     match list.run(line) {
@@ -115,10 +117,10 @@ pub fn main(env: Env) -> Result[(), FsError] {
       Err(problem) -> env.stdio.print("error: #{problem}")
     }
   }
-  list.save(to: home)?
+  list.save(to: home, file: file)?
   env.stdio.print("")
-  let saved = load(home.read_only())?
-  env.stdio.print("saved #{saved.items.length()} items:")
+  let saved = load(home.read_only(), file: file)?
+  env.stdio.print("saved #{saved.items.length()} items to #{file}:")
   env.stdio.print(saved.render())
   match home.read_only().read("../secrets.txt") {
     Ok(_)      -> env.stdio.print("read a file outside todo-data")

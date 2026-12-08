@@ -39,7 +39,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Tuples | every program except hello, json-pretty, shapes and inventory | |
 | The unit type `()` | bank-transfer, todo-cli, inventory | |
 | `derive(...)` with built-in derives | csv-to-json (`Json`), game-of-life (`Eq`), inventory (`Show`, `Json`) | |
-| User-defined derives | | needs a decision |
+| User-defined derives, `derive P for T` and `comptime for` (D0034) | inventory (`Row`) | |
 | `opaque type` (D0023) | bank-transfer, config-loader | |
 | Exhaustive `match` | calc, json-pretty, shapes, bank-transfer, markdown-lite, frame-parser, todo-cli, inventory | |
 | Catch-all lint on your own types (D0019) | test | |
@@ -55,9 +55,9 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Jumps as expressions (D0015) | calc, todo-cli | |
 | Irrefutable patterns in `let`, `for` and block parameters (D0016) | every program except hello and shapes | |
 | Constructors qualified by module (D0014) | json-pretty, csv-to-json | |
-| Protocols, `impl`, default methods | shapes | |
+| Protocols, `impl`, default methods | shapes, inventory | |
 | `impl` of a built-in protocol (`Show`) | shapes, bank-transfer, config-loader, game-of-life | |
-| Generics with constraints `[T: Ord]` | shapes | |
+| Generics with constraints `[T: Ord]` | shapes, inventory | |
 | Function types `(T) -> K` | shapes | |
 | Coherence (impl only in the protocol's or type's package) | test | |
 
@@ -154,6 +154,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Feature | Used by | Planned |
 | --- | --- | --- |
 | `env.fs`, attenuation (`dir`, `read_only`) | todo-cli | |
+| `env.args` (D0035) | todo-cli | |
 | `env.clock` | | rate-limiter |
 | `env.random` | | url-shortener |
 | `env.net`, `only(hosts:)` | | url-shortener, http-retry (phase 4) |
@@ -169,8 +170,8 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `unsafe`, `extern "C"` | | |
 
 Rows with nothing under "Used by" or "Planned" need a program, or a decision to cut them,
-before the gate: user-defined derives, message protocols, `BigInt`, `env.vars` and
-`env.os`, `todo`, `dbg`, `on upgrade`, `unsafe` and `extern "C"`.
+before the gate: message protocols, `BigInt`, `env.vars` and `env.os`, `todo`, `dbg`,
+`on upgrade`, `unsafe` and `extern "C"`.
 
 ## Library surface
 
@@ -186,6 +187,8 @@ to provide. Each entry names its first user.
 - `stdin.read_all() -> String` reads all of standard input. (json-pretty)
 - In a module, `env.stdio` provides the same three: `env.stdio.print(...)`,
   `env.stdio.lines()` and `env.stdio.read_all()`. (bank-transfer)
+- `env.args: List[String]`, the command-line arguments after the program's path (D0035).
+  (todo-cli)
 
 ### std/fs
 
@@ -205,7 +208,7 @@ to provide. Each entry names its first user.
 ### String
 
 - `length() -> Int` counts Unicode scalar values. (hello)
-- `lower()`, `trim()`, `is_empty()`. (word-count, calc)
+- `lower()`, `trim()`, `trim_end()`, `is_empty()`. (word-count, calc, inventory)
 - `repeat(_ times: Int) -> String`. (json-pretty)
 - `pad_right(_ width: Int) -> String` adds spaces up to `width` scalar values.
   (bank-transfer)

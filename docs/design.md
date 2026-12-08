@@ -151,6 +151,7 @@ let renamed = { ..user, name: "Ada" }
 - `match` must be exhaustive. Add a `Triangle` variant and `area` stops compiling until it handles one.
 - A catch-all `_` arm over your own types draws a lint warning, so new variants never hide.
 - `opaque type` hides a type's representation outside its module, which makes "parse, don't validate" the default style.
+- A protocol can have a derive written in Mori, which reads a record's fields while compiling, as Zig's `inline for` does. `derive(...)` then works for that protocol like the built-in ones.
 
 ### No null, no exceptions
 
@@ -345,7 +346,7 @@ The rule is simple: `Result` for errors a caller should handle, crashes for bugs
 
 A Mori library can do IO only through capabilities it was handed. A function that never receives `Net` cannot reach the network, and the type checker proves it.
 
-`main` receives the root capabilities in `env`: `fs`, `net`, `clock`, `random`, `stdio`, `vars` (environment variables) and `os` (child processes). You narrow a capability before passing it down.
+`main` receives the root capabilities in `env`: `fs`, `net`, `clock`, `random`, `stdio`, `vars` (environment variables) and `os` (child processes). You narrow a capability before passing it down. `env.args` holds the command-line arguments; they are plain data rather than a capability, so code that needs them takes them as a parameter.
 
 ```mori
 pub fn main(env: Env) -> Result[(), AppError] {

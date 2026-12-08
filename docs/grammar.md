@@ -156,7 +156,8 @@ qualified access; `import std/http.{Request, Response}` brings names into scope.
 ## 4. Items
 
 ```
-item       = { doc_comment } [ "pub" ] ( fn_item | type_item | protocol_item | impl_item ) ;
+item       = { doc_comment } [ "pub" ]
+             ( fn_item | type_item | protocol_item | impl_item | derive_item ) ;
 
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
@@ -178,6 +179,7 @@ protocol_item = "protocol" UPPER_IDENT "{" { protocol_fn } "}" ;
 protocol_fn   = { doc_comment } "fn" LOWER_IDENT "(" params ")" [ "->" type ] [ body ] ;
 impl_item     = "impl" qualified "for" type "{" { { doc_comment } fn_member } "}" ;
 fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] body ;
+derive_item   = "derive" UPPER_IDENT "for" UPPER_IDENT "{" { { doc_comment } fn_member } "}" ;
 ```
 
 - `fn T.name` defines a function in type `T`'s namespace; with `self` first it is a method
@@ -193,13 +195,16 @@ fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] bo
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`.
 - Every variant starts with `|`, including the first. A variant type's `derive` may go on
-  its own line after the last variant.
+  its own line after the last variant. `derive (` continues the type, and `derive Name for`
+  starts a new item.
+- `derive P for T { ... }` writes the derive for protocol `P`; `derive(P)` on a record
+  instantiates it with `T` set to that record (D0034).
 - `type_body = type` is allowed only with `opaque` until type aliases are decided.
 
 ## 5. Statements
 
 ```
-statement  = let_stmt | var_stmt | assign_stmt | for_stmt | jump_stmt | expr ;
+statement  = let_stmt | var_stmt | assign_stmt | for_stmt | comptime_for | jump_stmt | expr ;
 body       = "{" { statement } "}" ;
 
 let_stmt   = "let" pattern [ ":" type ] "=" expr [ "else" body ] ;
@@ -207,6 +212,7 @@ var_stmt   = "var" pattern [ ":" type ] "=" expr ;
 assign_stmt = place ( "=" | "+=" | "-=" | "*=" | "/=" ) expr ;
 place      = ( LOWER_IDENT | "self" ) { "[" expr "]" | "." LOWER_IDENT } ;
 for_stmt   = "for" pattern "in" head_expr body ;
+comptime_for = "comptime" "for" pattern "in" head_expr body ;
 jump_stmt  = jump [ "if" expr ] ;
 jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
 ```
@@ -220,7 +226,8 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   receiver back into that place (D0029).
 - `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
   into a guard (D0008). Jumps are also expressions (D0015).
-- `for` is the only loop (D0020).
+- `for` is the only loop (D0020). `comptime for` is not a loop at run time: inside a derive,
+  it copies its body once per field of `T.fields` while compiling (D0034).
 
 ## 6. Expressions
 
@@ -352,9 +359,7 @@ Later batches bring these, and each gets its grammar when a program first uses i
 - Message protocols, whose members are `on` handlers (batch 4).
 - `extend` blocks (batch 4, string-ext).
 - `test`, `forall` and `assert` (batch 4, list-props).
-- User-defined derives, which `derive` beyond the built-in names would need.
 - Record patterns.
 - Whether `return` inside a block returns from the block or from the function around it.
-- Command-line arguments, which `Env` does not provide.
 - `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

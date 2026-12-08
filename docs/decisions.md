@@ -461,5 +461,46 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Its result cannot contain a function, a `Ref` or a capability, because the program
     stores it as data.
 - **Consequences:** A bad catalog fails the build, not the run. Running these calls needs the
-  M7 interpreter; until then M6 types them without running them. User-defined derives,
-  which would be `comptime` functions over a type's fields, remain unspecified.
+  M7 interpreter; until then M6 types them without running them. D0034 builds user-defined
+  derives on the same compile-time machinery.
+
+## D0034 · User-defined derives
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design replaces macros with `comptime`, `derive` and sigils, and shows
+  only built-in derives. Josh chose Zig-style compile-time access to a type's fields.
+  inventory derives its own `Row` protocol to lay out its stock report.
+- **Decision:**
+  - `derive P for T { ... }` is an item that says how to derive the protocol `P`. It holds
+    the protocol's functions, as an `impl` does, and `T` stands for whichever type asks for
+    it. It must be in the package that defines `P`, as an `impl` must.
+  - `derive(P)` on a record type copies those functions with `T` set to that type, and
+    checks the copy as an ordinary `impl P for` the type.
+  - Inside, `T.fields` lists the record's fields in declaration order, known while
+    compiling. `comptime for field in T.fields { ... }` copies its body once per field while
+    compiling; it is not a runtime loop. In each copy, `field.name` is the field's name as a
+    `String` constant, and `field.get(value)` reads that field from a `T` with the field's
+    own type.
+  - Because each copy is checked with real types, as in Zig, an error inside one, such as a
+    field whose type lacks `Show`, is reported at the `derive(P)` that asked for it, naming
+    the field and the line in the derive.
+  - `comptime for` works only over `T.fields`, inside a derive, and only for records.
+  - After a type, `derive (` starts the type's derive clause, and `derive Name for` starts
+    the item.
+- **Consequences:** A derive is ordinary Mori, checked like an `impl`, with no token-level
+  macros. Errors surface where a derive is used rather than where it is written, which is
+  Zig's trade-off. Variant types, and fields a derive should skip, wait for a program that
+  needs them; once variants work, the prelude's `Eq`, `Show` and `Json` could be written
+  the same way.
+
+## D0035 · Command-line arguments
+
+- **Status:** accepted
+- **Context:** todo-cli took every input from standard input because `Env` had no
+  arguments. Josh chose to add `env.args`.
+- **Decision:** `env.args` is a `List[String]` of the command-line arguments, without the
+  program's own path, as Ruby's `ARGV` and Elixir's `System.argv()` are. It is plain data,
+  not a capability. A script reaches it through the `env` it has in scope.
+- **Consequences:** A library sees the arguments only if `main` passes them on, as with any
+  other input. Parsing options is a library's job. In the corpus, `NAME.args` holds a
+  program's arguments, one per line.

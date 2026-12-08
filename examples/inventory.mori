@@ -1,7 +1,7 @@
-// inventory: applies the stock movements on standard input to a warehouse, then prints the
-// stock on hand and a JSON summary naming what to reorder. The catalog is checked while
-// compiling, records change through `var self` methods and record update, and derived
-// `Show` and `Json` write the output.
+// inventory: applies the stock movements on standard input to a warehouse, then prints a
+// table of the stock on hand and a JSON summary naming what to reorder. The catalog is
+// checked while compiling, records change through `var self` methods and record update,
+// derived `Show` and `Json` write the output, and a derive written here lays out the table.
 
 module Inventory
 
@@ -28,6 +28,27 @@ pub type Summary = {
   value: Decimal,
   reorder: List[String],
 } derive(Json)
+
+/// One row of the stock report.
+pub type StockLine = { sku: String, name: String, on_hand: Int, price: Decimal } derive(Row)
+
+/// A record that can be one row of a table: each field's name and its text.
+pub protocol Row {
+  fn cells(self) -> List[(String, String)]
+}
+
+/// `derive(Row)` makes one cell per field, in declaration order, from the field's name and
+/// its `show`. The loop runs while compiling, once per field, so each `field.get(self)` has
+/// that field's own type, and a field without `Show` is an error at the `derive(Row)`.
+derive Row for T {
+  fn cells(self) -> List[(String, String)] {
+    var cells: List[(String, String)] = []
+    comptime for field in T.fields {
+      cells.append((field.name, "#{field.get(self)}"))
+    }
+    cells
+  }
+}
 
 /// Builds the warehouse's entries while compiling. A repeated SKU or a price that is not
 /// positive fails the build, so the running program never sees one.
@@ -82,6 +103,33 @@ pub fn Warehouse.summary(self) -> Summary {
   }
 }
 
+pub fn Warehouse.lines(self) -> List[StockLine] {
+  self.entries.values().map { entry ->
+    let product = entry.product
+    StockLine { sku: product.sku, name: product.name, on_hand: entry.count, price: product.price }
+  }
+}
+
+/// Lays rows out in columns under their field names.
+fn table[R: Row](rows: List[R]) -> String {
+  let Some(first) = rows.get(0) else { return "" }
+  var grid = [first.cells().map { (name, _) -> name }]
+  for row in rows {
+    grid.append(row.cells().map { (_, text) -> text })
+  }
+  columns(grid)
+}
+
+/// Pads each cell to the width of the widest cell in its column.
+fn columns(grid: List[List[String]]) -> String {
+  let widths = grid[0].enumerate().map { (column, _) ->
+    grid.map { it[column].length() }.max() ?? 0
+  }
+  grid.map { cells ->
+    cells.enumerate().map { (column, text) -> text.pad_right(widths[column]) }.join("  ").trim_end()
+  }.join("\n")
+}
+
 fn parse(line: String) -> Movement? {
   match line {
     /^receive (?<sku>\S+) (?<count>\d+)$/ -> Some(Receive(sku, count: count.to_int()?))
@@ -111,11 +159,8 @@ pub fn main(env: Env) -> Result[(), String] {
     }
   }
   env.stdio.print("")
-  for entry in warehouse.entries.values() {
-    let product = entry.product
-    let label = "#{product.sku.pad_right(8)} #{product.name.pad_right(13)}"
-    env.stdio.print("#{label} #{entry.count} at #{product.price.to_fixed(2)}")
-  }
+  env.stdio.print(table(warehouse.lines()))
+  env.stdio.print("")
   env.stdio.print(json.encode(warehouse.summary()))
   Ok(())
 }
