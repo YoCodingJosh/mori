@@ -62,6 +62,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | A protocol of messages, `Ref[Protocol]` (D0041) | rate-limiter | |
 | `impl` of a built-in protocol (`Show`) | shapes, bank-transfer, config-loader, game-of-life | |
 | Generics with constraints `[T: Ord]` | shapes, inventory, list-props | |
+| Operators from protocols, `Self`, protocol parameters (D0044, D0045) | bank-transfer (`Add`, `Multiply[Int]`) | |
 | Function types `(T) -> K` | shapes | |
 | Coherence (impl only in the protocol's or type's package) | test | |
 
@@ -70,6 +71,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Feature | Used by | Planned |
 | --- | --- | --- |
 | Labeled arguments, labels in identity (D0007) | every program except hello and grep-lite | |
+| Dropping a label that matches the argument's name (D0046) | frame-parser, todo-cli, list-props, kv-store | url-shortener |
 | `_` to unlabel a later parameter | log-analyzer, lib/inflect | |
 | Methods through `self`, `fn T.name` (D0013) | calc, bank-transfer, markdown-lite, game-of-life, todo-cli, inventory | |
 | `var self` methods, called on a place (D0029) | csv-to-json, markdown-lite, game-of-life, todo-cli, inventory, list-props, kv-store | |
@@ -77,7 +79,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Static functions `fn T.name` without `self` | bank-transfer, config-loader, game-of-life | url-shortener |
 | Trailing blocks | every program except hello and grep-lite | |
 | A trailing block filling a labeled parameter | markdown-lite (`replace(matches:with:)`) | |
-| Blocks as closures (D0011) | every program except hello | |
+| Blocks as closures, capturing values (D0011, D0043) | every program except hello | |
 | `it` (D0009) | every program except hello, word-count, config-loader and rate-limiter | |
 | A block that ignores its argument (D0026) | config-loader | |
 | Pipe `\|>` into a function (D0025) | calc, bank-transfer, csv-to-json, log-analyzer, job-queue | |

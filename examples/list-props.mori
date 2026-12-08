@@ -54,13 +54,13 @@ pub fn rotated[T](items: List[T], by count: Int) -> List[T] {
 
 test "chunks rebuild the list" {
   forall xs: List[Int], size in 1..=6 {
-    assert chunked(xs, size: size).flatten() == xs
+    assert chunked(xs, size).flatten() == xs
   }
 }
 
 test "every chunk but the last is full" {
   forall xs: List[Int], size in 1..=6 {
-    let chunks = chunked(xs, size: size)
+    let chunks = chunked(xs, size)
     assert chunks.drop_last(1).all { it.length() == size }
     assert chunks.all { !it.is_empty() && it.length() <= size }
   }

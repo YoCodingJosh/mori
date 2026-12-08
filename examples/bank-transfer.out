@@ -1,5 +1,6 @@
 sent $50.00 from chk-1 to sav-1
-refused $500.00: chk-2 holds $80.00, needs $500.00
+sent $60.00 from sav-1 to chk-2
+refused $500.00: chk-2 holds $140.00, needs $500.00
 sent $12.50 from sav-1 to chk-2
 refused $0.00: the amount is zero
 refused $19.99: chk-1 cannot pay itself
@@ -7,5 +8,5 @@ refused $10.00: there is no account chk-9
 refused $70.01: chk-1 holds $70.00, needs $70.01
 
 chk-1 Ada   $70.00
-sav-1 Ada   $2537.50
-chk-2 Grace $92.50
+sav-1 Ada   $2477.50
+chk-2 Grace $152.50

@@ -109,7 +109,7 @@ pub fn main(env: Env) -> Result[(), FsError] {
   let file = "#{env.args.get(0) ?? "todo"}.txt"
   let home = env.fs.dir("todo-data")
   home.create()?
-  var list = load(home.read_only(), file: file)?
+  var list = load(home.read_only(), file)?
   for line in env.stdio.lines() {
     env.stdio.print("> #{line}")
     match list.run(line) {
@@ -117,9 +117,9 @@ pub fn main(env: Env) -> Result[(), FsError] {
       Err(problem) -> env.stdio.print("error: #{problem}")
     }
   }
-  list.save(to: home, file: file)?
+  list.save(to: home, file)?
   env.stdio.print("")
-  let saved = load(home.read_only(), file: file)?
+  let saved = load(home.read_only(), file)?
   env.stdio.print("saved #{saved.items.length()} items to #{file}:")
   env.stdio.print(saved.render())
   match home.read_only().read("../secrets.txt") {

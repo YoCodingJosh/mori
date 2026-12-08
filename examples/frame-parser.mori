@@ -24,7 +24,7 @@ fn first_frame(packet: Bytes) -> Result[(Frame, Bytes), FrameError] {
   match packet {
     <<0xCA, 0xFE, 1, kind: u8, size: u16be, body: bytes(size), check: u8, rest: bytes>> -> {
       let expected = checksum(body)
-      return Err(BadChecksum(check, expected: expected)) if check != expected
+      return Err(BadChecksum(check, expected)) if check != expected
       Ok((Frame { kind, body }, rest))
     }
     <<0xCA, 0xFE, 1, _: bytes>>           -> Err(Truncated(packet.length()))

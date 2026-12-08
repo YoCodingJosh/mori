@@ -1,7 +1,7 @@
 // bank-transfer: applies the transfer requests on standard input to a set of accounts,
 // printing a receipt or a refusal for each, then the closing balances. A module whose
-// `main` receives its capabilities, an opaque `Money` type over `Decimal`, labeled
-// arguments, and `Result` for every refusal.
+// `main` receives its capabilities, an opaque `Money` type over `Decimal` with its own `+`
+// and `*`, labeled arguments, and `Result` for every refusal.
 
 module Bank
 
@@ -16,14 +16,25 @@ fn Money.parse(text: String) -> Result[Money, String] {
   Ok(Money(amount))
 }
 
-fn Money.plus(self, other: Money) -> Money {
-  let Money(a) = self
-  let Money(b) = other
-  Money(a + b)
+impl Add for Money {
+  fn plus(self, other: Money) -> Money {
+    let Money(a) = self
+    let Money(b) = other
+    Money(a + b)
+  }
 }
 
-/// Subtracts, or returns None when the result would be negative.
-fn Money.minus(self, other: Money) -> Money? {
+/// `price * 3` is three payments of `price`.
+impl Multiply[Int] for Money {
+  fn times(self, factor: Int) -> Money {
+    let Money(amount) = self
+    Money(amount * factor.to_decimal())
+  }
+}
+
+/// Subtracts, or returns None when the result would be negative. `Money` has no `-`:
+/// subtraction can fail, and an operator always returns a `Money`.
+fn Money.checked_minus(self, other: Money) -> Money? {
   let Money(a) = self
   let Money(b) = other
   return None if b > a
@@ -61,18 +72,20 @@ fn transfer(
 ) -> Result[(Account, Account), Refusal] {
   return Err(SameAccount(source.id)) if source.id == target.id
   return Err(ZeroAmount) if amount.is_zero()
-  let Some(remaining) = source.balance.minus(amount) else {
+  let Some(remaining) = source.balance.checked_minus(amount) else {
     return Err(Insufficient(source, needs: amount))
   }
-  Ok(({ ..source, balance: remaining }, { ..target, balance: target.balance.plus(amount) }))
+  Ok(({ ..source, balance: remaining }, { ..target, balance: target.balance + amount }))
 }
 
-/// Reads a request such as `50.00 from chk-1 to sav-1`.
+/// Reads a request such as `50.00 from chk-1 to sav-1`, or `3 x 20.00 from sav-1 to chk-2`
+/// for three payments of 20.00 sent together.
 fn parse_request(line: String) -> Result[Request, String] {
-  let Some(m) = /^(?<amount>\S+) from (?<source>\S+) to (?<target>\S+)$/.find(line) else {
-    return Err("expected `AMOUNT from ACCOUNT to ACCOUNT`")
+  let request = /^(?:(?<times>\d+) x )?(?<amount>\S+) from (?<source>\S+) to (?<target>\S+)$/
+  let Some(m) = request.find(line) else {
+    return Err("expected `[N x] AMOUNT from ACCOUNT to ACCOUNT`")
   }
-  let amount = Money.parse(m.amount)?
+  let amount = Money.parse(m.amount)? * (m.times?.to_int() ?? 1)
   Ok(Request { amount, source: m.source, target: m.target })
 }
 

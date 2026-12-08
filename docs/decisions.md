@@ -344,7 +344,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0028 · Operators on your own types wait for a program that needs them
 
-- **Status:** accepted
+- **Status:** superseded by D0045
 - **Context:** bank-transfer's `Money` adds and subtracts, and subtraction can fail. The
   design writes `subtotal + todo` for `Money`, and `clock.now() - last` and `every * earned`
   for time values.
@@ -543,7 +543,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0038 · Where extensions are visible
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design says extensions are visible only where they are imported. string-ext
   uses `plural`, `title_case` and `ordinal` from `lib/inflect`, and declares `truncated`
   itself.
@@ -555,7 +555,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   only: protocols are still implemented with `impl`.
 - **Consequences:** As in Swift and C#, the import list shows every module that could have
   added a method. Kotlin imports each extension by name instead, which is more precise and
-  longer; that remains an option if module-wide visibility proves too loose.
+  longer; Josh chose module-wide visibility.
 
 ## D0039 · Tests and property tests
 
@@ -644,7 +644,85 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   and `Duration / Duration` is an `Int`, truncated. Both types are ordered. A `Duration`
   counts whole nanoseconds, and overflow crashes. A duration shows in the largest unit
   that holds it exactly: `1s`, `3500ms`, `0s`.
-- **Consequences:** User types still cannot define operators (D0028), so `Money` keeps
-  `plus` and `minus`. Same-type operator protocols, such as an `Add` with
-  `fn add(self, other: Self) -> Self`, would let it write `a + b`; they need `Self` in
-  protocols first.
+- **Consequences:** These operators stay built in because their operands or results differ
+  in type, which the operator protocols of D0045 cannot express. `Duration * Int` is the
+  one that D0045 could also write, as `impl Multiply[Int] for Duration`.
+
+## D0043 · A block captures values
+
+- **Status:** accepted
+- **Context:** A block is a closure (D0011), and the design never says what it sees of a
+  `var` from the code around it. Swift captures the variable itself; Josh chose the value,
+  which fits Mori's rule that no value changes behind your back.
+- **Decision:** A block captures each outer binding it uses as the value that binding holds
+  when the block is made. Later assignments to an outer `var` do not reach the block, and
+  the block cannot assign one: doing so is a compile error, with a note suggesting a `for`
+  loop or a value the block returns. Inside the block, captured names behave like `let`
+  bindings.
+- **Consequences:** A block is a plain value with no hidden link to its creator's frame, so
+  it can be sent to an actor or outlive its function safely. Accumulating across calls of a
+  block, as Ruby's `sum += x` inside `each` does, is written as a `for` loop or a `fold`.
+
+## D0044 · `Self` in protocols
+
+- **Status:** accepted
+- **Context:** Operator protocols (D0045) and the prelude's `Eq` and `Ord` compare or combine
+  two values of the implementing type.
+- **Decision:** Inside a protocol, `Self` names the type that implements it; inside an
+  `impl` or a derive, it names the type being implemented, so `fn plus(self, other: Self)`
+  and `fn plus(self, other: Money)` are the same signature there. A protocol may also take
+  type parameters, written as a type's are: `protocol Multiply[By]`, implemented as
+  `impl Multiply[Int] for Money`. One type may implement a protocol once for each argument.
+- **Consequences:** The prelude can now spell out `Eq` and `Ord`. Protocols with parameters
+  are Rust's generic traits without associated types: a protocol cannot name a result type
+  that depends on its argument.
+
+## D0045 · Operators come from protocols
+
+- **Status:** accepted
+- **Context:** Josh chose operator overloading over D0028's named methods. The design writes
+  `subtotal + todo` and `it.price * it.qty` for `Money`, so an operator's right side can be
+  another type.
+- **Decision:** Each arithmetic operator calls a protocol method, and the prelude implements
+  them for the number types:
+
+  | Operator | Protocol | Method |
+  | --- | --- | --- |
+  | `a + b` | `Add` | `fn plus(self, other: Self) -> Self` |
+  | `a - b` | `Subtract` | `fn minus(self, other: Self) -> Self` |
+  | `-a` | `Negate` | `fn negated(self) -> Self` |
+  | `a * b` | `Multiply[By]` | `fn times(self, factor: By) -> Self` |
+  | `a / b` | `Divide[By]` | `fn divided(self, by divisor: By) -> Self` |
+  | `a % b` | `Remainder[By]` | `fn remainder(self, divisor: By) -> Self` |
+
+  - The result is always `Self`. Operators whose result has another type, such as
+    `Instant - Instant`, stay built in (D0042), and `**` stays on the number types.
+  - `a += b` is `a = a + b`, and the same holds for the other compound assignments.
+  - `==` and the ordering operators still come from `Eq` and `Ord`.
+  - Any type may implement these. By convention, a type implements an operator only when it
+    means arithmetic for that type, and the prelude does not use `+` to join strings or
+    lists.
+  - An operation that can fail is a named method returning an option or result, not an
+    operator: bank-transfer's `Money` implements `Add` and `Multiply[Int]`, and has
+    `checked_minus` instead of `-`.
+- **Consequences:** `Money` amounts read as arithmetic. The method names are the
+  non-mutating forms D0029 asks for, and a type can still call them directly. Scalars go on
+  the right only: `price * 3` works, and `3 * price` needs `impl Multiply[Money] for Int`,
+  which only `Int`'s package could write.
+
+## D0046 · An argument named like its label may drop the label
+
+- **Status:** accepted
+- **Context:** The design's url-shortener calls `store.put(code, url)` where D0007 asks for
+  `url: url`, and the corpus repeats labels such as `file: file` and `size: size`. Record
+  literals already allow `{ name }` for `{ name: name }`. Josh chose to allow the same in
+  calls.
+- **Decision:** An argument that is a bare name equal to its parameter's label may omit the
+  label: `load(dir, file)` is `load(dir, file: file)`. This holds for calls, variant
+  constructors, `spawn` and message sends. Only a lone name counts, so `file.trim()` still
+  needs `file:`. When resolving a call, an unlabeled bare name matches an unlabeled
+  parameter or a parameter labeled with that name; a call that could mean two functions
+  this way is an error. The formatter keeps whichever form was written.
+- **Consequences:** Labels stay part of a function's identity (D0007), and the stutter
+  disappears. As with record punning, renaming a variable can change which label a call
+  uses; the checker then reports the missing label.

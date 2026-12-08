@@ -179,10 +179,10 @@ record_type = "{" record_field { "," record_field } [ "," ] "}" ;
 record_field = LOWER_IDENT ":" type ;
 derive     = "derive" "(" UPPER_IDENT { "," UPPER_IDENT } ")" ;
 
-protocol_item = "protocol" UPPER_IDENT "{" { protocol_fn } "}" ;
+protocol_item = "protocol" UPPER_IDENT [ type_params ] "{" { protocol_fn } "}" ;
 protocol_fn   = { doc_comment } ( "fn" LOWER_IDENT "(" params ")" [ "->" type ] [ body ]
                                 | "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] ) ;
-impl_item     = "impl" qualified "for" type "{" { { doc_comment } fn_member } "}" ;
+impl_item     = "impl" type "for" type "{" { { doc_comment } fn_member } "}" ;
 fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] body ;
 derive_item   = "derive" UPPER_IDENT "for" UPPER_IDENT "{" { { doc_comment } fn_member } "}" ;
 extend_item   = "extend" type "{" { { doc_comment } [ "pub" ] fn_member } "}" ;
@@ -207,6 +207,9 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
   defines the protocol or the type.
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`.
+- Inside a protocol, `impl` or derive, `Self` names the implementing type. A protocol may
+  take type parameters, as `Multiply[By]` does, and an `impl` gives them:
+  `impl Multiply[Int] for Money` (D0044).
 - A protocol member written `on` is a message, which an actor declaring the protocol
   handles. Inside an actor, header parameters and `state` fields are in scope by name, and
   fields are places (D0041).
@@ -277,6 +280,8 @@ From tightest to loosest:
 | Pipe | `\|>` | left |
 
 - `-x ** 2` is `-(x ** 2)`, as in Python, and `-eval(e)?` is `-(eval(e)?)`.
+- `+`, `-`, `*`, `/`, `%` and prefix `-` call the methods of the operator protocols, so any
+  type that implements them can use them (D0045). `**` is for the number types only.
 - Comparisons do not chain: `a < b < c` is an error.
 - `x |> f` is `f(x)`. When the right side is a call, `x` becomes its first argument:
   `x |> f(y)` is `f(x, y)`. Parenthesize a call to pipe into the function it returns
@@ -337,9 +342,12 @@ arm         = pattern "->" ( body | expr ) ;
   operators do, so `(try store.get(key))?` propagates the `CallError` and
   `try store.get(key)?` is an error. In `spawn`, every argument is labeled (D0041).
 - `.name` followed by `(` or a trailing block is a method call; otherwise it reads a field.
-- `field_init` without a value is a pun: `Parser { tokens, next: 0 }`.
+- `field_init` without a value is a pun: `Parser { tokens, next: 0 }`. A call argument
+  that is a bare name equal to its parameter's label may drop the label in the same way:
+  `load(dir, file)` (D0046).
 - A block is a closure (D0011). It has parameters if its first line, up to a top-level
-  `->`, parses as a list of patterns; otherwise it uses `it` or takes none.
+  `->`, parses as a list of patterns; otherwise it uses `it` or takes none. It captures
+  the values of the outer bindings it uses, and cannot assign them (D0043).
 - An arm whose body starts with `{` takes that brace as a statement body (D0011). Arms are
   separated by newlines.
 - `e[...]` is one node, read as indexing or type application by the resolver (D0005).
@@ -387,8 +395,5 @@ block.
 Later batches bring these, and each gets its grammar when a program first uses it:
 
 - Links, monitors and supervisors (phase 2, chat-room).
-- What a block sees of a `var` it captures: its value when the block was made, or the
-  variable. The corpus avoids capturing a `var` until this is settled.
 - Record patterns.
-- `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

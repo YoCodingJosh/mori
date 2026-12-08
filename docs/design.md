@@ -215,6 +215,7 @@ impl Show for Shape {
 fn largest[T: Ord](xs: List[T]) -> T? { xs.max() }
 ```
 
+- Arithmetic operators come from protocols: a type that implements `Add` gets `+`, and one that implements `Multiply[Int]` gets `* 3`, as `Money` does in the corpus. `==` and `<` come from `Eq` and `Ord`.
 - Generics use square brackets, so there is no `<>` ambiguity and no turbofish.
 - A protocol can be implemented only in the package that owns the protocol or the type.
 - Version 1 has no functors and no higher-kinded types.
