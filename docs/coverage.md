@@ -4,8 +4,9 @@ The M1 gate needs every design feature in at least one corpus program, and no pr
 using a feature the design lacks. This file tracks both. "Used by" lists programs that
 exist; "Planned" lists programs still to write that `PLAN.md` assigns the feature to.
 
-**Status:** batches 1 and 2 of 5 written: hello, grep-lite, word-count, calc, json-pretty,
-shapes, bank-transfer, config-loader, csv-to-json and log-analyzer.
+**Status:** batches 1 to 3 of 5 written: hello, grep-lite, word-count, calc, json-pretty,
+shapes, bank-transfer, config-loader, csv-to-json, log-analyzer, markdown-lite,
+frame-parser, game-of-life, todo-cli and inventory.
 
 A few rows are checker or runtime behavior that a passing program cannot show, such as a
 lint or a crash. Those get negative cram tests in M6 and M7, and are marked "test".
@@ -16,46 +17,46 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
-| Script mode: no `module` header, statements run in order (D0012) | every program except bank-transfer | |
+| Script mode: no `module` header, statements run in order (D0012) | every program except bank-transfer, todo-cli and inventory | |
 | `#!` first line | grep-lite | |
 | `print` and `stdin` in script scope | every script | |
-| `module` header and `pub fn main(env: Env)` (D0027) | bank-transfer | url-shortener |
-| `env.stdio` passed explicitly | bank-transfer | |
-| `import std/x` for qualified access | json-pretty, csv-to-json | |
-| `import std/x.{A, B}` and `import std/x.Name` | | url-shortener |
-| `pub` visibility | bank-transfer | inventory |
-| `///` doc comments | calc, json-pretty, shapes, bank-transfer, config-loader, csv-to-json, log-analyzer | |
+| `module` header and `pub fn main(env: Env)` (D0027) | bank-transfer, todo-cli, inventory | url-shortener |
+| `env.stdio` passed explicitly | bank-transfer, todo-cli, inventory | |
+| `import std/x` for qualified access | json-pretty, csv-to-json, inventory | |
+| `import std/x.{A, B}` and `import std/x.Name` | todo-cli | url-shortener |
+| `pub` visibility | bank-transfer, inventory | |
+| `///` doc comments | every program except hello, grep-lite and word-count | |
 | Doc comment examples run as tests | | list-props |
 
 ### Values and types
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
-| Variant types (ADTs) | calc, json-pretty, shapes, bank-transfer | |
-| Variant fields with labels (D0007) | calc, shapes, bank-transfer | |
-| Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer | inventory |
-| Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader | inventory |
-| Tuples | grep-lite, word-count, calc, bank-transfer, config-loader, csv-to-json, log-analyzer | |
-| The unit type `()` | bank-transfer | |
-| `derive(...)` with built-in derives | csv-to-json (`Json`) | inventory |
-| User-defined derives (`comptime`) | | inventory |
+| Variant types (ADTs) | calc, json-pretty, shapes, bank-transfer, frame-parser, todo-cli, inventory | |
+| Variant fields with labels (D0007) | calc, shapes, bank-transfer, frame-parser, inventory | |
+| Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory | |
+| Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader, inventory | |
+| Tuples | every program except hello, json-pretty, shapes and inventory | |
+| The unit type `()` | bank-transfer, todo-cli, inventory | |
+| `derive(...)` with built-in derives | csv-to-json (`Json`), game-of-life (`Eq`), inventory (`Show`, `Json`) | |
+| User-defined derives | | needs a decision |
 | `opaque type` (D0023) | bank-transfer, config-loader | |
-| Exhaustive `match` | calc, json-pretty, shapes, bank-transfer | |
+| Exhaustive `match` | calc, json-pretty, shapes, bank-transfer, markdown-lite, frame-parser, todo-cli, inventory | |
 | Catch-all lint on your own types (D0019) | test | |
-| `T?` and `Option` | calc, shapes, bank-transfer, log-analyzer | |
-| `Result` and `?` | calc, bank-transfer, config-loader | |
-| `?` on an `Option` | log-analyzer | |
-| `?.` | | todo-cli |
-| `??` | csv-to-json, log-analyzer | |
-| `let ... else` | bank-transfer, config-loader, log-analyzer | |
-| `if let` | calc, shapes | |
-| `if` as an expression | config-loader, log-analyzer | |
-| Postfix guards (D0008) | calc, json-pretty, bank-transfer, config-loader | |
-| Jumps as expressions (D0015) | calc | |
+| `T?` and `Option` | calc, shapes, bank-transfer, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory | |
+| `Result` and `?` | calc, bank-transfer, config-loader, todo-cli, inventory | |
+| `?` on an `Option` | log-analyzer, inventory | |
+| `?.`, flattening an option result | game-of-life, todo-cli | |
+| `??` | csv-to-json, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli | |
+| `let ... else` | bank-transfer, config-loader, log-analyzer, frame-parser, todo-cli, inventory | |
+| `if let` | calc, shapes, frame-parser, game-of-life | |
+| `if` as an expression | config-loader, log-analyzer, markdown-lite, game-of-life, todo-cli | |
+| Postfix guards (D0008) | calc, json-pretty, bank-transfer, config-loader, frame-parser, game-of-life, todo-cli, inventory | |
+| Jumps as expressions (D0015) | calc, todo-cli | |
 | Irrefutable patterns in `let`, `for` and block parameters (D0016) | every program except hello and shapes | |
 | Constructors qualified by module (D0014) | json-pretty, csv-to-json | |
 | Protocols, `impl`, default methods | shapes | |
-| `impl` of a built-in protocol (`Show`) | shapes, bank-transfer, config-loader | |
+| `impl` of a built-in protocol (`Show`) | shapes, bank-transfer, config-loader, game-of-life | |
 | Generics with constraints `[T: Ord]` | shapes | |
 | Function types `(T) -> K` | shapes | |
 | Coherence (impl only in the protocol's or type's package) | test | |
@@ -66,16 +67,18 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | --- | --- | --- |
 | Labeled arguments, labels in identity (D0007) | every program except hello and grep-lite | |
 | `_` to unlabel a later parameter | log-analyzer | |
-| Methods through `self`, `fn T.name` (D0013) | calc, bank-transfer | |
-| `var self` methods, called on a place (D0029) | csv-to-json | inventory |
-| Static functions `fn T.name` without `self` | bank-transfer, config-loader | url-shortener |
-| Trailing blocks | word-count, calc, json-pretty, bank-transfer, config-loader, csv-to-json, log-analyzer | |
+| Methods through `self`, `fn T.name` (D0013) | calc, bank-transfer, markdown-lite, game-of-life, todo-cli, inventory | |
+| `var self` methods, called on a place (D0029) | csv-to-json, markdown-lite, game-of-life, todo-cli, inventory | |
+| A copying method named as a participle (D0029) | frame-parser (`appended`), inventory (`repriced`) | |
+| Static functions `fn T.name` without `self` | bank-transfer, config-loader, game-of-life | url-shortener |
+| Trailing blocks | every program except hello and grep-lite | |
+| A trailing block filling a labeled parameter | markdown-lite (`replace(matches:with:)`) | |
 | Blocks as closures (D0011) | every program except hello | |
-| `it` (D0009) | grep-lite, calc, json-pretty, shapes, bank-transfer, csv-to-json, log-analyzer | game-of-life |
+| `it` (D0009) | every program except hello, word-count and config-loader | |
 | A block that ignores its argument (D0026) | config-loader | |
 | Pipe `\|>` into a function (D0025) | calc, bank-transfer, csv-to-json, log-analyzer | |
 | Pipe into a call, `x \|> f(y)` (D0025) | log-analyzer | |
-| Functions and constructors as values | calc, json-pretty, csv-to-json, log-analyzer | |
+| Functions and constructors as values | calc, json-pretty, csv-to-json, log-analyzer, todo-cli | |
 | `extend` blocks, scoped by import | | string-ext |
 
 ### Mutable value semantics and loops
@@ -83,50 +86,53 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Feature | Used by | Planned |
 | --- | --- | --- |
 | `let` and `var` | every program | |
-| Index assignment on a `var` (`counts[w] = n`) | word-count, bank-transfer | |
-| Compound assignment (`+=`, `-=`) | grep-lite | rate-limiter |
+| Index assignment on a `var` (`counts[w] = n`) | word-count, bank-transfer, inventory | |
+| Assignment through fields and indexes (`self.items[i].done = true`, D0029) | markdown-lite, todo-cli, inventory | |
+| Compound assignment (`+=`, `-=`) | grep-lite, game-of-life, inventory | rate-limiter |
 | A `let` copy unaffected by later `var` updates | word-count | |
-| `for pattern in expr` (D0020) | grep-lite, word-count, calc, shapes, bank-transfer, config-loader, csv-to-json | |
-| `continue` | calc, config-loader | |
-| `break` | | game-of-life |
-| Self tail recursion as a loop (D0020) | calc | |
-| Ranges `a..b` | | game-of-life |
+| `for pattern in expr` (D0020) | every program except hello, json-pretty and log-analyzer | |
+| `continue` | calc, config-loader, frame-parser, game-of-life, inventory | |
+| `break` | game-of-life | |
+| Self tail recursion as a loop (D0020) | calc, frame-parser | |
+| Half-open ranges `a..b` (D0032) | game-of-life | |
 
 ### Text and binaries
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
 | String interpolation calling `show` (D0017) | every program | |
-| Nested strings inside interpolation | json-pretty, log-analyzer | |
-| Escapes in strings | hello, json-pretty, csv-to-json | |
-| Triple-quoted strings | | markdown-lite |
-| Raw strings `r"..."` | | markdown-lite |
-| Regex literals | grep-lite, word-count, calc, bank-transfer, config-loader, csv-to-json, log-analyzer | |
+| Nested strings inside interpolation | json-pretty, log-analyzer, markdown-lite, todo-cli | |
+| Escapes in strings | hello, json-pretty, csv-to-json, markdown-lite, frame-parser | |
+| Triple-quoted strings | markdown-lite | |
+| Raw strings `r"..."` | markdown-lite | |
+| Regex literals | every program except hello, json-pretty, shapes, frame-parser and game-of-life | |
 | `=~` | grep-lite, config-loader | |
-| Named captures as typed fields | grep-lite, bank-transfer, config-loader, log-analyzer | |
-| Optional captures typed `String?` | csv-to-json | |
-| Regex patterns in `match` | calc, csv-to-json | |
-| Regex patterns binding captures | | url-shortener |
-| No `Char` type (D0018) | json-pretty | |
+| Named captures as typed fields | grep-lite, bank-transfer, config-loader, log-analyzer, markdown-lite, todo-cli | |
+| Optional captures typed `String?` | csv-to-json, todo-cli | |
+| Regex patterns in `match` | calc, csv-to-json, markdown-lite, inventory | |
+| Regex patterns binding captures | markdown-lite, inventory | url-shortener |
+| No `Char` type (D0018) | json-pretty, game-of-life | |
 | Built-in sigils `~d`, `~u`, `~v` | config-loader | |
 | User-defined sigils (D0024) | config-loader | |
-| Binary patterns `<<...>>`, sized integers, `Bytes` | | frame-parser |
+| Binary patterns and literals `<<...>>` (D0030) | frame-parser | |
+| Sized integers and `Bytes` | frame-parser | |
 
 ### Numbers and collections
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
 | `Int` | hello, calc, log-analyzer | |
+| Integer literals typed by context (D0031) | frame-parser | |
 | Overflow crashes the process | test | |
-| `Float` | json-pretty, shapes, csv-to-json | |
-| `Decimal` literals `19.99d` | bank-transfer | |
+| `Float` | json-pretty, shapes, csv-to-json, frame-parser | |
+| `Decimal` literals `19.99d` | bank-transfer, inventory | |
 | `BigInt` | | |
 | Durations `250ms` | | rate-limiter, traffic-light |
 | `**` and `PI` | shapes | |
-| List literals `[a, b]` | shapes, bank-transfer, config-loader | |
-| Indexing `xs[i]` | csv-to-json | |
-| Map literals `%{ k => v }` | word-count (`%{}`), log-analyzer | |
-| Maps keep insertion order | json-pretty, bank-transfer, log-analyzer | |
+| List literals `[a, b]` | shapes, bank-transfer, config-loader, markdown-lite, frame-parser, game-of-life, inventory | |
+| Indexing `xs[i]` | csv-to-json, todo-cli | |
+| Map literals `%{ k => v }` | word-count (`%{}`), log-analyzer, inventory | |
+| Maps keep insertion order | json-pretty, bank-transfer, log-analyzer, inventory | |
 
 ### Actors
 
@@ -147,24 +153,24 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 
 | Feature | Used by | Planned |
 | --- | --- | --- |
-| `env.fs`, attenuation (`dir`, `read_only`) | | todo-cli |
+| `env.fs`, attenuation (`dir`, `read_only`) | todo-cli | |
 | `env.clock` | | rate-limiter |
 | `env.random` | | url-shortener |
 | `env.net`, `only(hosts:)` | | url-shortener, http-retry (phase 4) |
 | `env.vars`, `env.os` | | |
-| `comptime` functions | config-loader (a sigil) | inventory |
+| `comptime` functions (D0033) | config-loader (a sigil), inventory | |
 | `test` blocks, `forall`, `assert` | | list-props |
 | `simulate` and seeds | | (phase 2) |
 | `Mori.eval` with granted capabilities | | plugin-sandbox (phase 2) |
 | `todo` holes | | |
 | `dbg(value)` | | |
-| `panic` | | kv-store |
+| `panic` | inventory (inside `comptime`) | kv-store |
 | `on upgrade` for hot reload | | |
 | `unsafe`, `extern "C"` | | |
 
 Rows with nothing under "Used by" or "Planned" need a program, or a decision to cut them,
-before the gate: message protocols, `BigInt`, `env.vars` and `env.os`, `todo`, `dbg`,
-`on upgrade`, `unsafe` and `extern "C"`.
+before the gate: user-defined derives, message protocols, `BigInt`, `env.vars` and
+`env.os`, `todo`, `dbg`, `on upgrade`, `unsafe` and `extern "C"`.
 
 ## Library surface
 
@@ -181,6 +187,21 @@ to provide. Each entry names its first user.
 - In a module, `env.stdio` provides the same three: `env.stdio.print(...)`,
   `env.stdio.lines()` and `env.stdio.read_all()`. (bank-transfer)
 
+### std/fs
+
+- `env.fs.dir(_ path: String) -> Dir` returns a handle that reaches only that directory and
+  what is under it. Nothing is touched until it is used. (todo-cli)
+- `Dir.create() -> Result[(), FsError]` creates the directory and any missing parents.
+- `Dir.read_only() -> Dir[Read]` returns a handle that can read but not write. A `Dir` can do
+  both; how the checker relates `Dir` and `Dir[Read]` is for M6 to settle.
+- `read(_ name: String) -> Result[String, FsError]` on both, and
+  `write(_ name: String, text: String) -> Result[(), FsError]` on `Dir` only. A name that
+  leads outside the directory, through `..` or an absolute path, fails with `Outside`.
+- `FsError` has `NotFound(String)` and `Outside(String, dir: String)`, among others, and
+  shows `Outside` as `../secrets.txt is outside todo-data`.
+- `std/fs` exports `Dir`, `Read`, `FsError` and its constructors.
+- A corpus program runs in an empty temporary directory (`examples/README.md`).
+
 ### String
 
 - `length() -> Int` counts Unicode scalar values. (hello)
@@ -191,6 +212,14 @@ to provide. Each entry names its first user.
 - `replace(_ target: String, with: String) -> String` replaces every occurrence.
   (csv-to-json)
 - `chars() -> List[String]`, one string per Unicode scalar value (D0018). (json-pretty)
+- `split(_ separator: String) -> List[String]`, keeping empty pieces, and
+  `lines() -> List[String]`, as `stdin.lines()` splits. (markdown-lite, todo-cli)
+- `strip_suffix(_ suffix: String) -> String?`, `None` when the text does not end with it.
+  (markdown-lite)
+- `replace(matches pattern: Regex, with: (Match) -> String) -> String` replaces every
+  non-overlapping match, left to right, with what the block returns for it. The block's
+  argument has the regex's typed fields. (markdown-lite)
+- `String.from_utf8(_ bytes: Bytes) -> String?`. (frame-parser)
 - `scan(_ pattern: Regex) -> List[String]`, every match's text, as Ruby's `scan`. (word-count)
 - `to_int() -> Int?`, `to_float() -> Float?` and `to_decimal() -> Decimal?`, `None` when the
   text is not that kind of number or does not fit. (calc, csv-to-json, bank-transfer)
@@ -206,17 +235,24 @@ to provide. Each entry names its first user.
 
 ### List
 
-- `length()`, `get(_ index: Int) -> T?`, `take(_ count: Int)`, `drop(_ count: Int)`.
-  `xs[i]` crashes when `i` is out of range. (grep-lite, calc, word-count, csv-to-json)
-- `map`, `filter_map`, `count`, `sorted_by` (stable, by a key that implements `Ord`).
-  (calc, grep-lite, word-count, log-analyzer)
-- `append(_ item: T)` is a `var self` method that adds to the end (D0029). (csv-to-json)
+- `length()`, `is_empty()`, `get(_ index: Int) -> T?`, `take(_ count: Int)`,
+  `drop(_ count: Int)`. `get` returns `None` for any index out of range, negative ones
+  included, and `xs[i]` crashes there. (grep-lite, calc, word-count, csv-to-json,
+  game-of-life)
+- `map`, `filter`, `filter_map`, `count`, and `sorted_by` (stable, by a key that implements
+  `Ord`). (calc, grep-lite, word-count, log-analyzer, inventory)
+- `append(_ item: T)` is a `var self` method that adds to the end; `appended(_ item: T) ->
+  List[T]` returns a longer copy (D0029). (csv-to-json, frame-parser)
+- `remove(at index: Int) -> T` is a `var self` method that takes an element out and returns
+  it; it crashes when `index` is out of range. (todo-cli)
+- `fold(_ initial: A, _ step: (A, T) -> A) -> A`. (frame-parser)
+- `index_of(_ item: T) -> Int?` for `T: Eq`, the first position. (game-of-life)
 - `enumerate() -> List[(Int, T)]`, counting from 0. (grep-lite)
 - `zip(_ other: List[U]) -> List[(T, U)]`, as long as the shorter list. (csv-to-json)
 - `group_by(_ key: (T) -> K) -> Map[K, List[T]]`, keys in the order they first appear.
   (log-analyzer)
-- `sum()` on `List[Int]` and `List[Float]`; `max() -> T?` for `T: Ord`. (shapes,
-  log-analyzer)
+- `sum()` on lists of `Int`, `Float` and `Decimal`; `max() -> T?` for `T: Ord`. (shapes,
+  log-analyzer, inventory)
 - `join(_ separator: String) -> String` on `List[String]`. (json-pretty)
 
 ### Map
@@ -226,6 +262,9 @@ to provide. Each entry names its first user.
   (word-count, json-pretty, bank-transfer)
 - `Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]`. A repeated key keeps its first
   position and its last value. (bank-transfer)
+- `contains_key(_ key: K) -> Bool`. (inventory)
+- Reading `m[k]` crashes when `k` is missing, as a list index does, so `m[k].count += 1`
+  needs the key to exist. Assigning `m[k] = v` adds a missing key at the end. (inventory)
 
 ### Option and Result
 
@@ -242,7 +281,28 @@ to provide. Each entry names its first user.
   sorting by a Float never fails. (shapes)
 - `Decimal`: exact `+` and `-`, comparison, `places() -> Int` (digits after the point, as
   written), and `to_fixed(_ places: Int) -> String`. (bank-transfer)
+- `Decimal` also has exact `*` and `sum()`, and shows with its places as written:
+  `59.00d` shows as `59.00`. `Int.to_decimal() -> Decimal`. (inventory)
+- Sized integers `Int8` to `UInt64` show in decimal and convert with `to_int()` and
+  `to_float()`. Their arithmetic is overflow-checked; `wrapping_add(_ other: Self) -> Self`
+  wraps instead. (frame-parser)
 - Tuples implement `Ord` lexicographically, so they work as sort keys. (word-count)
+- A `Range` (D0032) iterates in `for` and has the copying list methods. (game-of-life)
+
+### Bytes
+
+- `Bytes.from_hex(_ text: String) -> Bytes?` reads two hex digits per byte, in either case,
+  with optional whitespace between bytes. (frame-parser)
+- `to_hex() -> String`, lowercase with no separators; `length()`, `is_empty()`,
+  `take(_ count: Int) -> Bytes`, and `to_list() -> List[UInt8]`. (frame-parser)
+
+### Built-in derives
+
+- `Eq` compares field by field. (game-of-life)
+- `Show` writes the value as the code that builds it, labels as at construction (D0007):
+  `Ship("TEA-01", count: 9)` or `Point { x: 1, y: 2 }`. `String` fields are quoted, with
+  escapes; every other field uses its own `show`. (inventory)
+- `Json` is described under std/json. (csv-to-json)
 
 ### Prelude types with sigils
 
@@ -262,7 +322,8 @@ to provide. Each entry names its first user.
   Array(List[Value]) | Object(Map[String, Value])`, with object keys in document order.
   (json-pretty)
 - `json.encode[T: Json](_ value: T) -> String`, compact, with record fields in declaration
-  order and strings written as UTF-8. (csv-to-json)
+  order and strings written as UTF-8. A `Decimal` is a JSON number with its places as
+  written. (csv-to-json, inventory)
 - `json.from_value[T: Json](_ value: Value) -> Result[T, Error]`. It checks record fields in
   declaration order and reports the first problem as `year: expected an integer, found a
   string` or `year: missing`. A `Float` field accepts an integer; unknown fields are

@@ -1,0 +1,18 @@
+# Field notes on Mori
+
+Mori is a **small** language for actors and values.
+It reads like a script and checks like a compiler.
+
+## What it *keeps*
+
+- Values never change behind your back
+- Actors own their state
+* Capabilities are handed down: see [the design](docs/design.md)
+
+Run `mori run hello.mori` to try it. Code spans keep `a < b && *c*` as written.
+A line that ends in a backslash \
+breaks before the next one.
+
+### Escaping
+
+Tom & Jerry <3 HTML.

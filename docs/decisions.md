@@ -391,3 +391,75 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   `self` are ruled out until a program needs one. A copying call used as a statement, such
   as `xs.sorted()`, does nothing; a warning for discarded results, as Swift gives, would
   catch it and needs its own record.
+
+## D0030 · Binary literals and patterns
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** frame-parser takes frames apart and builds acknowledgements. The design shows
+  one pattern, `<<0xCA, 0xFE, version: u8, len: u16be, body: bytes(len), rest: bytes>>`,
+  and D0006 reserves `<<` and `>>` for it.
+- **Decision:** `<<` segments `>>` builds a `Bytes` as an expression and matches one as a
+  pattern. A segment is a value with an optional kind, `value: kind`.
+  - The kinds are `u8` and `i8`; `u16`, `i16`, `u32`, `i32`, `u64` and `i64`, each followed
+    by `be` or `le`; `bytes(n)`, exactly `n` bytes; and `bytes`, every byte left, which can
+    only be the last segment. A segment without a kind is `u8`. Kind names are read only
+    after a `:` inside `<< >>`, so they are not keywords.
+  - In a pattern, a segment's value is an integer literal, which must match; a name, which
+    binds; or `_`. An integer kind binds its sized type (`u8` binds a `UInt8`, `i16be` an
+    `Int16`), and `bytes` kinds bind `Bytes`. `bytes(n)` may use a name bound earlier in the
+    same pattern, of any integer type. A pattern matches only if its segments use every
+    byte, so one that accepts more ends with `rest: bytes` or `_: bytes`.
+  - In an expression, a segment's value is a postfix expression; anything else is
+    parenthesized (`<<(n + 1): u16be>>`). An integer kind takes a value of any integer type
+    and crashes the program if it does not fit, as overflow does. `bytes` takes a `Bytes`;
+    `bytes(n)` is pattern-only.
+- **Consequences:** Erlang's sub-byte fields (`x:3`), floats and UTF-8 segments are left out
+  until a program needs them.
+
+## D0031 · Integer literals take their type from context
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** frame-parser matches a `UInt8` kind against `1`, folds a checksum starting
+  from `0`, and compares the result with a `UInt8` from the frame.
+- **Decision:** An integer literal can have any integer type, from `Int8` to `UInt64`,
+  `Int` or `BigInt`. Inference chooses it like any other type, and a literal that nothing
+  constrains is an `Int`. A literal that does not fit its type is a compile error, such as
+  `300` where a `UInt8` is expected. An integer literal never becomes a `Float` or a
+  `Decimal`; those are written `2.0` and `2d`.
+- **Consequences:** This is Rust's rule. `fold(0) { sum, byte -> sum.wrapping_add(byte) }`
+  needs no annotation. Values of different number types still need explicit conversions,
+  such as `tenths.to_float()`, because operators take two operands of one type (D0028).
+
+## D0032 · Ranges are half-open
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** game-of-life visits the rows around a cell, and its generations, with
+  ranges. The design's one range, `(1..100).map { ... }`, reads either way.
+- **Decision:** `a..b` is the integers from `a` up to but not including `b`, as in Rust,
+  Python's `range` and Swift's `..<`. Both ends are `Int`, and the range is empty when `b`
+  is not greater than `a`. A range is a value of type `Range`, which `for` iterates and
+  which has the list methods that do not change their receiver, such as `map`. There is no
+  inclusive form.
+- **Consequences:** `0..xs.length()` covers a list's indexes, and the cells around `row` are
+  `(row - 1)..(row + 2)`. Readers from Ruby, Elixir and Kotlin, where `..` includes its end,
+  will misread `1..100`, which here has 99 numbers. The design's limiter test then sends 99
+  requests, which its assertion does not mind.
+
+## D0033 · Calling a `comptime` function
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** inventory checks its catalog for repeated SKUs and missing prices while
+  compiling. D0024 covers sigils only, and the design names `comptime` after Zig.
+- **Decision:** A `comptime fn` runs only while compiling.
+  - Each call to one from ordinary code runs in the compiler, and the program holds the
+    result as a constant. A call from another `comptime` function runs as part of it.
+  - The call's arguments must be constants: literals, sigils, and constructors and list,
+    map, tuple and record literals made of constants.
+  - It can call any function that needs no capability, and it receives none, so it cannot
+    do IO (D0024).
+  - A panic while it runs is a compile error at the call, with the panic's message.
+  - Its result cannot contain a function, a `Ref` or a capability, because the program
+    stores it as data.
+- **Consequences:** A bad catalog fails the build, not the run. Running these calls needs the
+  M7 interpreter; until then M6 types them without running them. User-defined derives,
+  which would be `comptime` functions over a type's fields, remain unspecified.

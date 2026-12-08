@@ -9,6 +9,8 @@ and `docs/coverage.md` maps each design feature to the programs that use it.
   exercises. A script may start with a `#!` line before that comment.
 - `NAME.out` is its exact expected output.
 - `NAME.in`, when present, is fed to the program as standard input.
+- A program runs in an empty temporary directory, so any files it writes start fresh on
+  every run.
 - A program that needs a later phase starts with `// requires: phase2` or
   `// requires: phase4`, and the corpus runner skips it.
 - Programs use only features in `docs/design.md`, read as `docs/decisions.md` settles it.

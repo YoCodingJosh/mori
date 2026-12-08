@@ -1,0 +1,18 @@
+Receive("TEA-01", count: 12)
+Receive("MUG-02", count: 6)
+Receive("POT-03", count: 2)
+Ship("TEA-01", count: 9)
+Ship("MUG-02", count: 7) refused: only 6 on hand
+Reprice("POT-03", to: 59.00)
+Receive("PEN-07", count: 3) refused: there is no product PEN-07
+skipped `count TEA-01`
+Ship("MUG-02", count: 3)
+Reprice("TEA-01", to: 0.00) refused: 0.00 is not a price
+Receive("WHISK-04", count: 10)
+Ship("WHISK-04", count: 8)
+
+TEA-01   Sencha tea    3 at 12.50
+MUG-02   Stoneware mug 3 at 18.00
+POT-03   Cast iron pot 2 at 59.00
+WHISK-04 Bamboo whisk  2 at 9.25
+{"products":4,"units":10,"value":228.00,"reorder":["TEA-01","MUG-02","WHISK-04"]}

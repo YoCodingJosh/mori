@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Field notes on Mori</title>
+</head>
+<body>
+<h1>Field notes on Mori</h1>
+<p>Mori is a <strong>small</strong> language for actors and values.
+It reads like a script and checks like a compiler.</p>
+<h2>What it <em>keeps</em></h2>
+<ul>
+  <li>Values never change behind your back</li>
+  <li>Actors own their state</li>
+  <li>Capabilities are handed down: see <a href="docs/design.md">the design</a></li>
+</ul>
+<p>Run <code>mori run hello.mori</code> to try it. Code spans keep <code>a &lt; b &amp;&amp; *c*</code> as written.
+A line that ends in a backslash<br>
+breaks before the next one.</p>
+<h3>Escaping</h3>
+<p>Tom &amp; Jerry &lt;3 HTML.</p>
+</body>
+</html>

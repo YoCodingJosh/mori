@@ -1,0 +1,121 @@
+// inventory: applies the stock movements on standard input to a warehouse, then prints the
+// stock on hand and a JSON summary naming what to reorder. The catalog is checked while
+// compiling, records change through `var self` methods and record update, and derived
+// `Show` and `Json` write the output.
+
+module Inventory
+
+import std/json
+
+pub type Product = { sku: String, name: String, price: Decimal, reorder_at: Int }
+
+/// A product and the units of it on hand.
+pub type Entry = { product: Product, count: Int }
+
+/// Every product in the catalog, by SKU, in catalog order.
+pub type Warehouse = { entries: Map[String, Entry] }
+
+/// One line of input. Derived `Show` writes it back as code: `Ship("TEA-01", count: 9)`.
+pub type Movement =
+  | Receive(String, count: Int)
+  | Ship(String, count: Int)
+  | Reprice(String, to: Decimal)
+  derive(Show)
+
+pub type Summary = {
+  products: Int,
+  units: Int,
+  value: Decimal,
+  reorder: List[String],
+} derive(Json)
+
+/// Builds the warehouse's entries while compiling. A repeated SKU or a price that is not
+/// positive fails the build, so the running program never sees one.
+comptime fn catalog(products: List[Product]) -> Map[String, Entry] {
+  var entries: Map[String, Entry] = %{}
+  for product in products {
+    panic("SKU #{product.sku} appears twice") if entries.contains_key(product.sku)
+    panic("#{product.sku} has no price") if product.price <= 0.00d
+    entries[product.sku] = Entry { product, count: 0 }
+  }
+  entries
+}
+
+/// Returns a copy with a new price. The name is a participle because it changes nothing
+/// (D0029).
+pub fn Product.repriced(self, to price: Decimal) -> Result[Product, String] {
+  return Err("#{price} is not a price") if price <= 0.00d
+  Ok({ ..self, price })
+}
+
+fn Warehouse.entry(self, sku: String) -> Result[Entry, String] {
+  self.entries.get(sku).ok_or("there is no product #{sku}")
+}
+
+/// Applies one movement. A movement that is refused changes nothing.
+pub fn Warehouse.apply(var self, movement: Movement) -> Result[(), String] {
+  match movement {
+    Receive(sku, count) -> {
+      let _ = self.entry(sku)?
+      self.entries[sku].count += count
+    }
+    Ship(sku, count) -> {
+      let entry = self.entry(sku)?
+      return Err("only #{entry.count} on hand") if entry.count < count
+      self.entries[sku].count -= count
+    }
+    Reprice(sku, price) -> {
+      let entry = self.entry(sku)?
+      self.entries[sku].product = entry.product.repriced(to: price)?
+    }
+  }
+  Ok(())
+}
+
+pub fn Warehouse.summary(self) -> Summary {
+  let entries = self.entries.values()
+  Summary {
+    products: entries.length(),
+    units: entries.map { it.count }.sum(),
+    value: entries.map { it.product.price * it.count.to_decimal() }.sum(),
+    reorder: entries.filter { it.count <= it.product.reorder_at }.map { it.product.sku },
+  }
+}
+
+fn parse(line: String) -> Movement? {
+  match line {
+    /^receive (?<sku>\S+) (?<count>\d+)$/ -> Some(Receive(sku, count: count.to_int()?))
+    /^ship (?<sku>\S+) (?<count>\d+)$/    -> Some(Ship(sku, count: count.to_int()?))
+    /^reprice (?<sku>\S+) (?<price>\S+)$/ -> Some(Reprice(sku, to: price.to_decimal()?))
+    _                                     -> None
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  var warehouse = Warehouse {
+    entries: catalog([
+      Product { sku: "TEA-01", name: "Sencha tea", price: 12.50d, reorder_at: 5 },
+      Product { sku: "MUG-02", name: "Stoneware mug", price: 18.00d, reorder_at: 4 },
+      Product { sku: "POT-03", name: "Cast iron pot", price: 64.00d, reorder_at: 1 },
+      Product { sku: "WHISK-04", name: "Bamboo whisk", price: 9.25d, reorder_at: 2 },
+    ]),
+  }
+  for line in env.stdio.lines() {
+    let Some(movement) = parse(line) else {
+      env.stdio.print("skipped `#{line}`")
+      continue
+    }
+    match warehouse.apply(movement) {
+      Ok(_)        -> env.stdio.print("#{movement}")
+      Err(problem) -> env.stdio.print("#{movement} refused: #{problem}")
+    }
+  }
+  env.stdio.print("")
+  for entry in warehouse.entries.values() {
+    let product = entry.product
+    let label = "#{product.sku.pad_right(8)} #{product.name.pad_right(13)}"
+    env.stdio.print("#{label} #{entry.count} at #{product.price.to_fixed(2)}")
+  }
+  env.stdio.print(json.encode(warehouse.summary()))
+  Ok(())
+}

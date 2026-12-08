@@ -1,0 +1,128 @@
+// todo-cli: keeps a to-do list in `todo-data/todo.txt`, running the commands on standard
+// input (`add`, `done`, `undo`, `remove` and `list`) and saving the list at the end. `main`
+// narrows its file system access to one directory, and passes a read-only view of it to
+// the code that only reads. Every failure is a value: a bad command is reported and
+// skipped, and a file system error ends the program.
+
+module Todo
+
+import std/fs.{Dir, Read, FsError, NotFound}
+
+type Item = { title: String, done: Bool }
+
+fn Item.mark(self) -> String {
+  if self.done { "x" } else { " " }
+}
+
+type Command =
+  | Add(String)
+  | Check(Int)
+  | Uncheck(Int)
+  | Remove(Int)
+  | Print
+
+type TodoList = { items: List[Item] }
+
+/// Reads a command such as `done 2`. The argument is optional in the pattern, so `m.rest`
+/// is a `String?`.
+fn parse(line: String) -> Result[Command, String] {
+  let Some(m) = /^(?<verb>\w+)(?:\s+(?<rest>.*))?$/.find(line.trim()) else {
+    return Err("expected a command")
+  }
+  let rest = m.rest?.trim() ?? ""
+  match m.verb {
+    "add"    -> if rest.is_empty() { Err("add needs a title") } else { Ok(Add(rest)) }
+    "done"   -> Ok(Check(number(rest)?))
+    "undo"   -> Ok(Uncheck(number(rest)?))
+    "remove" -> Ok(Remove(number(rest)?))
+    "list"   -> Ok(Print)
+    verb     -> Err("unknown command `#{verb}`")
+  }
+}
+
+fn number(text: String) -> Result[Int, String] {
+  text.to_int().ok_or("`#{text}` is not an item number")
+}
+
+/// Turns an item number, counted from 1, into an index into `items`.
+fn TodoList.index(self, number: Int) -> Result[Int, String] {
+  return Err("there is no item #{number}") if number < 1 || number > self.items.length()
+  Ok(number - 1)
+}
+
+/// Runs one command line and returns what to print. A command that fails changes nothing.
+fn TodoList.run(var self, line: String) -> Result[String, String] {
+  match parse(line)? {
+    Add(title) -> {
+      self.items.append(Item { title, done: false })
+      Ok("added #{self.items.length()}. #{title}")
+    }
+    Check(number) -> {
+      let index = self.index(number)?
+      self.items[index].done = true
+      Ok("done: #{self.items[index].title}")
+    }
+    Uncheck(number) -> {
+      let index = self.index(number)?
+      self.items[index].done = false
+      Ok("not done: #{self.items[index].title}")
+    }
+    Remove(number) -> {
+      let index = self.index(number)?
+      let item = self.items.remove(at: index)
+      Ok("removed #{item.title}")
+    }
+    Print -> Ok(self.render())
+  }
+}
+
+fn TodoList.render(self) -> String {
+  return "nothing to do" if self.items.is_empty()
+  self.items.enumerate().map { (index, item) -> "#{index + 1}. [#{item.mark()}] #{item.title}" }
+    .join("\n")
+}
+
+/// Saves one item per line: `[x] title` when it is done, `[ ] title` when it is not.
+fn TodoList.save(self, to dir: Dir) -> Result[(), FsError] {
+  let lines = self.items.map { "[#{it.mark()}] #{it.title}" }
+  dir.write("todo.txt", text: "#{lines.join("\n")}\n")
+}
+
+/// Loads the saved list, or an empty one when there is no file yet. A line that is not an
+/// item is skipped.
+fn load(dir: Dir[Read]) -> Result[TodoList, FsError] {
+  let text = match dir.read("todo.txt") {
+    Ok(text)         -> text
+    Err(NotFound(_)) -> ""
+    Err(error)       -> return Err(error)
+  }
+  Ok(TodoList { items: text.lines().filter_map(parse_item) })
+}
+
+fn parse_item(line: String) -> Item? {
+  let Some(m) = /^\[(?<mark>[ x])\] (?<title>.+)$/.find(line) else { return None }
+  Some(Item { title: m.title, done: m.mark == "x" })
+}
+
+pub fn main(env: Env) -> Result[(), FsError] {
+  let home = env.fs.dir("todo-data")
+  home.create()?
+  var list = load(home.read_only())?
+  for line in env.stdio.lines() {
+    env.stdio.print("> #{line}")
+    match list.run(line) {
+      Ok(text)     -> env.stdio.print(text)
+      Err(problem) -> env.stdio.print("error: #{problem}")
+    }
+  }
+  list.save(to: home)?
+  env.stdio.print("")
+  let saved = load(home.read_only())?
+  env.stdio.print("saved #{saved.items.length()} items:")
+  env.stdio.print(saved.render())
+  match home.read_only().read("../secrets.txt") {
+    Ok(_)      -> env.stdio.print("read a file outside todo-data")
+    Err(error) -> env.stdio.print("refused: #{error}")
+  }
+  Ok(())
+}

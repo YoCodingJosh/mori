@@ -4,9 +4,9 @@ This file is the source of truth for Mori's syntax. Until it covers a construct,
 `docs/design.md` is the spec for it.
 
 **Status:** draft. The lexical structure covers the whole design. The syntax covers the
-constructs in corpus batches 1 and 2 (hello through log-analyzer); the section "Not yet
-specified" lists what later batches add. Rules marked `Dnnnn` are
-explained in `docs/decisions.md`.
+constructs in corpus batches 1 to 3 (hello through inventory); the section "Not yet
+specified" lists what later batches add. Rules marked `Dnnnn` are explained in
+`docs/decisions.md`.
 
 ## Notation
 
@@ -69,7 +69,8 @@ exponent = ( "e" | "E" ) [ "+" | "-" ] digits ;
 
 `1_000`, `0xCA`, `4.5`, `19.99d` and `250ms` are examples. A float needs a digit on each
 side of its dot, so `1..10` lexes as a range. Any other letter directly after a number is
-an "unknown suffix" error, and lexing continues after it.
+an "unknown suffix" error, and lexing continues after it. An integer literal takes any
+integer type that inference asks for, and is an `Int` otherwise (D0031).
 
 ### Strings
 
@@ -91,7 +92,10 @@ SIGIL = "~" LOWER_IDENT STRING ;
 - A raw string has no escapes and no interpolation, and cannot contain `"`.
 - In a triple-quoted string, the whitespace before the closing `"""` is removed from the
   start of every line, and the newlines right after the opening `"""` and right before the
-  closing one are dropped. Interpolation works as in other strings.
+  closing one are dropped. Every other line must start with that whitespace or be blank.
+  The indentation is removed from the source text before interpolation, so interpolated
+  text is never re-indented. A triple-quoted string may contain `"` and `""`, and ends at
+  the first `"""`.
 - A sigil's string has no interpolation. The sigil's name chooses the compile-time check
   (`~d` dates, `~u` URLs, `~v` versions).
 
@@ -107,6 +111,7 @@ an expression or pattern can begin (D0002). The text between the slashes follows
 syntax in `lib/syntax/regex.ml` (M5): character classes, `\d \w \s` and their negations,
 anchors, quantifiers including `{m,n}`, non-capturing groups `(?:...)`, and named groups
 `(?<name>...)`. The trailing letters are flags; `i`, `m` and `s` are the only valid ones.
+A regex literal never interpolates, so in `/^#{1,6} /` the `#{1,6}` is a quantifier.
 
 Matching follows Perl's leftmost-first rule: of the matches that start earliest, the one
 the pattern reaches first wins, trying alternatives left to right and quantifiers
@@ -187,7 +192,8 @@ fn_member     = "fn" LOWER_IDENT [ type_params ] "(" params ")" [ "->" type ] bo
   defines the protocol or the type.
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`.
-- Every variant starts with `|`, including the first.
+- Every variant starts with `|`, including the first. A variant type's `derive` may go on
+  its own line after the last variant.
 - `type_body = type` is allowed only with `opaque` until type aliases are decided.
 
 ## 5. Statements
@@ -257,11 +263,14 @@ primary     = literal | LOWER_IDENT | qualified | "self"
             | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
             | "[" [ expr { "," expr } [ "," ] ] "]"
             | "%{" [ entry { "," entry } [ "," ] ] "}"
-            | record_lit | block | if_expr | match_expr | "todo" ;
+            | record_lit | block | if_expr | match_expr | binary | "todo" ;
 qualified   = [ LOWER_IDENT "." ] UPPER_IDENT ;
 literal     = INT | FLOAT | DECIMAL | DURATION | STRING | RAW_STRING | TRIPLE_STRING
             | SIGIL | REGEX | "true" | "false" ;
 entry       = expr "=>" expr ;
+
+binary      = "<<" [ segment { "," segment } [ "," ] ] ">>" ;
+segment     = postfix [ ":" LOWER_IDENT ] ;
 
 record_lit  = qualified "{" [ field_init { "," field_init } [ "," ] ] "}"
             | "{" ".." expr { "," field_init } [ "," ] "}"
@@ -277,7 +286,17 @@ arm         = pattern "->" ( body | expr ) ;
 ```
 
 - A call's trailing block must start on the callee's line (D0004). A trailing block after
-  `(...)` becomes the last argument: `Server.listen(net, port: 8080) { req -> ... }`.
+  `(...)` becomes the last argument, whatever that parameter's label:
+  `text.replace(matches: /\*(?<inner>[^*]+)\*/) { "<em>#{it.inner}</em>" }` passes the
+  block as `with:`.
+- `a?.name` and `a?.m(...)` are `None` when `a` is `None`, and otherwise read the field or
+  call the method on the value inside. A result that is already an option is not wrapped
+  again, so `rows.get(r)?.get(c)` is a `Bool?`.
+- `a..b` is half-open: it runs from `a` up to but not including `b` (D0032).
+- In a binary literal, a segment's kind is `u8`, `i8`, `u16be` and the like, or `bytes`;
+  `u8` is the default (D0030).
+- A call to a `comptime fn` runs while compiling, and its arguments must be constants
+  (D0033).
 - `.name` followed by `(` or a trailing block is a method call; otherwise it reads a field.
 - `field_init` without a value is a pun: `Parser { tokens, next: 0 }`.
 - A block is a closure (D0011). It has parameters if its first line, up to a top-level
@@ -291,14 +310,21 @@ arm         = pattern "->" ( body | expr ) ;
 ```
 pattern     = "_" | LOWER_IDENT | literal_pat | REGEX
             | qualified [ "(" pattern { "," pattern } [ "," ] ")" ]
-            | "(" pattern "," pattern { "," pattern } [ "," ] ")" ;
+            | "(" pattern "," pattern { "," pattern } [ "," ] ")"
+            | binary_pat ;
 literal_pat = [ "-" ] INT | [ "-" ] FLOAT | STRING | "true" | "false" ;
+binary_pat  = "<<" [ pat_segment { "," pat_segment } [ "," ] ] ">>" ;
+pat_segment = ( [ "-" ] INT | LOWER_IDENT | "_" ) [ ":" seg_kind ] ;
+seg_kind    = LOWER_IDENT [ "(" ( INT | LOWER_IDENT ) ")" ] ;
 ```
 
 - A lowercase name binds; a capitalized name is a constructor, qualified by module when it
   is imported that way (D0014).
 - Constructor patterns are positional, and take no labels (D0007).
-- A string pattern cannot interpolate.
+- A string pattern cannot interpolate. An integer pattern takes the scrutinee's integer
+  type, so `1` matches a `UInt8` (D0031).
+- A binary pattern matches only if its segments use every byte. `bytes(n)` may name an
+  integer bound earlier in the same pattern (D0030).
 - A regex pattern matches a `String` and binds each named group as a variable: `String` when
   the group always takes part in a match, `String?` when it sits inside an optional group or
   one branch of an alternation. A regex pattern can fail, so it cannot appear where D0016
@@ -326,8 +352,9 @@ Later batches bring these, and each gets its grammar when a program first uses i
 - Message protocols, whose members are `on` handlers (batch 4).
 - `extend` blocks (batch 4, string-ext).
 - `test`, `forall` and `assert` (batch 4, list-props).
-- Binary literals and patterns, `<<...>>` (batch 3, frame-parser).
-- `comptime` beyond sigils, and `derive` beyond built-in names (batch 3, inventory).
-- Record patterns, and whether `..` ranges include their end.
+- User-defined derives, which `derive` beyond the built-in names would need.
+- Record patterns.
+- Whether `return` inside a block returns from the block or from the function around it.
+- Command-line arguments, which `Env` does not provide.
 - `Self` in protocols, which the prelude's `Eq` and `Ord` will need.
 - Module-level constants, type aliases, `unsafe` and `extern`.

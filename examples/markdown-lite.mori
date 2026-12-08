@@ -1,0 +1,93 @@
+// markdown-lite: converts a small part of Markdown on standard input to an HTML page:
+// headings, paragraphs, bullet lists, code spans, strong and emphasized text, links, and
+// hard line breaks. Regex patterns in `match` classify each line, a `var self` method builds
+// the page, and a triple-quoted string lays out the HTML around it.
+
+/// The HTML written so far, plus the paragraph or list still open. At most one of
+/// `paragraph` and `items` holds anything.
+type Page = {
+  title: String?,
+  html: List[String],
+  paragraph: List[String],
+  items: List[String],
+}
+
+/// Writes out the open paragraph or list, if there is one.
+fn Page.close(var self) {
+  if !self.paragraph.is_empty() {
+    self.html.append("<p>#{self.paragraph.join("\n")}</p>")
+    self.paragraph = []
+  }
+  if !self.items.is_empty() {
+    self.html.append("<ul>")
+    for item in self.items {
+      self.html.append("  <li>#{item}</li>")
+    }
+    self.html.append("</ul>")
+    self.items = []
+  }
+}
+
+fn Page.add(var self, line: String) {
+  match line {
+    /^\s*$/                            -> self.close()
+    /^(?<marks>#{1,6})\s+(?<text>.+)$/ -> {
+      self.close()
+      self.title = Some(self.title ?? escape(text))
+      let level = marks.length()
+      self.html.append("<h#{level}>#{inline(text)}</h#{level}>")
+    }
+    /^[-*]\s+(?<text>.+)$/ -> {
+      if !self.paragraph.is_empty() { self.close() }
+      self.items.append(inline(text))
+    }
+    _ -> {
+      if !self.items.is_empty() { self.close() }
+      // A backslash at the end of a line is a hard break, as in CommonMark.
+      let text = line.trim()
+      let broken = text.strip_suffix(r"\").map { "#{inline(it.trim())}<br>" }
+      self.paragraph.append(broken ?? inline(text))
+    }
+  }
+}
+
+/// Escapes the characters that HTML text cannot contain as themselves.
+fn escape(text: String) -> String {
+  text.replace("&", with: "&amp;").replace("<", with: "&lt;").replace(">", with: "&gt;")
+}
+
+/// Formats one line of text. Backticks split it into code spans, which are left as they
+/// are, and the text between them, which gets emphasis and links.
+fn inline(text: String) -> String {
+  escape(text).split("`").enumerate().map { (index, piece) ->
+    if index % 2 == 1 { "<code>#{piece}</code>" } else { emphasize(piece) }
+  }.join("")
+}
+
+fn emphasize(text: String) -> String {
+  text
+    .replace(matches: /\*\*(?<inner>[^*]+)\*\*/) { "<strong>#{it.inner}</strong>" }
+    .replace(matches: /\*(?<inner>[^*]+)\*/) { "<em>#{it.inner}</em>" }
+    .replace(matches: /\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)/) { link ->
+      "<a href=\"#{link.url}\">#{link.label}</a>"
+    }
+}
+
+var page = Page { title: None, html: [], paragraph: [], items: [] }
+for line in stdin.lines() {
+  page.add(line)
+}
+page.close()
+
+print("""
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="utf-8">
+    <title>#{page.title ?? "Untitled"}</title>
+  </head>
+  <body>
+  #{page.html.join("\n")}
+  </body>
+  </html>
+  """)

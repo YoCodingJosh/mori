@@ -1,0 +1,93 @@
+// frame-parser: decodes packets of binary frames, given one packet per line of standard input
+// as hex, and prints each frame with the acknowledgement it would get. Binary patterns take
+// frames apart without hand-counted offsets, sized integers type their fields, and a binary
+// literal builds each acknowledgement.
+//
+// A frame is the magic bytes CA FE, a version (1), a kind, a 16-bit big-endian body length,
+// the body, and a checksum: the sum of the body's bytes, modulo 256.
+
+type Frame = { kind: UInt8, body: Bytes }
+
+type FrameError =
+  | BadMagic(Bytes)
+  | UnknownVersion(UInt8)
+  | Truncated(Int)
+  | BadChecksum(UInt8, expected: UInt8)
+
+/// Sized integers are overflow-checked like `Int`, so a sum that should wrap says so.
+fn checksum(body: Bytes) -> UInt8 {
+  body.to_list().fold(0) { sum, byte -> sum.wrapping_add(byte) }
+}
+
+/// Splits the first frame off a packet, returning it with the bytes that follow it.
+fn first_frame(packet: Bytes) -> Result[(Frame, Bytes), FrameError] {
+  match packet {
+    <<0xCA, 0xFE, 1, kind: u8, size: u16be, body: bytes(size), check: u8, rest: bytes>> -> {
+      let expected = checksum(body)
+      return Err(BadChecksum(check, expected: expected)) if check != expected
+      Ok((Frame { kind, body }, rest))
+    }
+    <<0xCA, 0xFE, 1, _: bytes>>           -> Err(Truncated(packet.length()))
+    <<0xCA, 0xFE, version: u8, _: bytes>> -> Err(UnknownVersion(version))
+    _                                     -> Err(BadMagic(packet.take(2)))
+  }
+}
+
+/// Splits a whole packet into frames, stopping at the first one that is bad.
+fn split(packet: Bytes, frames: List[Frame]) -> (List[Frame], FrameError?) {
+  return (frames, None) if packet.is_empty()
+  match first_frame(packet) {
+    Ok((frame, rest)) -> split(rest, frames: frames.appended(frame))
+    Err(error)        -> (frames, Some(error))
+  }
+}
+
+/// A reading is a sensor number and a signed temperature in tenths of a degree.
+fn reading(body: Bytes) -> String {
+  match body {
+    <<sensor: u8, tenths: i16be>> -> {
+      let celsius = tenths.to_float() / 10.0
+      "sensor #{sensor} reads #{celsius.to_fixed(1)}°C"
+    }
+    _ -> "a reading of #{body.length()} bytes"
+  }
+}
+
+fn describe(frame: Frame) -> String {
+  match frame.kind {
+    1    -> String.from_utf8(frame.body).map { "text \"#{it}\"" } ?? "text that is not UTF-8"
+    2    -> "ping"
+    3    -> reading(frame.body)
+    kind -> "kind #{kind}, body #{frame.body.to_hex()}"
+  }
+}
+
+fn explain(error: FrameError) -> String {
+  match error {
+    BadMagic(magic)              -> "bad magic #{magic.to_hex()}"
+    UnknownVersion(version)      -> "unknown version #{version}"
+    Truncated(size)              -> "truncated: #{size} bytes do not hold a whole frame"
+    BadChecksum(check, expected) -> "checksum #{check}, expected #{expected}"
+  }
+}
+
+/// The acknowledgement for a frame has kind 0x7F, and its body is the acknowledged kind.
+fn ack(frame: Frame) -> Bytes {
+  let body = <<frame.kind: u8>>
+  <<0xCA, 0xFE, 1, 0x7F, body.length(): u16be, body: bytes, checksum(body): u8>>
+}
+
+for (index, line) in stdin.lines().enumerate() {
+  let Some(packet) = Bytes.from_hex(line) else {
+    print("packet #{index + 1}: not hex")
+    continue
+  }
+  print("packet #{index + 1}, #{packet.length()} bytes")
+  let (frames, error) = split(packet, frames: [])
+  for frame in frames {
+    print("  #{describe(frame)}; ack #{ack(frame).to_hex()}")
+  }
+  if let Some(error) = error {
+    print("  error: #{explain(error)}")
+  }
+}

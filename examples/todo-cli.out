@@ -1,0 +1,30 @@
+> add Buy oat milk
+added 1. Buy oat milk
+> add Renew passport
+added 2. Renew passport
+> add   Water the ferns
+added 3. Water the ferns
+> list
+1. [ ] Buy oat milk
+2. [ ] Renew passport
+3. [ ] Water the ferns
+> done 2
+done: Renew passport
+> done 5
+error: there is no item 5
+> undo two
+error: `two` is not an item number
+> remove 1
+removed Buy oat milk
+> tidy desk
+error: unknown command `tidy`
+> add
+error: add needs a title
+> list
+1. [x] Renew passport
+2. [ ] Water the ferns
+
+saved 2 items:
+1. [x] Renew passport
+2. [ ] Water the ferns
+refused: ../secrets.txt is outside todo-data

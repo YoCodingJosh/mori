@@ -1,0 +1,12 @@
+receive TEA-01 12
+receive MUG-02 6
+receive POT-03 2
+ship TEA-01 9
+ship MUG-02 7
+reprice POT-03 59.00
+receive PEN-07 3
+count TEA-01
+ship MUG-02 3
+reprice TEA-01 0.00
+receive WHISK-04 10
+ship WHISK-04 8

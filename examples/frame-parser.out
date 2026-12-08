@@ -1,0 +1,19 @@
+packet 1, 19 bytes
+  text "hello"; ack cafe017f00010101
+  ping; ack cafe017f00010202
+packet 2, 20 bytes
+  sensor 7 reads -4.5°C; ack cafe017f00010303
+  sensor 2 reads 21.3°C; ack cafe017f00010303
+packet 3, 18 bytes
+  text "森"; ack cafe017f00010101
+  kind 9, body 2a; ack cafe017f00010909
+packet 4, 9 bytes
+  error: checksum 0, expected 209
+packet 5, 18 bytes
+  text "ok"; ack cafe017f00010101
+  error: unknown version 2
+packet 6, 4 bytes
+  error: bad magic dead
+packet 7, 8 bytes
+  error: truncated: 8 bytes do not hold a whole frame
+packet 8: not hex

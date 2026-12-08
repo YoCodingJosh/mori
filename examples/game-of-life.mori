@@ -1,0 +1,65 @@
+// game-of-life: runs Conway's Game of Life on the grid on standard input (`#` alive, `.`
+// dead), printing each generation until one repeats a generation already shown. A grid is a
+// list of lists; nested `for` loops over ranges count neighbours, `it` blocks draw rows, and
+// `break` ends the run.
+
+/// A rectangle of cells. Cells beyond its edges count as dead.
+type Grid = { rows: List[List[Bool]] } derive(Eq)
+
+fn Grid.parse(lines: List[String]) -> Grid {
+  Grid { rows: lines.map { line -> line.chars().map { it == "#" } } }
+}
+
+fn Grid.alive(self, row: Int, col: Int) -> Bool {
+  self.rows.get(row)?.get(col) ?? false
+}
+
+fn Grid.neighbours(self, row: Int, col: Int) -> Int {
+  var count = 0
+  for r in (row - 1)..(row + 2) {
+    for c in (col - 1)..(col + 2) {
+      continue if r == row && c == col
+      if self.alive(r, col: c) { count += 1 }
+    }
+  }
+  count
+}
+
+/// A live cell survives with two or three live neighbours; a dead cell comes alive with
+/// exactly three.
+fn Grid.step(self) -> Grid {
+  var rows: List[List[Bool]] = []
+  for (r, cells) in self.rows.enumerate() {
+    var next: List[Bool] = []
+    for (c, cell) in cells.enumerate() {
+      let n = self.neighbours(r, col: c)
+      next.append(n == 3 || (cell && n == 2))
+    }
+    rows.append(next)
+  }
+  Grid { rows }
+}
+
+fn Grid.population(self) -> Int {
+  self.rows.map { cells -> cells.count { it } }.sum()
+}
+
+impl Show for Grid {
+  fn show(self) -> String {
+    self.rows.map { cells -> cells.map { if it { "#" } else { "." } }.join("") }.join("\n")
+  }
+}
+
+var grid = Grid.parse(stdin.lines())
+var shown: List[Grid] = []
+for generation in 0..20 {
+  if let Some(earlier) = shown.index_of(grid) {
+    print("generation #{generation} repeats generation #{earlier}")
+    break
+  }
+  print("generation #{generation}, population #{grid.population()}")
+  print(grid.show())
+  print("")
+  shown.append(grid)
+  grid = grid.step()
+}
