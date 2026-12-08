@@ -566,12 +566,12 @@ Most of these cuts trade a little expressiveness for local reasoning. Each one h
 
 ## Build plan
 
-Mori gets built in five phases, and each starts only when the previous gate passes. Phase 0 comes before any compiler, because no implementation can rescue a language that cannot express 25 real programs on paper.
+Mori gets built in five phases, and each starts only when the previous gate passes. Phase 0 comes before any compiler, because no implementation can rescue a language that cannot express 26 real programs on paper.
 
-1. **Phase 0 · Paper language** (start here). Write 25 real programs by hand: a CLI, a web service, a log parser, a binary protocol. Draft the grammar and reference as you go; cut any feature no program needs.
+1. **Phase 0 · Paper language** (start here). Write 26 real programs by hand: a CLI, a web service, a log parser, a binary protocol. Draft the grammar and reference as you go; cut any feature no program needs.
    - Gate: every feature appears in a real program, and nothing felt missing.
 2. **Phase 1 · Front end and interpreter.** Hand-written parser, type inference, protocols, exhaustiveness checks. Formatter, structured diagnostics and a tree-walking interpreter.
-   - Gate: all 25 programs type-check, format and run.
+   - Gate: all 26 programs type-check, format and run.
 3. **Phase 2 · Actors and capabilities.** Scheduler, typed protocols, links, monitors and supervisors. Capability checking, script mode and seeded simulation tests.
    - Gate: the URL shortener runs, and a planted race reproduces from its seed.
 4. **Phase 3 · Native backend.** Mori IR with Perceus reference counting, then C code generation. C FFI, bindgen, unsafe blocks and release builds.

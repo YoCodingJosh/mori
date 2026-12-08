@@ -1,6 +1,6 @@
 # Mori — Foundation Plan
 
-The foundation covers Phases 0 and 1 of the design: a corpus of 25 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check.
+The foundation covers Phases 0 and 1 of the design: a corpus of 26 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check.
 
 Read `docs/design.md` for the language itself and `CLAUDE.md` for the working rules.
 
@@ -132,10 +132,10 @@ This milestone produces an empty compiler that builds, tests and runs in CI.
 
 ### M1 · Paper language (design Phase 0)
 
-This milestone produces 25 programs that show what Mori feels like, plus a grammar precise enough to build a parser from. Claude Code drafts the programs, and Josh reviews and rewrites them.
+This milestone produces 26 programs that show what Mori feels like, plus a grammar precise enough to build a parser from. Claude Code drafts the programs, and Josh reviews and rewrites them.
 
 - Each program lives in `examples/NAME.mori`, opens with a comment stating its purpose, and has its expected output in `examples/NAME.out`.
-- A program that needs a later phase starts with `// requires: phase2` or `// requires: phase4`, and the test runner skips it.
+- A program that needs a later phase starts with `// requires: phase2`, `// requires: phase3` or `// requires: phase4`, and the test runner skips it.
 - `docs/grammar.md` gives EBNF for every construct the corpus uses, including the rules in the grammar table above. `docs/decisions.md` records each rule.
 - `docs/coverage.md` maps every design feature to the programs that use it.
 
@@ -166,6 +166,7 @@ This milestone produces 25 programs that show what Mori feels like, plus a gramm
 | 23 | plugin-sandbox | `Mori.eval` with granted capabilities | Phase 2 |
 | 24 | url-shortener | The design's example, end to end | Phase 4 |
 | 25 | http-retry | The `net` capability, timeouts | Phase 4 |
+| 26 | zlib-crc | `extern "C"`, `unsafe`, raw pointers | Phase 3 |
 
 **Gate (Josh signs off):** every design feature appears in at least one program, and no program needs a feature the design lacks. Any feature no program needs is cut from the design.
 
@@ -295,5 +296,5 @@ Golden tests carry most of the weight, because a compiler's behavior is its outp
 
 - One milestone per session. M6 can take several sessions, one numbered step each.
 - Stop at every gate and report what was built, how to verify it, any decision this plan didn't cover, and anything in the plan that looks wrong. Don't start the next milestone until Josh says so.
-- In M1, deliver the 25 programs in batches of five, so the style can be steered early.
+- In M1, deliver the first 25 programs in batches of five, so the style can be steered early. Josh added the 26th, zlib-crc, at the gate.
 - When a milestone closes, mark it done here and note any deviations at the end of its section.

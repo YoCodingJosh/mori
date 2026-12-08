@@ -1,0 +1,39 @@
+// requires: phase3
+// zlib-crc: prints the CRC-32 of each line on standard input, computed by zlib's `crc32`
+// through `extern "C"`. The call sits in an `unsafe` block inside a small safe function,
+// the one place where undefined behavior could enter the program. A CRC carried from line
+// to line, newlines included, must equal one call over the whole input.
+
+/// What `mori bindgen zlib.h` would write for the one function this program needs. The
+/// functions come from the C library `libz`.
+extern "C" from "z" {
+  /// `uLong crc32(uLong crc, const Bytef *buf, uInt len)`: extends `crc` by `len` bytes
+  /// at `buf`. A CRC starts from 0.
+  fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
+}
+
+/// Extends a running CRC-32 with `data`. Callers need no `unsafe`, because this function
+/// keeps zlib's rules: the pointer and the length describe the same `Bytes`, which stays
+/// alive until zlib returns, and zlib only reads through the pointer.
+fn crc(of data: Bytes, after running: Int) -> Int {
+  let length = CUInt.from(data.length())
+  let result = unsafe {
+    crc32(CULong.from(running), buf: data.ptr(), len: length)
+  }
+  result.to_int()
+}
+
+/// Eight hex digits, as CRCs are usually written.
+fn hex(value: Int) -> String {
+  <<value: u32be>>.to_hex()
+}
+
+let lines = stdin.lines()
+var running = 0
+for line in lines {
+  print("#{hex(crc(of: line.to_utf8(), after: 0))}  #{line}")
+  running = crc(of: "#{line}\n".to_utf8(), after: running)
+}
+let once = crc(of: lines.map { "#{it}\n" }.join("").to_utf8(), after: 0)
+print("")
+print("all #{lines.length()} lines: #{hex(running)}, the same in one call: #{running == once}")

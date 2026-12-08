@@ -161,11 +161,13 @@ makes its `pub` extensions visible in the importing file (D0038).
 ```
 item       = { doc_comment } [ "pub" ]
              ( fn_item | type_item | protocol_item | impl_item | derive_item
-             | extend_item | actor_item | test_item | const_item ) ;
+             | extend_item | actor_item | test_item | const_item | extern_item ) ;
 
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
 const_item = "const" LOWER_IDENT [ ":" type ] "=" expr ;
+extern_item = "extern" STRING [ "from" STRING ] "{" { { doc_comment } extern_fn } "}" ;
+extern_fn  = "fn" LOWER_IDENT "(" [ params ] ")" [ "->" type ] ;
 params     = param { "," param } [ "," ] ;
 param      = [ "var" ] "self" | [ label ] LOWER_IDENT ":" type ;
 label      = LOWER_IDENT | "_" ;
@@ -201,6 +203,9 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 - `comptime fn ~name` defines a sigil (D0024).
 - A `const` is computed while compiling, and every function in the file sees it. A
   `pub const` gives its type (D0052).
+- `extern "C" from "z" { ... }` declares C functions without bodies, found in the library
+  `libz`. `from` is not a keyword: it means this only between the ABI string and the `{`.
+  Calling an extern function needs `unsafe` (D0054).
 - A parameter list too long for one line puts each parameter on its own line, with a
   trailing comma, as bank-transfer's `transfer` does.
 - `opaque type T = R` declares a one-constructor type whose constructor is visible only in
@@ -305,13 +310,15 @@ primary     = literal | LOWER_IDENT | qualified | "self"
             | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
             | "[" [ expr { "," expr } [ "," ] ] "]"
             | "%{" [ entry { "," entry } [ "," ] ] "}"
-            | record_lit | block | if_expr | match_expr | binary | spawn | "todo" ;
+            | record_lit | block | if_expr | match_expr | binary | spawn | unsafe_expr
+            | "todo" ;
 qualified   = [ LOWER_IDENT "." ] UPPER_IDENT ;
 literal     = INT | FLOAT | DECIMAL | DURATION | STRING | RAW_STRING | TRIPLE_STRING
             | SIGIL | REGEX | "true" | "false" ;
 entry       = expr "=>" expr ;
 
 spawn       = "spawn" qualified "(" [ args ] ")" ;
+unsafe_expr = "unsafe" body ;
 binary      = "<<" [ segment { "," segment } [ "," ] ] ">>" ;
 segment     = postfix [ ":" LOWER_IDENT ] ;
 
@@ -399,4 +406,4 @@ No corpus program uses these yet. Each gets its grammar when a program first nee
 leaves the design at the M1 gate:
 
 - Record patterns.
-- Type aliases, `unsafe` and `extern`.
+- Type aliases.

@@ -4,11 +4,11 @@ The M1 gate needs every design feature in at least one corpus program, and no pr
 using a feature the design lacks. This file tracks both: "Used by" lists the programs that
 use each feature.
 
-**Status:** all 25 programs written, in five batches: hello, grep-lite, word-count, calc,
+**Status:** all 26 programs written: hello, grep-lite, word-count, calc,
 json-pretty, shapes, bank-transfer, config-loader, csv-to-json, log-analyzer,
 markdown-lite, frame-parser, game-of-life, todo-cli, inventory, string-ext, list-props,
-rate-limiter, kv-store, job-queue, traffic-light, chat-room, plugin-sandbox, url-shortener
-and http-retry. `examples/lib/inflect.mori` is a module that string-ext imports. Rows with
+rate-limiter, kv-store, job-queue, traffic-light, chat-room, plugin-sandbox, url-shortener,
+http-retry and zlib-crc. `examples/lib/inflect.mori` is a module that string-ext imports. Rows with
 nothing under "Used by" are listed at the end for the gate.
 
 A few rows are checker or runtime behavior that a passing program cannot show, such as a
@@ -41,7 +41,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Variant fields with labels (D0007) | calc, shapes, bank-transfer, frame-parser, inventory |
 | Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory, traffic-light, chat-room, http-retry |
 | Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader, inventory |
-| Tuples | every program except hello, json-pretty, shapes, inventory, rate-limiter, kv-store, traffic-light, plugin-sandbox and http-retry |
+| Tuples | every program except hello, json-pretty, shapes, inventory, rate-limiter, kv-store, traffic-light, plugin-sandbox, http-retry and zlib-crc |
 | The unit type `()` | bank-transfer, todo-cli, inventory |
 | `derive(...)` with built-in derives | csv-to-json (`Json`), game-of-life (`Eq`), inventory (`Show`, `Json`), traffic-light, url-shortener (`IntoResponse`, D0050) |
 | User-defined derives, `derive P for T` and `comptime for` (D0034) | inventory (`Row`) |
@@ -114,7 +114,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Escapes in strings | hello, json-pretty, csv-to-json, markdown-lite, frame-parser |
 | Triple-quoted strings | markdown-lite |
 | Raw strings `r"..."` | markdown-lite |
-| Regex literals | every program except hello, json-pretty, shapes, frame-parser, game-of-life, list-props, job-queue, chat-room and http-retry |
+| Regex literals | every program except hello, json-pretty, shapes, frame-parser, game-of-life, list-props, job-queue, chat-room, http-retry and zlib-crc |
 | `=~` | grep-lite, config-loader |
 | Named captures as typed fields | grep-lite, bank-transfer, config-loader, log-analyzer, markdown-lite, todo-cli |
 | Optional captures typed `String?` | csv-to-json, todo-cli |
@@ -123,8 +123,8 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | No `Char` type (D0018) | json-pretty, game-of-life |
 | Built-in sigils `~d`, `~u`, `~v` | config-loader |
 | User-defined sigils (D0024) | config-loader |
-| Binary patterns and literals `<<...>>` (D0030) | frame-parser |
-| Sized integers and `Bytes` | frame-parser |
+| Binary patterns and literals `<<...>>` (D0030) | frame-parser, zlib-crc |
+| Sized integers and `Bytes` | frame-parser, zlib-crc |
 
 ### Numbers and collections
 
@@ -177,10 +177,9 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `todo` holes | traffic-light |
 | `dbg(value)` | calc |
 | `panic` | inventory (inside `comptime`), kv-store |
-| `unsafe`, `extern "C"` | |
+| `unsafe`, `extern "C"`, raw pointers (D0054) | zlib-crc |
 
-Rows with nothing under "Used by" need a program or a decision to cut them before the
-gate: only `unsafe` with `extern "C"` is left. `env.os` was cut at the gate (D0051).
+Every row now has a program. `env.os` was cut at the gate (D0051).
 
 ## Library surface
 
@@ -238,7 +237,8 @@ to provide. Each entry names its first user.
 - `replace(matches pattern: Regex, with: (Match) -> String) -> String` replaces every
   non-overlapping match, left to right, with what the block returns for it. The block's
   argument has the regex's typed fields. (markdown-lite)
-- `String.from_utf8(_ bytes: Bytes) -> String?`. (frame-parser)
+- `String.from_utf8(_ bytes: Bytes) -> String?` and `to_utf8() -> Bytes`. (frame-parser,
+  zlib-crc)
 - `scan(_ pattern: Regex) -> List[String]`, every match's text, as Ruby's `scan`. (word-count)
 - `to_int() -> Int?`, `to_float() -> Float?` and `to_decimal() -> Decimal?`, `None` when the
   text is not that kind of number or does not fit. (calc, csv-to-json, bank-transfer)
@@ -354,6 +354,7 @@ to provide. Each entry names its first user.
   with optional whitespace between bytes. (frame-parser)
 - `to_hex() -> String`, lowercase with no separators; `length()`, `is_empty()`,
   `take(_ count: Int) -> Bytes`, and `to_list() -> List[UInt8]`. (frame-parser)
+- `ptr() -> Ptr[UInt8]` and the C integer types are described in D0054. (zlib-crc)
 
 ### Built-in derives
 

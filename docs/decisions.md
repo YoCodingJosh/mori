@@ -901,3 +901,34 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   old code. Like Erlang's `code_change`, it handles one step; a migration across several
   versions chains them in the handler. traffic-light's `upgrade` never runs in the corpus,
   so it is checked but not executed.
+
+## D0054 · `extern "C"` and `unsafe`
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design says `extern "C"` declares C functions, `mori bindgen header.h`
+  writes the declarations, and undefined behavior is possible only inside `unsafe` blocks.
+  Josh asked for a 26th corpus program to show them, and zlib-crc calls zlib's `crc32`.
+- **Decision:**
+  - `extern "C" from "z" { fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong }`
+    is an item: function signatures without bodies, found in the C library named after
+    `from` (`libz`). Without `from`, the functions come from the C standard library.
+    Parameters follow D0007, so calls label every argument after the first.
+  - Calling an extern function is allowed only inside `unsafe { ... }`. That is an
+    expression whose body is a statement body, as an `if` branch is, and its value is the
+    body's last expression. Later unsafe operations, such as reading through a pointer,
+    will need it too.
+  - Arguments and results have C types: the sized integers, `Float` as `double`, `Bool` as
+    `bool`, and `CInt`, `CUInt`, `CLong`, `CULong` and `CSize`, whose sizes follow the
+    platform's C ABI. `CUInt.from(_ n: Int)` and its siblings crash when `n` does not fit,
+    as overflow does, and `to_int()` converts back.
+  - `Ptr[T]` is a raw pointer, which may be null. `bytes.ptr() -> Ptr[UInt8]` is safe to
+    call. The pointer stays valid while the `Bytes` it came from is still bound, and C
+    must only read through it, because Mori values never change.
+  - A package declares its FFI and `unsafe` use in its manifest, as the design says. A
+    script needs no manifest, because scripts already have ambient authority.
+  - A program that uses `extern` starts with `// requires: phase3`, because the C backend
+    links the library; the M7 interpreter does not call C.
+- **Consequences:** The idiom is a small safe function around each `unsafe` block, which
+  keeps the C function's rules so its callers need not. `mori bindgen` writes this
+  declaration form. Callbacks, structs and writable buffers wait for a program that needs
+  them.
