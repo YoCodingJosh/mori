@@ -1,6 +1,7 @@
 // calc: evaluates the arithmetic expressions on standard input, one per line, and prints
 // each value or the first error in it. The tokenizer and recursive-descent parser are
-// written in Mori: ADTs model tokens and syntax, and `Result` with `?` carries errors.
+// written in Mori: ADTs model tokens and syntax, and `Result` with `?` carries errors. A
+// `dbg` call shows each parsed tree on standard error, which the expected output ignores.
 
 type Token =
   | Number(Int)
@@ -15,12 +16,14 @@ type Expr =
   | Literal(Int)
   | Negate(Expr)
   | Binary(Op, Expr, Expr)
+  derive(Show)
 
 type Op =
   | Add
   | Subtract
   | Multiply
   | Divide
+  derive(Show)
 
 type CalcError =
   | BadChar(String, at: Int)
@@ -153,7 +156,9 @@ fn calculate(line: String) -> Result[Int, CalcError] {
   if let Some(extra) = rest.peek() {
     return Err(Unexpected(extra))
   }
-  eval(expr)
+  // `dbg` returns its argument after printing it, so it can wrap any expression. Release
+  // builds strip it, and the linter flags it so it does not ship by accident.
+  eval(dbg(expr))
 }
 
 fn describe(error: CalcError) -> String {

@@ -168,19 +168,18 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `env.random` | url-shortener |
 | `env.net`, `only(hosts:)` | url-shortener, http-retry |
 | `env.vars` | http-retry |
-| `env.os` (child processes) | |
 | `comptime` functions (D0033) | config-loader (a sigil), inventory |
 | `test` blocks, `forall`, `assert` (D0039) | list-props, chat-room |
 | `simulate` and seeds (D0048) | chat-room |
 | `Mori.eval` with granted capabilities (D0049) | plugin-sandbox |
 | `todo` holes | traffic-light |
-| `dbg(value)` | |
+| `dbg(value)` | calc |
 | `panic` | inventory (inside `comptime`), kv-store |
-| `on upgrade` for hot reload | |
 | `unsafe`, `extern "C"` | |
 
 Rows with nothing under "Used by" need a program or a decision to cut them before the
-gate: `env.os`, `dbg`, `on upgrade` and `unsafe` with `extern "C"`.
+gate: only `unsafe` with `extern "C"` is left. `env.os` and `on upgrade` were cut at the
+gate (D0051).
 
 ## Library surface
 
@@ -198,6 +197,8 @@ to provide. Each entry names its first user.
   `env.stdio.lines()` and `env.stdio.read_all()`. (bank-transfer)
 - `env.args: List[String]`, the command-line arguments after the program's path (D0035).
   (todo-cli)
+- `dbg(_ value: T) -> T` for `T: Show` writes `[FILE:LINE] EXPR = VALUE` to standard error,
+  as Rust's `dbg!` does, and returns `value`. It needs no capability. (calc)
 
 ### std/fs
 

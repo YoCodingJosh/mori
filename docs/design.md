@@ -347,7 +347,7 @@ The rule is simple: `Result` for errors a caller should handle, crashes for bugs
 
 A Mori library can do IO only through capabilities it was handed. A function that never receives `Net` cannot reach the network, and the type checker proves it.
 
-`main` receives the root capabilities in `env`: `fs`, `net`, `clock`, `random`, `stdio`, `vars` (environment variables) and `os` (child processes). You narrow a capability before passing it down. `env.args` holds the command-line arguments; they are plain data rather than a capability, so code that needs them takes them as a parameter.
+`main` receives the root capabilities in `env`: `fs`, `net`, `clock`, `random`, `stdio` and `vars` (environment variables). You narrow a capability before passing it down. `env.args` holds the command-line arguments; they are plain data rather than a capability, so code that needs them takes them as a parameter.
 
 ```mori
 pub fn main(env: Env) -> Result[(), AppError] {
@@ -540,7 +540,7 @@ test "reverse twice is identity" {
 
 - Editions (from Rust) allow breaking syntax changes per package without splitting the ecosystem.
 - A tree-sitter grammar arrives in Phase 4 for editors, and conformance tests on the corpus keep it in step with the compiler's hand-written parser.
-- `on upgrade(from old: V1.State) -> State` migrates actor state during hot reload in dev. Hot upgrades in production are a stretch goal.
+- Hot reload in `mori dev` swaps an actor's handlers in place. An actor whose `state` fields changed restarts with fresh state, as a supervisor would restart it. Hot upgrades in production are a stretch goal.
 
 ## Explicitly rejected
 

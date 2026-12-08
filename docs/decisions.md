@@ -117,7 +117,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0011 · A block is a closure
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** D0004 calls any other `{` "a block expression", and the design passes
   `{ it =~ /ERROR|FATAL/ }` to `filter` as an ordinary argument, so that block cannot run on
   the spot. calc's match arms, such as `Some(Open) -> { ... }`, need braces that do run on
@@ -132,7 +132,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0012 · Script structure
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** calc and json-pretty define types and functions, and their script statements
   call functions defined further down. json-pretty wanted a top-level `let width = 60` that
   its functions could read.
@@ -837,3 +837,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     which is not a bare name. `store.put(code, url)` is valid as written (D0046).
 - **Consequences:** Both programs run in CI without the internet once Phase 4 brings the
   library. Real-world timeouts make http-retry take about two seconds.
+
+## D0051 · Cut at the M1 gate: `env.os` and `on upgrade`
+
+- **Status:** accepted
+- **Context:** The M1 gate cuts any design feature that no corpus program needs. After
+  batch 5, `env.os`, `dbg`, `on upgrade` and `unsafe` with `extern "C"` had no program.
+  Josh chose to add `dbg` to calc, cut `env.os` and `on upgrade`, and keep `unsafe`.
+- **Decision:**
+  - `env.os`, the capability to start child processes, leaves the design. A program that
+    needs one brings it back with a record.
+  - `on upgrade(from old: V1.State) -> State` leaves the design. It was a handler that
+    converts an actor's old state to a new shape during hot reload in `mori dev`. Without
+    it, hot reload swaps an actor's handlers in place, and an actor whose `state` fields
+    changed restarts with fresh state, as a supervisor would restart it.
+  - calc wraps the tree it evaluates in `dbg`, which writes to standard error, so its
+    expected output does not change.
+- **Consequences:** The design's root capabilities are `fs`, `net`, `clock`, `random`,
+  `stdio` and `vars`. Hot reload stays dev-only, as PLAN.md's locked decision says; it just
+  cannot keep the state of an actor whose fields changed. Erlang's `code_change` is the
+  model if a program needs that later.
