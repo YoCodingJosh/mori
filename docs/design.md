@@ -540,7 +540,7 @@ test "reverse twice is identity" {
 
 - Editions (from Rust) allow breaking syntax changes per package without splitting the ecosystem.
 - A tree-sitter grammar arrives in Phase 4 for editors, and conformance tests on the corpus keep it in step with the compiler's hand-written parser.
-- Hot reload in `mori dev` swaps an actor's handlers in place. An actor whose `state` fields changed restarts with fresh state, as a supervisor would restart it. Hot upgrades in production are a stretch goal.
+- `on upgrade(from old: V1.State) -> State` migrates actor state during hot reload in dev. Hot upgrades in production are a stretch goal.
 
 ## Explicitly rejected
 

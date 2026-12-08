@@ -1,7 +1,8 @@
 // traffic-light: a traffic light controller as an actor whose state is a variant. Each
 // light lasts a fixed time, a pedestrian's button cuts a long green short, and a fault
 // switches to flashing red until a repair. A manual clock moves only on the `wait` events
-// on standard input, so every run is the same. One handler is still a typed hole.
+// on standard input, so every run is the same. One handler is still a typed hole, and one
+// carries a running signal's state across a hot reload.
 
 import std/time.{ManualClock}
 
@@ -21,6 +22,10 @@ fn Light.duration(self) -> Duration? {
     FlashingRed -> None
   }
 }
+
+/// The signal's state before it counted changes. Hot reload in `mori dev` keeps a running
+/// signal's light and timing by handing them to `upgrade` (D0053).
+type SignalV1 = { light: Light, since: Instant }
 
 fn Light.next(self) -> Light {
   match self {
@@ -67,6 +72,12 @@ actor Signal(clock: Clock) {
 
   on changes() -> Int {
     changes
+  }
+
+  /// Runs only during hot reload, when a signal from before `changes` existed is still
+  /// running. `State` is this actor's own fields as a record. The count starts at zero.
+  on upgrade(from old: SignalV1) -> State {
+    State { light: old.light, since: old.since, changes: 0 }
   }
 
   /// Night mode is not designed yet. `todo` compiles, so the rest of the program runs;

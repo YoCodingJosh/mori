@@ -39,7 +39,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | --- | --- |
 | Variant types (ADTs) | calc, json-pretty, shapes, bank-transfer, frame-parser, todo-cli, inventory, kv-store, traffic-light, url-shortener, http-retry |
 | Variant fields with labels (D0007) | calc, shapes, bank-transfer, frame-parser, inventory |
-| Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory |
+| Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory, traffic-light, chat-room, http-retry |
 | Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader, inventory |
 | Tuples | every program except hello, json-pretty, shapes, inventory, rate-limiter, kv-store, traffic-light, plugin-sandbox and http-retry |
 | The unit type `()` | bank-transfer, todo-cli, inventory |
@@ -158,6 +158,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Message protocols, `Ref[Protocol]` | rate-limiter, chat-room |
 | A panic crashes only its actor | kv-store, chat-room |
 | Supervisors, links and monitors (D0047) | chat-room |
+| `on upgrade`, an actor's `State` type (D0053) | traffic-light |
 
 ### Capabilities and tooling
 
@@ -179,8 +180,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `unsafe`, `extern "C"` | |
 
 Rows with nothing under "Used by" need a program or a decision to cut them before the
-gate: only `unsafe` with `extern "C"` is left. `env.os` and `on upgrade` were cut at the
-gate (D0051).
+gate: only `unsafe` with `extern "C"` is left. `env.os` was cut at the gate (D0051).
 
 ## Library surface
 

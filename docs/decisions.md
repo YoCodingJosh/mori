@@ -842,25 +842,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Both programs run in CI without the internet once Phase 4 brings the
   library. Real-world timeouts make http-retry take about two seconds.
 
-## D0051 · Cut at the M1 gate: `env.os` and `on upgrade`
+## D0051 · Cut at the M1 gate: `env.os`
 
 - **Status:** accepted
 - **Context:** The M1 gate cuts any design feature that no corpus program needs. After
   batch 5, `env.os`, `dbg`, `on upgrade` and `unsafe` with `extern "C"` had no program.
-  Josh chose to add `dbg` to calc, cut `env.os` and `on upgrade`, and keep `unsafe`.
+  Josh chose to add `dbg` to calc and cut `env.os`. He cut `on upgrade` too, then brought
+  it back with traffic-light as its program (D0053), and asked for a 26th program for
+  `unsafe` and `extern "C"` (D0054).
 - **Decision:**
   - `env.os`, the capability to start child processes, leaves the design. A program that
     needs one brings it back with a record.
-  - `on upgrade(from old: V1.State) -> State` leaves the design. It was a handler that
-    converts an actor's old state to a new shape during hot reload in `mori dev`. Without
-    it, hot reload swaps an actor's handlers in place, and an actor whose `state` fields
-    changed restarts with fresh state, as a supervisor would restart it.
   - calc wraps the tree it evaluates in `dbg`, which writes to standard error, so its
     expected output does not change.
 - **Consequences:** The design's root capabilities are `fs`, `net`, `clock`, `random`,
-  `stdio` and `vars`. Hot reload stays dev-only, as PLAN.md's locked decision says; it just
-  cannot keep the state of an actor whose fields changed. Erlang's `code_change` is the
-  model if a program needs that later.
+  `stdio` and `vars`.
 
 ## D0052 · Module-level constants
 
@@ -880,3 +876,28 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A constant costs nothing at startup and can be any value, including a
   regex, list or map. `const` is distinct from `let` because a script's top-level `let` is
   a statement that functions cannot see. Gleam and Zig use the same keyword.
+
+## D0053 · `on upgrade` keeps state across hot reload
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design gives `on upgrade(from old: V1.State) -> State` for migrating an
+  actor's state during hot reload in `mori dev`. Josh kept it at the gate (D0051). `V1.State`
+  cannot resolve as written: an imported module is named in lower case (D0037), and the old
+  version's code is gone once the file is edited.
+- **Decision:**
+  - Inside an actor, `State` names a record type with one field per `state` declaration, in
+    order. Outside, it is `Signal.State`.
+  - `on upgrade(from old: Old) -> State`, where `Old` is a record type the program declares
+    with the old fields, by convention named after the version: `type SignalV1 = { ... }`.
+    When a reload changes an actor's fields, `mori dev` prints that type, ready to paste.
+  - On a reload that changes an actor's fields, the VM checks the running state against
+    `Old`, field by field. If they match, it calls `upgrade` with header parameters in scope,
+    and the actor carries on with the `State` it returns. With no `upgrade` handler, or no
+    match, the actor restarts with fresh state, as a supervisor would restart it. A reload
+    that changes only handlers keeps the state as it is.
+  - Only the runtime calls `upgrade`. A `Ref` does not accept it as a message.
+- **Consequences:** The design's `V1.State` becomes a declared type, such as `StoreV1`.
+  Checking the old shape against a declared type keeps the handler typed without keeping the
+  old code. Like Erlang's `code_change`, it handles one step; a migration across several
+  versions chains them in the handler. traffic-light's `upgrade` never runs in the corpus,
+  so it is checked but not executed.
