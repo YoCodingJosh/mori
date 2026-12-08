@@ -54,15 +54,15 @@ This complete service uses most of the language in about 60 lines: types, an act
 ```mori
 module Shortener
 
-import std/http.{Request, Response, Server}
+import std/http.{Request, Response, Server, Get, Post}
 import std/json
-import std/random.Random
+import std/random.{Random, UrlSafe}
 
 /// A short code of 6–10 URL-safe characters. Only this module can make one.
 opaque type Code = String
 
 fn Code.generate(rng: Random) -> Code {
-  Code(rng.string(length: 8, from: .url_safe))
+  Code(rng.string(length: 8, from: UrlSafe))
 }
 
 type NewLink = { url: String } derive(Json)
@@ -97,13 +97,13 @@ fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiE
 
 fn route(req: Request, store: Ref[Store], rng: Random) -> Response {
   match (req.method, req.path) {
-    (.get, /^\/(?<raw>[\w-]{6,10})$/) ->
+    (Get, /^\/(?<raw>[\w-]{6,10})$/) ->
       match store.resolve(Code(raw)) {
         Some(url) -> Response.redirect(url)
         None      -> Response.not_found()
       }
-    (.post, "/links") -> create(req, store, rng) |> Response.from_result
-    _                 -> Response.not_found()
+    (Post, "/links") -> create(req, store, rng) |> Response.from_result
+    _                -> Response.not_found()
   }
 }
 
@@ -248,7 +248,7 @@ fn parse_frame(packet: Bytes) -> Result[Frame, FrameError] {
   match packet {
     <<0xCA, 0xFE, version: u8, len: u16be, body: bytes(len), rest: bytes>> ->
       Ok(Frame { version, body, rest })
-    _ -> Err(.bad_magic)
+    _ -> Err(BadMagic)
   }
 }
 ```
@@ -329,7 +329,7 @@ Mori has two tiers of failure. `Result` covers what you expect to go wrong. A `p
 Links and monitors (from Erlang) carry a crash to whoever needs to know. Supervisors restart crashed children with fresh state.
 
 ```mori
-let app = Supervisor.start(strategy: .one_for_one, children: [
+let app = Supervisor.start(strategy: supervisor.OneForOne, children: [
   worker(Store),
   worker(RateLimiter, capacity: 100, every: 1s, clock: env.clock),
   worker(Web, port: 8080, net: env.net),

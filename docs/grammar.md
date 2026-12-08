@@ -306,6 +306,4 @@ Later batches bring these, and each gets its grammar when a program first uses i
 - Binary literals and patterns, `<<...>>` (batch 3, frame-parser).
 - `comptime`, and `derive` beyond built-in names (batch 3, inventory).
 - Record patterns, assignment to a field, and whether `..` ranges include their end.
-- The leading-dot names the design writes as `.get` and `.bad_magic` (see the batch-1
-  summary).
 - Module-level constants, type aliases, `unsafe` and `extern`.

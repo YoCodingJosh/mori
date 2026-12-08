@@ -146,7 +146,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0013 · Functions on your own types
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design defines `fn Code.generate(rng: Random) -> Code` at top level, calls
   functions whose first parameter is `self` with a dot, and uses `extend` to add methods to
   an existing type. calc needs `Parser.peek` and `Token.text`.
@@ -159,7 +159,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0014 · Constructors belong to their module
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** json-pretty matches on `json.Value` from `std/json`, and calc defines four
   variant types in one script.
 - **Decision:** A variant constructor is a name in its module, like a type or function. Two
@@ -167,8 +167,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   qualified with the module (`json.Null`) or imported by name
   (`import std/json.{Value, Null}`). `Some`, `None`, `Ok` and `Err` come from the prelude.
 - **Consequences:** The resolver binds every constructor without types. Patterns over
-  imported types carry a qualifier on every arm; the leading-dot question in the batch-1
-  summary could remove it.
+  imported types carry a qualifier on every arm, or a longer import list (D0022).
 
 ## D0015 · Jumps are expressions
 
@@ -228,7 +227,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0020 · One loop form; recursion runs in constant stack
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design promises "one way to loop", and the only loop it shows is
   `for x in xs`. calc's parser loops until it runs out of operators, which has no collection
   to iterate.
@@ -238,3 +237,30 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** The M7 interpreter and the Phase 3 C backend must both turn self tail
   calls into jumps. Go's `for cond { }` is the alternative if recursion proves too awkward;
   see the batch-1 summary.
+
+## D0021 · How the formatter aligns
+
+- **Status:** accepted
+- **Context:** The design lines up the `->` of match arms, and in two places the `=` of
+  consecutive `let` statements. Batch 1 followed the first and not the second.
+- **Decision:** The formatter aligns the `->` of consecutive match arms by padding their
+  patterns. An arm whose body spans several lines aligns with the arms above it and ends the
+  run, so the next arm starts a new one. Nothing else is aligned: not `let` or `var`
+  statements, record fields or trailing comments.
+- **Consequences:** Adding an arm can re-pad its neighbours, as gofmt's alignment does.
+  Statement diffs stay one line long, because statements never align.
+
+## D0022 · No leading-dot shorthand
+
+- **Status:** accepted
+- **Context:** The design wrote `Err(.bad_magic)`, `(.get, "/links")`, `from: .url_safe` and
+  `strategy: .one_for_one`, which clash with its rule that constructors start with a
+  capital letter. The alternatives were Swift's `.Name` shorthand, resolved from the
+  expected type, and importing a type's constructors along with it.
+- **Decision:** There is no leading-dot form. A constructor is written bare inside its
+  module, and elsewhere qualified (`json.Null`) or imported by name
+  (`import std/http.{Get, Post}`), as D0014 says. The design's examples now read
+  `Err(BadMagic)`, `(Get, ...)`, `from: UrlSafe` and `strategy: supervisor.OneForOne`.
+- **Consequences:** Every constructor has one spelling in a given scope, the resolver needs
+  no types to bind it, and a reader can find where a name comes from in the import list.
+  Matches over imported types are wordier than Swift's.

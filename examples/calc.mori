@@ -114,7 +114,7 @@ fn parse_factor(p: Parser) -> Result[(Expr, Parser), CalcError] {
       Ok((Negate(inner), rest))
     }
     Some(Number(n)) -> Ok((Literal(n), p.skip()))
-    Some(Open) -> {
+    Some(Open)      -> {
       let (inner, rest) = parse_sum(p.skip())?
       match rest.peek() {
         Some(Close) -> Ok((inner, rest.skip()))
