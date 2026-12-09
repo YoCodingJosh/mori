@@ -402,8 +402,8 @@ block.
 
 ## 9. Not yet specified
 
-No corpus program uses these yet. Each gets its grammar when a program first needs it, or
-leaves the design at the M1 gate:
+No corpus program uses these, and the design does not promise them. Each arrives with a
+decision record and its grammar when a program first needs it:
 
 - Record patterns.
 - Type aliases.

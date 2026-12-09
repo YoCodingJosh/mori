@@ -190,12 +190,13 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   map entries with `{ (word, count) -> (-count, word) }`, and calc binds
   `let (left, rest) = parse_product(p)?`.
 - **Decision:** `let`, `var`, `for` and block parameters bind patterns that cannot fail:
-  names, `_`, tuples, record patterns, and constructor patterns of a type with exactly one
-  constructor (`let Money(amount) = self`), each made of these. A pattern that can fail belongs in
+  names, `_`, tuples, and constructor patterns of a type with exactly one constructor
+  (`let Money(amount) = self`), each made of these. A pattern that can fail belongs in
   `match`, `if let` or `let ... else`. Function parameters stay plain names, because they
   also carry labels.
 - **Consequences:** The checker reports a refutable pattern in these positions, with a fix
-  that rewrites it as `let ... else`.
+  that rewrites it as `let ... else`. Record patterns were cut at the M1 gate, since no
+  program used one; they come back with a record when a program needs them.
 
 ## D0017 · Interpolation calls `show`
 
