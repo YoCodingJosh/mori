@@ -8,7 +8,11 @@
 
 open Mori_diag
 
+(** The string an interpolation belongs to, whose text resumes after it. *)
+type string_kind = In_quoted | In_triple of Lex_text.triple
+
 type interpolation = {
+  inside : string_kind;
   depth : int;  (** braces opened inside it and not yet closed *)
   opened : int;  (** offset of its [#{], for the error if it never closes *)
 }
@@ -95,26 +99,45 @@ let single_quote (ctx : Lex_ctx.t) pos =
         "unexpected `'`; Mori strings use double quotes";
       None
 
-(* The pieces of a double-quoted string: after the opening quote ([first]) or after
-   an interpolation's closing brace. Returns the token kind, where it ends, and the
-   interpolation it opens, if any. *)
-let string_piece (ctx : Lex_ctx.t) ~start ~first ~text_start =
-  let text, ending = Lex_text.quoted ctx Interpolating text_start in
+(* A piece of a string: from its opening quote ([~first]) or from an interpolation's
+   closing brace, up to its end or its next interpolation. Returns the token kind,
+   where it ends, and the interpolation it opens, if any. *)
+let string_piece (ctx : Lex_ctx.t) inside ~start ~first ~text_start =
+  let text, ending, quote =
+    match inside with
+    | In_quoted ->
+        let text, ending = Lex_text.quoted ctx Interpolating text_start in
+        (text, ending, Token.Quoted)
+    | In_triple layout ->
+        let text, ending = Lex_text.triple ctx layout ~line_start:first text_start in
+        (text, ending, Token.Triple)
+  in
   let piece ~closed =
     if first then if closed then Token.Whole else Head else if closed then Tail else Middle
   in
-  let kind closed = Token.String { quote = Quoted; piece = piece ~closed; text } in
+  let kind closed = Token.String { quote; piece = piece ~closed; text } in
   match ending with
   | Closed stop -> (kind true, stop, None)
-  | Interpolated stop -> (kind false, stop, Some { depth = 0; opened = stop - 2 })
+  | Interpolated stop -> (kind false, stop, Some { inside; depth = 0; opened = stop - 2 })
   | Unclosed stop ->
-      Lex_text.unclosed ctx ~start ~stop;
+      (match inside with
+      | In_quoted -> Lex_text.unclosed ctx ~start ~stop
+      | In_triple _ -> Ice.fail "Lexer.string_piece: triple-quoted text ran past its closing line");
       (kind true, stop, None)
 
+(* Whether the interpolation [frame] can no longer close at [pos]: a double-quoted
+   string's ends with its line, and a triple-quoted string's at its closing line. *)
+let past_end (ctx : Lex_ctx.t) frame pos =
+  match frame.inside with
+  | In_quoted -> pos >= Lex_ctx.length ctx || ctx.text.[pos] = '\n'
+  | In_triple layout -> pos >= layout.body_end
+
 let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
-  let in_interpolation = interpolations <> [] in
   (* A double-quoted string sits on one line, its interpolations included. *)
-  let trivia = Lex_trivia.skip ctx ~stop_at_newline:in_interpolation trivia in
+  let stop_at_newline =
+    match interpolations with { inside = In_quoted; _ } :: _ -> true | _ -> false
+  in
+  let trivia = Lex_trivia.skip ctx ~stop_at_newline trivia in
   let text = ctx.text in
   let pos = trivia.pos in
   let token kind stop =
@@ -130,12 +153,20 @@ let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
   in
   let rescan stop = scan ctx { trivia with pos = stop } interpolations in
   match interpolations with
-  | open_one :: outer when pos >= Lex_ctx.length ctx || text.[pos] = '\n' ->
+  | open_one :: outer when past_end ctx open_one pos ->
       Lex_ctx.error ctx Codes.unterminated_interpolation ~start:open_one.opened
         ~stop:(open_one.opened + 2) "this interpolation has no closing `}`";
-      finish ~interpolations:outer (Token.String { quote = Quoted; piece = Tail; text = "" }) pos
-  | { depth = 0; _ } :: outer when text.[pos] = '}' -> (
-      let kind, stop, opened = string_piece ctx ~start:pos ~first:false ~text_start:(pos + 1) in
+      (* The string's remaining text is lost, and lexing goes on after the string. *)
+      let quote, stop =
+        match open_one.inside with
+        | In_quoted -> (Token.Quoted, pos)
+        | In_triple layout -> (Token.Triple, max pos layout.resume)
+      in
+      finish ~interpolations:outer (Token.String { quote; piece = Tail; text = "" }) stop
+  | ({ depth = 0; _ } as frame) :: outer when text.[pos] = '}' -> (
+      let kind, stop, opened =
+        string_piece ctx frame.inside ~start:pos ~first:false ~text_start:(pos + 1)
+      in
       match opened with
       | Some next -> finish ~interpolations:(next :: outer) kind stop
       | None -> finish ~interpolations:outer kind stop)
@@ -159,9 +190,13 @@ let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
       else
         match c with
         | '"' -> (
-            let kind, stop, opened =
-              string_piece ctx ~start:pos ~first:true ~text_start:(pos + 1)
+            let inside, text_start =
+              if Chars.at text (pos + 1) = '"' && Chars.at text (pos + 2) = '"' then
+                let layout, text_start = Lex_text.open_triple ctx pos in
+                (In_triple layout, text_start)
+              else (In_quoted, pos + 1)
             in
+            let kind, stop, opened = string_piece ctx inside ~start:pos ~first:true ~text_start in
             match opened with
             | Some frame -> finish ~interpolations:(frame :: interpolations) kind stop
             | None -> finish kind stop)

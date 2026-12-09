@@ -17,6 +17,10 @@ let unicode_escape = { id = "E0007"; title = "invalid Unicode escape" }
 let unterminated_interpolation = { id = "E0008"; title = "unterminated interpolation" }
 let sigil_interpolation = { id = "E0009"; title = "interpolation in a sigil" }
 let single_quote = { id = "E0010"; title = "single-quoted string" }
+let unterminated_triple = { id = "E0011"; title = "unterminated triple-quoted string" }
+let text_after_triple = { id = "E0012"; title = "text after an opening triple quote" }
+let triple_close_line = { id = "E0013"; title = "closing triple quote not on its own line" }
+let triple_indent = { id = "E0014"; title = "under-indented line in a triple-quoted string" }
 
 let all =
   [
@@ -30,4 +34,8 @@ let all =
     unterminated_interpolation;
     sigil_interpolation;
     single_quote;
+    unterminated_triple;
+    text_after_triple;
+    triple_close_line;
+    triple_indent;
   ]

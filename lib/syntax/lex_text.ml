@@ -165,3 +165,108 @@ let unclosed (ctx : Lex_ctx.t) ~start ~stop =
           [ Diagnostic.replace (Lex_ctx.span ctx ~start:at_line_end ~stop:at_line_end) "\"" ];
       ]
     "this string has no closing quote"
+
+type triple = {
+  indent : string;  (** removed from the start of every line *)
+  body_end : int;  (** the text stops here: at the newline before the closing line *)
+  resume : int;  (** just past the closing triple quote *)
+}
+(** Where a triple-quoted string's text lies, found before its text is lexed because the closing
+    line decides the indentation to remove (grammar §1). *)
+
+let is_space c = c = ' ' || c = '\t'
+let rec skip_spaces text i = if is_space (Chars.at text i) then skip_spaces text (i + 1) else i
+
+let find_close text from =
+  let rec go i =
+    match String.index_from_opt text i '"' with
+    | Some j when Chars.at text (j + 1) = '"' && Chars.at text (j + 2) = '"' -> Some j
+    | Some j -> go (j + 1)
+    | None -> None
+  in
+  if from >= String.length text then None else go from
+
+let line_start_before text i =
+  match String.rindex_from_opt text (i - 1) '\n' with Some j -> j + 1 | None -> 0
+
+(** Opens the triple-quoted string at [start], the first of its three quotes. Returns its layout and
+    the offset where its text starts. *)
+let open_triple (ctx : Lex_ctx.t) start =
+  let text = ctx.text in
+  let len = Lex_ctx.length ctx in
+  let after = start + 3 in
+  let opener_end = skip_spaces text after in
+  let opener_end = if Chars.at text opener_end = '\r' then opener_end + 1 else opener_end in
+  let text_after_opener = opener_end < len && text.[opener_end] <> '\n' in
+  let opener_line_end = Option.value (String.index_from_opt text after '\n') ~default:len in
+  match find_close text after with
+  | None ->
+      Lex_ctx.error ctx Codes.unterminated_triple ~start ~stop:after
+        "this triple-quoted string has no closing `\"\"\"`";
+      ({ indent = ""; body_end = len; resume = len }, min len (opener_line_end + 1))
+  | Some close when close < opener_line_end ->
+      Lex_ctx.error ctx Codes.text_after_triple ~start ~stop:(close + 3)
+        ~notes:[ "for text on one line, use an ordinary string: \"...\"" ]
+        "a triple-quoted string starts on the line after its opening `\"\"\"`";
+      ({ indent = ""; body_end = close; resume = close + 3 }, after)
+  | Some close ->
+      if text_after_opener then
+        Lex_ctx.error ctx Codes.text_after_triple ~start:opener_end ~stop:opener_line_end
+          "a triple-quoted string starts on the line after its opening `\"\"\"`";
+      let line_start = line_start_before text close in
+      let indent_end = skip_spaces text line_start in
+      let indent = String.sub text line_start (indent_end - line_start) in
+      let layout =
+        if indent_end = close then
+          let body_end = line_start - 1 in
+          let body_end = if Chars.at text (body_end - 1) = '\r' then body_end - 1 else body_end in
+          { indent; body_end; resume = close + 3 }
+        else begin
+          Lex_ctx.error ctx Codes.triple_close_line ~start:close ~stop:(close + 3)
+            ~notes:[ "the whitespace before the closing `\"\"\"` is removed from every line" ]
+            "the closing `\"\"\"` must start its own line";
+          { indent; body_end = close; resume = close + 3 }
+        end
+      in
+      (layout, opener_line_end + 1)
+
+(* At the start of a line of text: removes the indentation, or reports a line that
+   has less of it than the closing line. A blank line may be shorter. *)
+let dedent (ctx : Lex_ctx.t) (t : triple) pos =
+  let text = ctx.text in
+  let n = String.length t.indent in
+  if pos + n <= t.body_end && String.sub text pos n = t.indent then pos + n
+  else
+    let content = skip_spaces text pos in
+    let blank = content >= t.body_end || text.[content] = '\n' || text.[content] = '\r' in
+    if not blank then
+      Lex_ctx.error ctx Codes.triple_indent ~start:pos
+        ~stop:(max content (pos + 1))
+        ~notes:[ "every line must start with the whitespace before the closing `\"\"\"`" ]
+        "this line is indented less than the closing `\"\"\"`";
+    content
+
+(** The text of a triple-quoted string from [pos] up to its closing line or an interpolation, with
+    indentation removed and escapes applied. [~line_start] says whether [pos] begins a line, which
+    is false after an interpolation. *)
+let triple (ctx : Lex_ctx.t) (t : triple) ~line_start pos =
+  let text = ctx.text in
+  let buf = Buffer.create 64 in
+  let rec go ~line_start pos =
+    let pos = if line_start && pos < t.body_end then dedent ctx t pos else pos in
+    if pos >= t.body_end then Closed t.resume
+    else
+      match text.[pos] with
+      | '\n' ->
+          Buffer.add_char buf '\n';
+          go ~line_start:true (pos + 1)
+      | '\r' when Chars.at text (pos + 1) = '\n' -> go ~line_start:false (pos + 1)
+      | '\\' -> go ~line_start:false (escape ctx buf pos)
+      | '#' when Chars.at text (pos + 1) = '{' -> Interpolated (pos + 2)
+      | c when Char.code c < 0x80 ->
+          Buffer.add_char buf c;
+          go ~line_start:false (pos + 1)
+      | _ -> go ~line_start:false (copy_char ctx buf pos)
+  in
+  let ending = go ~line_start pos in
+  (Buffer.contents buf, ending)
