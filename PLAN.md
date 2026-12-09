@@ -69,8 +69,8 @@ mori/
 ├── mori.opam.locked          # pinned dependencies (opam lock)
 ├── bin/main.ml               # the mori CLI (cmdliner)
 ├── lib/
-│   ├── syntax/               # span, token, lexer, ast, parser
-│   ├── diag/                 # diagnostics, codes, renderers
+│   ├── syntax/               # token, lexer, ast, parser
+│   ├── diag/                 # spans, sources, diagnostics, codes, renderers
 │   ├── fmt/                  # formatter
 │   ├── resolve/              # names, modules, scopes
 │   ├── types/                # types, unify, infer, protocols, exhaustiveness
@@ -190,6 +190,17 @@ This milestone turns every corpus file into tokens, with exact spans and no cras
 - `mori parse --tokens FILE` dumps tokens for tests.
 
 **Gate:** every corpus file lexes without errors, five token dumps are cram tests, and a QCheck property shows the lexer never raises on random bytes.
+
+**Done 2026-12-09.** Deviations and notes:
+
+- `Span`, `Source` (with its line table) and `Ice` live in `lib/diag`, beneath `lib/syntax`, which settles the M0 note. Columns count Unicode scalar values.
+- `Lexer.next` lexes one token from an immutable state, so the parser can lex again from an old state when it wants a regex. Until the M3 parser drives it, `Tokens.all` guesses where an operand may start; on the corpus it finds every regex and no false one.
+- Codes E0001 to E0016 are lexical, each with a page and a cram test. A unit test fails if a code lacks either, and another checks the lexer's keyword and operator tables against `docs/grammar.md`.
+- The renderer prints one line per diagnostic, with notes and fix titles, in file order. M3 replaces it.
+- A file that cannot be read gets a plain message and exit code 1 rather than a coded diagnostic, since it has no source for a span to point into.
+- The corpus check is an expect test in `test/unit` that lexes every file in `examples/` and `examples/lib/`; M7's runner can move it next to the corpus.
+- Six cram files hold token dumps: numbers, strings, triple-quoted strings, regexes, stray characters and `hello.mori`. QCheck runs 8,000 inputs, half random bytes and half Mori punctuation.
+- D0055 (proposed) records what the grammar left open: one-line interpolations in double-quoted strings, whitespace after an opening `"""`, CRLF in strings and repeated regex flags.
 
 ### M3 · Parser and diagnostics engine
 
