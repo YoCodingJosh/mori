@@ -7,8 +7,10 @@
  (inline_tests
   (deps
    %{project_root}/docs/grammar.md
+   (glob_files %{project_root}/examples/*.mori)
+   (glob_files %{project_root}/examples/lib/*.mori)
    (glob_files %{project_root}/docs/errors/*.md)
    (glob_files %{project_root}/test/cram/*.t)))
  (preprocess
   (pps ppx_expect))
- (libraries mori_diag mori_syntax))
+ (libraries mori_diag mori_syntax qcheck-core))
