@@ -23,6 +23,13 @@ let tokens paths =
       | Ok text ->
           let src = Source.make ~id ~path text in
           let tokens, diagnostics = Tokens.all src in
+          (* Found order can run backwards, as when a string ends a line before the
+             interpolation it holds; readers expect file order. *)
+          let diagnostics =
+            List.stable_sort
+              (fun (a : Diagnostic.t) (b : Diagnostic.t) -> compare a.span.start b.span.start)
+              diagnostics
+          in
           if several then print_endline ("# " ^ path);
           List.iter print_endline (Token_dump.lines src tokens);
           flush stdout;

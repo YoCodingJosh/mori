@@ -11,4 +11,23 @@ let unexpected_character = { id = "E0001"; title = "unexpected character" }
 let invalid_utf8 = { id = "E0002"; title = "invalid UTF-8" }
 let number_suffix = { id = "E0003"; title = "invalid number suffix" }
 let missing_hex_digits = { id = "E0004"; title = "hex literal without digits" }
-let all = [ unexpected_character; invalid_utf8; number_suffix; missing_hex_digits ]
+let unterminated_string = { id = "E0005"; title = "unterminated string" }
+let unknown_escape = { id = "E0006"; title = "unknown escape" }
+let unicode_escape = { id = "E0007"; title = "invalid Unicode escape" }
+let unterminated_interpolation = { id = "E0008"; title = "unterminated interpolation" }
+let sigil_interpolation = { id = "E0009"; title = "interpolation in a sigil" }
+let single_quote = { id = "E0010"; title = "single-quoted string" }
+
+let all =
+  [
+    unexpected_character;
+    invalid_utf8;
+    number_suffix;
+    missing_hex_digits;
+    unterminated_string;
+    unknown_escape;
+    unicode_escape;
+    unterminated_interpolation;
+    sigil_interpolation;
+    single_quote;
+  ]

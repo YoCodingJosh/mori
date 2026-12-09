@@ -1,12 +1,21 @@
 (* The lexer. It works on demand, one token per call, because whether `/` starts a
    regex depends on what the parser expects there (D0002). Its state is an immutable
-   value, so the parser can keep an old state and lex again from it. *)
+   value, so the parser can keep an old state and lex again from it.
+
+   Inside `#{ }` the lexer reads ordinary tokens and counts braces; the brace that
+   closes the interpolation resumes the string's text instead of becoming a token.
+   The state keeps one frame per interpolation that is still open. *)
 
 open Mori_diag
 
-type state = { pos : int }
+type interpolation = {
+  depth : int;  (** braces opened inside it and not yet closed *)
+  opened : int;  (** offset of its [#{], for the error if it never closes *)
+}
 
-let start = { pos = 0 }
+type state = { pos : int; interpolations : interpolation list (* innermost first *) }
+
+let start = { pos = 0; interpolations = [] }
 
 type step = { token : Token.t; state : state; diagnostics : Diagnostic.t list }
 
@@ -17,9 +26,12 @@ let punct_at text pos =
       pos + String.length s <= String.length text && String.sub text pos (String.length s) = s)
     Token.puncts_longest_first
 
+let ident_end text start =
+  let rec go i = if Chars.is_ident_char (Chars.at text i) then go (i + 1) else i in
+  go start
+
 let identifier text start =
-  let rec stop i = if Chars.is_ident_char (Chars.at text i) then stop (i + 1) else i in
-  let stop = stop start in
+  let stop = ident_end text start in
   let word = String.sub text start (stop - start) in
   let kind =
     if word = "_" then Token.Underscore
@@ -38,7 +50,6 @@ let unexpected (ctx : Lex_ctx.t) pos =
         "this byte is not valid UTF-8, which Mori source must be";
       pos + n
   | Ok (u, n) ->
-      let what = Chars.describe_uchar u in
       let notes, fixes =
         match Uchar.to_int u with
         | 0x3B ->
@@ -51,39 +62,140 @@ let unexpected (ctx : Lex_ctx.t) pos =
         | _ -> ([], [])
       in
       Lex_ctx.error ctx Codes.unexpected_character ~start:pos ~stop:(pos + n) ~notes ~fixes
-        (Printf.sprintf "unexpected character %s" what);
+        (Printf.sprintf "unexpected character %s" (Chars.describe_uchar u));
       pos + n
 
-(* Skips trivia and lexes one token. Characters that start no token are reported
-   and skipped, keeping the trivia and newline seen before them. *)
-let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) =
-  let trivia = Lex_trivia.skip ctx ~stop_at_newline:false trivia in
+(* A `'`. Mori has no character literals (D0018), so 'x' is most likely a string in
+   another language's quotes. It becomes a string token so parsing can go on. *)
+let single_quote (ctx : Lex_ctx.t) pos =
+  let text = ctx.text in
+  let line_end = Option.value (String.index_from_opt text pos '\n') ~default:(String.length text) in
+  match String.index_from_opt text (pos + 1) '\'' with
+  | Some close when close < line_end ->
+      let inner = String.sub text (pos + 1) (close - pos - 1) in
+      let fixes =
+        if String.contains inner '"' || String.contains inner '\\' || String.contains inner '#' then
+          []
+        else
+          [
+            Diagnostic.fix "use double quotes"
+              [
+                Diagnostic.replace
+                  (Lex_ctx.span ctx ~start:pos ~stop:(close + 1))
+                  ("\"" ^ inner ^ "\"");
+              ];
+          ]
+      in
+      Lex_ctx.error ctx Codes.single_quote ~start:pos ~stop:(close + 1) ~fixes
+        ~notes:[ "there is no character type; a one-character string stands for a character" ]
+        "Mori strings use double quotes";
+      Some (Token.String { quote = Quoted; piece = Whole; text = inner }, close + 1)
+  | Some _ | None ->
+      Lex_ctx.error ctx Codes.single_quote ~start:pos ~stop:(pos + 1)
+        "unexpected `'`; Mori strings use double quotes";
+      None
+
+(* The pieces of a double-quoted string: after the opening quote ([first]) or after
+   an interpolation's closing brace. Returns the token kind, where it ends, and the
+   interpolation it opens, if any. *)
+let string_piece (ctx : Lex_ctx.t) ~start ~first ~text_start =
+  let text, ending = Lex_text.quoted ctx Interpolating text_start in
+  let piece ~closed =
+    if first then if closed then Token.Whole else Head else if closed then Tail else Middle
+  in
+  let kind closed = Token.String { quote = Quoted; piece = piece ~closed; text } in
+  match ending with
+  | Closed stop -> (kind true, stop, None)
+  | Interpolated stop -> (kind false, stop, Some { depth = 0; opened = stop - 2 })
+  | Unclosed stop ->
+      Lex_text.unclosed ctx ~start ~stop;
+      (kind true, stop, None)
+
+let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
+  let in_interpolation = interpolations <> [] in
+  (* A double-quoted string sits on one line, its interpolations included. *)
+  let trivia = Lex_trivia.skip ctx ~stop_at_newline:in_interpolation trivia in
   let text = ctx.text in
   let pos = trivia.pos in
-  let finish kind stop =
-    let token =
-      {
-        Token.kind;
-        span = Lex_ctx.span ctx ~start:pos ~stop;
-        newline_before = trivia.newline;
-        comments = List.rev trivia.comments;
-      }
-    in
-    (token, { pos = stop })
+  let token kind stop =
+    {
+      Token.kind;
+      span = Lex_ctx.span ctx ~start:pos ~stop;
+      newline_before = trivia.newline;
+      comments = List.rev trivia.comments;
+    }
   in
-  if pos >= Lex_ctx.length ctx then finish Token.Eof pos
-  else
-    let c = text.[pos] in
-    if Chars.is_ident_start c then
-      let kind, stop = identifier text pos in
-      finish kind stop
-    else if Chars.is_digit c then
-      let kind, stop = Lex_number.lex ctx pos in
-      finish kind stop
-    else
-      match punct_at text pos with
-      | Some p -> finish (Token.Punct p) (pos + String.length (Token.punct_text p))
-      | None -> scan ctx { trivia with pos = unexpected ctx pos }
+  let finish ?(interpolations = interpolations) kind stop =
+    (token kind stop, { pos = stop; interpolations })
+  in
+  let rescan stop = scan ctx { trivia with pos = stop } interpolations in
+  match interpolations with
+  | open_one :: outer when pos >= Lex_ctx.length ctx || text.[pos] = '\n' ->
+      Lex_ctx.error ctx Codes.unterminated_interpolation ~start:open_one.opened
+        ~stop:(open_one.opened + 2) "this interpolation has no closing `}`";
+      finish ~interpolations:outer (Token.String { quote = Quoted; piece = Tail; text = "" }) pos
+  | { depth = 0; _ } :: outer when text.[pos] = '}' -> (
+      let kind, stop, opened = string_piece ctx ~start:pos ~first:false ~text_start:(pos + 1) in
+      match opened with
+      | Some next -> finish ~interpolations:(next :: outer) kind stop
+      | None -> finish ~interpolations:outer kind stop)
+  | _ when pos >= Lex_ctx.length ctx -> finish Token.Eof pos
+  | _ -> (
+      let c = text.[pos] in
+      if c = 'r' && Chars.at text (pos + 1) = '"' then begin
+        let raw, ending = Lex_text.raw ctx (pos + 2) in
+        match ending with
+        | Closed stop | Interpolated stop -> finish (Token.Raw_string raw) stop
+        | Unclosed stop ->
+            Lex_text.unclosed ctx ~start:pos ~stop;
+            finish (Token.Raw_string raw) stop
+      end
+      else if Chars.is_ident_start c then
+        let kind, stop = identifier text pos in
+        finish kind stop
+      else if Chars.is_digit c then
+        let kind, stop = Lex_number.lex ctx pos in
+        finish kind stop
+      else
+        match c with
+        | '"' -> (
+            let kind, stop, opened =
+              string_piece ctx ~start:pos ~first:true ~text_start:(pos + 1)
+            in
+            match opened with
+            | Some frame -> finish ~interpolations:(frame :: interpolations) kind stop
+            | None -> finish kind stop)
+        | '~'
+          when Chars.is_lower (Chars.at text (pos + 1))
+               && Chars.at text (ident_end text (pos + 1)) = '"' ->
+            let name_end = ident_end text (pos + 1) in
+            let name = String.sub text (pos + 1) (name_end - pos - 1) in
+            let sigil_text, ending = Lex_text.quoted ctx Sigil (name_end + 1) in
+            let stop =
+              match ending with
+              | Closed stop | Interpolated stop -> stop
+              | Unclosed stop ->
+                  Lex_text.unclosed ctx ~start:pos ~stop;
+                  stop
+            in
+            finish (Token.Sigil { name; text = sigil_text }) stop
+        | '\'' -> (
+            match single_quote ctx pos with
+            | Some (kind, stop) -> finish kind stop
+            | None -> rescan (pos + 1))
+        | _ -> (
+            match punct_at text pos with
+            | Some p ->
+                let stop = pos + String.length (Token.punct_text p) in
+                let interpolations =
+                  match (p, interpolations) with
+                  | (Lbrace | Map_open), frame :: outer ->
+                      { frame with depth = frame.depth + 1 } :: outer
+                  | Rbrace, frame :: outer -> { frame with depth = frame.depth - 1 } :: outer
+                  | _ -> interpolations
+                in
+                finish ~interpolations (Token.Punct p) stop
+            | None -> rescan (unexpected ctx pos)))
 
 (** Lexes the token at [state]. [~regex] says whether the parser expects an operand there, so that
     `/` starts a regex rather than dividing. *)
@@ -93,5 +205,5 @@ let next (src : Source.t) state ~regex:(_ : bool) =
     if state.pos = 0 then Lex_trivia.shebang ctx
     else { Lex_trivia.pos = state.pos; newline = false; comments = [] }
   in
-  let token, state = scan ctx trivia in
+  let token, state = scan ctx trivia state.interpolations in
   { token; state; diagnostics = Lex_ctx.diagnostics ctx }
