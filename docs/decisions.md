@@ -916,7 +916,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0053 · `on upgrade` keeps state across hot reload
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design gives `on upgrade(from old: V1.State) -> State` for migrating an
   actor's state during hot reload in `mori dev`. Josh kept it at the gate (D0051). `V1.State`
   cannot resolve as written: an imported module is named in lower case (D0037), and the old
@@ -938,6 +938,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   old code. Like Erlang's `code_change`, it handles one step; a migration across several
   versions chains them in the handler. traffic-light's `upgrade` never runs in the corpus,
   so it is checked but not executed.
+- **Josh Says:** I like this.  
 
 ## D0054 · `extern "C"` and `unsafe`
 

@@ -549,7 +549,7 @@ test "reverse twice is identity" {
 
 - Editions (from Rust) allow breaking syntax changes per package without splitting the ecosystem.
 - A tree-sitter grammar arrives in Phase 4 for editors, and conformance tests on the corpus keep it in step with the compiler's hand-written parser.
-- `on upgrade(from old: V1.State) -> State` migrates actor state during hot reload in dev. Hot upgrades in production are a stretch goal.
+- `on upgrade(from old: StoreV1) -> State` migrates actor state during hot reload in dev. `State` is a record of the actor's `state` fields, and `StoreV1` is a record type you declare with the old ones; when a reload changes an actor's fields, `mori dev` prints that type for you to paste. If the running state does not match it, the actor restarts fresh. Hot upgrades in production are a stretch goal.
 
 ## Explicitly rejected
 
