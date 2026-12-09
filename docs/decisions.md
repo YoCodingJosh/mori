@@ -870,11 +870,12 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A newline after a match arm's `->` continues the arm, as the design's `route` writes it.
   - The corpus runs programs with no environment variables, so `env.vars` reads fall back
     to their defaults.
-  - The design's example changes in five places: `Code` derives `Eq` and `Json`, because
+  - The design's example changes in four places: `Code` derives `Eq` and `Json`, because
     it is a map key and appears in a JSON body; `BadUrl` holds the `UrlError` that
-    `Url.parse` returns (config-loader), not a `String`; `AppError` is defined; `main` gains
-    the `demo` mode; and `route(req, store, rng: env.random)` labels its last argument,
-    which is not a bare name. `store.put(code, url)` is valid as written (D0046).
+    `Url.parse` returns (config-loader), not a `String`; `AppError` is defined; and
+    `route(req, store, rng: env.random)` labels its last argument, which is not a bare
+    name. `store.put(code, url)` is valid as written (D0046). The corpus program also has
+    the `demo` mode, which the design leaves out.
 - **Consequences:** Both programs run in CI without the internet once Phase 4 brings the
   library. Real-world timeouts make http-retry take about two seconds.
 

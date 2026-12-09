@@ -49,17 +49,18 @@ Mori also borrows from languages outside the brief. Gleam shows a typed BEAM lan
 
 ## A taste: a URL shortener
 
-This complete service uses most of the language in about 60 lines: types, an actor, regex routing, `Result` handling and capabilities.
+This complete service uses most of the language in about 70 lines: types, an actor, regex routing, `Result` handling and capabilities.
 
 ```mori
 module Shortener
 
+import std/http
 import std/http.{Request, Response, Server, Get, Post}
 import std/json
 import std/random.{Random, UrlSafe}
 
 /// A short code of 6–10 URL-safe characters. Only this module can make one.
-opaque type Code = String
+opaque type Code = String derive(Eq, Json)
 
 fn Code.generate(rng: Random) -> Code {
   Code(rng.string(length: 8, from: UrlSafe))
@@ -69,19 +70,21 @@ type NewLink = { url: String } derive(Json)
 
 type ApiError =
   | BadJson(json.Error)
-  | BadUrl(String)
+  | BadUrl(UrlError)
   derive(IntoResponse)
 
 /// Holds every link. One process; nothing else can touch its state.
 actor Store {
   state links: Map[Code, Url] = %{}
-  state hits:  Map[Code, Int] = %{}
+  state hits: Map[Code, Int] = %{}
 
-  on put(code: Code, url: Url) {            // returns nothing: a cast
+  // Returns nothing, so sending it is a cast.
+  on put(code: Code, url: Url) {
     links[code] = url
   }
 
-  on resolve(code: Code) -> Url? {          // returns a value: a call
+  // Returns a value, so sending it is a call.
+  on resolve(code: Code) -> Url? {
     hits[code] = hits.get(code, default: 0) + 1
     links.get(code)
   }
@@ -89,7 +92,7 @@ actor Store {
 
 fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiError] {
   let body = json.decode[NewLink](req.body).map_err(BadJson)?
-  let url  = Url.parse(body.url).map_err(BadUrl)?
+  let url = Url.parse(body.url).map_err(BadUrl)?
   let code = Code.generate(rng)
   store.put(code, url)
   Ok(Response.created(json: %{ "code" => code }))
@@ -107,11 +110,15 @@ fn route(req: Request, store: Ref[Store], rng: Random) -> Response {
   }
 }
 
+type AppError =
+  | Http(http.Error)
+  derive(Show)
+
 pub fn main(env: Env) -> Result[(), AppError] {
   let store = spawn Store()
-  Server.listen(env.net, port: 8080) { req ->
-    route(req, store, env.random)          // each request runs in its own process
-  }
+  // Each request runs this block in its own process.
+  let handler = { req -> route(req, store, rng: env.random) }
+  Server.listen(env.net, port: 8080, handler).map_err(Http)
 }
 ```
 
@@ -193,6 +200,7 @@ extend String {
 - A function whose first parameter is `self` is called with a dot. Dots are for these methods; the pipe operator is for everything else.
 - `x |> f` calls `f(x)`. When the right side is a call, as in Elixir, `x` becomes its first argument: `hits |> slowest(count: 3)` is `slowest(hits, count: 3)`. Piping into a named one-argument function is the usual style.
 - `extend` adds methods to an existing type, like Objective-C categories. Extensions are visible only where they are imported, so there is no global monkeypatching.
+- `const width = 60` defines a constant that every function in the file can read. Its value is computed while compiling, so it costs nothing at startup and cannot do IO. A `pub const` declares its type, as a public function does.
 
 ### Protocols and generics
 
@@ -331,14 +339,15 @@ fn handle(req: Request, limiter: Ref[Limiter]) -> Response
 
 Mori has two tiers of failure. `Result` covers what you expect to go wrong. A `panic`, an overflow, a failed call or an out-of-bounds index crashes the current process, and only that process.
 
-Links and monitors (from Erlang) carry a crash to whoever needs to know. Supervisors restart crashed children with fresh state.
+Links and monitors (from Erlang) carry a crash to whoever needs to know. Supervisors restart crashed children with fresh state, in place, so every `Ref` to a child reaches its new life.
 
 ```mori
-let app = Supervisor.start(strategy: supervisor.OneForOne, children: [
-  worker(Store),
-  worker(RateLimiter, capacity: 100, every: 1s, clock: env.clock),
-  worker(Web, port: 8080, net: env.net),
-])
+import std/supervisor.{Supervisor, OneForOne}
+
+let store = spawn Store()
+let limiter = spawn RateLimiter(capacity: 100, every: 1s, clock: env.clock)
+let web = spawn Web(port: 8080, net: env.net)
+let app = Supervisor.start(strategy: OneForOne, children: [store, limiter, web])
 ```
 
 The rule is simple: `Result` for errors a caller should handle, crashes for bugs and broken invariants. No exception system sits between the two.
