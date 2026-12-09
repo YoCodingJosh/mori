@@ -199,7 +199,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0017 · Interpolation calls `show`
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** Every batch-1 program interpolates Ints, Floats, Bools and strings, and most
   programs interpolate calls too, such as zlib-crc's `#{hex(running)}`. frame-parser, shapes
   and bank-transfer round numbers for display, and several programs pad columns.
@@ -233,7 +233,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0019 · Which matches warn about a catch-all arm
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design warns on a `_` arm over your own types. When a variant type gains
   a variant, every match over it without an arm for the new one becomes an error, which
   lists the code to update. A match ending in `_ ->` opts out: the new variant lands in the
@@ -292,7 +292,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0023 · Opaque types are one-constructor types
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design's `opaque type Code = String` hides a type's representation
   outside its module, so the only way to get a `Code` is through the module's own
   functions, which check it. bank-transfer's `Money` wraps a `Decimal`, and config-loader's
@@ -430,7 +430,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0030 · Binary literals and patterns
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** frame-parser takes frames apart and builds acknowledgements. The design shows
   one pattern, `<<0xCA, 0xFE, version: u8, len: u16be, body: bytes(len), rest: bytes>>`,
   and D0006 reserves `<<` and `>>` for it.
@@ -454,7 +454,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0031 · Integer literals take their type from context
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** frame-parser matches a `UInt8` kind against `1`, folds a checksum starting
   from `0`, and compares the result with a `UInt8` from the frame.
 - **Decision:** An integer literal can have any integer type, from `Int8` to `UInt64`,
@@ -464,7 +464,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   `Decimal`; those are written `2.0` and `2d`.
 - **Consequences:** This is Rust's rule. `fold(0) { sum, byte -> sum.wrapping_add(byte) }`
   needs no annotation. Values of different number types still need explicit conversions,
-  such as `tenths.to_float()`, because operators take two operands of one type (D0028).
+  such as `tenths.to_float()`, because each number type implements the operator protocols
+  with itself only (D0045): `Int + Float` is an error.
 
 ## D0032 · Ranges say whether they include their end
 
@@ -485,14 +486,14 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0033 · Calling a `comptime` function
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** inventory checks its catalog for repeated SKUs and missing prices while
   compiling. D0024 covers sigils only, and the design names `comptime` after Zig.
 - **Decision:** A `comptime fn` runs only while compiling.
   - Each call to one from ordinary code runs in the compiler, and the program holds the
     result as a constant. A call from another `comptime` function runs as part of it.
-  - The call's arguments must be constants: literals, sigils, and constructors and list,
-    map, tuple and record literals made of constants.
+  - The call's arguments must be constants: literals, sigils, named constants (D0052), and
+    constructors and list, map, tuple and record literals made of constants.
   - It can call any function that needs no capability, and it receives none, so it cannot
     do IO (D0024).
   - A panic while it runs is a compile error at the call, with the panic's message.
@@ -500,11 +501,13 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     stores it as data.
 - **Consequences:** A bad catalog fails the build, not the run. Running these calls needs the
   M7 interpreter; until then M6 types them without running them. D0034 builds user-defined
-  derives on the same compile-time machinery.
+  derives on the same compile-time machinery. A call's value is a constant in the same
+  sense as a `const` item's (D0052): computed once while compiling and stored in the
+  program. The two share one evaluator.
 
 ## D0034 · User-defined derives
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design replaces macros with `comptime`, `derive` and sigils, and shows
   only built-in derives. Josh chose Zig-style compile-time access to a type's fields.
   inventory derives its own `Row` protocol to lay out its stock report.
@@ -563,7 +566,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0037 · A package's own modules
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** string-ext imports `inflect`, a module of its own rather than a `std` one, to
   show that extensions are scoped by import. The design imports only `std` modules.
 - **Decision:** Each `.mori` file is one module. An import path that starts with `std/`
@@ -595,7 +598,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0039 · Tests and property tests
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** list-props needs `test`, `forall` and `assert`, which the design shows in one
   example, and its expected output must be the test report.
 - **Decision:**
@@ -618,7 +621,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0040 · Doc examples
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The plan asks for doc comment examples that run as tests, and the design does
   not say how one is written.
 - **Decision:** In a doc comment, a line `/// > expr` is an example, and the doc line after
@@ -631,7 +634,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0041 · Actors
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** rate-limiter, kv-store and job-queue are the first actor programs. The design
   shows an actor, the five ways to send to one, and a message protocol, and leaves the
   details open.
@@ -671,9 +674,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0042 · Time arithmetic is built in
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** rate-limiter computes `(clock.now() - last) / every` and `last + every *
-  earned`, as the design does. D0028 limits operators to two operands of one type.
+  earned`, as the design does. D0028, since superseded by D0045, limited operators
+  to two operands of one type.
 - **Decision:** `Instant` and `Duration` get operators as the number types do. `Instant -
   Instant` is a `Duration`; `Instant + Duration` and `Instant - Duration` are `Instant`s;
   two `Duration`s add and subtract; `Duration * Int` and `Duration / Int` are `Duration`s;
