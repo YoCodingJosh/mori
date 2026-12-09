@@ -132,7 +132,7 @@ let past_end (ctx : Lex_ctx.t) frame pos =
   | In_quoted -> pos >= Lex_ctx.length ctx || ctx.text.[pos] = '\n'
   | In_triple layout -> pos >= layout.body_end
 
-let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
+let rec scan (ctx : Lex_ctx.t) ~regex (trivia : Lex_trivia.t) interpolations =
   (* A double-quoted string sits on one line, its interpolations included. *)
   let stop_at_newline =
     match interpolations with { inside = In_quoted; _ } :: _ -> true | _ -> false
@@ -151,7 +151,7 @@ let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
   let finish ?(interpolations = interpolations) kind stop =
     (token kind stop, { pos = stop; interpolations })
   in
-  let rescan stop = scan ctx { trivia with pos = stop } interpolations in
+  let rescan stop = scan ctx ~regex { trivia with pos = stop } interpolations in
   match interpolations with
   | open_one :: outer when past_end ctx open_one pos ->
       Lex_ctx.error ctx Codes.unterminated_interpolation ~start:open_one.opened
@@ -214,6 +214,9 @@ let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
                   stop
             in
             finish (Token.Sigil { name; text = sigil_text }) stop
+        | '/' when regex ->
+            let kind, stop = Lex_regex.lex ctx pos in
+            finish kind stop
         | '\'' -> (
             match single_quote ctx pos with
             | Some (kind, stop) -> finish kind stop
@@ -234,11 +237,11 @@ let rec scan (ctx : Lex_ctx.t) (trivia : Lex_trivia.t) interpolations =
 
 (** Lexes the token at [state]. [~regex] says whether the parser expects an operand there, so that
     `/` starts a regex rather than dividing. *)
-let next (src : Source.t) state ~regex:(_ : bool) =
+let next (src : Source.t) state ~regex =
   let ctx = Lex_ctx.make src in
   let trivia =
     if state.pos = 0 then Lex_trivia.shebang ctx
     else { Lex_trivia.pos = state.pos; newline = false; comments = [] }
   in
-  let token, state = scan ctx trivia state.interpolations in
+  let token, state = scan ctx ~regex trivia state.interpolations in
   { token; state; diagnostics = Lex_ctx.diagnostics ctx }

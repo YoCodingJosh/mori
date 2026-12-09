@@ -21,6 +21,8 @@ let unterminated_triple = { id = "E0011"; title = "unterminated triple-quoted st
 let text_after_triple = { id = "E0012"; title = "text after an opening triple quote" }
 let triple_close_line = { id = "E0013"; title = "closing triple quote not on its own line" }
 let triple_indent = { id = "E0014"; title = "under-indented line in a triple-quoted string" }
+let unterminated_regex = { id = "E0015"; title = "unterminated regex" }
+let regex_flag = { id = "E0016"; title = "invalid regex flag" }
 
 let all =
   [
@@ -38,4 +40,6 @@ let all =
     text_after_triple;
     triple_close_line;
     triple_indent;
+    unterminated_regex;
+    regex_flag;
   ]

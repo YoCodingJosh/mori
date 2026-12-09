@@ -44,7 +44,8 @@ let all (src : Source.t) =
     let step = Lexer.next src state ~regex:false in
     let step =
       match step.token.kind with
-      | Punct Slash when wants_regex ~previous ~depth step.token -> Lexer.next src state ~regex:true
+      | Punct (Slash | Slash_assign) when wants_regex ~previous ~depth step.token ->
+          Lexer.next src state ~regex:true
       | _ -> step
     in
     let tokens = step.token :: tokens in
