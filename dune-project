@@ -25,6 +25,14 @@
    (>= 5.5.0))
   (cmdliner
    (>= 2.1.0))
+  (ppx_expect
+   (and
+    :with-test
+    (>= v0.17.3)))
+  (qcheck-core
+   (and
+    :with-test
+    (>= 0.91)))
   (ocamlformat
    (and
     :with-dev-setup

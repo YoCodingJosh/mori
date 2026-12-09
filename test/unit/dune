@@ -1,0 +1,12 @@
+; Expect tests for internals, and the checks that keep the code registry honest.
+; Tests run in _build/default/test/unit, so the files they read are listed here.
+
+(library
+ (name mori_unit_tests)
+ (inline_tests
+  (deps
+   (glob_files %{project_root}/docs/errors/*.md)
+   (glob_files %{project_root}/test/cram/*.t)))
+ (preprocess
+  (pps ppx_expect))
+ (libraries mori_diag))
