@@ -1,0 +1,3 @@
+# Dune cram tests are shell transcripts. GitHub's Linguist would count them as Perl or
+# Raku, whose test files share the `.t` extension.
+*.t linguist-language=ShellSession
