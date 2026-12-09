@@ -185,7 +185,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0016 · Irrefutable patterns bind names
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** grep-lite iterates `lines.enumerate()` as `(index, line)`, word-count sorts
   map entries with `{ (word, count) -> (-count, word) }`, and calc binds
   `let (left, rest) = parse_product(p)?`.
@@ -209,14 +209,16 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0018 · No Char type
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** json-pretty escapes a string one character at a time, and the design never
   mentions a character type.
 - **Decision:** `String.chars()` returns `List[String]`, one string per Unicode scalar value.
   There is no `Char` type and no character literal; single characters are compared with
   string literals and regexes.
 - **Consequences:** One fewer type and literal form. A one-character string costs more than
-  a char would, which the native backend can optimize later.
+  a char would, so the implementations must close the gap: the interpreter, the VM and the
+  native backend store a one-character string as a bare scalar value, with no heap
+  allocation. Programs cannot tell, since the value is still a `String`.
 
 ## D0019 · The catch-all lint covers your own variant types
 
@@ -285,7 +287,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0024 · User-defined sigils
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** config-loader writes its default port as `~port"8080"`, checked while
   compiling. The design says a user-defined sigil is a `comptime` function but gives no
   syntax.
@@ -324,7 +326,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0026 · A block without parameters takes its arity from the expected type
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** config-loader passes `{ "`#{text}` is not a URL" }` to `map_err`, which
   calls it with the error. The block never uses that error.
 - **Decision:** A block that declares no parameters takes as many as the function type
@@ -336,7 +338,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0027 · A module program starts at `main`
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** bank-transfer is the first corpus program that is a module rather than a
   script.
 - **Decision:** A module program starts at `pub fn main(env: Env) -> Result[(), E]`, where
