@@ -200,12 +200,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0017 · Interpolation calls `show`
 
 - **Status:** proposed (awaiting Josh)
-- **Context:** Every batch-1 program interpolates Ints, Floats, Bools and strings.
-- **Decision:** `"#{e}"` requires `e`'s type to implement `Show` and inserts `e.show()`.
-  `String`'s `show` returns the string unchanged, and Float shows the shortest text that
-  reads back as the same number (`4.5`, `2.0`).
-- **Consequences:** Whether a derived `Show` quotes String fields is still open; the first
-  program that prints a derived `Show` settles it.
+- **Context:** Every batch-1 program interpolates Ints, Floats, Bools and strings, and most
+  programs interpolate calls too, such as zlib-crc's `#{hex(running)}`. frame-parser, shapes
+  and bank-transfer round numbers for display, and several programs pad columns.
+- **Decision:** `"#{e}"` takes any expression `e` whose type implements `Show`, and inserts
+  `e.show()`.
+  - `String`'s `show` returns the string unchanged.
+  - A Float shows as the shortest text that reads back as the same Float: `4.5`, `2.0`,
+    `0.1`, and `0.30000000000000004` for `0.1 + 0.2`. Showing never loses information.
+  - Rounding and padding are method calls that return a `String`, such as `x.to_fixed(2)`
+    and `name.pad_right(8)`. There is no format language inside `#{}`.
+  - A type chooses how it reads in a string by implementing `Show`, as bank-transfer's
+    `Money` does.
+- **Consequences:** `"#{price.to_fixed(2)}"` is longer than Python's `f"{price:.2f}"`, but
+  it is an ordinary method that a reader can look up, not a second language inside strings.
+  Printing 17 significant digits, as C's `%.17g` does, was rejected: it shows `0.1` as
+  `0.10000000000000001`, the same Float with digits that carry no information. A derived
+  `Show` quotes String fields (inventory).
 
 ## D0018 · No Char type
 
@@ -220,17 +231,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   native backend store a one-character string as a bare scalar value, with no heap
   allocation. Programs cannot tell, since the value is still a `String`.
 
-## D0019 · The catch-all lint covers your own variant types
+## D0019 · Which matches warn about a catch-all arm
 
 - **Status:** proposed (awaiting Josh)
-- **Context:** The design warns on a `_` arm over your own types. calc's `more_sum` matches
-  `Token?` with a `_` arm, and json-pretty matches `json.Value` and `String` with one.
-- **Decision:** The lint fires when the last arm of a match is a catch-all (`_` or a bare
-  name) and the scrutinee's type is a variant type defined in the current package. Matches
-  over Option, Result, String, tuples and other packages' types are not linted, even when a
-  nested pattern names your own constructors.
-- **Consequences:** The rule is predictable, and the corpus stays warning-free. A `_` under
-  `Some(...)` can still hide a new variant, as in calc's `more_sum`.
+- **Context:** The design warns on a `_` arm over your own types. When a variant type gains
+  a variant, every match over it without an arm for the new one becomes an error, which
+  lists the code to update. A match ending in `_ ->` opts out: the new variant lands in the
+  `_` silently. The corpus also ends matches with `_` where listing every case is
+  impossible or pointless: json-pretty over `json.Value` and `String`, and calc's
+  `more_sum` over `Token?`.
+- **Decision:** The lint looks only at the type of the value being matched. It fires when
+  the last arm is a catch-all (`_` or a bare name) and that type is a variant type defined
+  in the current package. Matches over Option, Result, String, numbers, tuples and other
+  packages' types are not linted, even when an arm names your own constructors inside them.
+- **Consequences:** The rule is predictable, and the corpus stays warning-free. It misses
+  one case: `more_sum` matches `p.peek()`, a `Token?`, with the arms `Some(Plus)`,
+  `Some(Minus)` and `_`, so a new `Token` would land in the `_` with no warning. Closing
+  that gap would make calc list `Some(Star) | Some(Slash) | ... | None` for an arm that
+  means "anything else ends the sum".
 
 ## D0020 · One loop form; recursion runs in constant stack
 
@@ -275,15 +293,27 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0023 · Opaque types are one-constructor types
 
 - **Status:** proposed (awaiting Josh)
-- **Context:** bank-transfer's `Money`, config-loader's `Port` and `Email`, and the design's
-  `Code(raw)` all wrap another type and hide it.
-- **Decision:** `opaque type T = R` declares a new nominal type with one constructor, `T`,
-  which takes an `R`. Inside the declaring module, `T(r)` builds a value and the pattern
-  `T(r)` takes one apart; outside it, `T` is abstract and neither works. `T` and `R` are
-  different types even inside the module. Because `T` has one constructor, `let T(r) = t`
-  is irrefutable (D0016).
-- **Consequences:** The wrapper costs nothing at runtime, since a backend can erase it. In a
-  script the script is the module, so the protection only shows across modules.
+- **Context:** The design's `opaque type Code = String` hides a type's representation
+  outside its module, so the only way to get a `Code` is through the module's own
+  functions, which check it. bank-transfer's `Money` wraps a `Decimal`, and config-loader's
+  `Port` and `Email` wrap an `Int` and a `String`. The design never shows how the declaring
+  module itself builds a `Code` from a string or gets the string back.
+- **Decision:** `opaque type Money = Decimal` declares a new type `Money`, stored as a
+  `Decimal`, with one constructor, also named `Money`, that takes the `Decimal`.
+  - Inside the declaring module, `Money(amount)` builds a value, and the pattern
+    `Money(amount)` takes one apart, as in `let Money(a) = self`. The type has one
+    constructor, so that `let` cannot fail (D0016).
+  - Outside the module, `Money` is only a type name. Other modules can neither call
+    `Money(...)` nor match on it, so every `Money` comes from the module's functions, such
+    as `Money.parse`, which rejects negative amounts and fractions of a cent.
+  - `Money` and `Decimal` are different types everywhere, the declaring module included.
+    Passing a `Money` where a `Decimal` is expected is an error even there, so the module
+    unwraps explicitly.
+- **Consequences:** This is Gleam's opaque type, or Rust's `pub struct Money(Decimal)` with a
+  private field. The wrapper costs nothing at runtime, since a backend can erase it. OCaml
+  makes the two the same type inside the module, which saves the wrapping but lets the
+  module mix up money and plain numbers. In a script the script is the module, so the
+  protection only shows across modules.
 
 ## D0024 · User-defined sigils
 
