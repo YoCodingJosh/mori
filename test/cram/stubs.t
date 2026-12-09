@@ -2,7 +2,7 @@ Each subcommand whose milestone has not landed names that milestone and exits
 with code 2. Remove a line here when its subcommand is implemented.
 
   $ mori parse hello.mori
-  mori parse: not implemented yet (arrives in M2)
+  mori parse: not implemented yet (arrives in M3); try --tokens
   [2]
   $ mori check hello.mori
   mori check: not implemented yet (arrives in M6)
@@ -23,5 +23,5 @@ with code 2. Remove a line here when its subcommand is implemented.
 Stubs accept no arguments too, so they never fail with a usage error first.
 
   $ mori parse
-  mori parse: not implemented yet (arrives in M2)
+  mori parse: not implemented yet (arrives in M3); try --tokens
   [2]

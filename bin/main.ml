@@ -29,10 +29,27 @@ let stub ~name ~milestone args =
    user error, and user errors are Mori diagnostics, not cmdliner usage errors. *)
 let files ~doc = Arg.(value & pos_all string [] & info [] ~docv:"FILE" ~doc)
 
+(* Exit code when a file has errors. *)
+let exit_errors = 1
+
+let parse_exits =
+  Cmd.Exit.info exit_errors ~doc:"when a file has errors or cannot be read." :: exits
+
 let parse_cmd =
   let doc = "Print a file's tokens or syntax tree." in
-  Cmd.v (Cmd.info "parse" ~doc ~exits)
-    (stub ~name:"parse" ~milestone:"M2" (files ~doc:"The Mori source files to parse."))
+  let tokens =
+    Arg.(
+      value & flag & info [ "tokens" ] ~doc:"Print each file's tokens instead of its syntax tree.")
+  in
+  let paths = files ~doc:"The Mori source files to parse." in
+  let run tokens paths =
+    if tokens then Parse_command.tokens paths
+    else begin
+      Printf.eprintf "mori parse: not implemented yet (arrives in M3); try --tokens\n%!";
+      exit_not_implemented
+    end
+  in
+  Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ paths)
 
 let check_cmd =
   let doc = "Type-check files and report diagnostics." in

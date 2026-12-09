@@ -2,7 +2,7 @@
  (name main)
  (public_name mori)
  (package mori)
- (libraries cmdliner))
+ (libraries cmdliner mori_diag mori_syntax))
 
 ; The version lives once, in dune-project; this rule copies it into the binary.
 

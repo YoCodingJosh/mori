@@ -5,4 +5,10 @@
 
 type t = { id : string; title : string }
 
-let all : t list = []
+(* Lexical errors (M2). *)
+
+let unexpected_character = { id = "E0001"; title = "unexpected character" }
+let invalid_utf8 = { id = "E0002"; title = "invalid UTF-8" }
+let number_suffix = { id = "E0003"; title = "invalid number suffix" }
+let missing_hex_digits = { id = "E0004"; title = "hex literal without digits" }
+let all = [ unexpected_character; invalid_utf8; number_suffix; missing_hex_digits ]
