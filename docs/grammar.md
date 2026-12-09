@@ -83,7 +83,8 @@ TRIPLE_STRING = '"""' newline { line } indent '"""' ;
 SIGIL = "~" LOWER_IDENT STRING ;
 ```
 
-- A string cannot contain a raw newline; triple-quoted strings can.
+- A string cannot contain a raw newline; triple-quoted strings can. A double-quoted string's
+  interpolations sit on its line too, while a triple-quoted string's may span lines (D0055).
 - Inside `#{ }` the lexer reads ordinary tokens, counting braces, until the matching `}`.
   The expression may contain strings, which may interpolate in turn:
   `"#{counts.get("forest", default: 0)}"`.
@@ -95,7 +96,8 @@ SIGIL = "~" LOWER_IDENT STRING ;
   closing one are dropped. Every other line must start with that whitespace or be blank.
   The indentation is removed from the source text before interpolation, so interpolated
   text is never re-indented. A triple-quoted string may contain `"` and `""`, and ends at
-  the first `"""`.
+  the first `"""`. Spaces and tabs may follow the opening `"""`, and a carriage return
+  before a newline is dropped (D0055).
 - A sigil's string has no interpolation. The sigil's name chooses the compile-time check
   (`~d` dates, `~u` URLs, `~v` versions).
 
@@ -110,8 +112,9 @@ The lexer produces a regex token only when the parser asks for one, which it doe
 an expression or pattern can begin (D0002). The text between the slashes follows the regex
 syntax in `lib/syntax/regex.ml` (M5): character classes, `\d \w \s` and their negations,
 anchors, quantifiers including `{m,n}`, non-capturing groups `(?:...)`, and named groups
-`(?<name>...)`. The trailing letters are flags; `i`, `m` and `s` are the only valid ones.
-A regex literal never interpolates, so in `/^#{1,6} /` the `#{1,6}` is a quantifier.
+`(?<name>...)`. The trailing letters are flags; `i`, `m` and `s` are the only valid ones,
+each at most once (D0055). A regex literal never interpolates, so in `/^#{1,6} /` the
+`#{1,6}` is a quantifier.
 
 Matching follows Perl's leftmost-first rule: of the matches that start earliest, the one
 the pattern reaches first wins, trying alternatives left to right and quantifiers

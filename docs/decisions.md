@@ -978,3 +978,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   on both. A library whose name differs by platform, as zlib's Windows build `zlib1.dll`
   does, waits for the package manifest to map names per platform. Callbacks, structs and
   writable buffers wait for a program that needs them.
+
+## D0055 · Lexical details the grammar left open
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The M2 lexer met questions that grammar §1 does not answer: whether an
+  interpolation may span lines, what may follow an opening `"""`, how CRLF files read, and
+  whether a regex flag may repeat.
+- **Decision:**
+  - A double-quoted string sits on one line, its interpolations included. A newline inside
+    `#{ }` ends the interpolation with an error, so a missing `}` or `"` never swallows the
+    lines after it. A triple-quoted string's interpolations may span lines.
+  - Spaces and tabs may follow an opening `"""` before its newline; any other text there is
+    an error.
+  - In string text, a carriage return before a newline is dropped, so a file saved with
+    CRLF line endings yields the same strings as one with LF.
+  - A regex flag may appear once; `/x/ii` is an error, like an unknown flag.
+  - `//` and `///` start comments wherever trivia can appear, so an empty regex `//` cannot
+    be written; a regex needs at least one character anyway.
+- **Consequences:** The lexer recovers at line ends, which keeps one mistake from becoming
+  dozens. An expression too long for one interpolation moves into a `let` before the
+  string.
