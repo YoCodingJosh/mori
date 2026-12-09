@@ -170,6 +170,13 @@ This milestone produces 26 programs that show what Mori feels like, plus a gramm
 
 **Gate (Josh signs off):** every design feature appears in at least one program, and no program needs a feature the design lacks. Any feature no program needs is cut from the design.
 
+**Done 2026-12-09.** Josh signed off at the gate. Deviations and notes:
+
+- The corpus has 26 programs: Josh added zlib-crc at the gate so `extern "C"` and `unsafe` have one.
+- No Mori implementation exists yet, so each expected output came from a Python port of its program. M7 is the first check against Mori itself.
+- D0011 to D0054 each came from a corpus program. D0045 superseded D0028.
+- The gate cut `env.os` (D0051) and record patterns (D0016). Type aliases were never in the design and wait for a program, as `docs/grammar.md` §9 says.
+
 ## M2–M4: syntax
 
 ### M2 · Lexer
