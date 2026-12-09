@@ -769,7 +769,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0047 · Supervisors, links and monitors
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design names links, monitors and supervisors and sketches
   `Supervisor.start(strategy: supervisor.OneForOne, children: [worker(Store), ...])`, but
   `worker(RateLimiter, capacity: 100, ...)` passes an actor and its arguments as values,
@@ -810,7 +810,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0048 · Simulation tests
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design's "Deterministic tests" section shows `simulate(runs: 1_000)` with
   `sim.clock`. chat-room's tests need to wait until every message has been handled before
   checking state.
@@ -828,7 +828,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0049 · Sandboxed evaluation
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design promises `Mori.eval(code, caps: [...])` under a reduction and
   memory budget. Mori has no type for "any capability", and the result needs a type.
 - **Decision:**
@@ -852,7 +852,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0050 · The HTTP surface the corpus uses
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** url-shortener runs the design's example end to end, and http-retry needs
   timeouts and a narrowed `Net`. The corpus runs offline, and its output must not change
   between runs.
@@ -896,7 +896,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0052 · Module-level constants
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** json-pretty wanted a shared `let width = 60` and wrote a function instead,
   because functions never see a script's top-level bindings (D0012). Josh likes the idea of
   module-level constants.
@@ -940,15 +940,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0054 · `extern "C"` and `unsafe`
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The design says `extern "C"` declares C functions, `mori bindgen header.h`
   writes the declarations, and undefined behavior is possible only inside `unsafe` blocks.
   Josh asked for a 26th corpus program to show them, and zlib-crc calls zlib's `crc32`.
 - **Decision:**
   - `extern "C" from "z" { fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong }`
-    is an item: function signatures without bodies, found in the C library named after
-    `from` (`libz`). Without `from`, the functions come from the C standard library.
+    is an item: function signatures without bodies, found in the C library that `from`
+    names. Without `from`, the functions come from the C standard library.
     Parameters follow D0007, so calls label every argument after the first.
+  - `from` gives the library's link name, as the linker's `-lz` and Rust's
+    `#[link(name = "z")]` do, never a file name. The toolchain adds each platform's
+    prefix and suffix: `libz.so` on Linux and the BSDs, `libz.dylib` on macOS, and `z.dll`
+    on Windows, linked through its import library `z.lib`.
   - Calling an extern function is allowed only inside `unsafe { ... }`. That is an
     expression whose body is a statement body, as an `if` branch is, and its value is the
     body's last expression. Later unsafe operations, such as reading through a pointer,
@@ -966,5 +970,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     links the library; the M7 interpreter does not call C.
 - **Consequences:** The idiom is a small safe function around each `unsafe` block, which
   keeps the C function's rules so its callers need not. `mori bindgen` writes this
-  declaration form. Callbacks, structs and writable buffers wait for a program that needs
-  them.
+  declaration form. The C types exist because platforms disagree: `CULong` is 32 bits on
+  64-bit Windows and 64 bits on 64-bit Linux and macOS, so zlib-crc's signature is right
+  on both. A library whose name differs by platform, as zlib's Windows build `zlib1.dll`
+  does, waits for the package manifest to map names per platform. Callbacks, structs and
+  writable buffers wait for a program that needs them.
