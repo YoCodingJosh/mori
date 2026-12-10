@@ -1,2 +1,3 @@
 (library
- (name mori_diag))
+ (name mori_diag)
+ (libraries yojson))

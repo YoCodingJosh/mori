@@ -43,14 +43,34 @@ becomes a token, so later stages see it.
      1:11-1:15       float 1e3
      1:16-1:22       int 0xFF
   nl 2:1-2:1         eof
-  suffixes.mori:1:3: error[E0003]: `px` is not a number suffix
-    note: a number may end in `d`, for a Decimal, or in a duration unit: `ns`, `us`, `ms`, `s`, `m` or `h`
-  suffixes.mori:1:6: error[E0003]: a duration needs a whole number, but `2.5s` has a fraction or exponent
-    note: use a smaller unit: `2500ms` rather than `2.5s`
-  suffixes.mori:1:14: error[E0003]: `d` is not a number suffix
-    note: a number may end in `d`, for a Decimal, or in a duration unit: `ns`, `us`, `ms`, `s`, `m` or `h`
-  suffixes.mori:1:20: error[E0003]: `ms` is not a suffix a hex number can take
-    note: a number may end in `d`, for a Decimal, or in a duration unit: `ns`, `us`, `ms`, `s`, `m` or `h`
+  error[E0003]: `px` is not a number suffix
+   --> suffixes.mori:1:3
+    |
+  1 | 10px 2.5s 1e3d 0xFFms
+    |   ^^
+    = note: a number may end in `d`, for a Decimal, or in a duration unit: `ns`, `us`, `ms`, `s`, `m` or `h`
+  
+  error[E0003]: a duration needs a whole number, but `2.5s` has a fraction or exponent
+   --> suffixes.mori:1:6
+    |
+  1 | 10px 2.5s 1e3d 0xFFms
+    |      ^^^^
+    = note: use a smaller unit: `2500ms` rather than `2.5s`
+  
+  error[E0003]: `d` is not a number suffix
+   --> suffixes.mori:1:14
+    |
+  1 | 10px 2.5s 1e3d 0xFFms
+    |              ^
+    = note: a number may end in `d`, for a Decimal, or in a duration unit: `ns`, `us`, `ms`, `s`, `m` or `h`
+  
+  error[E0003]: `ms` is not a suffix a hex number can take
+   --> suffixes.mori:1:20
+    |
+  1 | 10px 2.5s 1e3d 0xFFms
+    |                    ^^
+    = note: a number may end in `d`, for a Decimal, or in a duration unit: `ns`, `us`, `ms`, `s`, `m` or `h`
+  
   [1]
 
 `0x` needs at least one hex digit.
@@ -62,5 +82,10 @@ becomes a token, so later stages see it.
      1:10-1:11       =
      1:12-1:16       int 0x0
   nl 2:1-2:1         eof
-  hex.mori:1:12: error[E0004]: `0xg0` has no hex digits after `0x`
+  error[E0004]: `0xg0` has no hex digits after `0x`
+   --> hex.mori:1:12
+    |
+  1 | let mask = 0xg0
+    |            ^^^^
+  
   [1]

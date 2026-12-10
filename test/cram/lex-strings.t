@@ -93,10 +93,20 @@ sigil's string is held to the same rule.
   > let raw = r"C:\temp
   > MORI
   $ mori parse --tokens unclosed.mori 2>&1 >/dev/null
-  unclosed.mori:1:7: error[E0005]: this string has no closing quote
-    help: close the string
-  unclosed.mori:2:11: error[E0005]: this string has no closing quote
-    help: close the string
+  error[E0005]: this string has no closing quote
+   --> unclosed.mori:1:7
+    |
+  1 | print("hello)
+    |       ^^^^^^^
+    = help: close the string
+  
+  error[E0005]: this string has no closing quote
+   --> unclosed.mori:2:11
+    |
+  2 | let raw = r"C:\temp
+    |           ^^^^^^^^^
+    = help: close the string
+  
   [1]
 
 Unknown escapes get a fix that doubles the backslash; malformed Unicode escapes say
@@ -107,17 +117,42 @@ what is wrong with them.
   > let bad = "\u1F332 \u{} \u{110000} \u{D800}"
   > MORI
   $ mori parse --tokens escapes.mori 2>&1 >/dev/null
-  escapes.mori:1:15: error[E0006]: `\q` is not an escape
-    note: the escapes are `\"`, `\\`, `\n`, `\t`, `\r`, `\0`, `\#` and `\u{...}`
-    help: write `\\` for a backslash
-  escapes.mori:2:12: error[E0007]: `\u` must be followed by hex digits in braces
-    note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
-  escapes.mori:2:20: error[E0007]: `\u{` must be followed by hex digits
-    note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
-  escapes.mori:2:25: error[E0007]: `\u{110000}` is not a Unicode scalar value
-    note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
-  escapes.mori:2:36: error[E0007]: `\u{D800}` is not a Unicode scalar value
-    note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
+  error[E0006]: `\q` is not an escape
+   --> escapes.mori:1:15
+    |
+  1 | let path = "C:\qux"
+    |               ^^
+    = note: the escapes are `\"`, `\\`, `\n`, `\t`, `\r`, `\0`, `\#` and `\u{...}`
+    = help: write `\\` for a backslash
+  
+  error[E0007]: `\u` must be followed by hex digits in braces
+   --> escapes.mori:2:12
+    |
+  2 | let bad = "\u1F332 \u{} \u{110000} \u{D800}"
+    |            ^^
+    = note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
+  
+  error[E0007]: `\u{` must be followed by hex digits
+   --> escapes.mori:2:20
+    |
+  2 | let bad = "\u1F332 \u{} \u{110000} \u{D800}"
+    |                    ^^^
+    = note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
+  
+  error[E0007]: `\u{110000}` is not a Unicode scalar value
+   --> escapes.mori:2:25
+    |
+  2 | let bad = "\u1F332 \u{} \u{110000} \u{D800}"
+    |                         ^^^^^^^^^^
+    = note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
+  
+  error[E0007]: `\u{D800}` is not a Unicode scalar value
+   --> escapes.mori:2:36
+    |
+  2 | let bad = "\u1F332 \u{} \u{110000} \u{D800}"
+    |                                    ^^^^^^^^
+    = note: a Unicode escape is hex digits in braces, such as `\u{e9}` for é
+  
   [1]
 
 An interpolation must close on its own line. The lexer ends the string there, so the
@@ -139,18 +174,33 @@ next line lexes normally.
      2:10-2:11       =
      2:12-2:13       int 1
   nl 3:1-3:1         eof
-  interpolation.mori:1:15: error[E0008]: this interpolation has no closing `}`
-  interpolation.mori:1:22: error[E0005]: this string has no closing quote
-    help: close the string
+  error[E0008]: this interpolation has no closing `}`
+   --> interpolation.mori:1:15
+    |
+  1 | print("total: #{total")
+    |               ^^
+  
+  error[E0005]: this string has no closing quote
+   --> interpolation.mori:1:22
+    |
+  1 | print("total: #{total")
+    |                      ^^
+    = help: close the string
+  
   [1]
 
 A sigil is checked while compiling, so its string cannot interpolate.
 
   $ echo 'let home = ~u"https://example.com/#{user}"' > sigil.mori
   $ mori parse --tokens sigil.mori 2>&1 >/dev/null
-  sigil.mori:1:35: error[E0009]: a sigil's string cannot interpolate
-    note: a sigil is checked while compiling, so its text must be fixed
-    help: write `\#{` for a literal `#{`
+  error[E0009]: a sigil's string cannot interpolate
+   --> sigil.mori:1:35
+    |
+  1 | let home = ~u"https://example.com/#{user}"
+    |                                   ^^
+    = note: a sigil is checked while compiling, so its text must be fixed
+    = help: write `\#{` for a literal `#{`
+  
   [1]
 
 Single quotes are a string in another language's style. A pair on one line becomes a
@@ -171,8 +221,18 @@ string token with a fix; a lone quote is skipped.
      2:12-2:15       lower don
      2:16-2:17       lower t
   nl 3:1-3:1         eof
-  quotes.mori:1:17: error[E0010]: Mori strings use double quotes
-    note: there is no character type; a one-character string stands for a character
-    help: use double quotes
-  quotes.mori:2:15: error[E0010]: unexpected `'`; Mori strings use double quotes
+  error[E0010]: Mori strings use double quotes
+   --> quotes.mori:1:17
+    |
+  1 | let separator = ','
+    |                 ^^^
+    = note: there is no character type; a one-character string stands for a character
+    = help: use double quotes
+  
+  error[E0010]: unexpected `'`; Mori strings use double quotes
+   --> quotes.mori:2:15
+    |
+  2 | let word = don't
+    |               ^
+  
   [1]

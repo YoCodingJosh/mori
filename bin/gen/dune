@@ -1,0 +1,5 @@
+; Turns docs/errors/*.md into an OCaml module, so `mori explain` works wherever the
+; binary is installed.
+
+(executable
+ (name embed_pages))

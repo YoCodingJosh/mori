@@ -12,6 +12,7 @@ depends: [
   "cmdliner" {>= "2.1.0"}
   "ppx_expect" {with-test & >= "v0.17.3"}
   "qcheck-core" {with-test & >= "0.91"}
+  "yojson" {>= "3.0.0"}
   "ocamlformat" {with-dev-setup & = "0.30.0"}
   "odoc" {with-doc}
 ]

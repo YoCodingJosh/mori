@@ -68,11 +68,26 @@ A regex ends at its first unescaped `/`, on the same line, and takes only the fl
   > let word = /forest/gii
   > MORI
   $ mori parse --tokens bad-regex.mori 2>&1 >/dev/null
-  bad-regex.mori:1:12: error[E0015]: this regex has no closing `/`
-    note: a `/` inside a regex is written `\/`
-  bad-regex.mori:2:20: error[E0016]: `g` is not a regex flag
-    note: the flags are `i` (ignore case), `m` (multiline) and `s` (dot matches newline)
-    help: remove the flag
-  bad-regex.mori:2:22: error[E0016]: the flag `i` appears twice
-    help: remove the flag
+  error[E0015]: this regex has no closing `/`
+   --> bad-regex.mori:1:12
+    |
+  1 | let path = /^\/files
+    |            ^^^^^^^^^
+    = note: a `/` inside a regex is written `\/`
+  
+  error[E0016]: `g` is not a regex flag
+   --> bad-regex.mori:2:20
+    |
+  2 | let word = /forest/gii
+    |                    ^
+    = note: the flags are `i` (ignore case), `m` (multiline) and `s` (dot matches newline)
+    = help: remove the flag
+  
+  error[E0016]: the flag `i` appears twice
+   --> bad-regex.mori:2:22
+    |
+  2 | let word = /forest/gii
+    |                      ^
+    = help: remove the flag
+  
   [1]

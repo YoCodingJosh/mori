@@ -67,6 +67,7 @@ depends: [
   "uucp" {= "18.0.0" & with-dev-setup}
   "uuseg" {= "18.0.0" & with-dev-setup}
   "uutf" {= "1.0.4" & with-dev-setup}
+  "yojson" {= "3.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

@@ -33,6 +33,8 @@
    (and
     :with-test
     (>= 0.91)))
+  (yojson
+   (>= 3.0.0))
   (ocamlformat
    (and
     :with-dev-setup

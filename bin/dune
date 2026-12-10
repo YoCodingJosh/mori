@@ -2,7 +2,7 @@
  (name main)
  (public_name mori)
  (package mori)
- (libraries cmdliner mori_diag mori_syntax))
+ (libraries cmdliner unix mori_diag mori_syntax))
 
 ; The version lives once, in dune-project; this rule copies it into the binary.
 
@@ -12,3 +12,14 @@
   (with-stdout-to
    %{target}
    (echo "let version = \"%{version:mori}\"\n"))))
+
+; The error pages, for `mori explain`.
+
+(rule
+ (target error_pages.ml)
+ (deps
+  (glob_files %{project_root}/docs/errors/*.md))
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:gen/embed_pages.exe} %{deps}))))

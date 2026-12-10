@@ -68,13 +68,33 @@ string still becomes a token.
      8:7-8:8         =
      8:9-11:8        triple "deep\nshallow"
   nl 12:1-12:1       eof
-  layout.mori:1:9: error[E0012]: a triple-quoted string starts on the line after its opening `"""`
-    note: for text on one line, use an ordinary string: "..."
-  layout.mori:2:13: error[E0012]: a triple-quoted string starts on the line after its opening `"""`
-  layout.mori:7:5: error[E0013]: the closing `"""` must start its own line
-    note: the whitespace before the closing `"""` is removed from every line
-  layout.mori:10:1: error[E0014]: this line is indented less than the closing `"""`
-    note: every line must start with the whitespace before the closing `"""`
+  error[E0012]: a triple-quoted string starts on the line after its opening `"""`
+   --> layout.mori:1:9
+    |
+  1 | let a = """inline"""
+    |         ^^^^^^^^^^^^
+    = note: for text on one line, use an ordinary string: "..."
+  
+  error[E0012]: a triple-quoted string starts on the line after its opening `"""`
+   --> layout.mori:2:13
+    |
+  2 | let b = """ stray
+    |             ^^^^^
+  
+  error[E0013]: the closing `"""` must start its own line
+   --> layout.mori:7:5
+    |
+  7 |   y """
+    |     ^^^
+    = note: the whitespace before the closing `"""` is removed from every line
+  
+  error[E0014]: this line is indented less than the closing `"""`
+    --> layout.mori:10:1
+     |
+  10 |   shallow
+     | ^^
+     = note: every line must start with the whitespace before the closing `"""`
+  
   [1]
 
 An interpolation that runs into the closing line ends there, and lexing resumes after the
@@ -99,6 +119,16 @@ string. A string that never closes takes the rest of the file.
      4:7-4:8         =
      4:9-6:1         triple "  never closed\n"
      6:1-6:1         eof
-  unclosed.mori:2:3: error[E0008]: this interpolation has no closing `}`
-  unclosed.mori:4:9: error[E0011]: this triple-quoted string has no closing `"""`
+  error[E0008]: this interpolation has no closing `}`
+   --> unclosed.mori:2:3
+    |
+  2 |   #{oops
+    |   ^^
+  
+  error[E0011]: this triple-quoted string has no closing `"""`
+   --> unclosed.mori:4:9
+    |
+  4 | let f = """
+    |         ^^^
+  
   [1]

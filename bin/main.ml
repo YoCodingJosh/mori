@@ -41,15 +41,20 @@ let parse_cmd =
     Arg.(
       value & flag & info [ "tokens" ] ~doc:"Print each file's tokens instead of its syntax tree.")
   in
+  let json =
+    Arg.(
+      value & flag
+      & info [ "json" ] ~doc:"Print only the diagnostics, as a JSON array on standard output.")
+  in
   let paths = files ~doc:"The Mori source files to parse." in
-  let run tokens paths =
-    if tokens then Parse_command.tokens paths
+  let run tokens json paths =
+    if tokens || json then Parse_command.tokens ~json paths
     else begin
       Printf.eprintf "mori parse: not implemented yet (arrives in M3); try --tokens\n%!";
       exit_not_implemented
     end
   in
-  Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ paths)
+  Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ json $ paths)
 
 let check_cmd =
   let doc = "Type-check files and report diagnostics." in
@@ -72,9 +77,10 @@ let test_cmd =
     (stub ~name:"test" ~milestone:"M7" (files ~doc:"The Mori source files to test."))
 
 let explain_cmd =
-  let doc = "Explain an error code, such as E0412, in long form." in
+  let doc = "Explain an error code, such as E0005, in long form." in
   let codes = Arg.(value & pos_all string [] & info [] ~docv:"CODE" ~doc:"The error code.") in
-  Cmd.v (Cmd.info "explain" ~doc ~exits) (stub ~name:"explain" ~milestone:"M3" codes)
+  let explain_exits = Cmd.Exit.info 1 ~doc:"when a code does not exist." :: Cmd.Exit.defaults in
+  Cmd.v (Cmd.info "explain" ~doc ~exits:explain_exits) Term.(const Explain_command.run $ codes)
 
 let version_cmd =
   let doc = "Print the version of mori." in
