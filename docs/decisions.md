@@ -1002,7 +1002,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0056 · Keywords as labels
 
-- **Status:** proposed
+- **Status:** accepted
 - **Context:** kv-store declares `fn run(command: Command, on store: Ref[Store])` and calls
   `run(command, on: store)`; http-retry calls `clock.sleep(for: wait)`. Grammar §4 and §6
   allow only a lowercase identifier as a label, and `on` and `for` are keywords, so the

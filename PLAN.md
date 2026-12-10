@@ -226,7 +226,7 @@ This milestone parses the whole corpus and builds the diagnostics system every l
 - A block's parameters are found by trying to read the first line as patterns before `->`, and backing out if that fails. Error suppression keeps one mistake from echoing: after a syntax error, others are held back until the parser reaches the end of a statement or a list separator. An unclosed bracket is always reported.
 - Codes E0017 to E0038 are syntax errors, each with a page and a cram test. Hints with fixes cover `<T>` and `Map<K, List<V>>`, `=>` in arms and blocks, `a >> b`, bare `..`, chained comparisons, `try x()?`, `=` in a condition, `else` on a new line, a first variant without `|`, `:` in a map literal, lowercase type names such as `int`, and unclosed brackets. Notes point `while` users to `for` and `a ? b : c` users to `if`.
 - `null` and `nil` (suggest `None`) and a missing `#` in interpolation wait for the resolver in M5. Both are legal syntax, `null` as a name and `"{name}"` as text, so only the resolver knows when a name is unbound and when `{name}` names a binding. A parser hint would mean reserving words or warning on valid strings.
-- D0056 (proposed) lets any keyword but `let` and `var` serve as a label: kv-store writes `on store: Ref[Store]` and http-retry `clock.sleep(for: wait)`.
+- D0056 lets any keyword but `let` and `var` serve as a label: kv-store writes `on store: Ref[Store]` and http-retry `clock.sleep(for: wait)`.
 - Items need not be on separate lines, because the grammar does not separate them; statements and match arms must be.
 - A unit test applies the first fix of every diagnostic in a dozen snippets and checks that the result parses cleanly. The parser property runs 7,000 inputs: random bytes, token soup and corpus files with a few random edits. A cursor that stops advancing raises `Ice`, so a hang fails the property too.
 - 33 `mori parse` cram cases show errors and recovery on malformed input, in five files, beside the lexer's; a sixth prints trees.
@@ -255,6 +255,7 @@ This milestone binds every name in the corpus to exactly one definition.
 - `pub` controls visibility, opaque types can be constructed only inside their module, and `extend` blocks are visible only where imported.
 - Shadowing is allowed in a nested block, but redefining a name in the same block is an error. This is a plan default; record it in `docs/decisions.md`.
 - Unknown names, labels, fields and capture groups get did-you-mean suggestions with fixes.
+- Two hints moved here from M3. An unbound `null` or `nil` suggests `None`, and a plain string such as `"{name}"` whose braces hold a binding in scope suggests `#{name}`.
 - `mori query def FILE:LINE:COL` prints a name's definition site. It is the first query command.
 
 **Gate:** the corpus resolves cleanly, and every resolution error code has a cram test showing its fix.
