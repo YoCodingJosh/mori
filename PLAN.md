@@ -200,7 +200,7 @@ This milestone turns every corpus file into tokens, with exact spans and no cras
 - A file that cannot be read gets a plain message and exit code 1 rather than a coded diagnostic, since it has no source for a span to point into.
 - The corpus check is an expect test in `test/unit` that lexes every file in `examples/` and `examples/lib/`; M7's runner can move it next to the corpus.
 - Six cram files hold token dumps: numbers, strings, triple-quoted strings, regexes, stray characters and `hello.mori`. QCheck runs 8,000 inputs, half random bytes and half Mori punctuation.
-- D0055 (proposed) records what the grammar left open: one-line interpolations in double-quoted strings, whitespace after an opening `"""`, CRLF in strings and repeated regex flags.
+- D0055 records what the grammar left open: one-line interpolations in double-quoted strings, whitespace after an opening `"""`, CRLF in strings and repeated regex flags.
 
 ### M3 · Parser and diagnostics engine
 

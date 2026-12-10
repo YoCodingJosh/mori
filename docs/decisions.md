@@ -981,7 +981,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0055 · Lexical details the grammar left open
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted
 - **Context:** The M2 lexer met questions that grammar §1 does not answer: whether an
   interpolation may span lines, what may follow an opening `"""`, how CRLF files read, and
   whether a regex flag may repeat.
