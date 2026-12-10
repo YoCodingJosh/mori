@@ -999,3 +999,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** The lexer recovers at line ends, which keeps one mistake from becoming
   dozens. An expression too long for one interpolation moves into a `let` before the
   string.
+
+## D0056 · Keywords as labels
+
+- **Status:** proposed
+- **Context:** kv-store declares `fn run(command: Command, on store: Ref[Store])` and calls
+  `run(command, on: store)`; http-retry calls `clock.sleep(for: wait)`. Grammar §4 and §6
+  allow only a lowercase identifier as a label, and `on` and `for` are keywords, so the
+  M3 parser rejected both programs.
+- **Decision:** Any keyword except `let` and `var` may be a label: before a parameter's
+  name, before an argument's `:`, and before a variant field's `:`. A keyword in those
+  places cannot start anything else, so the parser needs no lookahead beyond the next
+  token. `let` and `var` stay out because `var x: Int` in a parameter list would read as
+  a mutable parameter, which Mori does not have.
+- **Consequences:** Labels read as English, as Swift's `sleep(for:)` does. A keyword label
+  cannot be punned (D0046), since no binding can have a keyword's name. A parameter's own
+  name is still an ordinary identifier.

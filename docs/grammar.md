@@ -173,14 +173,15 @@ extern_item = "extern" STRING [ "from" STRING ] "{" { { doc_comment } extern_fn 
 extern_fn  = "fn" LOWER_IDENT "(" [ params ] ")" [ "->" type ] ;
 params     = param { "," param } [ "," ] ;
 param      = [ "var" ] "self" | [ label ] LOWER_IDENT ":" type ;
-label      = LOWER_IDENT | "_" ;
+label      = label_name | "_" ;
+label_name = LOWER_IDENT | KEYWORD ;
 type_params = "[" type_param { "," type_param } "]" ;
 type_param = UPPER_IDENT [ ":" UPPER_IDENT { "+" UPPER_IDENT } ] ;
 
 type_item  = [ "opaque" ] "type" UPPER_IDENT [ type_params ] "=" type_body [ derive ] ;
 type_body  = variant { variant } | record_type | type ;
 variant    = "|" UPPER_IDENT [ "(" variant_field { "," variant_field } ")" ] ;
-variant_field = [ LOWER_IDENT ":" ] type ;
+variant_field = [ label_name ":" ] type ;
 record_type = "{" record_field { "," record_field } [ "," ] "}" ;
 record_field = LOWER_IDENT ":" type ;
 derive     = "derive" "(" UPPER_IDENT { "," UPPER_IDENT } ")" ;
@@ -217,7 +218,8 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
   function in a protocol takes `self` first. An `impl` may appear only in the package that
   defines the protocol or the type.
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
-  `token("+", at: 3)`.
+  `token("+", at: 3)`. In `label_name`, `KEYWORD` is any keyword other than `let` and
+  `var`, so a label may read `clock.sleep(for: wait)` (D0056).
 - Inside a protocol, `impl` or derive, `Self` names the implementing type. A protocol may
   take type parameters, as `Multiply[By]` does, and an `impl` gives them:
   `impl Multiply[Int] for Money` (D0044).
@@ -307,7 +309,7 @@ head_expr   = expr without a top-level trailing block or record literal (D0003) 
 postfix     = primary { call_suffix | "[" args "]" | "." LOWER_IDENT | "?." LOWER_IDENT | "?" } ;
 call_suffix = "(" [ args ] ")" [ block ] | block ;
 args        = arg { "," arg } [ "," ] ;
-arg         = [ LOWER_IDENT ":" ] expr ;
+arg         = [ label_name ":" ] expr ;
 
 primary     = literal | LOWER_IDENT | qualified | "self"
             | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
