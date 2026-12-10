@@ -217,6 +217,20 @@ This milestone parses the whole corpus and builds the diagnostics system every l
 
 **Gate:** every corpus file parses with zero errors, at least 30 cram tests show recovery and error codes on malformed input, and a QCheck property shows the parser never raises.
 
+**Done 2026-12-09.** Deviations and notes:
+
+- A diagnostic has a label for its primary span as well as labeled secondary spans. The human renderer lines carets up past tabs and wide characters such as 森, and shows invalid bytes as U+FFFD. Color follows the terminal and `NO_COLOR`. The JSON schema is in `docs/diagnostics.md`, and `mori parse --json` prints it.
+- `mori explain` prints pages embedded in the binary at build time, so it works wherever `mori` is installed. yojson joined the dependencies for the JSON renderer, as the locked defaults planned.
+- The parser drives `Lexer.next` itself and relexes a `/` where an operand may start. `Tokens.all` and its guess are gone; `mori parse --tokens` prints the tokens the parser read, with only the lexer's diagnostics.
+- Binary operators use precedence climbing over the grammar's table, which is Pratt parsing without prefix tables. Prefix operators, `**` and postfix forms have their own functions. `**`'s right side may be negated, as in Python: `2 ** -1`.
+- A block's parameters are found by trying to read the first line as patterns before `->`, and backing out if that fails. Error suppression keeps one mistake from echoing: after a syntax error, others are held back until the parser reaches the end of a statement or a list separator. An unclosed bracket is always reported.
+- Codes E0017 to E0038 are syntax errors, each with a page and a cram test. Hints with fixes cover `<T>` and `Map<K, List<V>>`, `=>` in arms and blocks, `a >> b`, bare `..`, chained comparisons, `try x()?`, `=` in a condition, `else` on a new line, a first variant without `|`, `:` in a map literal, lowercase type names such as `int`, and unclosed brackets. Notes point `while` users to `for` and `a ? b : c` users to `if`.
+- `null` and `nil` (suggest `None`) and a missing `#` in interpolation wait for the resolver in M5. Both are legal syntax, `null` as a name and `"{name}"` as text, so only the resolver knows when a name is unbound and when `{name}` names a binding. A parser hint would mean reserving words or warning on valid strings.
+- D0056 (proposed) lets any keyword but `let` and `var` serve as a label: kv-store writes `on store: Ref[Store]` and http-retry `clock.sleep(for: wait)`.
+- Items need not be on separate lines, because the grammar does not separate them; statements and match arms must be.
+- A unit test applies the first fix of every diagnostic in a dozen snippets and checks that the result parses cleanly. The parser property runs 7,000 inputs: random bytes, token soup and corpus files with a few random edits. A cursor that stops advancing raises `Ice`, so a hang fails the property too.
+- 33 `mori parse` cram cases show errors and recovery on malformed input, in five files, beside the lexer's; a sixth prints trees.
+
 ### M4 · Formatter
 
 This milestone gives Mori one canonical layout, with no options.
