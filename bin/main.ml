@@ -33,10 +33,11 @@ let files ~doc = Arg.(value & pos_all string [] & info [] ~docv:"FILE" ~doc)
 let exit_errors = 1
 
 let parse_exits =
-  Cmd.Exit.info exit_errors ~doc:"when a file has errors or cannot be read." :: exits
+  Cmd.Exit.info exit_errors ~doc:"when a file has errors or cannot be read, or none is given."
+  :: Cmd.Exit.defaults
 
 let parse_cmd =
-  let doc = "Print a file's tokens or syntax tree." in
+  let doc = "Print a file's syntax tree, its tokens, or its diagnostics as JSON." in
   let tokens =
     Arg.(
       value & flag & info [ "tokens" ] ~doc:"Print each file's tokens instead of its syntax tree.")
@@ -48,11 +49,7 @@ let parse_cmd =
   in
   let paths = files ~doc:"The Mori source files to parse." in
   let run tokens json paths =
-    if tokens || json then Parse_command.tokens ~json paths
-    else begin
-      Printf.eprintf "mori parse: not implemented yet (arrives in M3); try --tokens\n%!";
-      exit_not_implemented
-    end
+    Parse_command.run (if json then Json else if tokens then Tokens else Tree) paths
   in
   Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ json $ paths)
 

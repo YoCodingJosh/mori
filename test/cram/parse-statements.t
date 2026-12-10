@@ -1,0 +1,173 @@
+Statement errors. A newline ends a statement, so two on one line are an error, and an
+`else` on its own line has no `if`.
+
+  $ cat > two.mori <<'EOF'
+  > let width = 4 let height = 3
+  > while ready { step() }
+  > EOF
+  $ mori parse two.mori > /dev/null
+  error[E0022]: expected the end of the statement, found keyword `let`
+   --> two.mori:1:15
+    |
+  1 | let width = 4 let height = 3
+    |               ^^^
+    = note: a newline ends a statement; there are no `;` separators
+  
+  error[E0022]: expected the end of the statement, found `ready`
+   --> two.mori:2:7
+    |
+  2 | while ready { step() }
+    |       ^^^^^
+    = note: Mori has no `while`; `for` is the only loop (D0020)
+  
+  [1]
+
+  $ cat > else.mori <<'EOF'
+  > if ready {
+  >   start()
+  > }
+  > else {
+  >   wait()
+  > }
+  > if a { 1 }
+  > else if b { 2 }
+  > EOF
+  $ mori parse else.mori > /dev/null
+  error[E0034]: `else` must follow the `}` on the same line
+   --> else.mori:4:1
+    |
+  4 | else {
+    | ^^^^
+    = note: a newline after `}` ends the `if` (D0001)
+    = help: move `else` up after the `}`
+  
+  error[E0034]: `else` must follow the `}` on the same line
+   --> else.mori:8:1
+    |
+  8 | else if b { 2 }
+    | ^^^^
+    = note: a newline after `}` ends the `if` (D0001)
+    = help: move `else` up after the `}`
+  
+  [1]
+
+`=` in a condition, with a fix that compares.
+
+  $ cat > cond.mori <<'EOF'
+  > if x = 1 { print("one") }
+  > EOF
+  $ mori parse cond.mori > /dev/null
+  error[E0017]: expected `{`, found `=`
+   --> cond.mori:1:6
+    |
+  1 | if x = 1 { print("one") }
+    |      ^
+    = note: `=` binds or assigns; a condition compares with `==`
+    = help: compare with `==`
+  
+  [1]
+
+`=>` instead of `->`, in a match arm and a block. A missing `->` is reported, and the
+arm still parses.
+
+  $ cat > arms.mori <<'EOF'
+  > let doubled = numbers.map { n => n * 2 }
+  > match shape {
+  >   Circle(r) => r
+  >   Square(s) s
+  > }
+  > EOF
+  $ mori parse arms.mori
+  (let doubled (call-block (. numbers map) (block (params n) (* n 2))))
+  (match shape (arm (Circle r) r) (arm (Square s) s))
+  error[E0030]: expected `->`, found `=>`
+   --> arms.mori:1:31
+    |
+  1 | let doubled = numbers.map { n => n * 2 }
+    |                               ^^
+    = note: match arms and block parameters use `->`; `=>` is only for map entries
+    = help: write `->`
+  
+  error[E0030]: expected `->`, found `=>`
+   --> arms.mori:3:13
+    |
+  3 |   Circle(r) => r
+    |             ^^
+    = note: match arms and block parameters use `->`; `=>` is only for map entries
+    = help: write `->`
+  
+  error[E0017]: expected `->` after the pattern, found `s`
+   --> arms.mori:4:13
+    |
+  4 |   Square(s) s
+    |             ^
+  
+  [1]
+
+A module holds items only.
+
+  $ cat > module.mori <<'EOF'
+  > module Pricing
+  > 
+  > let rate = 0.2
+  > rate * 2
+  > const ok = 0.2
+  > EOF
+  $ mori parse module.mori > /dev/null
+  error[E0023]: a module holds only items; this statement belongs in a function
+   --> module.mori:3:1
+    |
+  3 | let rate = 0.2
+    | ^^^^^^^^^^^^^^
+    = note: a file without a `module` header is a script, which may hold statements (D0012)
+  
+  error[E0023]: a module holds only items; this statement belongs in a function
+   --> module.mori:4:1
+    |
+  4 | rate * 2
+    | ^^^^^^^^
+    = note: a file without a `module` header is a script, which may hold statements (D0012)
+  
+  [1]
+
+`return` takes a value only on its own line, so the `1` below is a statement of its
+own. `panic` needs parentheses.
+
+  $ cat > jumps.mori <<'EOF'
+  > fn f() -> Int {
+  >   return
+  >     1
+  >   panic "no"
+  > }
+  > EOF
+  $ mori parse jumps.mori
+  (fn f (params) (-> Int) (body (return) 1 (panic <error>)))
+  error[E0017]: expected `(`, found a string
+   --> jumps.mori:4:9
+    |
+  4 |   panic "no"
+    |         ^^^^
+  
+  [1]
+
+A `for` without `in`, and a conditional expression written with `?` and `:`.
+
+  $ cat > loops.mori <<'EOF'
+  > for item items { print(item) }
+  > let sign = x > 0 ? 1 : -1
+  > EOF
+  $ mori parse loops.mori > /dev/null
+  error[E0017]: expected keyword `in`, found `items`
+   --> loops.mori:1:10
+    |
+  1 | for item items { print(item) }
+    |          ^^^^^
+  
+  error[E0022]: expected the end of the statement, found `1`
+   --> loops.mori:2:20
+    |
+  2 | let sign = x > 0 ? 1 : -1
+    |                    ^
+    = note: `?` passes an error up; a conditional is written `if c { a } else { b }`
+  
+  [1]

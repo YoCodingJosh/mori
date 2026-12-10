@@ -6,7 +6,8 @@
 open Mori_diag
 open Mori_syntax
 
-(* Lexes all of [text], asking for a regex at every token when [~regex] is set. *)
+(* Lexes all of [text]: as the parser asks for tokens, or asking for a regex at every
+   token when [~regex] is set. *)
 let lex_all ~regex text =
   let src = Source.make ~id:0 ~path:"prop.mori" text in
   if regex then
@@ -18,7 +19,7 @@ let lex_all ~regex text =
         match step.token.kind with Eof -> List.rev acc | _ -> go step.state acc (steps + 1)
     in
     go Lexer.start [] 0
-  else fst (Tokens.all src)
+  else (Parser.parse src).tokens
 
 (* The spans of tokens and their comments, in order, never go backwards or overlap,
    and all lie inside the text. *)

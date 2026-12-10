@@ -1,0 +1,453 @@
+(* Items (grammar §4) and the members inside protocols, impls, derives, extensions,
+   actors and extern blocks. *)
+
+open Mori_diag
+open Ast
+module P = Parse_ctx
+module C = Parse_common
+module T = Parse_type
+module E = Parse_expr
+
+let docs_of (t : Token.t) =
+  List.filter (fun (c : Token.comment) -> c.comment_kind = Token.Doc) t.comments
+
+let next_is p n (k : Token.kind) = (P.peek_nth p n).kind = k
+
+(** {1 Parameters} *)
+
+(* `self`, `var self`, `name: T`, `label name: T` or `_ name: T`. *)
+let param p : param option =
+  let start = P.start_of p in
+  let finish param = Some { param; span = P.span_from p start } in
+  let typed label name =
+    ignore (C.expect p Colon);
+    let annot = T.type_ p in
+    finish (Param { label; name; annot })
+  in
+  match (P.kind p, C.label_at p 0, (P.peek_nth p 1).kind) with
+  | Keyword Self, _, _ ->
+      ignore (P.advance p);
+      finish (Self_param { var_ = false })
+  | Keyword Var, _, Keyword Self ->
+      ignore (P.advance p);
+      ignore (P.advance p);
+      finish (Self_param { var_ = true })
+  | Underscore, _, Lower name ->
+      let underscore = P.advance p in
+      let t = P.advance p in
+      typed (Some (No_label underscore.span)) { text = name; span = t.span }
+  | _, Some label, Lower name ->
+      let l = P.advance p in
+      let t = P.advance p in
+      typed (Some (Label { text = label; span = l.span })) { text = name; span = t.span }
+  | Lower name, _, _ ->
+      let t = P.advance p in
+      typed None { text = name; span = t.span }
+  | _ ->
+      C.expected p "a parameter, such as `name: Type`";
+      None
+
+let params p =
+  match C.expect p Lparen with
+  | Some opener -> List.filter_map Fun.id (fst (C.delimited p ~opener ~close:Token.Rparen param))
+  | None -> []
+
+(** {1 Functions} *)
+
+(** Whether a function in this place has a body. *)
+type body_rule = Required | Optional | Forbidden
+
+let fn_name p =
+  match ((P.peek p).kind, (P.peek_nth p 1).kind) with
+  | Upper type_name, Punct Dot ->
+      let t = P.advance p in
+      ignore (P.advance p);
+      Option.map
+        (fun name -> Fn_in_type { type_name = { text = type_name; span = t.span }; name })
+        (C.lower_name p ~what:"a function name")
+  | Punct Tilde, _ ->
+      ignore (P.advance p);
+      Option.map (fun n -> Fn_sigil n) (C.lower_name p ~what:"a sigil name")
+  | _ -> Option.map (fun n -> Fn_plain n) (C.lower_name p ~what:"a function name")
+
+let misplaced_member p span message =
+  P.report p (Diagnostic.error Codes.misplaced_member span message)
+
+(* At `fn`. *)
+let fn_def p ~comptime ~body:rule : fn_def option =
+  ignore (P.advance p);
+  Option.map
+    (fun fn_name ->
+      let type_params = T.type_params p in
+      let params = params p in
+      let result = if P.eat p Arrow then Some (T.type_ p) else None in
+      let fn_body =
+        match rule with
+        | Required -> Some (E.body p)
+        | Optional -> if P.at p Lbrace then Some (E.body p) else None
+        | Forbidden ->
+            if P.at p Lbrace then begin
+              let b = E.body p in
+              misplaced_member p b.span "a function in an `extern` block has no body";
+              None
+            end
+            else None
+      in
+      { comptime; fn_name; type_params; params; result; fn_body })
+    (fn_name p)
+
+(** {1 Members} *)
+
+type container = In_protocol | In_impl | In_derive | In_extend | In_actor | In_extern
+
+let container_name = function
+  | In_protocol -> "a protocol"
+  | In_impl -> "an `impl`"
+  | In_derive -> "a derive"
+  | In_extend -> "an `extend` block"
+  | In_actor -> "an actor"
+  | In_extern -> "an `extern` block"
+
+let fn_rule = function
+  | In_protocol -> Optional
+  | In_impl | In_derive | In_extend | In_actor -> Required
+  | In_extern -> Forbidden
+
+(* `on name(params) -> T { ... }`: a handler in an actor, a message in a protocol. *)
+let handler p ~container start : member_kind =
+  ignore (P.advance p);
+  match C.lower_name p ~what:"a message name" with
+  | None -> M_error
+  | Some handler_name ->
+      let params = params p in
+      let result = if P.eat p Arrow then Some (T.type_ p) else None in
+      let body =
+        match container with
+        | In_actor -> Some (E.body p)
+        | In_protocol ->
+            if P.at p Lbrace then
+              misplaced_member p (E.body p).span "a message in a protocol has no body";
+            None
+        | In_impl | In_derive | In_extend | In_extern ->
+            let b = if P.at p Lbrace then Some (E.body p) else None in
+            misplaced_member p (P.span_from p start)
+              ("a message handler belongs in an actor, not " ^ container_name container);
+            b
+      in
+      M_handler { handler_name; params; result; body }
+
+let state p ~container start : member_kind =
+  ignore (P.advance p);
+  match C.lower_name p ~what:"a state field's name" with
+  | None -> M_error
+  | Some state_name ->
+      ignore (C.expect p Colon);
+      let annot = T.type_ p in
+      ignore (C.expect p Assign);
+      let init = E.expr p in
+      (match container with
+      | In_actor -> ()
+      | In_protocol | In_impl | In_derive | In_extend | In_extern ->
+          misplaced_member p (P.span_from p start)
+            ("`state` belongs in an actor, not " ^ container_name container));
+      M_state { state_name; annot; init }
+
+let misplaced_pub p span =
+  P.report p
+    (Diagnostic.error Codes.misplaced_pub span "`pub` does not apply here"
+       ~notes:[ "`pub` marks items, and methods in an `extend` block" ]
+       ~fixes:[ Diagnostic.fix "remove `pub`" [ Diagnostic.replace span "" ] ])
+
+let member p ~container : member =
+  let start = P.start_of p in
+  let docs = docs_of (P.peek p) in
+  let pub =
+    if P.at_keyword p Pub then begin
+      let span = (P.advance p).span in
+      (match container with
+      | In_extend -> ()
+      | In_protocol | In_impl | In_derive | In_actor | In_extern -> misplaced_pub p span);
+      Some span
+    end
+    else None
+  in
+  let member =
+    match P.kind p with
+    | Keyword Fn -> (
+        match fn_def p ~comptime:false ~body:(fn_rule container) with
+        | Some f -> M_fn f
+        | None -> M_error)
+    | Keyword On -> handler p ~container start
+    | Keyword State -> state p ~container start
+    | _ ->
+        C.expected p
+          (match container with
+          | In_actor -> "`fn`, `on` or `state`"
+          | In_protocol -> "`fn` or `on`"
+          | In_impl | In_derive | In_extend | In_extern -> "`fn`");
+        M_error
+  in
+  { member; span = P.span_from p start; id = P.fresh_id p; docs; pub }
+
+(* A braced list of members. After an error the rest of its line is skipped. *)
+let members p ~container =
+  match C.expect p Lbrace with
+  | None -> []
+  | Some opener ->
+      P.in_body p (fun () ->
+          let rec loop acc =
+            if P.at p Rbrace then begin
+              ignore (P.advance p);
+              P.synced p;
+              List.rev acc
+            end
+            else if P.at_eof p then begin
+              C.unclosed p ~opener ~close:Token.Rbrace;
+              List.rev acc
+            end
+            else begin
+              let before = p.P.pos in
+              P.begin_statement p;
+              let m = member p ~container in
+              if p.P.recovering then C.skip_line p;
+              if p.P.pos = before then ignore (P.advance p);
+              P.synced p;
+              loop (m :: acc)
+            end
+          in
+          loop [])
+
+(** {1 Types} *)
+
+let variant_field p : variant_field =
+  let start = P.start_of p in
+  let field_label = C.label_colon p in
+  let field_type = T.type_ p in
+  { field_label; field_type; span = P.span_from p start }
+
+(* `| Name` or `| Name(fields)`. The first may lack its bar, which is reported. *)
+let variant p : variant option =
+  let start = P.start_of p in
+  ignore (P.eat p Bar);
+  Option.map
+    (fun variant_name ->
+      let fields =
+        if P.at p Lparen && P.continues p then
+          let opener = (P.advance p).span in
+          fst (C.delimited p ~opener ~close:Token.Rparen variant_field)
+        else []
+      in
+      { variant_name; fields; span = P.span_from p start })
+    (C.upper_name p ~what:"a variant name")
+
+let variants p =
+  let rec loop acc =
+    if P.at p Bar then
+      let acc = match variant p with Some v -> v :: acc | None -> acc in
+      loop acc
+    else List.rev acc
+  in
+  loop []
+
+let record_field p : record_field option =
+  let start = P.start_of p in
+  Option.map
+    (fun field_name ->
+      ignore (C.expect p Colon);
+      let field_type = T.type_ p in
+      { field_name; field_type; span = P.span_from p start })
+    (C.lower_name p ~what:"a field name")
+
+(* `type T = A | B(Int)`: a variant type whose first variant has no bar. *)
+let bare_first_variant p =
+  match ((P.peek p).kind, (P.peek_nth p 1).kind) with
+  | Upper _, Punct (Bar | Lparen) -> true
+  | _ -> false
+
+let type_body p ~opaque =
+  if P.at p Bar then Variants (variants p)
+  else if P.at p Lbrace then begin
+    let opener = (P.advance p).span in
+    Record (List.filter_map Fun.id (fst (C.delimited p ~opener ~close:Token.Rbrace record_field)))
+  end
+  else if bare_first_variant p then begin
+    let at = P.span p (P.start_of p) (P.start_of p) in
+    P.report p
+      (Diagnostic.error Codes.variant_bar (P.peek p).span "every variant starts with `|`"
+         ~notes:
+           [ "the first variant too, so that variants line up: `type Shape = | Circle | Square`" ]
+         ~fixes:[ Diagnostic.fix "insert `|`" [ Diagnostic.replace at "| " ] ]);
+    let first = Option.to_list (variant p) in
+    Variants (first @ variants p)
+  end
+  else begin
+    let target = T.type_ p in
+    if not opaque then
+      P.report p
+        (Diagnostic.error Codes.type_alias target.span "type aliases are not part of Mori yet"
+           ~notes:
+             [
+               "`opaque type T = R` makes a new type over `R`, and a variant type starts with `|`: \
+                `type T = | R`";
+             ]);
+    Alias target
+  end
+
+(* `derive(Show, Json)`, after a type. It may start a new line (grammar §4). *)
+let derives p =
+  if P.at_keyword p Derive && next_is p 1 (Punct Lparen) then begin
+    ignore (P.advance p);
+    let opener = (P.advance p).span in
+    List.filter_map Fun.id
+      (fst
+         (C.delimited p ~opener ~close:Token.Rparen (fun p ->
+              C.upper_name p ~what:"a protocol to derive")))
+  end
+  else []
+
+let type_item p ~opaque : item_kind =
+  ignore (P.advance p);
+  match C.upper_name p ~what:"a type name" with
+  | None -> I_error
+  | Some type_name ->
+      let type_params = T.type_params p in
+      ignore (C.expect p Assign);
+      let type_body = type_body p ~opaque in
+      let derives = derives p in
+      I_type { opaque; type_name; type_params; type_body; derives }
+
+(** {1 Other items} *)
+
+let protocol p : item_kind =
+  ignore (P.advance p);
+  match C.upper_name p ~what:"a protocol name" with
+  | None -> I_error
+  | Some protocol_name ->
+      let type_params = T.type_params p in
+      I_protocol { protocol_name; type_params; members = members p ~container:In_protocol }
+
+let impl p : item_kind =
+  ignore (P.advance p);
+  let protocol = T.type_ p in
+  ignore (C.expect_keyword p For);
+  let target = T.type_ p in
+  I_impl { protocol; target; members = members p ~container:In_impl }
+
+let derive_item p : item_kind =
+  ignore (P.advance p);
+  match C.upper_name p ~what:"a protocol name" with
+  | None -> I_error
+  | Some derived -> (
+      ignore (C.expect_keyword p For);
+      match C.upper_name p ~what:"a type parameter" with
+      | None -> I_error
+      | Some target -> I_derive { derived; target; members = members p ~container:In_derive })
+
+let extend p : item_kind =
+  ignore (P.advance p);
+  let extended = T.type_ p in
+  I_extend { extended; members = members p ~container:In_extend }
+
+let actor p : item_kind =
+  ignore (P.advance p);
+  match C.upper_name p ~what:"an actor name" with
+  | None -> I_error
+  | Some actor_name ->
+      let header = if P.at p Lparen then Some (params p) else None in
+      let protocols =
+        if P.eat p Colon then
+          let rec loop acc =
+            let acc =
+              match C.qualified p with
+              | Some q -> q :: acc
+              | None ->
+                  C.expected p "a protocol name";
+                  acc
+            in
+            if P.eat p Comma then loop acc else List.rev acc
+          in
+          loop []
+        else []
+      in
+      I_actor { actor_name; header; protocols; members = members p ~container:In_actor }
+
+let test p : item_kind =
+  ignore (P.advance p);
+  match C.plain_string p ~what:"a test's name" with
+  | None -> I_error
+  | Some (test_name, name_span) -> I_test { test_name; name_span; test_body = E.body p }
+
+let const p : item_kind =
+  ignore (P.advance p);
+  match C.lower_name p ~what:"a constant's name" with
+  | None -> I_error
+  | Some const_name ->
+      let annot = if P.eat p Colon then Some (T.type_ p) else None in
+      ignore (C.expect p Assign);
+      I_const { const_name; annot; value = E.expr p }
+
+(* `extern "C" from "z" { ... }`. `from` is an ordinary name except here (D0054). *)
+let extern p : item_kind =
+  ignore (P.advance p);
+  match C.plain_string p ~what:"an ABI string" with
+  | None -> I_error
+  | Some (abi, _) ->
+      let library =
+        match P.kind p with
+        | Lower "from" ->
+            ignore (P.advance p);
+            Option.map fst (C.plain_string p ~what:"a library name")
+        | _ -> None
+      in
+      I_extern { abi; library; functions = members p ~container:In_extern }
+
+let fn_item p ~comptime : item_kind =
+  match fn_def p ~comptime ~body:Required with Some f -> I_fn f | None -> I_error
+
+(* Whether the token [n] ahead starts an item, not counting `pub`. *)
+let item_keyword_at p n =
+  match (P.peek_nth p n).kind with
+  | Keyword (Fn | Type | Opaque | Protocol | Impl | Extend | Actor | Test | Const | Extern) -> true
+  | Keyword Comptime -> next_is p (n + 1) (Keyword Fn)
+  | Keyword Derive -> ( match (P.peek_nth p (n + 1)).kind with Upper _ -> true | _ -> false)
+  | _ -> false
+
+(** Whether the tokens at the cursor start an item rather than a statement. *)
+let starts_item p = item_keyword_at p 0 || (P.at_keyword p Pub && item_keyword_at p 1)
+
+(** Parses an item, with its doc comments and [pub]. Call it where [starts_item]. *)
+let item p : item =
+  let start = P.start_of p in
+  let docs = docs_of (P.peek p) in
+  let pub = if P.at_keyword p Pub then Some (P.advance p).span else None in
+  let item =
+    match P.kind p with
+    | Keyword Fn -> fn_item p ~comptime:false
+    | Keyword Comptime ->
+        ignore (P.advance p);
+        if P.at_keyword p Fn then fn_item p ~comptime:true
+        else begin
+          C.expected p "keyword `fn`";
+          I_error
+        end
+    | Keyword Type -> type_item p ~opaque:false
+    | Keyword Opaque ->
+        ignore (P.advance p);
+        if P.at_keyword p Type then type_item p ~opaque:true
+        else begin
+          C.expected p "keyword `type`";
+          I_error
+        end
+    | Keyword Protocol -> protocol p
+    | Keyword Impl -> impl p
+    | Keyword Derive -> derive_item p
+    | Keyword Extend -> extend p
+    | Keyword Actor -> actor p
+    | Keyword Test -> test p
+    | Keyword Const -> const p
+    | Keyword Extern -> extern p
+    | _ ->
+        C.expected p "an item after `pub`";
+        I_error
+  in
+  { item; span = P.span_from p start; id = P.fresh_id p; docs; pub }

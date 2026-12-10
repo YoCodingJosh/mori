@@ -23,7 +23,8 @@ The help lists every subcommand and documents exit code 2 for stubs.
              Format files in Mori's canonical style.
   
          parse [--json] [--tokens] [OPTION]… [FILE]…
-             Print a file's tokens or syntax tree.
+             Print a file's syntax tree, its tokens, or its diagnostics as
+             JSON.
   
          run [OPTION]… [FILE]…
              Run a program or script.

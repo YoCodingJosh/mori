@@ -24,6 +24,31 @@ let triple_indent = { id = "E0014"; title = "under-indented line in a triple-quo
 let unterminated_regex = { id = "E0015"; title = "unterminated regex" }
 let regex_flag = { id = "E0016"; title = "invalid regex flag" }
 
+(* Syntax errors (M3). *)
+
+let unexpected_token = { id = "E0017"; title = "unexpected token" }
+let unclosed_delimiter = { id = "E0018"; title = "unclosed delimiter" }
+let expected_expression = { id = "E0019"; title = "expected an expression" }
+let expected_pattern = { id = "E0020"; title = "expected a pattern" }
+let expected_type = { id = "E0021"; title = "expected a type" }
+let statement_end = { id = "E0022"; title = "expected the end of a statement" }
+let statement_in_module = { id = "E0023"; title = "statement in a module" }
+let chained_comparison = { id = "E0024"; title = "chained comparison" }
+let bare_range = { id = "E0025"; title = "range without `<` or `=`" }
+let shift_operator = { id = "E0026"; title = "shift operator" }
+let angle_brackets = { id = "E0027"; title = "type arguments in angle brackets" }
+let message_send = { id = "E0028"; title = "`send`, `try` or `async` without a message send" }
+let not_a_place = { id = "E0029"; title = "assignment to something that is not a place" }
+let fat_arrow = { id = "E0030"; title = "`=>` instead of `->`" }
+let variant_bar = { id = "E0031"; title = "variant without a leading `|`" }
+let type_alias = { id = "E0032"; title = "type alias" }
+let plain_string = { id = "E0033"; title = "interpolation where a plain string is needed" }
+let else_newline = { id = "E0034"; title = "`else` on a new line" }
+let misplaced_pub = { id = "E0035"; title = "`pub` where it does not apply" }
+let misplaced_member = { id = "E0036"; title = "member that does not belong here" }
+let spawn_label = { id = "E0037"; title = "unlabeled argument to `spawn`" }
+let misplaced_header = { id = "E0038"; title = "import or module header out of place" }
+
 let all =
   [
     unexpected_character;
@@ -42,4 +67,26 @@ let all =
     triple_indent;
     unterminated_regex;
     regex_flag;
+    unexpected_token;
+    unclosed_delimiter;
+    expected_expression;
+    expected_pattern;
+    expected_type;
+    statement_end;
+    statement_in_module;
+    chained_comparison;
+    bare_range;
+    shift_operator;
+    angle_brackets;
+    message_send;
+    not_a_place;
+    fat_arrow;
+    variant_bar;
+    type_alias;
+    plain_string;
+    else_newline;
+    misplaced_pub;
+    misplaced_member;
+    spawn_label;
+    misplaced_header;
   ]
