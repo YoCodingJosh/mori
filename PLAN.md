@@ -241,6 +241,16 @@ This milestone gives Mori one canonical layout, with no options.
 
 **Gate:** formatting is idempotent on the corpus, a formatted file parses to the same AST as the original (ignoring spans), every corpus file is committed formatted, and CI runs `mori fmt --check examples/`.
 
+**Done 2026-12-10.** Deviations and notes:
+
+- The printer is written in-house, in the style of Prettier's. Besides groups it has alternatives, which take the first layout whose first line fits, a fill for method chains, comments held until the end of a line, and verbatim lines for triple-quoted strings. pprint has none of the first three.
+- Comments are not attached to nodes in a pass of their own. A cursor hands each comment to the node being printed, by position, as leading or trailing trivia, and a comment left over at the end raises `Ice`. Printing must follow source order, which the cursor checks.
+- Literals print their source text, so `1_000`, `0xFF` and escapes stay as written. A triple-quoted string moves with its closing quotes, which leaves its value unchanged.
+- `mori fmt` also takes directories, meaning every `.mori` file under them. `--check` lists the files that would change. A file with syntax errors is reported and left as it is, and the exit code is 1.
+- The layout rules are in `docs/style.md`. The ones a reader might not guess: match arms line up `->` in runs, as gofmt aligns fields; a list that breaks puts one element per line, never several; `if`, block and `unsafe` bodies of one short statement stay on one line; a blank line in the source is kept, one at most, even inside a list.
+- Formatting changed 12 of the 27 corpus files, and every tree stayed the same. Five statement `if`s, a `let ... else`, an `unsafe` body, two record types, a list and a pipeline joined onto one line. Two hand-packed lists went one element per line; http-retry keeps its three groups apart with blank lines. calc's arms line up, url-shortener's nested `match` starts on its arm's line, and bank-transfer's `|> Map.from_list` moved to a line of its own.
+- The testing table's "generated ASTs" became generated programs. The formatter prints literals from source text, so it needs source, not a bare tree. Three QCheck properties format corpus files with random edits that still parse, with comments added, and with spaces and newlines added; they check the tree, every comment, idempotence, and that the layout depends only on the tree. A unit test checks the corpus is formatted; it stands in for the table's dune rule.
+
 ## M5–M6: meaning
 
 ### M5 · Names and modules
