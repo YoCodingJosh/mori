@@ -25,9 +25,7 @@ actor Store {
   /// crashes; so does a number at the top of `Int`'s range, because overflow is a crash.
   on incr(key: String) -> Int {
     let text = entries.get(key, default: "0")
-    let Some(number) = text.to_int() else {
-      panic("#{key} holds `#{text}`, which is not a number")
-    }
+    let Some(number) = text.to_int() else { panic("#{key} holds `#{text}`, which is not a number") }
     let next = number + 1
     entries[key] = "#{next}"
     next

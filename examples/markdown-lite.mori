@@ -5,12 +5,7 @@
 
 /// The HTML written so far, plus the paragraph or list still open. At most one of
 /// `paragraph` and `items` holds anything.
-type Page = {
-  title: String?,
-  html: List[String],
-  paragraph: List[String],
-  items: List[String],
-}
+type Page = { title: String?, html: List[String], paragraph: List[String], items: List[String] }
 
 /// Writes out the open paragraph or list, if there is one.
 fn Page.close(var self) {
@@ -65,8 +60,7 @@ fn inline(text: String) -> String {
 }
 
 fn emphasize(text: String) -> String {
-  text
-    .replace(matches: /\*\*(?<inner>[^*]+)\*\*/) { "<strong>#{it.inner}</strong>" }
+  text.replace(matches: /\*\*(?<inner>[^*]+)\*\*/) { "<strong>#{it.inner}</strong>" }
     .replace(matches: /\*(?<inner>[^*]+)\*/) { "<em>#{it.inner}</em>" }
     .replace(matches: /\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)/) { link ->
       "<a href=\"#{link.url}\">#{link.label}</a>"

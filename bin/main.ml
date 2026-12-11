@@ -60,8 +60,27 @@ let check_cmd =
 
 let fmt_cmd =
   let doc = "Format files in Mori's canonical style." in
-  Cmd.v (Cmd.info "fmt" ~doc ~exits)
-    (stub ~name:"fmt" ~milestone:"M4" (files ~doc:"The Mori source files to format."))
+  let check =
+    Arg.(
+      value & flag
+      & info [ "check" ]
+          ~doc:"Change nothing; list the files that are not formatted, and exit with 1 if any are.")
+  in
+  let paths =
+    Arg.(
+      value & pos_all string []
+      & info [] ~docv:"PATH"
+          ~doc:"The Mori source files to format. A directory stands for every .mori file in it.")
+  in
+  let fmt_exits =
+    Cmd.Exit.info exit_errors
+      ~doc:
+        "when a file has syntax errors or cannot be read, or with $(b,--check) when one is not \
+         formatted."
+    :: Cmd.Exit.defaults
+  in
+  let run check paths = Fmt_command.run ~check paths in
+  Cmd.v (Cmd.info "fmt" ~doc ~exits:fmt_exits) Term.(const run $ check $ paths)
 
 let run_cmd =
   let doc = "Run a program or script." in

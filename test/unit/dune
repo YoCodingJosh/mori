@@ -13,4 +13,4 @@
    (glob_files %{project_root}/test/cram/*.t)))
  (preprocess
   (pps ppx_expect))
- (libraries mori_diag mori_syntax qcheck-core))
+ (libraries mori_diag mori_syntax mori_fmt qcheck-core))

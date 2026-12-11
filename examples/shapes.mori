@@ -64,19 +64,12 @@ fn best[T, K: Ord](items: List[T], by score: (T) -> K) -> T? {
       Some(current) -> score(item) > score(current)
       None          -> true
     }
-    if better {
-      winner = Some(item)
-    }
+    if better { winner = Some(item) }
   }
   winner
 }
 
-let shapes = [
-  Circle(1.0),
-  Rect(4.0, height: 2.5),
-  Triangle(3.0, 4.0, 5.0),
-  Rect(3.0, height: 3.0),
-]
+let shapes = [Circle(1.0), Rect(4.0, height: 2.5), Triangle(3.0, 4.0, 5.0), Rect(3.0, height: 3.0)]
 
 for shape in shapes {
   let area = shape.area().to_fixed(2)
@@ -86,12 +79,8 @@ for shape in shapes {
 }
 print("total area #{total_area(shapes).to_fixed(2)}")
 
-if let Some(shape) = best(shapes, by: { it.area() }) {
-  print("largest: #{shape}")
-}
-if let Some(shape) = best(shapes, by: { it.roundness() }) {
-  print("roundest: #{shape}")
-}
+if let Some(shape) = best(shapes, by: { it.area() }) { print("largest: #{shape}") }
+if let Some(shape) = best(shapes, by: { it.roundness() }) { print("roundest: #{shape}") }
 
 // `best` is generic: the same function ranks strings by length.
 if let Some(tree) = best(["fir", "oak", "cedar", "birch"], by: { it.length() }) {

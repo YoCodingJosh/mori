@@ -17,9 +17,7 @@ extern "C" from "z" {
 /// alive until zlib returns, and zlib only reads through the pointer.
 fn crc(of data: Bytes, after running: Int) -> Int {
   let length = CUInt.from(data.length())
-  let result = unsafe {
-    crc32(CULong.from(running), buf: data.ptr(), len: length)
-  }
+  let result = unsafe { crc32(CULong.from(running), buf: data.ptr(), len: length) }
   result.to_int()
 }
 

@@ -87,7 +87,5 @@ for (index, line) in stdin.lines().enumerate() {
   for frame in frames {
     print("  #{describe(frame)}; ack #{ack(frame).to_hex()}")
   }
-  if let Some(error) = error {
-    print("  error: #{explain(error)}")
-  }
+  if let Some(error) = error { print("  error: #{explain(error)}") }
 }

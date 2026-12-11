@@ -121,7 +121,11 @@ test "everyone hears every line, in order" {
     // three hear the same lines, whichever order the scheduler picks for everything else.
     let (_, ada) = members[0]
     assert ada.transcript() == [
-      "* ada joined", "* grace joined", "* alan joined", "ada: hello", "grace: hi ada",
+      "* ada joined",
+      "* grace joined",
+      "* alan joined",
+      "ada: hello",
+      "grace: hi ada",
     ]
     assert members.all { (_, member) -> member.transcript() == ada.transcript() }
   }

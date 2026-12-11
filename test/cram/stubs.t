@@ -4,9 +4,6 @@ with code 2. Remove a line here when its subcommand is implemented.
   $ mori check hello.mori
   mori check: not implemented yet (arrives in M6)
   [2]
-  $ mori fmt hello.mori
-  mori fmt: not implemented yet (arrives in M4)
-  [2]
   $ mori run hello.mori
   mori run: not implemented yet (arrives in M7)
   [2]

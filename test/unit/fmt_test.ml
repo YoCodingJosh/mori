@@ -1,0 +1,199 @@
+(* The M4 gate's corpus checks, and the formatter's rules on small examples. *)
+
+open Mori_diag
+
+let format ?(path = "test.mori") text =
+  match Mori_fmt.Formatter.format (Source.make ~id:0 ~path text) with
+  | Ok out -> out
+  | Error ds ->
+      let src = Source.make ~id:0 ~path text in
+      String.concat "" (List.map (Render.text ~source:(fun _ -> src)) ds)
+
+let%expect_test "every corpus file is committed formatted" =
+  let files =
+    Corpus_test.mori_files "../../examples" @ Corpus_test.mori_files "../../examples/lib"
+  in
+  List.iter
+    (fun path ->
+      let text = In_channel.with_open_bin path In_channel.input_all in
+      if format ~path text <> text then Printf.printf "not formatted: %s\n" path)
+    files;
+  Printf.printf "%d files\n" (List.length files);
+  [%expect {| 27 files |}]
+
+let show text = print_string (format text)
+
+let%expect_test "spacing is canonical" =
+  show "fn f( a :Int,b:Int )->Int{ a+b*2 }\nlet m=%{\"a\"=>1}\nlet r=Point{x:1,y}\nlet u={..r,x:3}";
+  [%expect
+    {|
+    fn f(a: Int, b: Int) -> Int {
+      a + b * 2
+    }
+    let m = %{ "a" => 1 }
+    let r = Point { x: 1, y }
+    let u = { ..r, x: 3 }
+    |}]
+
+let%expect_test "literals keep their source text" =
+  show
+    "let n = 1_000_000 + 0xCA_FE\nlet s = \"tab\\t#{ n }\\u{1F332}\"\nlet d = 19.99d\nlet t = 250ms";
+  [%expect
+    {|
+    let n = 1_000_000 + 0xCA_FE
+    let s = "tab\t#{n}\u{1F332}"
+    let d = 19.99d
+    let t = 250ms
+    |}]
+
+let%expect_test "consecutive arms line up their arrows" =
+  show
+    "match t {\n\
+    \  Plus -> \"+\"\n\
+    \  Number(n) -> \"#{n}\"\n\
+    \  Open -> {\n\
+    \    a()\n\
+    \    b()\n\
+    \  }\n\
+    \  Close -> \")\"\n\
+    \  _ -> \"?\"\n\
+     }";
+  [%expect
+    {|
+    match t {
+      Plus      -> "+"
+      Number(n) -> "#{n}"
+      Open      -> {
+        a()
+        b()
+      }
+      Close -> ")"
+      _     -> "?"
+    }
+    |}]
+
+let%expect_test "a long call hugs its last argument" =
+  show
+    "let hit = Some(Hit { method: m.method, path: m.path, status: m.status.to_int()?, millis: \
+     m.millis.to_int()? })";
+  [%expect
+    {|
+    let hit = Some(Hit {
+      method: m.method,
+      path: m.path,
+      status: m.status.to_int()?,
+      millis: m.millis.to_int()?,
+    })
+    |}]
+
+let%expect_test "a long signature breaks its parameters first" =
+  show
+    "fn settle(request: Request, using accounts: Map[String, Account]) -> Result[(Account, \
+     Account), Refusal] {\n\
+    \  todo\n\
+     }";
+  [%expect
+    {|
+    fn settle(
+      request: Request,
+      using accounts: Map[String, Account],
+    ) -> Result[(Account, Account), Refusal] {
+      todo
+    }
+    |}]
+
+let%expect_test "a method chain fills its line, and a block breaks where it stands" =
+  show
+    "fn f() {\n\
+    \  self.items.enumerate().map { (index, item) -> \"#{index + 1}. [#{item.mark()}] \
+     #{item.title}\" }.join(\"\\n\")\n\
+    \  words.enumerate().map { (index, word) -> if index > 0 && small.contains(word) { word } else \
+     { word.capitalized() } }.join(\" \")\n\
+     }";
+  [%expect
+    {|
+    fn f() {
+      self.items.enumerate().map { (index, item) -> "#{index + 1}. [#{item.mark()}] #{item.title}" }
+        .join("\n")
+      words.enumerate().map { (index, word) ->
+        if index > 0 && small.contains(word) { word } else { word.capitalized() }
+      }.join(" ")
+    }
+    |}]
+
+let%expect_test "a long pipeline puts each step on its own line" =
+  show
+    "let book = header.zip(row).map { (name, text) -> (name, cell_value(text)) } |> Map.from_list \
+     |> json.Object |> json.from_value[Book]";
+  [%expect
+    {|
+    let book = header.zip(row).map { (name, text) -> (name, cell_value(text)) }
+      |> Map.from_list
+      |> json.Object
+      |> json.from_value[Book]
+    |}]
+
+let%expect_test "comments stay with their code" =
+  show
+    "fn f() { // opens\n\
+    \  // above\n\
+    \  let x = foo(a, // after a\n\
+    \    b) // ends\n\n\n\
+    \  // before y\n\
+    \  y\n\
+    \  // closes\n\
+     }\n\
+     type T = // what T is\n\
+    \  | A // first\n\
+    \  | B";
+  [%expect
+    {|
+    fn f() { // opens
+      // above
+      let x = foo(
+        a, // after a
+        b,
+      ) // ends
+
+      // before y
+      y
+      // closes
+    }
+    type T = // what T is
+      | A // first
+      | B
+    |}]
+
+let%expect_test "a triple-quoted string moves with its line" =
+  show
+    "fn f() {\n      print(\"\"\"\n        <p>\n          #{x}\n\n        </p>\n        \"\"\")\n}";
+  [%expect
+    {|
+    fn f() {
+      print("""
+        <p>
+          #{x}
+
+        </p>
+        """)
+    }
+    |}]
+
+let%expect_test "a file with errors is not formatted" =
+  show "fn f( {";
+  [%expect
+    {|
+    error[E0018]: this `(` is never closed
+     --> test.mori:1:5
+      |
+    1 | fn f( {
+      |     ^
+      |        - expected `)` here
+      = help: insert `)`
+
+    error[E0017]: expected a parameter, such as `name: Type`, found `{`
+     --> test.mori:1:7
+      |
+    1 | fn f( {
+      |       ^
+    |}]

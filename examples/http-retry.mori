@@ -57,9 +57,17 @@ fn get_with_retry(
 
 pub fn main(env: Env) -> Result[(), http.Error] {
   let plan = spawn Plan(steps: [
-    Fail(503), Stall(1s), Fail(502), Answer("a forest"),
+    Fail(503),
+    Stall(1s),
+    Fail(502),
+    Answer("a forest"),
+
     Fail(404),
-    Fail(503), Fail(503), Fail(503), Fail(503),
+
+    Fail(503),
+    Fail(503),
+    Fail(503),
+    Fail(503),
   ])
   // The server ignores the path: it answers each request with the plan's next step.
   let server = Server.start(env.net, port: 0) { _ ->

@@ -22,12 +22,7 @@ pub type Movement =
   | Reprice(String, to: Decimal)
   derive(Show)
 
-pub type Summary = {
-  products: Int,
-  units: Int,
-  value: Decimal,
-  reorder: List[String],
-} derive(Json)
+pub type Summary = { products: Int, units: Int, value: Decimal, reorder: List[String] } derive(Json)
 
 /// One row of the stock report.
 pub type StockLine = { sku: String, name: String, on_hand: Int, price: Decimal } derive(Row)

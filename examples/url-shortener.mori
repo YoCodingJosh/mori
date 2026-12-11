@@ -53,11 +53,10 @@ fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiE
 
 fn route(req: Request, store: Ref[Store], rng: Random) -> Response {
   match (req.method, req.path) {
-    (Get, /^\/(?<raw>[\w-]{6,10})$/) ->
-      match store.resolve(Code(raw)) {
-        Some(url) -> Response.redirect(url)
-        None      -> Response.not_found()
-      }
+    (Get, /^\/(?<raw>[\w-]{6,10})$/) -> match store.resolve(Code(raw)) {
+      Some(url) -> Response.redirect(url)
+      None      -> Response.not_found()
+    }
     (Post, "/links") -> create(req, store, rng) |> Response.from_result
     _                -> Response.not_found()
   }

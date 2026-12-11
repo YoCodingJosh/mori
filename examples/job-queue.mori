@@ -45,8 +45,7 @@ let jobs = stdin.lines().enumerate().filter_map { (index, line) ->
 }
 
 // Job n goes to worker (n - 1) mod 3. Every job is sent before any result is awaited.
-let outcomes = jobs.map { async workers[(it.id - 1) % workers.length()].run(it) }
-  |> Task.await_all
+let outcomes = jobs.map { async workers[(it.id - 1) % workers.length()].run(it) } |> Task.await_all
 
 for outcome in outcomes {
   let job = outcome.job

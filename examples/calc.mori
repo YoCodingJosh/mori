@@ -132,8 +132,8 @@ fn parse_factor(p: Parser) -> Result[(Expr, Parser), CalcError] {
 
 fn eval(e: Expr) -> Result[Int, CalcError] {
   match e {
-    Literal(n)    -> Ok(n)
-    Negate(inner) -> Ok(-eval(inner)?)
+    Literal(n)              -> Ok(n)
+    Negate(inner)           -> Ok(-eval(inner)?)
     Binary(op, left, right) -> {
       let a = eval(left)?
       let b = eval(right)?
@@ -153,9 +153,7 @@ fn eval(e: Expr) -> Result[Int, CalcError] {
 fn calculate(line: String) -> Result[Int, CalcError] {
   let tokens = tokenize(line)?
   let (expr, rest) = parse_sum(Parser { tokens, next: 0 })?
-  if let Some(extra) = rest.peek() {
-    return Err(Unexpected(extra))
-  }
+  if let Some(extra) = rest.peek() { return Err(Unexpected(extra)) }
   // `dbg` returns its argument after printing it, so it can wrap any expression. Release
   // builds strip it, and the linter flags it so it does not ship by accident.
   eval(dbg(expr))

@@ -112,7 +112,8 @@ fn opening_accounts() -> Map[String, Account] {
     Account { id: "chk-1", owner: "Ada", balance: Money(120.00d) },
     Account { id: "sav-1", owner: "Ada", balance: Money(2500.00d) },
     Account { id: "chk-2", owner: "Grace", balance: Money(80.00d) },
-  ].map { (it.id, it) } |> Map.from_list
+  ].map { (it.id, it) }
+    |> Map.from_list
 }
 
 pub fn main(env: Env) -> Result[(), String] {
