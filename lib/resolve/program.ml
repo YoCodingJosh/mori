@@ -42,6 +42,9 @@ type t = {
   selves : (int, Def.t) Hashtbl.t;
       (** each protocol's [Self], by the protocol's id; it has no name site of its own (D0044) *)
   states : (int, Def.t) Hashtbl.t;  (** each actor's [State] type, by the actor's id (D0053) *)
+  self_aliases : (int, Ast.type_expr) Hashtbl.t;
+      (** the type an [extend] block names, by the id of the [Self] it binds: [Self] there is that
+          type with its arguments, as [Map[K, V]] (D0044) *)
   holes : (int * int, Def.t list) Hashtbl.t;
       (** the local bindings visible at each [todo], nearest first, by its file and node id *)
   mutable diagnostics : Diagnostic.t list;
@@ -62,6 +65,7 @@ let create ~read ~root ~first_file =
     type_params = Hashtbl.create 32;
     selves = Hashtbl.create 16;
     states = Hashtbl.create 16;
+    self_aliases = Hashtbl.create 8;
     holes = Hashtbl.create 8;
     diagnostics = [];
   }

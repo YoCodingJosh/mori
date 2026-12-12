@@ -1443,6 +1443,37 @@ fn g() -> Bool {
 
 (** {1 Step 5: methods, captures and binaries} *)
 
+let%expect_test "`Self` in an extend block is the extended type, arguments and all (D0044)" =
+  types
+    {|extend List[Int] {
+  fn doubled(self) -> Self {
+    self.map { it * 2 }
+  }
+}
+extend Map[K, V] {
+  fn merged(self, with other: Self) -> Self {
+    var all = self
+    for (k, v) in other.entries() { all[k] = v }
+    all
+  }
+}
+let d = [1, 2].doubled()
+let m = %{ "a" => 1 }.merged(with: %{ "b" => 2 })
+|};
+  [%expect
+    {|
+    2:6 doubled: (List[Int]) -> List[Int]
+    2:14 self: List[Int]
+    7:6 merged: [K, V] (Map[K, V], Map[K, V]) -> Map[K, V]
+    7:13 self: Map[K, V]
+    7:24 other: Map[K, V]
+    8:9 all: Map[K, V]
+    9:10 k: K
+    9:13 v: V
+    13:5 d: List[Int]
+    14:5 m: Map[String, Int]
+    |}]
+
 let%expect_test "a method is found through its receiver's type, and labels pick among them" =
   types
     {|type Stack = { items: List[Int] }

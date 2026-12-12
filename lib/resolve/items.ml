@@ -237,7 +237,8 @@ let members (ctx : Ctx.t) ~method_like (ms : member list) =
       | M_error -> ())
     ms
 
-(* Inside a protocol, impl or derive, `Self` is the implementing type (D0044). *)
+(* Inside a protocol, impl or derive, `Self` is the implementing type, and inside an extend
+   block the extended one (D0044). *)
 let with_self (ctx : Ctx.t) (self : Def.t) =
   let frame, inner = Ctx.push ctx in
   Hashtbl.replace frame.types "Self" self;
@@ -376,6 +377,9 @@ let item (ctx : Ctx.t) (i : item) =
       members inner ~method_like:true ms
   | I_extend { extended; members = ms } ->
       let inner = extension ctx i extended ms in
+      let self = Ctx.def inner "Self" Type_param in
+      Hashtbl.replace ctx.prog.self_aliases self.id extended;
+      let _, inner = with_self inner self in
       List.iter
         (fun (m : member) ->
           match m.member with

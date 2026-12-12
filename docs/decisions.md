@@ -721,6 +721,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** The prelude can now spell out `Eq` and `Ord`. Protocols with parameters
   are Rust's generic traits without associated types: a protocol cannot name a result type
   that depends on its argument.
+- **Amended at the M6 gate:** inside an `extend` block, `Self` names the extended type as
+  written, arguments included: `Map[K, V]` in `extend Map[K, V]`, `List[Int]` in
+  `extend List[Int]`. So `Self` names the type a block is about. A `fn T.name` function
+  stands in no block, so it has no `Self`. Josh chose this.
 
 ## D0045 · Operators come from protocols
 

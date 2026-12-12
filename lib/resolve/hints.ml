@@ -64,7 +64,9 @@ let unknown_type (ctx : Ctx.t) name (span : Span.t) =
   let label, fixes = did_you_mean span (Suggest.closest name (Scope.type_names ctx.scope)) in
   let notes =
     if name = "Self" then
-      [ "`Self` names the implementing type inside a protocol, `impl` or `derive` (D0044)" ]
+      [
+        "`Self` names the type that a protocol, `impl`, `derive` or `extend` block is about (D0044)";
+      ]
     else []
   in
   Ctx.report ctx

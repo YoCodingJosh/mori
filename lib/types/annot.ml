@@ -50,7 +50,11 @@ let rec type_expr (env : Env.t) (t : type_expr) : Ty.t =
   | T_named { name; args } -> (
       let args = List.map (type_expr env) args in
       match Env.def_at env name.name.span with
-      | Some d -> named env d args t.span
+      | Some d -> (
+          (* An extend block's `Self` is the type it names, arguments and all (D0044). *)
+          match Hashtbl.find_opt env.prog.self_aliases d.id with
+          | Some written -> type_expr env written
+          | None -> named env d args t.span)
       | None -> Ty.Error)
   | T_option inner -> Known.option env.known (type_expr env inner)
   | T_unit -> Ty.unit

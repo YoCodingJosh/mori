@@ -74,7 +74,7 @@ A type is looked up among types, and `Self` exists only in a protocol, impl or d
     |
   2 | fn greet(name: Strng) -> Self { name }
     |                          ^^^^
-    = note: `Self` names the implementing type inside a protocol, `impl` or `derive` (D0044)
+    = note: `Self` names the type that a protocol, `impl`, `derive` or `extend` block is about (D0044)
   
   error[E0042]: `Size` is a type, not an actor
    --> types.mori:3:15

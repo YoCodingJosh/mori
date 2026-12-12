@@ -220,7 +220,8 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`. In `label_name`, `KEYWORD` is any keyword other than `let` and
   `var`, so a label may read `clock.sleep(for: wait)` (D0056).
-- Inside a protocol, `impl` or derive, `Self` names the implementing type. A protocol may
+- Inside a protocol, `impl` or derive, `Self` names the implementing type, and inside an
+  `extend` block the extended type with its arguments, as `Map[K, V]`. A protocol may
   take type parameters, as `Multiply[By]` does, and an `impl` gives them:
   `impl Multiply[Int] for Money` (D0044).
 - A protocol member written `on` is a message, which an actor declaring the protocol
