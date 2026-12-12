@@ -333,6 +333,7 @@ This milestone runs the first 17 corpus programs and prints their expected outpu
 - `comptime` functions run on the interpreter during checking, which enables user-defined sigils.
 - A panic, overflow or out-of-bounds index crashes with a Mori stack trace that points at source spans.
 - `mori run FILE` runs programs and scripts. `mori test` runs `test` blocks, `forall` over built-in types, and the examples in doc comments.
+- Consider doing some benchmarks to test and compare interpreter performance: https://github.com/bddicken/languages
 
 **Gate:** every program marked M7 matches its `.out` file, `mori test` passes on list-props, and crash traces point at the right spans.
 
