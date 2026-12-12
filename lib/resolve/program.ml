@@ -41,6 +41,7 @@ type t = {
       (** each generic type's parameters, by the type's id, which its methods see (D0066) *)
   selves : (int, Def.t) Hashtbl.t;
       (** each protocol's [Self], by the protocol's id; it has no name site of its own (D0044) *)
+  states : (int, Def.t) Hashtbl.t;  (** each actor's [State] type, by the actor's id (D0053) *)
   mutable diagnostics : Diagnostic.t list;
 }
 
@@ -58,6 +59,7 @@ let create ~read ~root ~first_file =
     extended = Hashtbl.create 32;
     type_params = Hashtbl.create 32;
     selves = Hashtbl.create 16;
+    states = Hashtbl.create 16;
     diagnostics = [];
   }
 

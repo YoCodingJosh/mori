@@ -24,6 +24,8 @@ type t = {
   duration : Def.t;
   instant : Def.t;
   ref_ : Def.t;
+  task : Def.t;
+  call_error : Def.t;
   actor : Def.t;  (** the protocol every actor implements (D0047) *)
   dir : Def.t;  (** std/fs's directory handle, whose argument may be left off (D0063) *)
   read_write : Def.t;
@@ -68,6 +70,8 @@ let make (prog : P.t) =
     duration = find "Duration";
     instant = find "Instant";
     ref_ = find "Ref";
+    task = find "Task";
+    call_error = find "CallError";
     actor = find "Actor";
     dir = fs "Dir";
     read_write = fs "ReadWrite";

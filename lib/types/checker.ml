@@ -14,6 +14,7 @@ let check (r : Mori_resolve.Resolver.result) =
   List.iter (Items.signatures env) modules;
   Protocols.declare_all env modules;
   List.iter (Derives.check env) modules;
+  List.iter (Actors.check env) modules;
   List.iter (Items.bodies env) modules;
   { env; diagnostics = Diagnostic.sort env.diagnostics }
 

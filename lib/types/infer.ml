@@ -111,10 +111,17 @@ and infer_kind ctx (e : expr) : Ty.t =
   | E_match { scrutinee; arms } -> Stmts.match_ ctx scrutinee arms Ctx.Infer
   | E_binary_literal segments -> Binary.literal ctx ~infer:(infer ctx) ~check:(check ctx) segments
   | E_spawn { actor; args } -> (
-      List.iter (fun (a : arg) -> ignore (infer ctx a.value)) args;
+      (* The resolver has matched the arguments to the header by label (D0041). *)
       match Env.def_at ctx.env actor.name.span with
-      | Some ({ kind = Actor _; _ } as d) -> Ty.Con (k.ref_, [ Known.con d ])
-      | Some _ | None -> Ty.Error)
+      | Some ({ kind = Actor _; _ } as d) ->
+          (match Hashtbl.find_opt ctx.env.headers d.id with
+          | Some header when List.length header = List.length args ->
+              List.iter2 (fun (a : arg) t -> check ctx a.value t) args header
+          | Some _ | None -> List.iter (fun (a : arg) -> ignore (infer ctx a.value)) args);
+          Ty.Con (k.ref_, [ Known.con d ])
+      | Some _ | None ->
+          List.iter (fun (a : arg) -> ignore (infer ctx a.value)) args;
+          Ty.Error)
   | E_unsafe b -> Stmts.body ctx b Ctx.Infer
   | E_call { callee; args; trailing } ->
       Calls.call ctx ~piped:None callee (Option.value args ~default:[]) trailing
@@ -138,10 +145,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       let bool = Known.con k.bool in
       check ctx operand bool;
       bool
-  | E_message { send; op = _ } ->
-      (* Messages are step 7's. *)
-      ignore (infer ctx send);
-      Ty.Error
+  | E_message { send; op } -> Calls.message ctx ~op ~span:e.span send
   | E_binary { op; left; right; op_span } -> Ops.binary ctx ~span:op_span op left right
   | E_error -> Ty.Error
 

@@ -1,0 +1,58 @@
+A send to an actor is a call when its handler returns a value and a cast when it does
+not; `send`, `try` and `async` change how a message goes (D0041). An actor handles every
+message of the protocols it declares, and `down` when it monitors (D0047).
+
+  $ cat > actors.mori <<'MORI'
+  > protocol Listener {
+  >   on hear(line: String)
+  > }
+  > actor Member: Listener {
+  > }
+  > actor Store {
+  >   state items: Map[String, String] = %{}
+  >   on get(_ key: String) -> String? { items.get(key) }
+  >   on put(_ key: String, value: String) { items[key] = value }
+  > }
+  > actor Room {
+  >   on join(_ member: Ref[Actor]) { monitor(member) }
+  > }
+  > let store = spawn Store()
+  > let saved = try store.put("a", value: "b")
+  > let size = try "forest".length()
+  > MORI
+  $ mori check actors.mori
+  error[E0091]: `Member` does not handle `hear(_:)`, which `Listener` declares
+   --> actors.mori:4:15
+    |
+  4 | actor Member: Listener {
+    |               ^^^^^^^^ declared here
+    = note: an actor handles every message of each protocol it declares (D0041)
+    = help: add the handlers
+  
+  error[E0092]: `Room` monitors an actor, but has no `down` handler
+    --> actors.mori:12:35
+     |
+  12 |   on join(_ member: Ref[Actor]) { monitor(member) }
+     |                                   ^^^^^^^ monitored here
+     = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it (D0047)
+     = help: add the handler
+  
+  error[E0089]: `put` returns nothing, so `try` has no reply to wait for
+    --> actors.mori:15:13
+     |
+   9 |   on put(_ key: String, value: String) { items[key] = value }
+     |      --- declared without `->`
+  15 | let saved = try store.put("a", value: "b")
+     |             ^^^^
+     = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
+     = help: remove `try`
+  
+  error[E0090]: `try` needs a message to an actor
+    --> actors.mori:16:16
+     |
+  16 | let size = try "forest".length()
+     |                ^^^^^^^^^^^^^^^^^ not a message
+     = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)` (D0041)
+     = help: remove `try`
+  
+  [1]

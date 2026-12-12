@@ -284,7 +284,7 @@ let type_item (ctx : Ctx.t) ~opaque ~(type_name : name) ~type_params ~type_body 
 (** An actor's header and fields are in scope by name in its handlers and functions, with [State]
     for the record of its fields (D0041, D0053). Its handlers are messages, reached through a [Ref],
     so they bind no names here. *)
-let actor (ctx : Ctx.t) ~header ~protocols (ms : member list) =
+let actor (ctx : Ctx.t) ~(name : name) ~header ~protocols (ms : member list) =
   List.iter (fun q -> ignore (Names.type_name ctx q)) protocols;
   let frame, inner = Ctx.push ctx in
   Option.iter (params inner frame) header;
@@ -305,6 +305,9 @@ let actor (ctx : Ctx.t) ~header ~protocols (ms : member list) =
     Ctx.def inner "State" (Type { fields = Some fields; opaque = false; built_in = false })
   in
   Hashtbl.replace frame.types "State" state;
+  Option.iter
+    (fun (a : Def.t) -> Hashtbl.replace ctx.prog.states a.id state)
+    (Hashtbl.find_opt ctx.m.types name.text);
   List.iter
     (fun (m : member) ->
       match m.member with
@@ -383,7 +386,8 @@ let item (ctx : Ctx.t) (i : item) =
           | M_fn { fn_body = Some _; _ } | M_handler _ | M_state _ | M_error -> ())
         ms;
       members inner ~method_like:true ms
-  | I_actor { header; protocols; members = ms; actor_name = _ } -> actor ctx ~header ~protocols ms
+  | I_actor { header; protocols; members = ms; actor_name } ->
+      actor ctx ~name:actor_name ~header ~protocols ms
   | I_test { test_body; _ } -> Walk.body ctx test_body
   | I_const { const_name; annot; value } ->
       Option.iter (Annot.type_expr ctx) annot;

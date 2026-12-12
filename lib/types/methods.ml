@@ -309,9 +309,6 @@ let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) receiver supplie
   | Var _ ->
       Errors.unknown_receiver ctx ~span:target.span ~what:(Printf.sprintf "`.%s()`" field.text);
       None
-  | Con (d, _) when Known.is d (Ctx.known ctx).ref_ ->
-      (* A `Ref`'s handlers are messages, which step 7 types. *)
-      None
   | Con _ | Tuple _ | Fn _ | Param _ -> (
       let found = available ctx.env ctx.m receiver in
       match choose ~name:field.text found supplied with

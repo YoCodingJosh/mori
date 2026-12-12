@@ -1834,6 +1834,177 @@ fn f(a: Box[Int], b: Tree) -> Bool { a < a && b == b && "#{a}" != "" }
       = help: derive `Show`
     |}]
 
+(** {1 Step 7: actors} *)
+
+let%expect_test "a send is a call when its handler returns a value, and a cast when not (D0041)" =
+  types
+    {|protocol Counter {
+  on incr(by step: Int) -> Int
+}
+actor Tally(start: Int): Counter {
+  state n: Int = start
+  on incr(by step: Int) -> Int {
+    n += step
+    n
+  }
+  on reset() { n = 0 }
+}
+let t = spawn Tally(start: 1)
+let called = t.incr(by: 2)
+let cast = t.reset()
+let sent = send t.incr(by: 1)
+let tried = try t.incr(by: 1)
+let task = async t.incr(by: 1)
+let counter: Ref[Counter] = t
+let any: List[Ref[Actor]] = [t, counter]
+let via = counter.incr(by: 3)
+let waited = task.await()
+let all = Task.await_all([async t.incr(by: 1), task])
+|};
+  [%expect
+    {|
+    4:13 start: Int
+    5:9 n: Int
+    6:14 step: Int
+    12:5 t: Ref[Tally]
+    13:5 called: Int
+    14:5 cast: ()
+    15:5 sent: ()
+    16:5 tried: Result[Int, CallError]
+    17:5 task: Task[Int]
+    18:5 counter: Ref[Counter]
+    19:5 any: List[Ref[Actor]]
+    20:5 via: Int
+    21:5 waited: Int
+    22:5 all: List[Int]
+    |}]
+
+let%expect_test "message errors: unknown handlers, replies from casts, keywords without messages" =
+  diagnostics_only
+    {|actor Store {
+  state items: Map[String, String] = %{}
+  on get(_ key: String) -> String? { items.get(key) }
+  on put(_ key: String, value: String) { items[key] = value }
+  on upgrade(from old: Int) -> State { State { items: %{} } }
+}
+let s = spawn Store()
+let a = s.gte("k")
+let b = s.put("k", to: "v")
+let c = async s.put("k", value: "v")
+let d = send "k".length()
+let e = s.upgrade(from: 1)
+let f: Ref[Actor] = s
+let g = f.get("k")
+|};
+  [%expect
+    {|
+    error[E0083]: `Store` has no handler `gte`
+     --> /p/main.mori:8:11
+      |
+    8 | let a = s.gte("k")
+      |           ^^^ did you mean `get`?
+      = help: use `get`
+
+    error[E0048]: no handler `put` of `Store` takes the labels `(_:to:)`
+     --> /p/main.mori:9:11
+      |
+    9 | let b = s.put("k", to: "v")
+      |           ^^^
+      = note: it is declared as `put(_:value:)`
+      = help: send `put(_:value:)`
+
+    error[E0089]: `put` returns nothing, so `async` has no reply to wait for
+      --> /p/main.mori:10:9
+       |
+     4 |   on put(_ key: String, value: String) { items[key] = value }
+       |      --- declared without `->`
+    10 | let c = async s.put("k", value: "v")
+       |         ^^^^^^
+       = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
+       = help: remove `async`
+
+    error[E0090]: `send` needs a message to an actor
+      --> /p/main.mori:11:14
+       |
+    11 | let d = send "k".length()
+       |              ^^^^^^^^^^^^ not a message
+       = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)` (D0041)
+       = help: remove `send`
+
+    error[E0083]: `Store` has no handler `upgrade`
+      --> /p/main.mori:12:11
+       |
+    12 | let e = s.upgrade(from: 1)
+       |           ^^^^^^^
+       = note: only the runtime sends `upgrade`, during hot reload (D0053)
+
+    error[E0083]: `Actor` has no handler `get`
+      --> /p/main.mori:14:11
+       |
+    14 | let g = f.get("k")
+       |           ^^^
+       = note: a `Ref[Actor]` takes no messages; it can be linked, monitored and supervised (D0047)
+    |}]
+
+let%expect_test "actors handle their protocols' messages, and `down` when they monitor (D0047)" =
+  diagnostics_only
+    {|protocol Listener {
+  on hear(line: String)
+}
+actor Member: Listener {
+  on hear(line: Int) {}
+}
+actor Deaf: Listener {
+}
+actor Watcher {
+  on watch(_ r: Ref[Actor]) { monitor(r) }
+}
+actor Careful {
+  on watch(_ r: Ref[Actor]) { monitor(r) }
+  on down(watch: Monitor, reason: String) {}
+}
+let m: Ref[Listener] = spawn Watcher()
+|};
+  [%expect
+    {|
+    error[E0091]: `hear` is not the `hear` that `Listener` declares
+     --> /p/main.mori:5:6
+      |
+    5 |   on hear(line: Int) {}
+      |      ^^^^ this is `on hear(line: Int)`
+      = note: `Listener` declares `on hear(line: String)`
+
+    error[E0091]: `Deaf` does not handle `hear(_:)`, which `Listener` declares
+     --> /p/main.mori:7:13
+      |
+    7 | actor Deaf: Listener {
+      |             ^^^^^^^^ declared here
+      = note: an actor handles every message of each protocol it declares (D0041)
+      = help: add the handlers
+
+    error[E0092]: `Watcher` monitors an actor, but has no `down` handler
+      --> /p/main.mori:10:31
+       |
+    10 |   on watch(_ r: Ref[Actor]) { monitor(r) }
+       |                               ^^^^^^^ monitored here
+       = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it (D0047)
+       = help: add the handler
+
+    error[E0092]: `down` takes the monitor and the reason its actor ended
+      --> /p/main.mori:14:6
+       |
+    14 |   on down(watch: Monitor, reason: String) {}
+       |      ^^^^ this is `on down(watch: Monitor, reason: String)`
+       = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)` (D0047)
+
+    error[E0057]: expected `Ref[Listener]`, found `Ref[Watcher]`
+      --> /p/main.mori:16:24
+       |
+    16 | let m: Ref[Listener] = spawn Watcher()
+       |                        ^^^^^^^^^^^^^^^ expected `Ref[Listener]`
+       = note: `Watcher` does not declare `Listener`; an actor converts to the protocols it lists after `:` (D0041)
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -1910,6 +2081,14 @@ let%expect_test "fixes leave code that checks" =
        }\n";
       "fn f(_ s: String) -> Int { s.lenght() }\n";
       "type Inner = { n: Int }\ntype Outer = | Wrap(Inner) derive(Eq)\n";
+      "protocol L {\n  on hear(line: String)\n  on count() -> Int\n}\nactor A: L {\n}\n";
+      "actor W {\n  on watch(_ r: Ref[Actor]) { monitor(r) }\n}\n";
+      "actor S {\n\
+      \  on put(_ k: String) {}\n\
+       }\n\
+       let s = spawn S()\n\
+       let t = try s.put(\"k\")\n\
+       let u = send \"k\".length()\n";
       "fn f(_ b: Bytes) -> Int {\n\
       \  match b {\n\
       \    <<n: u16b, _: bytes>> -> n.to_int()\n\
@@ -2018,6 +2197,35 @@ let%expect_test "fixes leave code that checks" =
     E0075 ->
     type Inner = { n: Int } derive(Eq)
     type Outer = | Wrap(Inner) derive(Eq)
+    E0091 ->
+    protocol L {
+      on hear(line: String)
+      on count() -> Int
+    }
+    actor A: L {
+      on hear(line: String) {
+        todo
+      }
+
+      on count() -> Int {
+        todo
+      }
+    }
+    E0092 ->
+    actor W {
+      on watch(_ r: Ref[Actor]) { monitor(r) }
+
+      on down(watch: Monitor, reason: ExitReason) {
+        todo
+      }
+    }
+    E0089,E0090 ->
+    actor S {
+      on put(_ k: String) {}
+    }
+    let s = spawn S()
+    let t = s.put("k")
+    let u = "k".length()
     E0086 ->
     fn f(_ b: Bytes) -> Int {
       match b {

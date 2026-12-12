@@ -177,6 +177,67 @@ let member_fns (ms : member list) =
       match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_error -> None)
     ms
 
+(** A handler's parameters and result, as a [Ref] sends to it; no [->] returns [()] (D0062). *)
+let handler_of (env : Env.t) (h : handler) : Proto.handler =
+  {
+    name = h.handler_name.text;
+    labels = Def.param_labels h.params;
+    names =
+      List.filter_map
+        (fun (p : param) ->
+          match p.param with Param { name; _ } -> Some name.text | Self_param _ -> None)
+        h.params;
+    params =
+      List.filter_map
+        (fun (p : param) ->
+          match p.param with
+          | Param { annot; _ } -> Some (Annot.type_expr env annot)
+          | Self_param _ -> None)
+        h.params;
+    result = (match h.result with Some t -> Annot.type_expr env t | None -> Ty.unit);
+    site = h.handler_name.span;
+  }
+
+let member_handlers (ms : member list) =
+  List.filter_map
+    (fun (m : member) ->
+      match m.member with M_handler h -> Some h | M_fn _ | M_state _ | M_error -> None)
+    ms
+
+(* An actor's header, handlers and [State], the record of its fields (D0041, D0053). *)
+let actor_signature (env : Env.t) (a : Def.t) ~header (members : member list) =
+  let header_types =
+    List.filter_map
+      (fun (p : param) ->
+        match p.param with
+        | Param { name; annot; _ } ->
+            let t = Annot.type_expr env annot in
+            mono_at env name.span t;
+            Some t
+        | Self_param _ -> None)
+      (Option.value header ~default:[])
+  in
+  Hashtbl.replace env.headers a.id header_types;
+  let fields =
+    List.filter_map
+      (fun (mem : member) ->
+        match mem.member with
+        | M_state { state_name; annot; _ } ->
+            let t = Annot.type_expr env annot in
+            mono_at env state_name.span t;
+            Option.map (fun d -> (d, t)) (Env.def_at env state_name.span)
+        | M_fn f ->
+            sign env ~self:Ty.Error f;
+            None
+        | M_handler _ | M_error -> None)
+      members
+  in
+  Option.iter
+    (fun (state : Def.t) ->
+      Hashtbl.replace env.decls state.id { def = state; params = []; body = Record fields })
+    (Hashtbl.find_opt env.prog.states a.id);
+  Hashtbl.replace env.handlers a.id (List.map (handler_of env) (member_handlers members))
+
 let signatures (env : Env.t) (m : P.module_) =
   List.iter
     (fun (i : item) ->
@@ -193,22 +254,16 @@ let signatures (env : Env.t) (m : P.module_) =
           Option.iter
             (fun (a : Def.t) ->
               Hashtbl.replace env.protocols a.id
-                (List.filter_map (fun (q : qualified) -> Env.def_at env q.name.span) protocols))
-            (type_def m actor_name);
+                (List.filter_map (fun (q : qualified) -> Env.def_at env q.name.span) protocols);
+              actor_signature env a ~header members)
+            (type_def m actor_name)
+      | I_protocol { protocol_name; members; _ } ->
+          (* A protocol's `on` members are messages that its actors handle (D0041). *)
           Option.iter
-            (List.iter (fun (p : param) ->
-                 match p.param with
-                 | Param { name; annot; _ } -> mono_at env name.span (Annot.type_expr env annot)
-                 | Self_param _ -> ()))
-            header;
-          List.iter
-            (fun (mem : member) ->
-              match mem.member with
-              | M_state { state_name; annot; _ } ->
-                  mono_at env state_name.span (Annot.type_expr env annot)
-              | M_fn f -> sign env ~self:Ty.Error f
-              | M_handler _ | M_error -> ())
-            members
+            (fun (d : Def.t) ->
+              Hashtbl.replace env.handlers d.id
+                (List.map (handler_of env) (member_handlers members)))
+            (type_def m protocol_name)
       | I_const { const_name; annot; value } -> (
           match Env.def_at env const_name.span with
           | None -> ()
@@ -219,7 +274,7 @@ let signatures (env : Env.t) (m : P.module_) =
               Hashtbl.replace env.consts d.id
                 (Unchecked
                    { const_module = m; const_name; pub = Option.is_some i.pub; annot; value }))
-      | I_type _ | I_protocol _ | I_impl _ | I_derive _ | I_test _ | I_error -> ())
+      | I_type _ | I_impl _ | I_derive _ | I_test _ | I_error -> ())
     (items m)
 
 (** {1 Pass 4: bodies} *)

@@ -66,6 +66,27 @@ let mismatch ?(notes = []) ?(labels = []) (ctx : Ctx.t) (span : Span.t) ~expecte
 
 (* A `Ref[A]` converts to a `Ref[P]` when actor [A] declares protocol [P], and any ref
    converts to a `Ref[Actor]` (D0041, D0047). *)
+let ref_target (ctx : Ctx.t) t =
+  let k = Ctx.known ctx in
+  match Ty.repr t with
+  | Con (r, [ arg ]) when Known.is r k.ref_ -> (
+      match Ty.repr arg with
+      | Con (d, []) -> Some d
+      | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None)
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
+
+(* Why a `Ref` to an actor did not convert to a `Ref` to a protocol. *)
+let ref_notes (ctx : Ctx.t) ~expected ~found =
+  match (ref_target ctx expected, ref_target ctx found) with
+  | Some ({ kind = Protocol; _ } as p), Some ({ kind = Actor _; _ } as a) ->
+      [
+        Printf.sprintf
+          "`%s` does not declare `%s`; an actor converts to the protocols it lists after `:` \
+           (D0041)"
+          a.name p.name;
+      ]
+  | Some _, Some _ | Some _, None | None, (Some _ | None) -> []
+
 let ref_converts (ctx : Ctx.t) ~expected ~found =
   let k = Ctx.known ctx in
   let target t =
@@ -89,7 +110,9 @@ let expect ?notes ?labels (ctx : Ctx.t) (span : Span.t) ~expected ~found =
   if not (ref_converts ctx ~expected ~found) then
     match Unify.unify (Ctx.known ctx) expected found with
     | Ok () -> ()
-    | Error failure -> mismatch ?notes ?labels ctx span ~expected ~found failure
+    | Error failure ->
+        let notes = Option.value notes ~default:[] @ ref_notes ctx ~expected ~found in
+        mismatch ~notes ?labels ctx span ~expected ~found failure
 
 (** Notes for a block whose arity does not fit the function expected (D0026). *)
 let block_notes (b : Mori_syntax.Ast.block) expected =

@@ -47,6 +47,16 @@ let rec call (ctx : Ctx.t) ?expected ~piped callee (args : arg list) trailing =
 and method_call (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional supplied labelled =
   let t = Ctx.infer ctx target in
   let receiver, wrap = if optional then Options.through ctx target field t else (t, Fun.id) in
+  match Messages.referent ctx receiver with
+  | Some referent ->
+      wrap
+        (message_call ctx ~op:None ~span:callee.span ~operand:callee.span ~callee ~field referent
+           supplied labelled)
+  | None ->
+      method_on ctx ?expected ~callee ~target ~field ~optional ~wrap receiver supplied labelled
+
+and method_on (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional ~wrap receiver supplied
+    labelled =
   match Methods.find ctx ~target ~field receiver labelled with
   | None ->
       List.iter (supply ctx Ty.Error) supplied;
@@ -61,6 +71,59 @@ and method_call (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional supplie
           wrap result
       | Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error ->
           Ice.fail "Calls.method_call: a method chosen by its labels takes other arguments")
+
+(* A message to the actor or protocol a `Ref` refers to (D0041); [None] when the `Ref`'s
+   argument is not known, which a mismatch elsewhere has reported. *)
+and message_call (ctx : Ctx.t) ?message ~op ~span ~operand ~callee ~field referent supplied labelled
+    =
+  match Option.map (fun d -> (d, Messages.find ctx d field labelled)) referent with
+  | Some (_, Some h) when List.length h.params = List.length supplied ->
+      Env.record ctx.env callee.span callee.id (Ty.Fn (h.params, h.result));
+      (* The message under `send`, `try` or `async` has the plain send's type. *)
+      Option.iter (fun (m : expr) -> Env.record ctx.env m.span m.id h.result) message;
+      List.iter2 (supply ctx) h.params supplied;
+      Messages.result ctx ~op ~span ~operand h
+  | Some (_, Some _) ->
+      Ice.fail "Calls.message_call: a handler chosen by its labels takes other arguments"
+  | Some (_, None) | None ->
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+
+(** [send r.m(...)], [try r.m(...)] or [async r.m(...)], written at [span] (D0041). *)
+and message (ctx : Ctx.t) ~(op : message_op) ~(span : Span.t) (operand : expr) =
+  match operand.expr with
+  | E_call
+      {
+        callee = { expr = E_field { target; field; optional = false }; _ } as callee;
+        args;
+        trailing;
+      }
+    when Option.is_none (Env.def_at ctx.env field.span) -> (
+      let args = Option.value args ~default:[] in
+      let supplied =
+        List.map (fun (a : arg) -> Arg a.value) args
+        @ match trailing with Some b -> [ Trailing b ] | None -> []
+      in
+      let labelled =
+        Mori_resolve.Labels.supplied ~piped:false args ~trailing:(Option.is_some trailing)
+      in
+      let t = Ctx.infer ctx target in
+      match Messages.referent ctx t with
+      | Some referent ->
+          message_call ctx ~message:operand ~op:(Some op) ~span ~operand:operand.span ~callee ~field
+            referent supplied labelled
+      | None ->
+          Messages.not_a_message ctx ~op ~span ~operand;
+          ignore
+            (method_on ctx ~callee ~target ~field ~optional:false ~wrap:Fun.id t supplied labelled);
+          Ty.Error)
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_binary _ | E_error ->
+      Messages.not_a_message ctx ~op ~span ~operand;
+      ignore (Ctx.infer ctx operand);
+      Ty.Error
 
 (* Arguments meet parameters in order: the resolver has matched their labels (D0007). *)
 and apply (ctx : Ctx.t) ?expected ~(callee : expr) ft supplied =

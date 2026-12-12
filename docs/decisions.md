@@ -1268,3 +1268,26 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   captures needs the literal in view, as every corpus program has it. Tracking captures
   through a record field would need a type parameter that programs write, which waits
   for a program that needs one.
+
+## D0068 · What `send`, `try` and `async` apply to
+
+- **Status:** accepted (M6 default)
+- **Context:** The design's sending-messages table gives `try limiter.try_acquire()` as "the
+  same call, with failure as a value" and `async` as a call whose reply is awaited later. It
+  does not say what `try` or `async` mean before a message whose handler returns nothing,
+  which is a cast with no reply, or before something that is not a message at all. Nor does
+  it say how closely an actor's handler must match the protocol message it implements.
+- **Decision:**
+  - `send`, `try` and `async` apply only to a message to a `Ref`: `ref.name(args)`. Before
+    anything else they are an error (E0090), whose fix removes the keyword.
+  - `try` and `async` need a reply, so before a message whose handler returns nothing they
+    are an error (E0089). `send` applies to any message.
+  - An actor handles a protocol's message with a handler of the same name and labels, whose
+    parameter and result types are the ones the protocol declares (E0091), as an `impl`
+    matches a protocol's methods. The fix adds a stub with a `todo` body for each missing
+    message.
+  - An actor that calls `monitor` handles `down(watch: Monitor, reason: ExitReason)`
+    (D0047, E0092).
+- **Consequences:** A cast cannot be awaited, so code that needs to know a message was
+  handled gives its handler a result. `try` cannot wrap a plain function call; a function
+  fails through `Result` and `?`, which keeps the two kinds of failure apart.

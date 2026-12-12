@@ -51,6 +51,9 @@ type t = {
   methods : (int * int, method_choice) Hashtbl.t;
       (** the method each call chose, by the file and offset of the method's name *)
   protos : (int, Proto.protocol) Hashtbl.t;  (** each protocol, by its id *)
+  handlers : (int, Proto.handler list) Hashtbl.t;
+      (** each actor's handlers and each protocol's messages, by the actor's or protocol's id *)
+  headers : (int, Ty.t list) Hashtbl.t;  (** each actor's header parameters' types, by its id *)
   impls : (int, Proto.impl list) Hashtbl.t;  (** each protocol's implementations, by its id *)
   bounds : (int, Def.t list) Hashtbl.t;  (** the protocols each type parameter needs, by pid *)
   mutable wanted : Proto.wanted list;
@@ -81,6 +84,8 @@ let create prog =
     var_self = Hashtbl.create 64;
     methods = Hashtbl.create 256;
     protos = Hashtbl.create 32;
+    handlers = Hashtbl.create 16;
+    headers = Hashtbl.create 16;
     impls = Hashtbl.create 32;
     bounds = Hashtbl.create 32;
     wanted = [];

@@ -22,6 +22,16 @@ type protocol = {
   methods : method_ list;
 }
 
+type handler = {
+  name : string;
+  labels : string option list;  (** each parameter's label; [None] for [_] *)
+  names : string list;  (** each parameter's name, for messages and fixes *)
+  params : Ty.t list;
+  result : Ty.t;  (** [()] for a handler that returns nothing, which a send casts to *)
+  site : Span.t;  (** its name *)
+}
+(** A handler, or a protocol's message: what a [Ref] accepts (D0041). *)
+
 type source =
   | Written of Span.t  (** an [impl] item, by its target's span *)
   | Derived of Span.t  (** a [derive(P)] clause, by the protocol's name in it *)
