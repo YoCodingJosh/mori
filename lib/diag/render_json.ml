@@ -38,6 +38,12 @@ let diagnostic ~(source : int -> Source.t) (d : Diagnostic.t) : Yojson.Safe.t =
       ("span", span src d.span);
       ("label", match d.span_label with Some t -> `String t | None -> `Null);
       ("labels", `List (List.map label d.labels));
+      ( "details",
+        `List
+          (List.map
+             (fun (heading, text) ->
+               `Assoc [ ("heading", `String heading); ("text", `String text) ])
+             d.details) );
       ("notes", `List (List.map (fun n -> `String n) d.notes));
       ("fixes", `List (List.map fix d.fixes));
     ]

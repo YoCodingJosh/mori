@@ -73,7 +73,11 @@ and named (ctx : Ctx.t) (e : expr) : callee =
       | Some (_, d :: _) -> P.use ctx.prog e.span (One d)
       | Some (_, []) | None -> Hints.self_outside ctx e.span);
       Other
-  | E_todo | E_unit | E_error -> Other
+  | E_todo ->
+      (* The type checker reports which of these fit the hole, once it knows their types. *)
+      Hashtbl.replace ctx.prog.holes (e.span.file, e.id) (Scope.locals ctx.scope);
+      Other
+  | E_unit | E_error -> Other
   | E_paren inner | E_try inner | E_unary { operand = inner; _ } | E_message { send = inner; _ } ->
       expr ctx inner;
       Other

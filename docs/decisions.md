@@ -1291,3 +1291,34 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A cast cannot be awaited, so code that needs to know a message was
   handled gives its handler a result. `try` cannot wrap a plain function call; a function
   fails through `Result` and `?`, which keeps the two kinds of failure apart.
+
+## D0069 · What a hole reports
+
+- **Status:** accepted (M6 default); the `Money.zero()` reading needs Josh's review
+- **Context:** The design says a `todo` reports "its expected type and the in-scope values
+  that fit", and gives one example report, with `in scope` and `candidates` lines. It does
+  not say which values count as fitting, what a candidate is, or whether a hole stops a
+  check. Its candidate `Money.zero` cannot be written: the grammar has no constants in a
+  type's namespace, and calling a function takes parentheses.
+- **Decision:**
+  - A hole is a report with its own severity and code, `hole[H0001]`. It is no error:
+    `mori check` passes, and the program runs until it reaches the `todo`.
+  - Holes are reported once every body is checked, so the type is as known as it gets.
+  - **in scope** lists the local values, nearest first, that have the hole's type, or that
+    a candidate calls a method on.
+  - **candidates** are expressions one step away, at most five, in this order: a method on
+    a local value whose arguments are other local values, nearest receiver first; a function
+    in the type's namespace that takes nothing, as `Money.zero()`; a constructor that takes
+    nothing, as `None`. An operator protocol's methods, such as `plus`, are written as the
+    operator, so they are not candidates.
+  - The design's `Money.zero` is read as a function that takes nothing, written
+    `Money.zero()`.
+  - A hole whose type nothing fixes says so and offers nothing. A hole whose type is only
+    partly known names what is known. A hole whose type is an error is silent, since the
+    error is already reported.
+  - A diagnostic may carry details, lines shown as `= heading: text` before its notes, and
+    under `details` in JSON.
+- **Consequences:** The report matches the design's example except for `Money.zero()`, and
+  one column of indentation that the design's hand-written example has and every rendered
+  diagnostic lacks. Candidates take one step, so a hole that needs two, such as
+  `tax.apply(to: subtotal) + subtotal`, lists only the parts.

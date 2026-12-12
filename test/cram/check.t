@@ -2,6 +2,14 @@
 including the one that imports a module of its own (D0037).
 
   $ mori check ../../examples/*.mori ../../examples/lib/*.mori
+  hole[H0001]: `todo` needs a value of type `Light`
+    --> ../../examples/traffic-light.mori:86:5
+     |
+  86 |     todo
+     |     ^^^^ expected Light
+     = in scope: light: Light
+     = candidates: light.next(), Red, Green, Yellow, FlashingRed
+  
 
 With --json the diagnostics are one JSON array on standard output, as for `mori parse`.
 
@@ -22,6 +30,7 @@ With --json the diagnostics are one JSON array on standard output, as for `mori 
       },
       "label": "did you mean `count`?",
       "labels": [],
+      "details": [],
       "notes": [],
       "fixes": [
         {

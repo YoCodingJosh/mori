@@ -42,6 +42,9 @@ type t = {
   remainder : Def.t;
 }
 
+(** The protocols an operator calls (D0045), whose methods code writes as operators. *)
+let operators k = [ k.eq; k.ord; k.add; k.subtract; k.negate; k.multiply; k.divide; k.remainder ]
+
 let find (prelude : P.module_) name =
   match Hashtbl.find_opt prelude.types name with
   | Some d -> d

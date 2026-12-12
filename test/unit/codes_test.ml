@@ -36,8 +36,8 @@ let%expect_test "every code has a page and a cram test" =
   List.iter print_endline (List.concat_map (problems ~crams) Codes.all);
   [%expect {| |}]
 
-(* Error codes start with E and warnings with W; each prefix is numbered from 1, in the
-   order the registry lists them. *)
+(* Error codes start with E, warnings with W and holes with H; each prefix is numbered from
+   1, in the order the registry lists them. *)
 let%expect_test "codes are unique and numbered in order" =
   let ids = List.map (fun (c : Codes.t) -> c.id) Codes.all in
   let numbered prefix =
@@ -46,10 +46,10 @@ let%expect_test "codes are unique and numbered in order" =
   in
   List.iter
     (fun (id, expected) -> if id <> expected then Printf.printf "%s should be %s\n" id expected)
-    (numbered "E" @ numbered "W");
+    (numbered "E" @ numbered "W" @ numbered "H");
   List.iter
     (fun id ->
-      if not (String.starts_with ~prefix:"E" id || String.starts_with ~prefix:"W" id) then
-        print_endline (id ^ " starts with neither E nor W"))
+      if not (List.exists (fun prefix -> String.starts_with ~prefix id) [ "E"; "W"; "H" ]) then
+        print_endline (id ^ " starts with none of E, W and H"))
     ids;
   [%expect {| |}]

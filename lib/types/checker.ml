@@ -16,6 +16,7 @@ let check (r : Mori_resolve.Resolver.result) =
   List.iter (Derives.check env) modules;
   List.iter (Actors.check env) modules;
   List.iter (Items.bodies env) modules;
+  List.iter (Holes.report env) modules;
   { env; diagnostics = Diagnostic.sort env.diagnostics }
 
 (** {1 Queries} *)

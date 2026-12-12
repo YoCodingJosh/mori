@@ -16,6 +16,7 @@ schema of docs/diagnostics.md.
       },
       "label": null,
       "labels": [],
+      "details": [],
       "notes": [
         "the flags are `i` (ignore case), `m` (multiline) and `s` (dot matches newline)"
       ],

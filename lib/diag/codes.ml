@@ -133,6 +133,9 @@ let plain_string_braces = { id = "W0001"; title = "braces that look like interpo
 let unreachable_arm = { id = "W0002"; title = "`match` arm that never matches" }
 let catch_all = { id = "W0003"; title = "catch-all arm over a variant type" }
 
+(* Holes are numbered apart from errors and warnings: a hole is a report, not a mistake. *)
+let hole = { id = "H0001"; title = "typed hole" }
+
 let all =
   [
     unexpected_character;
@@ -230,4 +233,5 @@ let all =
     plain_string_braces;
     unreachable_arm;
     catch_all;
+    hole;
   ]

@@ -62,7 +62,18 @@ let%expect_test "every corpus file checks cleanly" =
       print_string (render r (diagnostics r (Checker.check r))))
     files;
   Printf.printf "%d files\n" (List.length files);
-  [%expect {| 27 files |}]
+  [%expect
+    {|
+    hole[H0001]: `todo` needs a value of type `Light`
+      --> ../../examples/traffic-light.mori:86:5
+       |
+    86 |     todo
+       |     ^^^^ expected Light
+       = in scope: light: Light
+       = candidates: light.next(), Red, Green, Yellow, FlashingRed
+
+    27 files
+    |}]
 
 let%expect_test "every std module checks cleanly" =
   let modules =
@@ -2005,6 +2016,92 @@ let m: Ref[Listener] = spawn Watcher()
        = note: `Watcher` does not declare `Listener`; an actor converts to the protocols it lists after `:` (D0041)
     |}]
 
+(** {1 Step 8: holes} *)
+
+let%expect_test "holes report their type, the values that fit and candidates (D0069)" =
+  diagnostics_only
+    {|fn largest[T: Ord](items: List[T], fallback: T) -> T {
+  todo
+}
+fn find(names: List[String], wanted: String) -> String? {
+  let wanted = wanted.trim()
+  todo
+}
+type Grid = { cells: List[Int] }
+fn Grid.total(self) -> Int {
+  let count = self.cells.length()
+  todo
+}
+fn later() {
+  let x = todo
+}
+fn pair() -> (Int, String) {
+  todo
+}
+let name = "forest"
+let size: Int = todo
+|};
+  [%expect
+    {|
+    hole[H0001]: `todo` needs a value of type `T`
+     --> /p/main.mori:2:3
+      |
+    2 |   todo
+      |   ^^^^ expected T
+      = in scope: fallback: T
+
+    hole[H0001]: `todo` needs a value of type `String?`
+     --> /p/main.mori:6:3
+      |
+    6 |   todo
+      |   ^^^^ expected String?
+      = in scope: names: List[String]
+      = candidates: names.last(), names.max(), names.min(), None
+
+    hole[H0001]: `todo` needs a value of type `Int`
+      --> /p/main.mori:11:3
+       |
+    11 |   todo
+       |   ^^^^ expected Int
+       = in scope: count: Int, self: Grid
+       = candidates: self.total()
+
+    hole[H0001]: `todo` stands for a value whose type nothing here fixes yet
+      --> /p/main.mori:14:11
+       |
+    14 |   let x = todo
+       |           ^^^^ any type fits here so far
+
+    hole[H0001]: `todo` needs a value of type `(Int, String)`
+      --> /p/main.mori:17:3
+       |
+    17 |   todo
+       |   ^^^^ expected (Int, String)
+
+    hole[H0001]: `todo` needs a value of type `Int`
+      --> /p/main.mori:20:17
+       |
+    20 | let size: Int = todo
+       |                 ^^^^ expected Int
+       = in scope: name: String
+       = candidates: name.length()
+    |}]
+
+let%expect_test "a hole whose type is an error is silent, as the error says enough" =
+  diagnostics_only {|fn broken() -> Bool {
+  let z = "a".nope()
+  z == todo
+}
+|};
+  [%expect
+    {|
+    error[E0083]: `String` has no method `nope`
+     --> /p/main.mori:2:15
+      |
+    2 |   let z = "a".nope()
+      |               ^^^^
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -2029,7 +2126,12 @@ let fixed text =
   in
   let text' = apply text edits in
   let r', c' = check_text text' in
-  let left = List.map (fun (d : Diagnostic.t) -> d.code.id) (diagnostics r' c') in
+  (* A fix may leave a `todo` to fill in, whose hole is no error. *)
+  let left =
+    List.filter_map
+      (fun (d : Diagnostic.t) -> if Diagnostic.is_error d then Some d.code.id else None)
+      (diagnostics r' c')
+  in
   Printf.printf "%s ->\n%s%s\n"
     (String.concat "," (List.map (fun (d : Diagnostic.t) -> d.code.id) mine))
     (String.trim text')

@@ -1,10 +1,11 @@
 (* The human form of a diagnostic, in the style of Rust's: a header, the location, the
-   source lines with carets under each span, then notes and fix titles. The JSON form
+   source lines with carets under each span, then details, notes and fix titles. The JSON form
    is in Render_json. *)
 
 let severity_name : Diagnostic.severity -> string = function
   | Error -> "error"
   | Warning -> "warning"
+  | Hole -> "hole"
 
 (* ANSI styles, used only when [color] is set. *)
 let paint ~color style s = if color then "\027[" ^ style ^ "m" ^ s ^ "\027[0m" else s
@@ -12,7 +13,12 @@ let bold = "1"
 let red = "1;31"
 let yellow = "1;33"
 let blue = "1;34"
-let severity_style : Diagnostic.severity -> string = function Error -> red | Warning -> yellow
+let cyan = "1;36"
+
+let severity_style : Diagnostic.severity -> string = function
+  | Error -> red
+  | Warning -> yellow
+  | Hole -> cyan
 
 type mark = { span : Span.t; primary : bool; text : string option }
 
@@ -81,6 +87,9 @@ let text ?(color = false) ~(source : int -> Source.t) (d : Diagnostic.t) =
       add "%s%s %s\n" (paint ~color blue number) bar (Display.printable (Source.line_text src l));
       List.iter (fun m -> add "%s%s %s\n" pad bar (caret_line ~color src m)) marks)
     groups;
+  List.iter
+    (fun (heading, text) -> add "%s%s %s: %s\n" pad (paint ~color blue "=") heading text)
+    d.details;
   List.iter (fun note -> add "%s%s note: %s\n" pad (paint ~color blue "=") note) d.notes;
   List.iter
     (fun (fix : Diagnostic.fix) -> add "%s%s help: %s\n" pad (paint ~color blue "=") fix.title)
