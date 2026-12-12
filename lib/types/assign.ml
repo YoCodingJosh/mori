@@ -99,7 +99,7 @@ let check (ctx : Ctx.t) (place : expr) (op : assign_op) (value : expr)
         span = value.span;
       }
     in
-    let result = Ops.arithmetic ctx op ~left:t right in
+    let result = Ops.arithmetic ctx op ~span:place.span ~left:t right in
     Errors.expect ctx value.span ~expected:t ~found:result
   in
   match op with

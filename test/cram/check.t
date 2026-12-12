@@ -64,7 +64,7 @@ file itself, in an imported module or in the standard library.
   $ mori query def query.mori:7:17
   query.mori:6:15: binding `text`
   $ mori query def query.mori:8:8
-  stdlib/json.mori:21:8: function `parse(_:)`
+  stdlib/json.mori:22:8: function `parse(_:)`
   $ mori query def query.mori:8:3
   query.mori:1:8: module `json`
   $ mori query def query.mori:6:22

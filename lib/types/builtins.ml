@@ -1,0 +1,108 @@
+(* The protocols the built-in types implement (D0064). A built-in type has no Mori
+   source to write an `impl` in, and an `impl` cannot be generic, so this table says
+   which protocols each one has; a generic one, such as `List[T]`, has a protocol when
+   its parameters do. Option, Result and the standard library's other variant and record
+   types derive theirs in their source instead. *)
+
+module Def = Mori_resolve.Def
+module P = Mori_resolve.Program
+
+let integers =
+  [ "Int"; "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64"; "BigInt" ]
+
+let numbers = integers @ [ "Float"; "Decimal" ]
+let signed = [ "Int"; "Int8"; "Int16"; "Int32"; "Int64"; "BigInt"; "Float"; "Decimal" ]
+
+(* How an entry's protocol arguments relate to the type: none, the type itself, as numbers
+   multiply by themselves, or another prelude type, as a `Duration` multiplies by an `Int`. *)
+type args = No_args | By_self | By of string
+
+(* Each protocol, with the types that implement it. [Ref] compares by identity, so it needs
+   nothing of its argument; the other generic types need the protocol of each parameter. *)
+let table : (string * args * string list) list =
+  let common = [ "Bool"; "String"; "Duration"; "Instant"; "Url"; "Version"; "Date" ] in
+  [
+    ( "Eq",
+      No_args,
+      numbers @ common
+      @ [ "Bytes"; "Range"; "Ref"; "Monitor"; "List"; "Map"; "Limit"; "json.Error" ] );
+    ("Ord", No_args, numbers @ common @ [ "List" ]);
+    ( "Show",
+      No_args,
+      numbers @ common
+      @ [
+          "Bytes";
+          "Range";
+          "Regex";
+          "Ref";
+          "List";
+          "Map";
+          "UrlError";
+          "VersionError";
+          "DateError";
+          "Limit";
+          "json.Error";
+        ] );
+    ("Json", No_args, numbers @ [ "Bool"; "String"; "Url"; "Version"; "Date"; "List"; "Map" ]);
+    ("Add", No_args, numbers @ [ "Duration" ]);
+    ("Subtract", No_args, numbers @ [ "Duration" ]);
+    ("Negate", No_args, signed @ [ "Duration" ]);
+    ("Multiply", By_self, numbers);
+    ("Divide", By_self, numbers);
+    ("Remainder", By_self, numbers);
+    ("Multiply", By "Int", [ "Duration" ]);
+  ]
+
+let identity_only = [ "Ref" ]
+
+(** Adds the table's impls to [env]. *)
+let register (env : Env.t) =
+  let prelude =
+    match P.find_module env.prog "std/prelude" with
+    | Some m -> m
+    | None -> Mori_diag.Ice.fail "std/prelude was not loaded"
+  in
+  let find name = Known.find prelude name in
+  (* "json.Error" names a type of std/json, which a program may not load; a bare name is
+     the prelude's. *)
+  let find_type name =
+    match String.index_opt name '.' with
+    | None -> Some (find name)
+    | Some i ->
+        let path = "std/" ^ String.sub name 0 i in
+        let type_name = String.sub name (i + 1) (String.length name - i - 1) in
+        Option.map (fun m -> Known.find m type_name) (P.find_module env.prog path)
+  in
+  List.iter
+    (fun (protocol_name, args, types) ->
+      let protocol = find protocol_name in
+      List.iter
+        (fun type_name ->
+          match find_type type_name with
+          | None -> ()
+          | Some d ->
+              let params =
+                match Hashtbl.find_opt env.decls d.id with Some decl -> decl.params | None -> []
+              in
+              let target = Ty.Con (d, List.map (fun p -> Ty.Param p) params) in
+              let impl : Proto.impl =
+                {
+                  protocol;
+                  params;
+                  target;
+                  args =
+                    (match args with
+                    | No_args -> []
+                    | By_self -> [ target ]
+                    | By other -> [ Ty.Con (find other, []) ]);
+                  requires =
+                    (if List.mem type_name identity_only then []
+                     else List.map (fun p -> (p, protocol)) params);
+                  source = Built_in;
+                  package_std = true;
+                }
+              in
+              Hashtbl.replace env.impls protocol.id
+                (impl :: Option.value (Hashtbl.find_opt env.impls protocol.id) ~default:[]))
+        types)
+    table

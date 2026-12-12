@@ -71,7 +71,13 @@ and infer_kind ctx (e : expr) : Ty.t =
   | E_literal (L_sigil _) -> Lit.sigil ctx e.span
   | E_literal lit -> Lit.simple ctx lit
   | E_string { parts; _ } ->
-      List.iter (function Text _ -> () | Interpolation e -> ignore (infer ctx e)) parts;
+      List.iter
+        (function
+          | Text _ -> ()
+          | Interpolation e ->
+              Solve.require ctx ~span:e.span k.show (infer ctx e)
+                ~because:"`#{...}` shows its value with `Show` (D0017)")
+        parts;
       Ctx.string ctx
   | E_name _ | E_self -> name ctx e.span
   | E_constructor q -> name ctx q.name.span
@@ -116,7 +122,13 @@ and infer_kind ctx (e : expr) : Ty.t =
       let t = Lit.integer ctx e.span ("-" ^ text) in
       Env.record ctx.env literal.span literal.id t;
       t
-  | E_unary { op = Neg; operand } -> infer ctx operand
+  | E_unary { op = Neg; operand } ->
+      let t = infer ctx operand in
+      (match Ty.repr t with
+      | Con (d, []) when Known.is_number k d || Known.is d k.duration -> ()
+      | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+          Solve.require ctx ~span:e.span k.negate t ~because:"`-` negates with `Negate` (D0045)");
+      t
   | E_unary { op = Not; operand } ->
       let bool = Known.con k.bool in
       check ctx operand bool;
@@ -125,7 +137,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       (* Messages are step 7's. *)
       ignore (infer ctx send);
       Ty.Error
-  | E_binary { op; left; right; op_span = _ } -> Ops.binary ctx op left right
+  | E_binary { op; left; right; op_span } -> Ops.binary ctx ~span:op_span op left right
   | E_error -> Ty.Error
 
 (** {1 Names} *)
@@ -136,7 +148,10 @@ and name ctx (span : Span.t) =
 
 and value_of ctx (d : Def.t) ~span =
   match Hashtbl.find_opt ctx.env.values d.id with
-  | Some s -> Ctx.instantiate ctx s
+  | Some s ->
+      let t, fresh = Env.instantiate_with ctx.env ~level:ctx.level s in
+      Solve.bounds ctx ~span ~name:d.name fresh;
+      t
   | None -> (
       match d.kind with
       | Const -> const ctx.env d ~span |> Ctx.instantiate ctx
@@ -216,18 +231,23 @@ and const_item (env : Env.t) (d : Def.t) (item : Env.const_item) =
          ~notes:[ "a `pub const` gives its type, as a public function does (D0052)" ]
          ~fixes)
 
-(** Runs [check] on one item's code, then settles the integer literals it made (D0031) and runs the
-    checks that wait for settled types, such as a [match]'s coverage. *)
+(** Runs [check] on one item's code, then settles the integer literals it made (D0031) and the
+    protocol needs that waited for types, and runs the checks that wait for settled types, such as a
+    [match]'s coverage. A constant checked inside another item keeps its own. *)
 and within_item : 'a. Ctx.t -> (unit -> 'a) -> 'a =
  fun ctx check ->
-  let outer = (ctx.env.literals, ctx.env.later) in
-  ctx.env.literals <- [];
-  ctx.env.later <- [];
+  let env = ctx.env in
+  let literals, wanted, later = (env.literals, env.wanted, env.later) in
+  env.literals <- [];
+  env.wanted <- [];
+  env.later <- [];
   let result = check () in
-  Lit.finish ctx ctx.env.literals;
-  List.iter (fun check -> check ()) (List.rev ctx.env.later);
-  ctx.env.literals <- fst outer;
-  ctx.env.later <- snd outer;
+  Lit.finish ctx env.literals;
+  Solve.finish ctx;
+  List.iter (fun check -> check ()) (List.rev env.later);
+  env.literals <- literals;
+  env.wanted <- wanted;
+  env.later <- later;
   result
 
 (** {1 Blocks (D0011, D0026)} *)
@@ -236,7 +256,13 @@ and block ctx (b : block) ~expected : Ty.t =
   let expected_fn =
     match Option.map Ty.repr expected with
     | Some (Fn (params, result)) -> Some (params, result)
-    | Some (Con _ | Tuple _ | Var _ | Param _ | Error) | None -> None
+    (* A block passed where nothing is known, as to a method step 5 has yet to type, has
+       parameters of the error type too, so nothing it does is checked twice. *)
+    | Some Error ->
+        Some
+          ( (match b.params with [] -> [ Ty.Error ] | ps -> List.map (fun _ -> Ty.Error) ps),
+            Ty.Error )
+    | Some (Con _ | Tuple _ | Var _ | Param _) | None -> None
   in
   let result = match expected_fn with Some (_, r) -> r | None -> Ctx.fresh ctx in
   let inner = { ctx with result = Some result; in_loop = false; depth = ctx.depth + 1 } in

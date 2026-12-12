@@ -1173,6 +1173,261 @@ fn f(_ m: Money, _ s: Shape, _ xs: List[Int?], _ o: Int?) -> Int {
       = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
     |}]
 
+(** {1 Step 4: protocols} *)
+
+let rec evidence_text = function
+  | Proto.By_impl (i, []) -> describe_impl i
+  | By_impl (i, subs) ->
+      describe_impl i ^ " given " ^ String.concat ", " (List.map evidence_text subs)
+  | By_bound p -> "the bound on " ^ p.name
+  | Assumed -> "assumed"
+
+and describe_impl (i : Proto.impl) =
+  let target = Ty_print.to_string ~here:"main" i.target in
+  match i.source with
+  | Written _ -> "impl for " ^ target
+  | Derived _ -> "derived for " ^ target
+  | Built_in -> "built in for " ^ target
+
+(* Prints the diagnostics, then how each protocol need in the main file was met. *)
+let evidence text =
+  let r, c = check_text text in
+  print_string (render r (diagnostics r c));
+  let src = r.main.src in
+  let rows =
+    Hashtbl.fold
+      (fun (file, offset) ((protocol : Mori_resolve.Def.t), ev) acc ->
+        if file = src.id then
+          let p = Source.position src offset in
+          ( (p.line, p.column, protocol.name),
+            Printf.sprintf "%d:%d %s: %s" p.line p.column protocol.name (evidence_text ev) )
+          :: acc
+        else acc)
+      c.env.evidence []
+  in
+  List.iter (fun (_, row) -> print_endline row) (List.sort compare rows)
+
+let%expect_test "operators, interpolation and bounds find their impls, and record how" =
+  evidence
+    {|type Money = | Money(Int)
+impl Add for Money {
+  fn plus(self, other: Money) -> Money {
+    let Money(a) = self
+    let Money(b) = other
+    Money(a + b)
+  }
+}
+impl Multiply[Int] for Money {
+  fn times(self, factor: Int) -> Money {
+    let Money(a) = self
+    Money(a * factor)
+  }
+}
+impl Show for Money {
+  fn show(self) -> String { "money" }
+}
+type Point = { x: Int, y: Int } derive(Eq)
+fn same[T: Eq](_ a: T, _ b: T) -> Bool { a == b }
+fn total(_ m: Money) -> Money { m + m * 3 }
+fn text(_ m: Money, _ xs: List[Int]) -> String { "#{m} #{xs} #{(1, true)}" }
+fn points(_ p: Point) -> Bool { same(p, p) && [p] == [p] }
+|};
+  [%expect
+    {|
+    19:44 Eq: the bound on T
+    20:35 Add: impl for Money
+    20:39 Multiply: impl for Money
+    21:53 Show: impl for Money
+    21:58 Show: built in for List[T] given built in for Int
+    21:64 Show: built in for (Int, Bool) given built in for Int, built in for Bool
+    22:33 Eq: derived for Point
+    22:51 Eq: built in for List[T] given derived for Point
+    |}]
+
+let%expect_test "a type without the protocol a need names is an error, with a derive to add" =
+  diagnostics_only
+    {|type Point = { x: Int, y: Int }
+type Shape = | Dot derive(Eq)
+fn show_it(_ p: Point) -> String { "#{p}" }
+fn compare(_ a: Point, _ b: Point) -> Bool { a == b }
+fn add(_ a: Point, _ b: Point) -> Point { a + b }
+fn order(_ a: Shape, _ b: Shape) -> Bool { a < b }
+fn dedup[T: Eq](_ xs: List[T]) -> List[T] { xs }
+fn unbounded[T](_ a: T, _ b: T) -> Bool { a == b }
+let pts = dedup([Point { x: 1, y: 2 }])
+let fns = [{ 1 }] == [{ 2 }]
+|};
+  [%expect
+    {|
+    error[E0075]: `Point` does not implement `Show`
+     --> /p/main.mori:3:39
+      |
+    3 | fn show_it(_ p: Point) -> String { "#{p}" }
+      |                                       ^ `#{...}` shows its value with `Show` (D0017)
+      = help: derive `Show`
+
+    error[E0075]: `Point` does not implement `Eq`
+     --> /p/main.mori:4:48
+      |
+    4 | fn compare(_ a: Point, _ b: Point) -> Bool { a == b }
+      |                                                ^^ `==` compares with `Eq` (D0045)
+      = help: derive `Eq`
+
+    error[E0075]: `Point` does not implement `Add`
+     --> /p/main.mori:5:45
+      |
+    5 | fn add(_ a: Point, _ b: Point) -> Point { a + b }
+      |                                             ^ `+` calls `Add` (D0045)
+
+    error[E0075]: `Shape` does not implement `Ord`
+     --> /p/main.mori:6:46
+      |
+    6 | fn order(_ a: Shape, _ b: Shape) -> Bool { a < b }
+      |                                              ^ `<` compares with `Ord` (D0045)
+      = help: derive `Ord`
+
+    error[E0075]: `T` does not implement `Eq`
+     --> /p/main.mori:8:45
+      |
+    8 | fn unbounded[T](_ a: T, _ b: T) -> Bool { a == b }
+      |                                             ^^ `==` compares with `Eq` (D0045)
+      = note: a type parameter has only the protocols its bounds name: `[T: Eq]`
+
+    error[E0075]: `Point` does not implement `Eq`
+     --> /p/main.mori:9:11
+      |
+    9 | let pts = dedup([Point { x: 1, y: 2 }])
+      |           ^^^^^ `dedup` needs `T: Eq`
+      = help: derive `Eq`
+
+    error[E0075]: `() -> _` does not implement `Eq`
+      --> /p/main.mori:10:19
+       |
+    10 | let fns = [{ 1 }] == [{ 2 }]
+       |                   ^^ `==` compares with `Eq` (D0045)
+       = note: `List[() -> _]` implements `Eq` only when `() -> _` does
+    |}]
+
+let%expect_test "impls give each method their protocol declares, as it declares it" =
+  diagnostics_only
+    {|protocol Measured {
+  fn area(self) -> Float
+  fn label(self) -> String { "shape" }
+  fn scaled(self, by factor: Float) -> Self
+}
+type Square = | Square(Float)
+impl Measured for Square {
+  fn area(self) -> Int { 1 }
+  fn aera(self) -> Float { 1.0 }
+}
+type Circle = | Circle(Float)
+impl Measured for Circle {
+  fn area(self) -> Float { 1.0 }
+  fn scaled(self, factor: Float) -> Circle { self }
+}
+impl Show for Int {
+  fn show(self) -> String { "int" }
+}
+impl Measured for Circle {
+  fn area(self) -> Float { 2.0 }
+  fn scaled(self, by factor: Float) -> Circle { self }
+}
+impl Square for Circle {}
+fn f[T: Square](_ t: T) -> T { t }
+|};
+  [%expect
+    {|
+    error[E0077]: this `impl` of `Measured` is missing `scaled`
+     --> /p/main.mori:7:6
+      |
+    7 | impl Measured for Square {
+      |      ^^^^^^^^
+      = note: an `impl` writes each method its protocol declares without a body
+      = help: add the missing methods
+
+    error[E0079]: `area` does not match its declaration in `Measured`
+     --> /p/main.mori:8:6
+      |
+    8 |   fn area(self) -> Int { 1 }
+      |      ^^^^
+      = note: `Measured` declares `fn area(self) -> Float`
+
+    error[E0078]: `aera` is not a method of `Measured`
+     --> /p/main.mori:9:6
+      |
+    9 |   fn aera(self) -> Float { 1.0 }
+      |      ^^^^ did you mean `area`?
+      = note: an `impl` holds its protocol's methods; put other methods in an `extend` block (D0038)
+      = help: use `area`
+
+    error[E0079]: `scaled` does not match its declaration in `Measured`
+      --> /p/main.mori:14:6
+       |
+    14 |   fn scaled(self, factor: Float) -> Circle { self }
+       |      ^^^^^^
+       = note: `Measured` declares `fn scaled(self, by factor: Float) -> Circle`
+
+    error[E0080]: this package owns neither `Show` nor `Int`
+      --> /p/main.mori:16:15
+       |
+    16 | impl Show for Int {
+       |               ^^^
+       = note: an `impl` belongs to the package that defines its protocol or its type, so two packages cannot both implement one protocol for one type
+
+    error[E0081]: `Circle` already implements `Measured`
+      --> /p/main.mori:19:19
+       |
+    12 | impl Measured for Circle {
+       |                   ------ first implemented here
+    19 | impl Measured for Circle {
+       |                   ^^^^^^
+       = note: a type implements a protocol once for each argument (D0044)
+
+    error[E0082]: `Square` is a type, not a protocol
+      --> /p/main.mori:23:6
+       |
+    23 | impl Square for Circle {}
+       |      ^^^^^^
+       = note: `impl P for T` implements a protocol `P`
+
+    error[E0082]: `Square` is a type, not a protocol
+      --> /p/main.mori:24:9
+       |
+    24 | fn f[T: Square](_ t: T) -> T { t }
+       |         ^^^^^^
+       = note: a type parameter's bounds name protocols: `[T: Ord]`
+    |}]
+
+let%expect_test "a need on a type nothing fixes waits for a use, and is an error if none comes" =
+  types
+    {|fn f() -> Bool {
+  let eq = { a, b -> a == b }
+  eq("x", "y")
+}
+fn g() -> Bool {
+  let eq = { a, b -> a == b }
+  true
+}
+|};
+  [%expect
+    {|
+    error[E0076]: cannot tell which type's `Eq` to use here
+     --> /p/main.mori:6:24
+      |
+    6 |   let eq = { a, b -> a == b }
+      |                        ^^ `==` compares with `Eq` (D0045)
+      = note: nothing here fixes the type; give a binding or a parameter its type
+
+    1:4 f: () -> Bool
+    2:7 eq: (String, String) -> Bool
+    2:14 a: String
+    2:17 b: String
+    5:4 g: () -> Bool
+    6:7 eq: (_, _) -> Bool
+    6:14 a: _
+    6:17 b: _
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -1225,6 +1480,15 @@ let%expect_test "fixes leave code that checks" =
       "type S = | A | B | C\nfn f(_ s: S) -> Int {\n  match s {\n    A -> 1\n    _ -> 0\n  }\n}\n";
       "fn f(_ n: Int) -> Int {\n  match n {\n    x -> 1\n    0 -> 2\n  }\n}\n";
       "fn f(_ o: Int?) -> Int {\n  let Some(n) = o\n  n\n}\n";
+      "type P = { x: Int }\nfn f(_ p: P) -> String { \"#{p}\" }\n";
+      "type P = { x: Int } derive(Show)\nfn f(_ p: P) -> Bool { p == p }\n";
+      "protocol M {\n\
+      \  fn area(self) -> Float\n\
+      \  fn name(self, at depth: Int) -> String\n\
+       }\n\
+       type S = | S(Float)\n\
+       impl M for S {\n\
+       }\n";
       "type A = { x: Int }\n\
        fn f(_ a: A, _ n: Int) -> Int? {\n\
       \  let b = a?.x\n\
@@ -1291,6 +1555,27 @@ let%expect_test "fixes leave code that checks" =
     fn f(_ o: Int?) -> Int {
       let Some(n) = o else { panic("no match") }
       n
+    }
+    E0075 ->
+    type P = { x: Int } derive(Show)
+    fn f(_ p: P) -> String { "#{p}" }
+    E0075 ->
+    type P = { x: Int } derive(Show, Eq)
+    fn f(_ p: P) -> Bool { p == p }
+    E0077 ->
+    protocol M {
+      fn area(self) -> Float
+      fn name(self, at depth: Int) -> String
+    }
+    type S = | S(Float)
+    impl M for S {
+      fn area(self) -> Float {
+        todo
+      }
+
+      fn name(self, at depth: Int) -> String {
+        todo
+      }
     }
     E0071,E0069,E0071 ->
     type A = { x: Int }

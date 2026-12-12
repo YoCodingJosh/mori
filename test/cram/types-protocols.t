@@ -1,0 +1,145 @@
+A protocol need, such as `Show` for interpolation (D0017) or `Eq` for `==` (D0045), is
+met by an impl, a derive, or a built-in type's protocols (D0064). A type without it is an
+error, with a fix that derives it.
+
+  $ cat > needs.mori <<'MORI'
+  > type Point = { x: Int, y: Int }
+  > fn describe(p: Point) -> String { "at #{p}" }
+  > fn same(a: Point, b: Point) -> Bool { a == b }
+  > fn dedup[T: Eq](xs: List[T]) -> List[T] { xs }
+  > fn unbounded[T](a: T, b: T) -> Bool { a == b }
+  > let points = dedup([Point { x: 1, y: 2 }])
+  > fn unused() -> Bool {
+  >   let eq = { a, b -> a == b }
+  >   true
+  > }
+  > MORI
+  $ mori check needs.mori
+  error[E0075]: `Point` does not implement `Show`
+   --> needs.mori:2:41
+    |
+  2 | fn describe(p: Point) -> String { "at #{p}" }
+    |                                         ^ `#{...}` shows its value with `Show` (D0017)
+    = help: derive `Show`
+  
+  error[E0075]: `Point` does not implement `Eq`
+   --> needs.mori:3:41
+    |
+  3 | fn same(a: Point, b: Point) -> Bool { a == b }
+    |                                         ^^ `==` compares with `Eq` (D0045)
+    = help: derive `Eq`
+  
+  error[E0075]: `T` does not implement `Eq`
+   --> needs.mori:5:41
+    |
+  5 | fn unbounded[T](a: T, b: T) -> Bool { a == b }
+    |                                         ^^ `==` compares with `Eq` (D0045)
+    = note: a type parameter has only the protocols its bounds name: `[T: Eq]`
+  
+  error[E0075]: `Point` does not implement `Eq`
+   --> needs.mori:6:14
+    |
+  6 | let points = dedup([Point { x: 1, y: 2 }])
+    |              ^^^^^ `dedup` needs `T: Eq`
+    = help: derive `Eq`
+  
+  error[E0076]: cannot tell which type's `Eq` to use here
+   --> needs.mori:8:24
+    |
+  8 |   let eq = { a, b -> a == b }
+    |                        ^^ `==` compares with `Eq` (D0045)
+    = note: nothing here fixes the type; give a binding or a parameter its type
+  
+  [1]
+
+An `impl` writes each method its protocol declares without a body, as declared, and
+nothing else. It belongs to the package of its protocol or type, and a type implements
+a protocol once.
+
+  $ cat > impls.mori <<'MORI'
+  > protocol Measured {
+  >   fn area(self) -> Float
+  >   fn label(self) -> String { "shape" }
+  >   fn scaled(self, by factor: Float) -> Self
+  > }
+  > type Square = | Square(Float)
+  > impl Measured for Square {
+  >   fn area(self) -> Int { 1 }
+  >   fn aera(self) -> Float { 1.0 }
+  > }
+  > type Circle = | Circle(Float) derive(Show)
+  > impl Measured for Circle {
+  >   fn area(self) -> Float { 1.0 }
+  >   fn scaled(self, factor: Float) -> Circle { self }
+  > }
+  > impl Show for Circle {
+  >   fn show(self) -> String { "circle" }
+  > }
+  > impl Show for Int {
+  >   fn show(self) -> String { "int" }
+  > }
+  > impl Square for Circle {}
+  > fn largest[T: Square](t: T) -> T { t }
+  > MORI
+  $ mori check impls.mori
+  error[E0077]: this `impl` of `Measured` is missing `scaled`
+   --> impls.mori:7:6
+    |
+  7 | impl Measured for Square {
+    |      ^^^^^^^^
+    = note: an `impl` writes each method its protocol declares without a body
+    = help: add the missing methods
+  
+  error[E0079]: `area` does not match its declaration in `Measured`
+   --> impls.mori:8:6
+    |
+  8 |   fn area(self) -> Int { 1 }
+    |      ^^^^
+    = note: `Measured` declares `fn area(self) -> Float`
+  
+  error[E0078]: `aera` is not a method of `Measured`
+   --> impls.mori:9:6
+    |
+  9 |   fn aera(self) -> Float { 1.0 }
+    |      ^^^^ did you mean `area`?
+    = note: an `impl` holds its protocol's methods; put other methods in an `extend` block (D0038)
+    = help: use `area`
+  
+  error[E0079]: `scaled` does not match its declaration in `Measured`
+    --> impls.mori:14:6
+     |
+  14 |   fn scaled(self, factor: Float) -> Circle { self }
+     |      ^^^^^^
+     = note: `Measured` declares `fn scaled(self, by factor: Float) -> Circle`
+  
+  error[E0081]: `Circle` already implements `Show`
+    --> impls.mori:16:15
+     |
+  11 | type Circle = | Circle(Float) derive(Show)
+     |                                      ---- first implemented here
+  16 | impl Show for Circle {
+     |               ^^^^^^
+     = note: a type implements a protocol once for each argument (D0044)
+  
+  error[E0080]: this package owns neither `Show` nor `Int`
+    --> impls.mori:19:15
+     |
+  19 | impl Show for Int {
+     |               ^^^
+     = note: an `impl` belongs to the package that defines its protocol or its type, so two packages cannot both implement one protocol for one type
+  
+  error[E0082]: `Square` is a type, not a protocol
+    --> impls.mori:22:6
+     |
+  22 | impl Square for Circle {}
+     |      ^^^^^^
+     = note: `impl P for T` implements a protocol `P`
+  
+  error[E0082]: `Square` is a type, not a protocol
+    --> impls.mori:23:15
+     |
+  23 | fn largest[T: Square](t: T) -> T { t }
+     |               ^^^^^^
+     = note: a type parameter's bounds name protocols: `[T: Ord]`
+  
+  [1]

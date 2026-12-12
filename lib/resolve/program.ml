@@ -34,6 +34,8 @@ type t = {
   uses : (int * int, Span.t * binding) Hashtbl.t;
       (** by file and the name's start offset; definitions bind their own names too *)
   type_apps : (int * int, unit) Hashtbl.t;  (** [e[...]] nodes that apply types (D0005) *)
+  selves : (int, Def.t) Hashtbl.t;
+      (** each protocol's [Self], by the protocol's id; it has no name site of its own (D0044) *)
   mutable diagnostics : Diagnostic.t list;
 }
 
@@ -48,6 +50,7 @@ let create ~read ~root ~first_file =
     namespaces = Hashtbl.create 64;
     uses = Hashtbl.create 1024;
     type_apps = Hashtbl.create 16;
+    selves = Hashtbl.create 16;
     diagnostics = [];
   }
 

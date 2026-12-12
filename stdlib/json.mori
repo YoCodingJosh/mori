@@ -12,6 +12,7 @@ pub type Value =
   | String(String)
   | Array(List[Value])
   | Object(Map[String, Value])
+  derive(Eq, Show)
 
 /// Why text is not JSON, or a value not the type asked for. Shows as
 /// `year: expected an integer, found a string`.

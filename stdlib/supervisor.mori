@@ -6,6 +6,7 @@ pub type Strategy =
   | OneForOne
   | OneForAll
   | RestForOne
+  derive(Eq, Show)
 
 pub actor Supervisor {
   /// How many restarts this supervisor has made.

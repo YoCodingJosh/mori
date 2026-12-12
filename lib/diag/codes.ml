@@ -99,6 +99,17 @@ let not_optional = { id = "E0071"; title = "`?.` or `??` on a value that is not 
 let pattern_arity = { id = "E0072"; title = "constructor pattern with the wrong number of fields" }
 let non_exhaustive = { id = "E0073"; title = "`match` that does not cover every value" }
 let refutable = { id = "E0074"; title = "pattern that can fail where one that cannot is needed" }
+let missing_impl = { id = "E0075"; title = "type that does not implement a protocol it needs" }
+let unknown_impl_type = { id = "E0076"; title = "protocol needed of a type that is not known" }
+let impl_missing = { id = "E0077"; title = "`impl` without a method its protocol requires" }
+let impl_extra = { id = "E0078"; title = "`impl` with a method its protocol does not declare" }
+
+let impl_signature =
+  { id = "E0079"; title = "`impl` method that does not match its protocol's declaration" }
+
+let orphan_impl = { id = "E0080"; title = "`impl` outside the packages of its protocol and type" }
+let duplicate_impl = { id = "E0081"; title = "type that implements a protocol twice" }
+let not_protocol = { id = "E0082"; title = "bound or `impl` that names something not a protocol" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -182,6 +193,14 @@ let all =
     pattern_arity;
     non_exhaustive;
     refutable;
+    missing_impl;
+    unknown_impl_type;
+    impl_missing;
+    impl_extra;
+    impl_signature;
+    orphan_impl;
+    duplicate_impl;
+    not_protocol;
     plain_string_braces;
     unreachable_arm;
     catch_all;

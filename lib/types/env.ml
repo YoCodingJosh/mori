@@ -40,6 +40,14 @@ type t = {
       (** each expression's and pattern's type, by file and node id *)
   mutable literals : (Span.t * string * Ty.t) list;
       (** integer literals, checked against their type once the item is done (D0031) *)
+  protos : (int, Proto.protocol) Hashtbl.t;  (** each protocol, by its id *)
+  impls : (int, Proto.impl list) Hashtbl.t;  (** each protocol's implementations, by its id *)
+  bounds : (int, Def.t list) Hashtbl.t;  (** the protocols each type parameter needs, by pid *)
+  mutable wanted : Proto.wanted list;
+      (** protocol needs on types not known yet, settled when the item is done *)
+  evidence : (int * int, Def.t * Proto.evidence) Hashtbl.t;
+      (** how each protocol need was met, by the file and offset of the code that has it; a call to
+          a function with several bounds has several *)
   mutable later : (unit -> unit) list;
       (** checks that wait until the item is done, newest first, such as a [match]'s coverage *)
   mutable diagnostics : Diagnostic.t list;
@@ -60,6 +68,11 @@ let create prog =
     depths = Hashtbl.create 1024;
     nodes = Hashtbl.create 4096;
     literals = [];
+    protos = Hashtbl.create 32;
+    impls = Hashtbl.create 32;
+    bounds = Hashtbl.create 32;
+    wanted = [];
+    evidence = Hashtbl.create 256;
     later = [];
     diagnostics = [];
   }
@@ -90,22 +103,50 @@ let record env (span : Span.t) id t = Hashtbl.replace env.nodes (span.file, id) 
 
 (** {1 Schemes} *)
 
-let instantiate env ~level (s : Ty.scheme) =
+(** [s]'s body with a fresh variable for each quantified parameter, and those variables. *)
+let instantiate_with env ~level (s : Ty.scheme) =
   match s.quantified with
-  | [] -> s.body
-  | qs -> Ty.subst (List.map (fun (p : Ty.param) -> (p.pid, fresh env ~level)) qs) s.body
+  | [] -> (s.body, [])
+  | qs ->
+      let fresh = List.map (fun (p : Ty.param) -> (p, fresh env ~level)) qs in
+      (Ty.subst (List.map (fun ((p : Ty.param), v) -> (p.pid, v)) fresh) s.body, fresh)
+
+let instantiate env ~level s = fst (instantiate_with env ~level s)
 
 (* Names for generalized variables, which messages rarely show: A, B, ... *)
 let param_name i = if i < 26 then String.make 1 (Char.chr (65 + i)) else Printf.sprintf "T%d" i
+
+(* The variables that a protocol need waits on. They stay one type, as Haskell's
+   monomorphism restriction keeps them, so the need is met once, by the type a later use
+   gives them. *)
+let wanted_vars env =
+  let ids = Hashtbl.create 8 in
+  let rec go t =
+    match Ty.repr t with
+    | Ty.Var { contents = Unbound u } -> Hashtbl.replace ids u.id ()
+    | Var _ | Param _ | Error -> ()
+    | Con (_, args) | Tuple args -> List.iter go args
+    | Fn (params, result) ->
+        List.iter go params;
+        go result
+  in
+  List.iter
+    (fun (w : Proto.wanted) ->
+      go w.ty;
+      List.iter go w.args)
+    env.wanted;
+  ids
 
 (** Quantifies the variables in [t] that were made deeper than [level], so each use of the binding
     gets its own. A literal's variable stays, so later uses can still fix its integer type (D0031).
 *)
 let generalize env ~level t =
   let found = ref [] in
+  let waiting = wanted_vars env in
   let rec go t =
     match Ty.repr t with
-    | Ty.Var ({ contents = Unbound u } as cell) when u.level > level && not u.literal ->
+    | Ty.Var ({ contents = Unbound u } as cell)
+      when u.level > level && (not u.literal) && not (Hashtbl.mem waiting u.id) ->
         let p = { Ty.pid = env.next_param; name = param_name (List.length !found) } in
         env.next_param <- env.next_param - 1;
         found := p :: !found;

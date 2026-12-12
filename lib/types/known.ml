@@ -27,6 +27,16 @@ type t = {
   dir : Def.t;  (** std/fs's directory handle, whose argument may be left off (D0063) *)
   read_write : Def.t;
   integers : Def.t list;  (** what an integer literal can be (D0031) *)
+  eq : Def.t;
+  ord : Def.t;
+  show : Def.t;
+  json : Def.t;
+  add : Def.t;
+  subtract : Def.t;
+  negate : Def.t;
+  multiply : Def.t;
+  divide : Def.t;
+  remainder : Def.t;
 }
 
 let find (prelude : P.module_) name =
@@ -64,6 +74,16 @@ let make (prog : P.t) =
         [
           "Int"; "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64"; "BigInt";
         ];
+    eq = find "Eq";
+    ord = find "Ord";
+    show = find "Show";
+    json = find "Json";
+    add = find "Add";
+    subtract = find "Subtract";
+    negate = find "Negate";
+    multiply = find "Multiply";
+    divide = find "Divide";
+    remainder = find "Remainder";
   }
 
 let is (d : Def.t) (k : Def.t) = d.id = k.id

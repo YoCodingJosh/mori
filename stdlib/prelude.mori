@@ -68,10 +68,12 @@ pub fn Map.from_list[K, V](_ pairs: List[(K, V)]) -> Map[K, V]
 pub type Option[T] =
   | Some(T)
   | None
+  derive(Eq, Ord, Show, Json)
 
 pub type Result[T, E] =
   | Ok(T)
   | Err(E)
+  derive(Eq, Show, Json)
 
 /// Every value, or the first error.
 pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E]
@@ -175,11 +177,13 @@ pub protocol Actor {}
 pub type ExitReason =
   | Crashed(String)
   | Stopped
+  derive(Eq, Show)
 
 /// Why a call failed: it timed out, or the actor ended.
 pub type CallError =
   | Timeout
   | Ended(ExitReason)
+  derive(Eq, Show)
 
 /// Every task's result, in the tasks' order.
 pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]
@@ -211,10 +215,10 @@ pub type Grant =
   | Net(Net)
   | Dir(fs.Dir)
 
-pub type Budget = { reductions: Int, bytes: Int }
+pub type Budget = { reductions: Int, bytes: Int } derive(Eq, Show)
 
 /// A problem in evaluated code; `line` counts from the start of that code.
-pub type Diagnostic = { line: Int, message: String }
+pub type Diagnostic = { line: Int, message: String } derive(Eq, Show)
 
 /// The budget a plugin ran out of.
 pub type Limit
@@ -223,6 +227,7 @@ pub type EvalError =
   | Rejected(List[Diagnostic])
   | OutOfBudget(Limit)
   | Failed(String)
+  derive(Eq, Show)
 
 /// Checks `code` as a script and runs it in a process of its own, with only the
 /// capabilities granted. Its last statement is its value.

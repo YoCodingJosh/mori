@@ -297,8 +297,11 @@ let item (ctx : Ctx.t) (i : item) =
       fn_def ctx ~method_like f
   | I_type { type_name; type_params; type_body; derives; opaque } ->
       type_item ctx ~opaque ~type_name ~type_params ~type_body ~derives
-  | I_protocol { type_params; members = ms; protocol_name = _ } ->
+  | I_protocol { type_params; members = ms; protocol_name } ->
       let self = Ctx.def ctx "Self" Type_param in
+      Option.iter
+        (fun (d : Def.t) -> Hashtbl.replace ctx.prog.selves d.id self)
+        (Hashtbl.find_opt ctx.m.types protocol_name.text);
       let frame, inner = with_self ctx self in
       Annot.type_params inner frame type_params;
       members inner ~method_like:true ms

@@ -31,6 +31,19 @@ and all_occur cell level = function
       let* () = occurs cell level t in
       all_occur cell level rest
 
+(** The error type spreads into the variables of what it meets, so `Err(e)` matched against a value
+    in error gives `e` the error type too, rather than a type nothing fixes. *)
+let rec poison t =
+  match Ty.repr t with
+  | Ty.Var ({ contents = Unbound { literal = false; _ } } as cell) -> cell := Link Error
+  (* An integer literal's type is still an integer, which D0031 settles later. *)
+  | Var { contents = Unbound { literal = true; _ } } -> ()
+  | Var { contents = Link _ } | Param _ | Error -> ()
+  | Con (_, ts) | Tuple ts -> List.iter poison ts
+  | Fn (ps, r) ->
+      List.iter poison ps;
+      poison r
+
 let rec unify (k : Known.t) a b =
   match (Ty.repr a, Ty.repr b) with
   | Ty.Var x, Ty.Var y when x == y -> Ok ()
@@ -38,7 +51,9 @@ let rec unify (k : Known.t) a b =
       bind k cell u t
   | Var { contents = Link _ }, _ | _, Var { contents = Link _ } ->
       Mori_diag.Ice.fail "a linked variable survived repr"
-  | Error, _ | _, Error -> Ok ()
+  | Error, t | t, Error ->
+      poison t;
+      Ok ()
   | Con (d, args), Con (e, args') when d.id = e.id && List.length args = List.length args' ->
       unify_all k args args'
   | Tuple ts, Tuple ts' when List.length ts = List.length ts' -> unify_all k ts ts'

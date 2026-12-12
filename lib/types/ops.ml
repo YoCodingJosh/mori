@@ -1,8 +1,8 @@
-(* Arithmetic operators. They are built in for the number types, each with itself only
-   (D0031), and for time values, whose operands and results differ in type (D0042). On
-   any other type an operator calls a protocol method (D0045), which step 4 checks; every
-   such method returns `Self`, so the result has the left side's type. The right side is
-   checked through [check] or [infer], which the expression checker passes in. *)
+(* Operators. Arithmetic is built in for the number types, each with itself only (D0031),
+   and for time values, whose operands and results differ in type (D0042). On any other
+   type an operator calls a protocol method (D0045); every such method returns `Self`, so
+   the result has the left side's type. `==` needs `Eq` and the orderings `Ord`. The
+   right side is checked through [check] or [infer], which the caller passes in. *)
 
 open Mori_diag
 open Mori_syntax
@@ -58,9 +58,38 @@ let duration (ctx : Ctx.t) (op : Ast.binary_op) (right : right) =
       ignore (right.infer ());
       Ty.Error
 
-(** The type of [left op right] for [+], [-], [*], [/] and [%]. *)
-let arithmetic (ctx : Ctx.t) (op : Ast.binary_op) ~left (right : right) =
+(* The protocol an arithmetic operator calls, and whether it takes the right side's type
+   as an argument, as `Multiply[By]` does (D0045). *)
+let protocol_of (k : Known.t) (op : Ast.binary_op) =
+  match op with
+  | Add -> Some (k.add, "+", false)
+  | Sub -> Some (k.subtract, "-", false)
+  | Mul -> Some (k.multiply, "*", true)
+  | Div -> Some (k.divide, "/", true)
+  | Rem -> Some (k.remainder, "%", true)
+  | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches | And | Or | Coalesce | Range_excl | Range_incl
+  | Pipe ->
+      None
+
+(** The type of [left op right] for [+], [-], [*], [/] and [%]; [span] is the operator's. *)
+let arithmetic (ctx : Ctx.t) (op : Ast.binary_op) ~(span : Span.t) ~left (right : right) =
   let k = Ctx.known ctx in
+  let through_protocol ~same =
+    match protocol_of k op with
+    | None -> Mori_diag.Ice.fail "Ops.arithmetic: %s has no protocol" (Ast_dump.binary_op op)
+    | Some (protocol, symbol, takes_arg) ->
+        let because = Printf.sprintf "`%s` calls `%s` (D0045)" symbol protocol.name in
+        if takes_arg && not same then begin
+          let by = Ctx.fresh ctx in
+          Solve.require ctx ~span ~args:[ by ] ~because protocol left;
+          right.check by
+        end
+        else begin
+          right.check left;
+          Solve.require ctx ~span ~args:(if takes_arg then [ left ] else []) ~because protocol left
+        end;
+        left
+  in
   match Ty.repr left with
   | Con (d, []) when Known.is_number k d ->
       right.check left;
@@ -68,13 +97,13 @@ let arithmetic (ctx : Ctx.t) (op : Ast.binary_op) ~left (right : right) =
   | Con (d, []) when Known.is d k.instant -> instant ctx op right
   | Con (d, []) when Known.is d k.duration -> duration ctx op right
   | Var _ ->
-      (* Nothing says which protocol's argument the right side is, and numbers take
-         themselves, so the right side gets the left side's type. *)
-      right.check left;
-      left
-  | Con _ | Tuple _ | Fn _ | Param _ | Error ->
+      (* Nothing says which type the right side is, and numbers take themselves, so the
+         right side gets the left side's type. *)
+      through_protocol ~same:true
+  | Error ->
       ignore (right.infer ());
       left
+  | Con _ | Tuple _ | Fn _ | Param _ -> through_protocol ~same:false
 
 (** [x ** n]: a number to an `Int` power. *)
 let power (ctx : Ctx.t) ~left (right : right) =
@@ -86,14 +115,34 @@ let power (ctx : Ctx.t) ~left (right : right) =
 let right_of ctx (e : expr) =
   { check = (fun t -> Ctx.check ctx e t); infer = (fun () -> Ctx.infer ctx e); span = e.span }
 
-let binary ctx op left right =
+(* `a == b` needs `Eq` of their type, and `a < b` needs `Ord`. *)
+let compare ctx ~span op left right =
+  let k = Ctx.known ctx in
+  let t = Ctx.infer ctx left in
+  Ctx.check ctx right t;
+  let protocol, symbol =
+    match (op : Ast.binary_op) with
+    | Eq -> (k.eq, "==")
+    | Not_eq -> (k.eq, "!=")
+    | Lt -> (k.ord, "<")
+    | Le -> (k.ord, "<=")
+    | Gt -> (k.ord, ">")
+    | Ge -> (k.ord, ">=")
+    | Add | Sub | Mul | Div | Rem | Pow | Matches | And | Or | Coalesce | Range_excl | Range_incl
+    | Pipe ->
+        Mori_diag.Ice.fail "Ops.compare: %s is not a comparison" (Ast_dump.binary_op op)
+  in
+  Solve.require ctx ~span protocol t
+    ~because:(Printf.sprintf "`%s` compares with `%s` (D0045)" symbol protocol.name);
+  Ctx.bool ctx
+
+let binary ctx ~span op left right =
   let k = Ctx.known ctx in
   match op with
-  | Add | Sub | Mul | Div | Rem -> arithmetic ctx op ~left:(Ctx.infer ctx left) (right_of ctx right)
+  | Add | Sub | Mul | Div | Rem ->
+      arithmetic ctx op ~span ~left:(Ctx.infer ctx left) (right_of ctx right)
   | Pow -> power ctx ~left:(Ctx.infer ctx left) (right_of ctx right)
-  | Eq | Not_eq | Lt | Le | Gt | Ge ->
-      Ctx.check ctx right (Ctx.infer ctx left);
-      Ctx.bool ctx
+  | Eq | Not_eq | Lt | Le | Gt | Ge -> compare ctx ~span op left right
   | Matches ->
       Ctx.check ctx left (Ctx.string ctx);
       Ctx.check ctx right (Known.con k.regex);

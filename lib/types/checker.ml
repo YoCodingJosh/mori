@@ -1,5 +1,5 @@
 (* Type checking: every module the resolver loaded, the standard library's included, in
-   four passes over items (see Items), then queries over the types found. *)
+   passes over items (see Items and Protocols), then queries over the types found. *)
 
 open Mori_diag
 module Def = Mori_resolve.Def
@@ -12,6 +12,7 @@ let check (r : Mori_resolve.Resolver.result) =
   List.iter (Items.arities env) modules;
   List.iter (Items.declarations env) modules;
   List.iter (Items.signatures env) modules;
+  Protocols.declare_all env modules;
   List.iter (Items.bodies env) modules;
   { env; diagnostics = Diagnostic.sort env.diagnostics }
 

@@ -62,6 +62,9 @@ and apply (ctx : Ctx.t) ~(callee : expr) ft supplied =
               given
               (if given = 1 then "is" else "are"))
            ~label:(Printf.sprintf "its type is %s" (Ctx.quoted ctx ft)));
+      (* What the callee's type leaves open stays open no longer, so the mistake is reported
+         once. *)
+      Unify.poison ft;
       List.iter (supply ctx Ty.Error) supplied;
       Ty.Error
   | Con _ | Tuple _ | Param _ | Var _ ->
@@ -112,8 +115,10 @@ and type_apply (ctx : Ctx.t) target args =
   in
   let scheme (d : Def.t) = Option.map (fun s -> (d, s)) (Hashtbl.find_opt ctx.env.values d.id) in
   match Option.bind def scheme with
-  | Some (_, s) when List.length s.quantified = List.length types ->
-      let t = Ty.subst (List.map2 (fun (p : Ty.param) t -> (p.pid, t)) s.quantified types) s.body in
+  | Some (d, s) when List.length s.quantified = List.length types ->
+      let given = List.combine s.quantified types in
+      Solve.bounds ctx ~span:target.span ~name:d.name given;
+      let t = Ty.subst (List.map (fun ((p : Ty.param), t) -> (p.pid, t)) given) s.body in
       Env.record ctx.env target.span target.id t;
       t
   | Some (d, s) ->

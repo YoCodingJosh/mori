@@ -277,7 +277,17 @@ let bodies (env : Env.t) (m : P.module_) =
       | I_extend { members; _ } -> List.iter (defined_fn ctx) (member_fns members)
       | I_impl { target; members; protocol = _ } ->
           member_bodies ctx ~self:(Annot.type_expr env target) members
-      | I_protocol { members; _ } -> member_bodies ctx ~self:Ty.Error members
+      | I_protocol { members; protocol_name; _ } ->
+          (* A default method's [self] is any type that implements the protocol (D0044). *)
+          let self =
+            match
+              Option.bind (type_def m protocol_name) (fun (d : Def.t) ->
+                  Hashtbl.find_opt env.prog.selves d.id)
+            with
+            | Some s -> Ty.Param { pid = s.id; name = s.name }
+            | None -> Ty.Error
+          in
+          member_bodies ctx ~self members
       | I_derive { target; members; derived = _ } ->
           let self =
             match Env.def_at env target.span with

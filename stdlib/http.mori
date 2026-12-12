@@ -10,18 +10,20 @@ pub type Method =
   | Delete
   | Head
   | Options
+  derive(Eq, Show)
 
-pub type Request = { method: Method, path: String, body: String }
+pub type Request = { method: Method, path: String, body: String } derive(Eq, Show)
 
 /// A status code, which shows as `404 Not Found`.
-pub type Status = { code: Int }
+pub type Status = { code: Int } derive(Eq, Show)
 
-pub type Response = { status: Status, body: String }
+pub type Response = { status: Status, body: String } derive(Eq, Show)
 
 /// Why a request failed. Shows as `timed out after 250ms` or `not allowed: example.com`.
 pub type Error =
   | TimedOut(Duration)
   | NotAllowed(String)
+  derive(Eq, Show)
 
 pub type Server
 pub type Client

@@ -1153,3 +1153,46 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   handle can write. A function that only reads takes `Dir[Read]`, and its callers pass
   `dir.read_only()`, which shows the narrowing at the call. A general rule for default
   type arguments waits for a second type that needs one.
+
+## D0064 · The protocols of the built-in types
+
+- **Status:** accepted (M6 default)
+- **Context:** Interpolation needs `Show` (D0017), `==` needs `Eq`, the orderings need `Ord`
+  and arithmetic needs the operator protocols (D0045), so the checker must know which
+  protocols `Int`, `String` or `List[T]` implement. A built-in type has no Mori source to
+  hold an `impl`, and an `impl` cannot be generic, so `List[T]` could not say it is `Eq`
+  when `T` is.
+- **Decision:**
+  - The compiler holds a table of the built-in types' impls. The number types implement
+    `Eq`, `Ord`, `Show`, `Json`, `Add`, `Subtract`, `Multiply[Self]`, `Divide[Self]` and
+    `Remainder[Self]`, and the signed ones `Negate`. `Bool`, `String`, `Duration`,
+    `Instant`, `Url`, `Version` and `Date` implement `Eq`, `Ord` and `Show`; all but the
+    time types also `Json`. `Duration` adds `Add`, `Subtract`, `Negate` and
+    `Multiply[Int]`. `Bytes`, `Range`, `Regex`, `Limit`, the parse errors and
+    `json.Error` implement `Show`, and all but `Regex` the parse errors also `Eq`.
+  - `List[T]` implements `Eq`, `Ord`, `Show` and `Json` when `T` does, and `Map[K, V]`
+    implements `Eq`, `Show` and `Json` when `K` and `V` do. `Ref[T]` and `Monitor` implement
+    `Eq` and `Show` by identity, whatever `T` is. A tuple implements `Eq`, `Ord`, `Show` and
+    `Json` when each element does. Functions implement none.
+  - The standard library's variant and record types derive theirs in their source:
+    `Option[T]` derives `Eq`, `Ord`, `Show` and `Json`, `Result[T, E]` derives `Eq`, `Show`
+    and `Json`, and the error and message types derive `Eq` and `Show`. A derive on a
+    generic type holds when its parameters implement the same protocol.
+- **Consequences:** Every corpus interpolation and comparison has an impl to call. The
+  table is the one place a reader looks for a built-in type's protocols, until generic
+  impls or built-in derives let the standard library say it in Mori.
+
+## D0065 · A protocol need keeps a `let` from being generic
+
+- **Status:** accepted (M6 default)
+- **Context:** `let eq = { a, b -> a == b }` needs `Eq` of a type that nothing fixes yet.
+  A generic binding would have to carry that need to each use, as Haskell's type classes
+  do, which Mori's generics only allow on functions with bounds, `fn same[T: Eq]`.
+- **Decision:** A `let` whose type has a variable with a protocol need waiting on it keeps
+  that variable a single type, as Haskell's monomorphism restriction does. The first use
+  fixes it, and the need is met for that type. If nothing has fixed it when the function
+  or script is done, the checker reports that it cannot tell which type's impl to use
+  (E0076).
+- **Consequences:** A block that compares or adds its parameters works at one type, which
+  is what every corpus block does. A generic helper over several types is a function with
+  bounds, whose signature says what it needs.

@@ -16,3 +16,4 @@ pub type ReadWrite
 pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)
+  derive(Eq, Show)

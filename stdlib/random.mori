@@ -9,3 +9,4 @@ pub type Random
 /// The characters a random string draws from.
 pub type Alphabet =
   | UrlSafe
+  derive(Eq, Show)
