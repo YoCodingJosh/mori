@@ -301,6 +301,21 @@ This is the largest milestone, so run it as eight steps with a commit and green 
 
 **Gate:** every corpus program type-checks, every type error code has a negative cram test, and the hole report matches the design's example.
 
+**Done 2026-12-12.** Deviations and notes:
+
+- Eight commits, one per step. The checker runs in passes over every loaded module, the standard library's included: arities, declarations, signatures, protocols and impls, derives, actors, bodies, then holes. Its output is side tables keyed by definition id or by file and node id: each definition's scheme, each node's type, each declaration, and the evidence chosen for each protocol need, for lowering.
+- Decision records D0062–D0069 settle what the design left open. D0062: a body without `->` returns `()`, so every function's signature is complete, which retires the plan's "public function without a full signature" error. D0063: directory handles. D0064: the protocols of the built-in types. D0065: a protocol need keeps a `let` from being generic. D0067: regex captures are typed fields. D0068: what `send`, `try` and `async` apply to. D0069: what a hole reports.
+- D0066 is only **proposed**: methods of a generic type and of one instantiation (`extend List[Int]`), the lookup order, an integer literal receiver read as `Int`, and an expected type carried into a call. It changes D0013 and D0057, so it needs Josh's review.
+- The hole report matches the design's example except that `Money.zero` is written `Money.zero()`, since the grammar has no namespace constants (D0069, which needs Josh's review), and one column of indentation that the design's hand-written example has. A hole is its own severity, `hole[H0001]`, and no error, so `mori check` passes. Diagnostics gained details, shown as `= heading: text` and under `details` in JSON.
+- Step 6 names a `Hash` derive, but the design has no `Hash` protocol, so there is none. The built-in derives are `Eq`, `Ord`, `Show`, `Json` and `IntoResponse`.
+- User-defined derives and sigils need `comptime`, so inventory's `comptime for field in T.fields` stays unchecked (typed as an error, which reports nothing) until M7.
+- A `Regex` in a record field has unknown captures, and reading one through it is not checked (D0067).
+- An actor's `State` is the record of its fields, and `on upgrade` takes no messages from a `Ref` (D0053). A `Ref[A]` converts to a `Ref[P]` for each protocol `A` declares, and to `Ref[Actor]`.
+- The resolver gained what the checker reads: each protocol's `Self`, each generic type's parameters, the type each extension extends, each actor's `State`, and the locals visible at each `todo`. An `extend` member may omit its body at parse level; outside the standard library the resolver rejects that (E0052).
+- The standard library gained the methods the corpus calls, on numbers, strings, bytes, lists, maps, ranges, options, results, regexes, tasks and the capabilities, and `extend List[Int]`-style methods such as `sum` and `join`.
+- New codes: E0057–E0092, W0002 and W0003 (unreachable and catch-all arms), and H0001. Each has a page and a cram test, and each fix has a unit test that applies it and checks again.
+- Every corpus program type-checks. The only report left is traffic-light's hole, which its comment promises.
+
 ## M7–M8: running code
 
 ### M7 · Core IR and interpreter
