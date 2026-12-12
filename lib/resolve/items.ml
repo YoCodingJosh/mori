@@ -78,7 +78,27 @@ let body_hole = " { todo }"
 (** {1 Owners of functions} *)
 
 (* `fn T.name` goes on a type of this module (D0013). *)
-let fn_in_type (ctx : Ctx.t) (owner : name) =
+let point (span : Span.t) offset text = Diagnostic.replace (Span.point ~file:span.file offset) text
+
+(* A method moves into an extension of the type: `extend T {` before the item, `}` after it,
+   and `T.` out of its name. The formatter indents the result. A function without `self`
+   cannot move, since an extension adds methods only (D0038). *)
+let into_extension (i : item) (f : fn_def) ~(owner : name) ~(name : name) =
+  if has_self f then
+    [
+      Diagnostic.fix
+        (Printf.sprintf "move it into `extend %s`" owner.text)
+        [
+          point i.span i.span.start (Printf.sprintf "extend %s {\n" owner.text);
+          Diagnostic.replace
+            (Span.make ~file:owner.span.file ~start:owner.span.start ~stop:name.span.start)
+            "";
+          point i.span i.span.stop "\n}";
+        ];
+    ]
+  else []
+
+let fn_in_type (ctx : Ctx.t) (i : item) (f : fn_def) ~(owner : name) ~(name : name) =
   if not (Hashtbl.mem ctx.m.types owner.text) then
     match Scope.find_type ctx.scope owner.text with
     | Some (_, d) ->
@@ -92,12 +112,40 @@ let fn_in_type (ctx : Ctx.t) (owner : name) =
                    "`fn %s.name` is only for the module's own types; add methods to another \
                     module's type with `extend %s { ... }` (D0013)"
                    owner.text owner.text;
-               ])
+               ]
+             ~fixes:(into_extension i f ~owner ~name))
     | None -> Hints.unknown_type ctx owner.text owner.span
+
+(* An extension of the module's own type becomes `fn T.name` items: the `extend T {` line
+   and its `}` go, and each function's name gains `T.`. *)
+let out_of_extension (ctx : Ctx.t) (i : item) (t : Def.t) (members : member list) =
+  match String.index_from_opt ctx.m.src.text i.span.start '{' with
+  | None -> []
+  | Some brace ->
+      let names =
+        List.filter_map
+          (fun (m : member) ->
+            match m.member with
+            | M_fn { fn_name = Fn_plain n; _ } -> Some (point n.span n.span.start (t.name ^ "."))
+            | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error ->
+                None)
+          members
+      in
+      [
+        Diagnostic.fix
+          (Printf.sprintf "write them as `fn %s.name`" t.name)
+          (Diagnostic.replace (Span.make ~file:i.span.file ~start:i.span.start ~stop:(brace + 1)) ""
+           :: names
+          @ [
+              Diagnostic.replace
+                (Span.make ~file:i.span.file ~start:(i.span.stop - 1) ~stop:i.span.stop)
+                "";
+            ]);
+      ]
 
 (* `extend T` is for another module's type (D0013), and cannot add what [T] already has
    (D0038). *)
-let extension (ctx : Ctx.t) (extended : type_expr) =
+let extension (ctx : Ctx.t) (i : item) (extended : type_expr) (members : member list) =
   match Annot.named_type ctx extended with
   | None -> ()
   | Some t when t.module_path = ctx.m.path ->
@@ -110,7 +158,8 @@ let extension (ctx : Ctx.t) (extended : type_expr) =
                  "`extend` is for another module's type; write this module's methods as `fn \
                   %s.name(self, ...)` (D0013)"
                  t.name;
-             ])
+             ]
+           ~fixes:(out_of_extension ctx i t members))
   | Some t ->
       let own = P.namespace ctx.prog t in
       List.iter
@@ -236,7 +285,7 @@ let item (ctx : Ctx.t) (i : item) =
   match i.item with
   | I_fn f ->
       (match f.fn_name with
-      | Fn_in_type { type_name; _ } -> fn_in_type ctx type_name
+      | Fn_in_type { type_name; name } -> fn_in_type ctx i f ~owner:type_name ~name
       | Fn_plain _ | Fn_sigil _ -> ());
       if Option.is_none f.fn_body then
         built_in ctx (fn_name_span f).span
@@ -267,7 +316,7 @@ let item (ctx : Ctx.t) (i : item) =
       Hashtbl.replace frame.types "Self" t;
       members inner ~method_like:true ms
   | I_extend { extended; members = ms } ->
-      extension ctx extended;
+      extension ctx i extended ms;
       members ctx ~method_like:true ms
   | I_actor { header; protocols; members = ms; actor_name = _ } -> actor ctx ~header ~protocols ms
   | I_test { test_body; _ } -> Walk.body ctx test_body

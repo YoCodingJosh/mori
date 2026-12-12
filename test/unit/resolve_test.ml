@@ -294,6 +294,12 @@ let%expect_test "fixes leave code that resolves" =
       "let xs = [[1]]\nxs.map { it.map { it + 1 } + it }\n";
       "type T = | A\nfn T.go() -> T { self }\nfn T.stop(n: Int) -> T { self }\n";
       "let name = \"n\"\nprint(\"hi {name}\")\n";
+      "/// Loud.\npub fn String.shout(self) -> String { self }\n";
+      "type P = { x: Int }\n\
+       extend P {\n\
+      \  fn norm(self) -> Int { 0 }\n\
+      \  fn zero() -> P { P { x: 0 } }\n\
+       }\n";
     ];
   [%expect
     {|
@@ -339,6 +345,16 @@ let%expect_test "fixes leave code that resolves" =
     W0001 ->
     let name = "n"
     print("hi #{name}")
+    E0055 ->
+    /// Loud.
+    extend String {
+    pub fn shout(self) -> String { self }
+    }
+    E0055 ->
+    type P = { x: Int }
+
+      fn P.norm(self) -> Int { 0 }
+      fn P.zero() -> P { P { x: 0 } }
     |}]
 
 let%expect_test "a header that does not match its file is fixed in that file" =
