@@ -604,6 +604,365 @@ fn margin() -> Int { width - half }
     5:4 margin: () -> Int
     |}]
 
+(** {1 Step 2: data} *)
+
+let%expect_test "variants: constructors are functions of their fields, and patterns take them apart"
+    =
+  types
+    {|type Shape =
+  | Circle(radius: Float)
+  | Rect(w: Float, h: Float)
+  | Dot
+type Pair[A, B] = | Pair(A, B)
+fn area(_ s: Shape) -> Float {
+  match s {
+    Circle(r) -> r * r
+    Rect(w, h) -> w * h
+    Dot -> 0.0
+  }
+}
+let c = Circle(2.0)
+let r = Rect(1.0, h: 2.0)
+let p = Pair(1, "one")
+let Pair(n, word) = p
+let make = Rect
+let none: Int? = None
+let ok: Result[Int, String] = Ok(1)
+|};
+  [%expect
+    {|
+    6:4 area: (Shape) -> Float
+    6:11 s: Shape
+    8:12 r: Float
+    9:10 w: Float
+    9:13 h: Float
+    13:5 c: Shape
+    14:5 r: Shape
+    15:5 p: Pair[Int, String]
+    16:10 n: Int
+    16:13 word: String
+    17:5 make: (Float, Float) -> Shape
+    18:5 none: Int?
+    19:5 ok: Result[Int, String]
+    |}]
+
+let%expect_test "a constructor pattern matches each field" =
+  types
+    {|type Shape =
+  | Circle(radius: Float)
+  | Dot
+fn size(_ s: Shape) -> Int {
+  match s {
+    Circle -> 1
+    Dot(x) -> 0
+  }
+}
+fn first(_ s: Shape) -> Float {
+  match s {
+    Circle(r, extra) -> r
+    Dot -> 0.0
+  }
+}
+|};
+  [%expect
+    {|
+    error[E0072]: `Circle` has 1 field, but the pattern gives 0
+     --> /p/main.mori:6:5
+      |
+    6 |     Circle -> 1
+      |     ^^^^^^
+      = note: a constructor pattern matches each field; `_` ignores one
+      = help: match its fields: `(_)`
+
+    error[E0072]: `Dot` has 0 fields, but the pattern gives 1
+     --> /p/main.mori:7:5
+      |
+    7 |     Dot(x) -> 0
+      |     ^^^^^^
+      = note: a constructor pattern matches each field; `_` ignores one
+      = help: remove the parentheses
+
+    error[E0072]: `Circle` has 1 field, but the pattern gives 2
+      --> /p/main.mori:12:5
+       |
+    12 |     Circle(r, extra) -> r
+       |     ^^^^^^^^^^^^^^^^
+       = note: a constructor pattern matches each field; `_` ignores one
+
+    4:4 size: (Shape) -> Int
+    4:11 s: Shape
+    7:9 x: _
+    10:4 first: (Shape) -> Float
+    10:12 s: Shape
+    12:12 r: _
+    12:15 extra: _
+    |}]
+
+let%expect_test "records: literals give every field, updates copy the rest, reads take a field" =
+  types
+    {|type Point = { x: Int, y: Int }
+type Box[T] = { items: List[T], label: String }
+let p = Point { x: 1, y: 2 }
+let q = { ..p, y: 5 }
+let x = q.x
+let b = Box { items: [1.5], label: "floats" }
+let first = b.items
+let e = Box { items: [], label: "empty" }
+let typed: Point = { x: 0, y: 0 }
+fn origin() -> Point { { x: 0, y: 0 } }
+fn shift(_ p: Point, by dx: Int) -> Point {
+  let x = p.x + dx
+  { ..p, x }
+}
+|};
+  [%expect
+    {|
+    3:5 p: Point
+    4:5 q: Point
+    5:5 x: Int
+    6:5 b: Box[Float]
+    7:5 first: List[Float]
+    8:5 e: [A] Box[A]
+    9:5 typed: Point
+    10:4 origin: () -> Point
+    11:4 shift: (Point, Int) -> Point
+    11:12 p: Point
+    11:25 dx: Int
+    12:7 x: Int
+    |}]
+
+let%expect_test "record errors: missing, unknown and misplaced fields" =
+  types
+    {|type Point = { x: Int, y: Int }
+let a = Point { x: 1 }
+let p = Point { x: 1, y: 2 }
+let b = { ..p, z: 3 }
+let c = p.z
+let d = 5.name
+let e = { x: 1, y: 2 }
+let f = { ..5, x: 1 }
+let g = Point { x: "one", y: 2 }
+|};
+  [%expect
+    {|
+    error[E0067]: `Point` is missing field `y`
+     --> /p/main.mori:2:9
+      |
+    2 | let a = Point { x: 1 }
+      |         ^^^^^
+      = note: a record literal gives every field; `{ ..base, field: value }` copies the rest
+
+    error[E0050]: `Point` has no field `z`
+     --> /p/main.mori:4:16
+      |
+    4 | let b = { ..p, z: 3 }
+      |                ^
+      = note: its fields are `x`, `y`
+
+    error[E0050]: `Point` has no field `z`
+     --> /p/main.mori:5:11
+      |
+    5 | let c = p.z
+      |           ^
+      = note: its fields are `x`, `y`
+
+    error[E0050]: an integer has no field `name`
+     --> /p/main.mori:6:11
+      |
+    6 | let d = 5.name
+      |           ^^^^
+      = note: only records have fields; a method call takes parentheses: `x.name()`
+
+    error[E0068]: cannot tell which record type this builds
+     --> /p/main.mori:7:9
+      |
+    7 | let e = { x: 1, y: 2 }
+      |         ^^^^^^^^^^^^^^
+      = note: `{ field: value }` builds the record type its place expects (D0004); elsewhere, name the type: `Point { x: 1 }`
+      = help: write `Point {`
+
+    error[E0057]: expected a record, found an integer
+     --> /p/main.mori:8:13
+      |
+    8 | let f = { ..5, x: 1 }
+      |             ^ the base of a record update
+      = note: `{ ..base, field: value }` copies a record with some fields changed
+
+    error[E0057]: expected `Int`, found `String`
+     --> /p/main.mori:9:20
+      |
+    9 | let g = Point { x: "one", y: 2 }
+      |                    ^^^^^ expected `Int`
+
+    2:5 a: Point
+    3:5 p: Point
+    4:5 b: Point
+    5:5 c: _
+    6:5 d: _
+    7:5 e: _
+    8:5 f: _
+    9:5 g: Point
+    |}]
+
+let%expect_test "`?` unwraps an option or a result, and returns the failure as it is" =
+  types
+    {|type Problem = | Bad(String)
+fn parse(_ text: String) -> Result[Int, Problem] { Err(Bad(text)) }
+fn find(_ key: String) -> Int? { None }
+fn sum(_ a: String, _ b: String) -> Result[Int, Problem] {
+  let x = parse(a)?
+  let y = parse(b)?
+  Ok(x + y)
+}
+fn look(_ key: String) -> String? {
+  let n = find(key)?
+  Some("#{n}")
+}
+fn mixed(_ key: String) -> Result[Int, Problem] {
+  let n = find(key)?
+  Ok(n)
+}
+fn plain(_ key: String) -> Int {
+  let n = parse(key)?
+  n
+}
+fn number(_ n: Int) -> Int? {
+  Some(n?)
+}
+fn other(_ text: String) -> Result[Int, String] {
+  let n = parse(text)?
+  Ok(n)
+}
+let top = parse("1")?
+let block = { parse("2")? }
+|};
+  [%expect
+    {|
+    error[E0070]: `?` on an `Option` in a function that returns `Result[Int, Problem]`
+      --> /p/main.mori:14:11
+       |
+    14 |   let n = find(key)?
+       |           ^^^^^^^^^^
+       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: turn the option into a result first, with `match` or `let ... else`
+
+    error[E0070]: `?` on a `Result` in a function that returns `Int`
+      --> /p/main.mori:18:11
+       |
+    18 |   let n = parse(key)?
+       |           ^^^^^^^^^^^
+       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: a function that uses `?` returns an `Option` or a `Result`
+
+    error[E0069]: `?` needs an `Option` or a `Result`, found `Int`
+      --> /p/main.mori:22:8
+       |
+    22 |   Some(n?)
+       |        ^^
+       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = help: remove the `?`
+
+    error[E0057]: expected `String`, found `Problem`
+      --> /p/main.mori:25:11
+       |
+    25 |   let n = parse(text)?
+       |           ^^^^^^^^^^^ expected `String`
+       = note: `?` passes the error on unchanged; convert it first with `.map_err(...)`
+
+    error[E0070]: `?` on a `Result` in code that is not in a function
+      --> /p/main.mori:28:11
+       |
+    28 | let top = parse("1")?
+       |           ^^^^^^^^^^^
+       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: a function that uses `?` returns an `Option` or a `Result`
+
+    error[E0057]: expected `Result[_, Problem]`, found `Int`
+      --> /p/main.mori:29:15
+       |
+    29 | let block = { parse("2")? }
+       |               ^^^^^^^^^^^ expected `Result[_, Problem]`
+
+    2:4 parse: (String) -> Result[Int, Problem]
+    2:12 text: String
+    3:4 find: (String) -> Int?
+    3:11 key: String
+    4:4 sum: (String, String) -> Result[Int, Problem]
+    4:10 a: String
+    4:23 b: String
+    5:7 x: Int
+    6:7 y: Int
+    9:4 look: (String) -> String?
+    9:11 key: String
+    10:7 n: Int
+    13:4 mixed: (String) -> Result[Int, Problem]
+    13:12 key: String
+    14:7 n: Int
+    17:4 plain: (String) -> Int
+    17:12 key: String
+    18:7 n: Int
+    21:4 number: (Int) -> Int?
+    21:13 n: Int
+    24:4 other: (String) -> Result[Int, String]
+    24:12 text: String
+    25:7 n: Int
+    28:5 top: Int
+    29:5 block: [A] () -> Result[A, Problem]
+    |}]
+
+let%expect_test "`?.` reads through an option, and `??` gives a default" =
+  types
+    {|type Address = { city: String, zip: String? }
+type Customer = { address: Address? }
+type Order = { customer: Customer? }
+fn city(_ o: Order) -> String {
+  o.customer?.address?.city ?? "unknown"
+}
+fn zip(_ o: Order) -> String? { o.customer?.address?.zip }
+fn plain(_ a: Address) -> String { a?.city }
+fn fallback(_ n: Int) -> Int { n ?? 0 }
+fn chained(_ a: Int?, _ b: Int?) -> Int { a ?? b ?? 0 }
+fn wrong(_ a: Int?) -> Int { a ?? "zero" }
+|};
+  [%expect
+    {|
+    error[E0071]: `?.` needs an optional value, found `Address`
+     --> /p/main.mori:8:36
+      |
+    8 | fn plain(_ a: Address) -> String { a?.city }
+      |                                    ^
+      = note: a value of type `T?` may be `None`; other values are always there
+      = help: use `.`
+
+    error[E0071]: `??` needs an optional value, found `Int`
+     --> /p/main.mori:9:32
+      |
+    9 | fn fallback(_ n: Int) -> Int { n ?? 0 }
+      |                                ^
+      = note: a value of type `T?` may be `None`; other values are always there
+      = help: remove the `??` and its default
+
+    error[E0057]: expected `Int`, found `String`
+      --> /p/main.mori:11:35
+       |
+    11 | fn wrong(_ a: Int?) -> Int { a ?? "zero" }
+       |                                   ^^^^^^ expected `Int`
+
+    4:4 city: (Order) -> String
+    4:11 o: Order
+    7:4 zip: (Order) -> String?
+    7:10 o: Order
+    8:4 plain: (Address) -> String
+    8:12 a: Address
+    9:4 fallback: (Int) -> Int
+    9:15 n: Int
+    10:4 chained: (Int?, Int?) -> Int
+    10:14 a: Int?
+    10:25 b: Int?
+    11:4 wrong: (Int?) -> Int
+    11:12 a: Int?
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -641,6 +1000,23 @@ let%expect_test "fixes leave code that checks" =
       "fn f() -> Int {\n  let n = 1\n  n += 1\n  n\n}\n";
       "type P = { x: Int }\nfn P.reset(self) {\n  self = P { x: 0 }\n}\n";
       "pub const limit = 10\n";
+      "type S = | Circle(r: Int) | Dot\n\
+       fn f(_ s: S) -> Int {\n\
+      \  match s {\n\
+      \    Circle -> 1\n\
+      \    Dot(x) -> 0\n\
+      \  }\n\
+       }\n";
+      "type P = { width: Int, height: Int }\n\
+       let p = P { width: 1, height: 2 }\n\
+       let a = p.widht\n\
+       let e = { width: 1, height: 2 }\n";
+      "type A = { x: Int }\n\
+       fn f(_ a: A, _ n: Int) -> Int? {\n\
+      \  let b = a?.x\n\
+      \  Some(n?)\n\
+       }\n\
+       fn g(_ n: Int) -> Int { n ?? 0 }\n";
     ];
   [%expect
     {|
@@ -660,6 +1036,26 @@ let%expect_test "fixes leave code that checks" =
     }
     E0064 ->
     pub const limit: Int = 10
+    E0072,E0072 ->
+    type S = | Circle(r: Int) | Dot
+    fn f(_ s: S) -> Int {
+      match s {
+        Circle(_) -> 1
+        Dot -> 0
+      }
+    }
+    E0050,E0068 ->
+    type P = { width: Int, height: Int }
+    let p = P { width: 1, height: 2 }
+    let a = p.width
+    let e = P { width: 1, height: 2 }
+    E0071,E0069,E0071 ->
+    type A = { x: Int }
+    fn f(_ a: A, _ n: Int) -> Int? {
+      let b = a.x
+      Some(n)
+    }
+    fn g(_ n: Int) -> Int { n }
     |}]
 
 (** {1 Robustness} *)

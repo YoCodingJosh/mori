@@ -28,12 +28,14 @@ and walk = {
   infer : t -> Ast.expr -> Ty.t;
   check : t -> Ast.expr -> Ty.t -> unit;
   block : t -> Ast.block -> expected:Ty.t option -> Ty.t;
+  name : t -> Mori_diag.Span.t -> Ty.t;  (** the type of the value the name at a span binds *)
 }
 
 let make env m ~walk = { env; m; level = 0; result = None; in_loop = false; depth = 0; walk }
 let infer ctx e = ctx.walk.infer ctx e
 let check ctx e t = ctx.walk.check ctx e t
 let block ctx b ~expected = ctx.walk.block ctx b ~expected
+let name ctx span = ctx.walk.name ctx span
 let expect_for t = if Ty.is_unit t then Discard else Check t
 let fresh ctx = Env.fresh ctx.env ~level:ctx.level
 let deeper ctx = { ctx with level = ctx.level + 1 }

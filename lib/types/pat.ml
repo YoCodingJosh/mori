@@ -44,9 +44,36 @@ let constructor_type (ctx : Ctx.t) (q : qualified) =
       | Some scheme -> (
           match Ctx.instantiate ctx scheme with
           | Fn (fields, result) -> Some (fields, result)
-          | result -> Some ([], result))
+          | (Con _ | Tuple _ | Var _ | Param _ | Error) as result -> Some ([], result))
       | None -> None)
   | Some _ | None -> None
+
+let count n what = Printf.sprintf "%d %s%s" n what (if n = 1 then "" else "s")
+
+(* [Circle(r, extra)] for a [Circle] with one field. A pattern names every field, or uses
+   `_` for the ones it ignores. *)
+let wrong_arity (ctx : Ctx.t) (p : pattern) (name : qualified) ~fields ~given =
+  let n = List.length fields and m = List.length given in
+  let fixes =
+    match (fields, given) with
+    | _ :: _, [] ->
+        let at = Span.make ~file:p.span.file ~start:p.span.stop ~stop:p.span.stop in
+        let blanks = String.concat ", " (List.map (fun _ -> "_") fields) in
+        [
+          Diagnostic.fix
+            (Printf.sprintf "match its fields: `(%s)`" blanks)
+            [ Diagnostic.replace at ("(" ^ blanks ^ ")") ];
+        ]
+    | [], _ :: _ ->
+        let drop = Span.make ~file:p.span.file ~start:name.name.span.stop ~stop:p.span.stop in
+        [ Diagnostic.fix "remove the parentheses" [ Diagnostic.replace drop "" ] ]
+    | [], [] | _ :: _, _ :: _ -> []
+  in
+  Ctx.report ctx
+    (Diagnostic.error Codes.pattern_arity p.span
+       (Printf.sprintf "`%s` has %s, but the pattern gives %d" name.name.text (count n "field") m)
+       ~notes:[ "a constructor pattern matches each field; `_` ignores one" ]
+       ~fixes)
 
 let rec pattern (ctx : Ctx.t) ?(bind = mono ctx) (p : pattern) (expected : Ty.t) =
   Env.record ctx.env p.span p.id expected;
@@ -64,10 +91,12 @@ let rec pattern (ctx : Ctx.t) ?(bind = mono ctx) (p : pattern) (expected : Ty.t)
       | None -> Option.iter (List.iter (fun p -> pattern ctx ~bind p Ty.Error)) args
       | Some (fields, result) ->
           against result;
-          let args = Option.value args ~default:[] in
-          if List.length args = List.length fields then
-            List.iter2 (fun p t -> pattern ctx ~bind p t) args fields
-          else List.iter (fun p -> pattern ctx ~bind p Ty.Error) args)
+          let given = Option.value args ~default:[] in
+          if List.length given = List.length fields then
+            List.iter2 (fun p t -> pattern ctx ~bind p t) given fields
+          else (
+            wrong_arity ctx p name ~fields ~given;
+            List.iter (fun p -> pattern ctx ~bind p Ty.Error) given))
   | P_binary segments ->
       against (Known.con (Ctx.known ctx).bytes);
       List.iter

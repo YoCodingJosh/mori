@@ -86,7 +86,7 @@ let power (ctx : Ctx.t) ~left (right : right) =
 let right_of ctx (e : expr) =
   { check = (fun t -> Ctx.check ctx e t); infer = (fun () -> Ctx.infer ctx e); span = e.span }
 
-let rec binary ctx op left right =
+let binary ctx op left right =
   let k = Ctx.known ctx in
   match op with
   | Add | Sub | Mul | Div | Rem -> arithmetic ctx op ~left:(Ctx.infer ctx left) (right_of ctx right)
@@ -102,29 +102,9 @@ let rec binary ctx op left right =
       Ctx.check ctx left (Ctx.bool ctx);
       Ctx.check ctx right (Ctx.bool ctx);
       Ctx.bool ctx
-  | Coalesce -> coalesce ctx left right
+  | Coalesce -> Options.coalesce ctx left right
   | Range_excl | Range_incl ->
       Ctx.check ctx left (Ctx.int ctx);
       Ctx.check ctx right (Ctx.int ctx);
       Known.con k.range
   | Pipe -> Calls.pipe ctx left right
-
-(* `a ?? b` is the value inside `a`, or `b` when `a` is `None`. *)
-and coalesce ctx left right =
-  let k = Ctx.known ctx in
-  let l = Ctx.infer ctx left in
-  match Ty.repr l with
-  | Con (d, [ inner ]) when Known.is d k.option ->
-      Ctx.check ctx right inner;
-      inner
-  | Error ->
-      ignore (Ctx.infer ctx right);
-      Ty.Error
-  | Con _ | Tuple _ | Fn _ | Var _ | Param _ ->
-      let inner = Ctx.fresh ctx in
-      Errors.expect ctx left.span ~expected:(Known.option k inner) ~found:l
-        ~notes:[ "`??` takes an option on its left (design: No null, no exceptions)" ];
-      Ctx.check ctx right inner;
-      inner
-
-(* [x |> f] is [f(x)], and [x |> f(y)] is [f(x, y)] (D0025). *)

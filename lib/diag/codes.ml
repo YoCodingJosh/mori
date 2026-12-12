@@ -88,6 +88,15 @@ let jump_outside_loop = { id = "E0063"; title = "`break` or `continue` outside a
 let pub_const_type = { id = "E0064"; title = "public constant without a type" }
 let const_cycle = { id = "E0065"; title = "constants that refer to each other" }
 let else_falls_through = { id = "E0066"; title = "`let ... else` whose `else` does not leave" }
+let missing_fields = { id = "E0067"; title = "record literal without all its fields" }
+let record_type_unknown = { id = "E0068"; title = "record literal whose type is not known" }
+
+let try_operand =
+  { id = "E0069"; title = "`?` on a value that is neither an `Option` nor a `Result`" }
+
+let try_context = { id = "E0070"; title = "`?` where the function cannot return the failure" }
+let not_optional = { id = "E0071"; title = "`?.` or `??` on a value that is not optional" }
+let pattern_arity = { id = "E0072"; title = "constructor pattern with the wrong number of fields" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -161,5 +170,11 @@ let all =
     pub_const_type;
     const_cycle;
     else_falls_through;
+    missing_fields;
+    record_type_unknown;
+    try_operand;
+    try_context;
+    not_optional;
+    pattern_arity;
     plain_string_braces;
   ]

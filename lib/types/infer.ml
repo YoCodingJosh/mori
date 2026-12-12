@@ -55,7 +55,11 @@ and check_kind ctx (e : expr) expected =
           List.iter2 (check ctx) es ts;
           expected
       | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> against ctx e expected)
-  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_unit | E_map _ | E_record _
+  | E_record { type_name; base; fields } ->
+      let t = Records.literal ctx e ~type_name ~base ~given:fields ~expected:(Some expected) in
+      Errors.expect ctx e.span ~expected ~found:t;
+      t
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_unit | E_map _
   | E_binary_literal _ | E_spawn _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _
   | E_message _ | E_binary _ | E_error ->
       against ctx e expected
@@ -87,11 +91,8 @@ and infer_kind ctx (e : expr) : Ty.t =
           check ctx entry.value value)
         entries;
       Known.map k key value
-  | E_record { base; fields; type_name = _ } ->
-      (* Records are step 2's. *)
-      Option.iter (fun b -> ignore (infer ctx b)) base;
-      List.iter (fun (f : field_init) -> Option.iter (fun v -> ignore (infer ctx v)) f.value) fields;
-      Ty.Error
+  | E_record { type_name; base; fields } ->
+      Records.literal ctx e ~type_name ~base ~given:fields ~expected:None
   | E_block b -> block ctx b ~expected:None
   | E_if i -> Stmts.if_ ctx e.span i Ctx.Infer
   | E_match { scrutinee; arms } -> Stmts.match_ ctx scrutinee arms Ctx.Infer
@@ -107,11 +108,9 @@ and infer_kind ctx (e : expr) : Ty.t =
   | E_call { callee; args; trailing } ->
       Calls.call ctx ~piped:None callee (Option.value args ~default:[]) trailing
   | E_index { target; args } -> Calls.index ctx e target args
-  | E_field { target; field; optional = _ } -> field_of ctx target field
-  | E_try inner ->
-      (* `?` is step 2's. *)
-      ignore (infer ctx inner);
-      Ty.Error
+  | E_field { target; field; optional = false } -> field_of ctx target field
+  | E_field { target; field; optional = true } -> Options.chain ctx target field
+  | E_try inner -> Options.try_ ctx e inner
   | E_unary { op = Neg; operand = { expr = E_literal (L_int text); _ } as literal } ->
       (* `-128` is one literal, so it fits an `Int8` (D0031). *)
       let t = Lit.integer ctx e.span ("-" ^ text) in
@@ -184,7 +183,7 @@ and const (env : Env.t) (d : Def.t) ~(span : Span.t) : Ty.scheme =
     gives its type (D0052); the fix writes the type found. *)
 and const_item (env : Env.t) (d : Def.t) (item : Env.const_item) =
   Hashtbl.replace env.consts d.id Checking;
-  let ctx = Ctx.make env item.const_module ~walk:{ Ctx.infer; check; block } in
+  let ctx = Ctx.make env item.const_module ~walk:{ Ctx.infer; check; block; name } in
   let t =
     within_item ctx (fun () ->
         (* A written type was read in pass 3, so its errors are reported once. *)
@@ -256,14 +255,14 @@ and block ctx (b : block) ~expected : Ty.t =
   ignore (Stmts.stmts inner b.body ~span:b.span (Ctx.expect_for result));
   Ty.Fn (params (), result)
 
+(* [target.field]: a module's item or a function in a type's namespace, which the resolver
+   bound, or else a record's field. *)
 and field_of ctx target (field : name) =
   match Env.def_at ctx.env field.span with
   | Some d -> value_of ctx d ~span:field.span
-  | None ->
-      ignore (infer ctx target);
-      Ty.Error
+  | None -> Records.read ctx (infer ctx target) field
 
-let walk = { Ctx.infer; check; block }
+let walk = { Ctx.infer; check; block; name }
 
 (** A context for checking code in module [m]. *)
 let context env m = Ctx.make env m ~walk
