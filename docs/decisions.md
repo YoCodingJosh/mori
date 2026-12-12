@@ -580,6 +580,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Corpus programs stay single files at the top of `examples/`, and modules
   they share live in `examples/lib/`, which the corpus runner does not run. Packages,
   manifests and `mori add` decide later where other packages' modules come from.
+- **Amended at the M6 gate:** the header rule holds for every file with a header, the one a
+  program runs from included, so importing that file later changes nothing. Josh chose
+  this; bank-transfer, todo-cli, url-shortener and the design now say `module BankTransfer`,
+  `module TodoCli` and `module UrlShortener`.
 
 ## D0038 · Where extensions are visible
 

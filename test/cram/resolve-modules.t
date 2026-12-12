@@ -177,6 +177,25 @@ which cannot be imported. The fixes edit the imported file.
           "title": "name it `Inflect`",
               "replacement": "Inflect"
 
+The file a program runs from is held to the same rule, so importing it later changes
+nothing. Without a header it is a script, which is fine.
+
+  $ cat > bank-transfer.mori <<'MORI'
+  > module Bank
+  > MORI
+  $ mori check bank-transfer.mori
+  error[E0056]: the module in `bank-transfer.mori` is named `Bank`
+   --> bank-transfer.mori:1:8
+    |
+  1 | module Bank
+    |        ^^^^ expected `BankTransfer`
+    = note: a module's header names it after its file, in UpperCamelCase
+    = help: name it `BankTransfer`
+  
+  [1]
+  $ printf 'let x = 1\n' > loose-script.mori
+  $ mori check loose-script.mori
+
 `fn T.name` is for the module's own types, and `extend` for another module's (D0013).
 An extension cannot add a method its type already has (D0038).
 

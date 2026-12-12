@@ -5,7 +5,7 @@
 // and plays a client against its own server, so the run ends, and its output stays the
 // same even though each code is random.
 
-module Shortener
+module UrlShortener
 
 import std/http
 import std/http.{Request, Response, Server, Client, Get, Post}

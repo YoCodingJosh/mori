@@ -3,7 +3,7 @@
 // `main` receives its capabilities, an opaque `Money` type over `Decimal` with its own `+`
 // and `*`, labeled arguments, and `Result` for every refusal.
 
-module Bank
+module BankTransfer
 
 /// An amount of money: never negative, with at most two decimal places. The type is
 /// opaque, so code outside this module can only get one through `Money.parse`.

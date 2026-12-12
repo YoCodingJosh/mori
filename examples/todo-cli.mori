@@ -5,7 +5,7 @@
 // that only reads. Every failure is a value: a bad command is reported and skipped, and a
 // file system error ends the program.
 
-module Todo
+module TodoCli
 
 import std/fs.{Dir, Read, FsError, NotFound}
 

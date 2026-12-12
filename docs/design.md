@@ -52,7 +52,7 @@ Mori also borrows from languages outside the brief. Gleam shows a typed BEAM lan
 This complete service uses most of the language in about 70 lines: types, an actor, regex routing, `Result` handling and capabilities.
 
 ```mori
-module Shortener
+module UrlShortener
 
 import std/http
 import std/http.{Request, Response, Server, Get, Post}

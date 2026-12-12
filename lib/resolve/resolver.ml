@@ -31,8 +31,12 @@ let public_frame kind (m : P.module_ option) =
     m;
   frame
 
-(* Each project module that an import reads has its header checked once (D0037). *)
+(* Every project module's header names it after its file, and each one an import reads has a
+   header, checked once (D0037). *)
 let check_headers prog =
+  List.iter
+    (fun (m : P.module_) -> if not m.std then Imports.check_name prog m)
+    (List.rev prog.P.order);
   let seen = Hashtbl.create 8 in
   List.iter
     (fun (m : P.module_) ->
@@ -42,7 +46,7 @@ let check_headers prog =
           match P.find_module prog path with
           | Some target when (not target.std) && not (Hashtbl.mem seen path) ->
               Hashtbl.replace seen path ();
-              Imports.check_header prog import target
+              Imports.check_importable prog import target
           | Some _ | None -> ())
         m.file.imports)
     (List.rev prog.P.order)

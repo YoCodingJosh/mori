@@ -114,8 +114,9 @@ let expected_header path =
   |> List.concat_map (String.split_on_char '_')
   |> List.map String.capitalize_ascii |> String.concat ""
 
-(** Checks the header of a project module that [import] reads (D0037). *)
-let check_header prog (import : Ast.import) (m : P.module_) =
+(** Checks that a project module's header, if it has one, names it after its file (D0037). The file
+    a program runs from is held to it too, so importing that file later changes nothing. *)
+let check_name prog (m : P.module_) =
   let expected = expected_header m.path in
   match m.file.module_name with
   | Some n when n.text <> expected ->
@@ -130,8 +131,14 @@ let check_header prog (import : Ast.import) (m : P.module_) =
                  (Printf.sprintf "name it `%s`" expected)
                  [ Diagnostic.replace n.span expected ];
              ])
+  | Some _ | None -> ()
+
+(** Checks that a project module [import] reads has a header: a file without one is a script. *)
+let check_importable prog (import : Ast.import) (m : P.module_) =
+  match m.file.module_name with
   | Some _ -> ()
   | None ->
+      let expected = expected_header m.path in
       let start = Span.point ~file:m.src.id 0 in
       P.report prog
         (Diagnostic.error Codes.module_header (Load.path_span import)
