@@ -93,3 +93,21 @@ let resolve ~read ~root ?(first_file = 0) ~path text =
     sources = List.map (fun (m : P.module_) -> m.src) modules;
     diagnostics = Diagnostic.sort prog.diagnostics;
   }
+
+(** {1 Queries} *)
+
+(** The definition that the name at [offset] in the main file binds to: the innermost name whose
+    span holds the offset, or ends at it. *)
+let definition_at r ~offset =
+  Hashtbl.fold
+    (fun (file, _) ((span : Span.t), binding) best ->
+      if file = r.main.src.id && span.start <= offset && offset <= span.stop then
+        match best with
+        | Some ((b : Span.t), _) when Span.length b <= Span.length span -> best
+        | Some _ | None -> Some (span, binding)
+      else best)
+    r.program.uses None
+  |> Option.map (fun (_, binding) -> match binding with P.One d -> [ d ] | Overloads ds -> ds)
+
+(** The source a definition's site points into. *)
+let source_of r (span : Span.t) = List.find_opt (fun (s : Source.t) -> s.id = span.file) r.sources

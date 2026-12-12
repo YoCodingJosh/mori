@@ -66,6 +66,25 @@ let check_cmd =
   let run json paths = Check_command.run ~json paths in
   Cmd.v (Cmd.info "check" ~doc ~exits:parse_exits) Term.(const run $ json $ paths)
 
+let query_cmd =
+  let doc = "Answer questions about a program, as a language server would." in
+  let def_cmd =
+    let doc = "Print where the name at FILE:LINE:COL is defined." in
+    let position =
+      Arg.(
+        required
+        & pos 0 (some string) None
+        & info [] ~docv:"FILE:LINE:COL"
+            ~doc:"The position of the name, with line and column from 1.")
+    in
+    let def_exits =
+      Cmd.Exit.info exit_errors ~doc:"when the position holds no name or the file cannot be read."
+      :: Cmd.Exit.defaults
+    in
+    Cmd.v (Cmd.info "def" ~doc ~exits:def_exits) Term.(const Query_command.def $ position)
+  in
+  Cmd.group (Cmd.info "query" ~doc) [ def_cmd ]
+
 let fmt_cmd =
   let doc = "Format files in Mori's canonical style." in
   let check =
@@ -128,6 +147,6 @@ let main_cmd =
   (* With no subcommand, show the help instead of a usage error. *)
   let default = Term.(ret (const (`Help (`Auto, None)))) in
   Cmd.group info ~default
-    [ parse_cmd; check_cmd; fmt_cmd; run_cmd; test_cmd; explain_cmd; version_cmd ]
+    [ parse_cmd; check_cmd; fmt_cmd; query_cmd; run_cmd; test_cmd; explain_cmd; version_cmd ]
 
 let () = exit (Cmd.eval' main_cmd)

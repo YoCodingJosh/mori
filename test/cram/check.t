@@ -44,3 +44,39 @@ With --json the diagnostics are one JSON array on standard output, as for `mori 
   $ mori check missing.mori
   mori check: cannot read missing.mori: No such file or directory
   [1]
+
+`mori query def FILE:LINE:COL` prints where the name at a position is defined: in the
+file itself, in an imported module or in the standard library.
+
+  $ cat > query.mori <<'MORI'
+  > import std/json
+  > 
+  > fn parse(_ text: String) -> Int { 0 }
+  > fn parse(_ text: String, base: Int) -> Int { 1 }
+  > 
+  > fn main_value(text: String) -> json.Value {
+  >   let n = parse(text, base: 16)
+  >   json.parse(text) ?? json.Null
+  > }
+  > MORI
+  $ mori query def query.mori:7:11
+  query.mori:4:4: function `parse(_:base:)`
+  $ mori query def query.mori:7:17
+  query.mori:6:15: binding `text`
+  $ mori query def query.mori:8:8
+  stdlib/json.mori:21:8: function `parse(_:)`
+  $ mori query def query.mori:8:3
+  query.mori:1:8: module `json`
+  $ mori query def query.mori:6:22
+  stdlib/prelude.mori:41:10: type `String`
+  $ mori query def query.mori:6:37
+  stdlib/json.mori:7:10: type `Value`
+  $ mori query def query.mori:2:1
+  mori query def: no name at query.mori:2:1
+  [1]
+  $ mori query def query.mori:99:1
+  mori query def: query.mori has no line 99, column 1
+  [1]
+  $ mori query def query.mori
+  mori query def: expected FILE:LINE:COL, got query.mori
+  [1]

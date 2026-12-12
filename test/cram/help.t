@@ -26,6 +26,9 @@ The help lists every subcommand and documents exit code 2 for stubs.
              Print a file's syntax tree, its tokens, or its diagnostics as
              JSON.
   
+         query COMMAND …
+             Answer questions about a program, as a language server would.
+  
          run [OPTION]… [FILE]…
              Run a program or script.
   
