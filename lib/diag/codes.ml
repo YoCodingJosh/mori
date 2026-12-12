@@ -115,6 +115,7 @@ let unknown_receiver = { id = "E0084"; title = "method call on a value whose typ
 let not_place = { id = "E0085"; title = "`var self` method called on a value that is not a place" }
 let segment_kind = { id = "E0086"; title = "binary segment kind that does not exist" }
 let rest_not_last = { id = "E0087"; title = "`bytes` segment before the end of a pattern" }
+let sigil_rejected = { id = "E0088"; title = "sigil literal whose text the sigil rejects" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -211,6 +212,7 @@ let all =
     not_place;
     segment_kind;
     rest_not_last;
+    sigil_rejected;
     plain_string_braces;
     unreachable_arm;
     catch_all;

@@ -74,7 +74,7 @@ and infer_kind ctx (e : expr) : Ty.t =
   let k = Ctx.known ctx in
   match e.expr with
   | E_literal (L_int text) -> Lit.integer ctx e.span text
-  | E_literal (L_sigil _) -> Lit.sigil ctx e.span
+  | E_literal (L_sigil { sigil; text }) -> Lit.sigil ctx e.span ~sigil ~text
   | E_literal (L_regex { pattern; _ }) -> Captures.literal ctx e.span pattern
   | E_literal lit -> Lit.simple ctx lit
   | E_string { parts; _ } ->

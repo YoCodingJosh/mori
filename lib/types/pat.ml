@@ -32,7 +32,7 @@ let literal (ctx : Ctx.t) ~bind (p : pattern) (lit : literal) =
   | L_regex { pattern = text; _ } ->
       captures ctx ~bind p.span text;
       Known.con (Ctx.known ctx).string
-  | L_sigil _ -> Lit.sigil ctx p.span
+  | L_sigil { sigil; text } -> Lit.sigil ctx p.span ~sigil ~text
   | L_float _ | L_decimal _ | L_duration _ | L_bool _ | L_string _ | L_raw_string _ ->
       Lit.simple ctx lit
 

@@ -23,11 +23,30 @@ let simple (ctx : Ctx.t) (lit : Ast.literal) =
   | L_regex _ -> Ty.Con (k.regex, [ Ty.Error ])
   | L_int _ | L_sigil _ -> Ice.fail "Lit.simple called on an integer or sigil"
 
-(** A sigil literal's type is the [T] in its function's [Result[T, String]] (D0024); its text is
-    checked once comptime runs (M7). *)
-let sigil (ctx : Ctx.t) (span : Span.t) =
+(* The prelude's sigils check their text now, in OCaml; a user's sigil runs once M7 can
+   run `comptime` functions (D0024). *)
+let check_text (ctx : Ctx.t) (span : Span.t) (d : Def.t) ~sigil ~text =
+  match Sigils.built_in d.name with
+  | Some check when d.module_path = "std/prelude" -> (
+      match check text with
+      | Ok () -> ()
+      | Error message ->
+          Ctx.report ctx
+            (Diagnostic.error Codes.sigil_rejected span message
+               ~label:(Printf.sprintf "`~%s` rejects this text" sigil)
+               ~notes:
+                 [
+                   "a sigil checks its literal while compiling, so a bad one fails the build \
+                    (D0024)";
+                 ]))
+  | Some _ | None -> ()
+
+(** A sigil literal's type is the [T] in its function's [Result[T, String]] (D0024). The prelude's
+    sigils check their text here; a user's sigil runs once M7 can run it. *)
+let sigil (ctx : Ctx.t) (span : Span.t) ~sigil ~text =
   match Env.def_at ctx.env span with
   | Some d -> (
+      check_text ctx span d ~sigil ~text;
       match Option.map (fun s -> Ctx.instantiate ctx s) (Hashtbl.find_opt ctx.env.values d.id) with
       | Some (Fn (_, result)) -> (
           match Ty.repr result with

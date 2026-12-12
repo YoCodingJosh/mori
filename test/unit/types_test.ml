@@ -1234,6 +1234,8 @@ fn points(_ p: Point) -> Bool { same(p, p) && [p] == [p] }
 |};
   [%expect
     {|
+    18:19 Eq: built in for Int
+    18:27 Eq: built in for Int
     19:44 Eq: the bound on T
     20:35 Add: impl for Money
     20:39 Multiply: impl for Money
@@ -1726,6 +1728,112 @@ fn g(n: Int, tail: Bytes) -> Bytes { <<1, n: u16be, tail: bytes, "x": u8>> }
     10:14 tail: Bytes
     |}]
 
+(** {1 Step 6: built-in sigils and derives} *)
+
+let%expect_test "the prelude's sigils check their text while compiling (D0024)" =
+  let show name check texts =
+    List.iter
+      (fun text ->
+        Printf.printf "~%s\"%s\": %s\n" name text
+          (match check text with Ok () -> "ok" | Error message -> message))
+      texts
+  in
+  show "d" Sigils.date
+    [
+      "2027-01-01";
+      "2028-02-29";
+      "2027-02-29";
+      "1900-02-29";
+      "2000-02-29";
+      "2027-13-01";
+      "2027-04-31";
+      "27-1-1";
+      "";
+    ];
+  show "v" Sigils.version
+    [ "1.2.0"; "0.0.0"; "1.4.0-rc.1+build.5"; "1.02.0"; "1.2"; "1.2.3-"; "v1.2.3" ];
+  show "u" Sigils.url
+    [
+      "http://localhost:8080/";
+      "https://example.com/a?b#c";
+      "mailto:ada@example.com";
+      "http://[::1]:80/";
+      "forest";
+      "http://";
+      "http://host:99999/";
+      "http://a b/";
+      "1http://x";
+    ];
+  [%expect
+    {|
+    ~d"2027-01-01": ok
+    ~d"2028-02-29": ok
+    ~d"2027-02-29": `2027-02-29` has no day 29 in month 2
+    ~d"1900-02-29": `1900-02-29` has no day 29 in month 2
+    ~d"2000-02-29": ok
+    ~d"2027-13-01": `2027-13-01` has no month 13
+    ~d"2027-04-31": `2027-04-31` has no day 31 in month 4
+    ~d"27-1-1": `27-1-1` is not a date written `YYYY-MM-DD`
+    ~d"": `` is not a date written `YYYY-MM-DD`
+    ~v"1.2.0": ok
+    ~v"0.0.0": ok
+    ~v"1.4.0-rc.1+build.5": ok
+    ~v"1.02.0": `1.02.0` has a leading zero in `02`
+    ~v"1.2": `1.2` is not a version written `MAJOR.MINOR.PATCH`
+    ~v"1.2.3-": `1.2.3-` is not a version written `MAJOR.MINOR.PATCH`
+    ~v"v1.2.3": `v1.2.3` is not a version written `MAJOR.MINOR.PATCH`
+    ~u"http://localhost:8080/": ok
+    ~u"https://example.com/a?b#c": ok
+    ~u"mailto:ada@example.com": ok
+    ~u"http://[::1]:80/": ok
+    ~u"forest": `forest` has no scheme
+    ~u"http://": `http://` has no host
+    ~u"http://host:99999/": `http://host:99999/` has no valid port
+    ~u"http://a b/": `http://a b/` has a space in it
+    ~u"1http://x": `1http://x` has no scheme
+    |}]
+
+let%expect_test "a built-in derive needs each field to have the protocol, given the parameters do" =
+  diagnostics_only
+    {|type Handler = { name: String, run: (Int) -> Int } derive(Show)
+type Inner = { n: Int }
+type Outer = | Wrap(Inner) | Plain(Int) derive(Eq, Ord)
+type Box[T] = | Box(T) | Pair(T, List[T]) derive(Eq, Ord, Show, Json)
+type Tree = | Leaf | Node(Tree, Int, Tree) derive(Eq, Show)
+opaque type Id = Int derive(Eq, Show)
+type Problem = | Bad(Inner) derive(IntoResponse)
+fn f(a: Box[Int], b: Tree) -> Bool { a < a && b == b && "#{a}" != "" }
+|};
+  [%expect
+    {|
+    error[E0075]: `(Int) -> Int` does not implement `Show`
+     --> /p/main.mori:1:37
+      |
+    1 | type Handler = { name: String, run: (Int) -> Int } derive(Show)
+      |                                     ^^^^^^^^^^^^ `derive(Show)` shows each field with `Show`
+
+    error[E0075]: `Inner` does not implement `Ord`
+     --> /p/main.mori:3:21
+      |
+    3 | type Outer = | Wrap(Inner) | Plain(Int) derive(Eq, Ord)
+      |                     ^^^^^ `derive(Ord)` orders by each field with `Ord`
+      = help: derive `Ord`
+
+    error[E0075]: `Inner` does not implement `Eq`
+     --> /p/main.mori:3:21
+      |
+    3 | type Outer = | Wrap(Inner) | Plain(Int) derive(Eq, Ord)
+      |                     ^^^^^ `derive(Eq)` compares each field with `Eq`
+      = help: derive `Eq`
+
+    error[E0075]: `Inner` does not implement `Show`
+     --> /p/main.mori:7:22
+      |
+    7 | type Problem = | Bad(Inner) derive(IntoResponse)
+      |                      ^^^^^ `derive(IntoResponse)` shows each field with `Show` in its answer (D0050)
+      = help: derive `Show`
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -1801,6 +1909,7 @@ let%expect_test "fixes leave code that checks" =
       \  \"a\".replace(\"b\", by: \"c\")\n\
        }\n";
       "fn f(_ s: String) -> Int { s.lenght() }\n";
+      "type Inner = { n: Int }\ntype Outer = | Wrap(Inner) derive(Eq)\n";
       "fn f(_ b: Bytes) -> Int {\n\
       \  match b {\n\
       \    <<n: u16b, _: bytes>> -> n.to_int()\n\
@@ -1906,6 +2015,9 @@ let%expect_test "fixes leave code that checks" =
     }
     E0083 ->
     fn f(_ s: String) -> Int { s.length() }
+    E0075 ->
+    type Inner = { n: Int } derive(Eq)
+    type Outer = | Wrap(Inner) derive(Eq)
     E0086 ->
     fn f(_ b: Bytes) -> Int {
       match b {
