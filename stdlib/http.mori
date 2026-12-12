@@ -2,6 +2,8 @@
 
 module Http
 
+/// A request's method. A server receives whatever a client sends, so a method outside the
+/// list arrives as `Other`, with its name in capitals: `Other("PROPFIND")`.
 pub type Method =
   | Get
   | Post
@@ -10,6 +12,7 @@ pub type Method =
   | Delete
   | Head
   | Options
+  | Other(String)
   derive(Eq, Show)
 
 pub type Request = { method: Method, path: String, body: String } derive(Eq, Show)

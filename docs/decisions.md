@@ -887,6 +887,12 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     the `demo` mode, which the design leaves out.
 - **Consequences:** Both programs run in CI without the internet once Phase 4 brings the
   library. Real-world timeouts make http-retry take about two seconds.
+- **Amended at the M6 gate:** `Method` is `Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`,
+  `Options` or `Other(String)`, since a server receives whatever method a client sends;
+  `Other` holds the name in capitals, as `Other("PROPFIND")`. The rest of `std/http`
+  beyond what the design shows, such as `Response.created` taking any `Json` value and
+  setting no `Location` header, stays a stand-in until Phase 4 designs the module. Josh
+  chose this.
 
 ## D0051 · Cut at the M1 gate: `env.os`
 

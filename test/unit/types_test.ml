@@ -1443,6 +1443,31 @@ fn g() -> Bool {
 
 (** {1 Step 5: methods, captures and binaries} *)
 
+let%expect_test "an http method outside the list is `Other`, which a match must cover (D0050)" =
+  diagnostics_only
+    {|import std/http.{Method, Get, Post, Put, Patch, Delete, Head, Options}
+fn name(m: Method) -> String {
+  match m {
+    Get -> "GET"
+    Post -> "POST"
+    Put -> "PUT"
+    Patch -> "PATCH"
+    Delete -> "DELETE"
+    Head -> "HEAD"
+    Options -> "OPTIONS"
+  }
+}
+|};
+  [%expect {|
+    error[E0073]: `match` does not cover `http.Other(_)`
+     --> /p/main.mori:3:9
+      |
+    3 |   match m {
+      |         ^ not every value has an arm
+      = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+      = help: add an arm for each
+    |}]
+
 let%expect_test "`Self` in an extend block is the extended type, arguments and all (D0044)" =
   types
     {|extend List[Int] {
