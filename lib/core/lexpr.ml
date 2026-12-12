@@ -139,7 +139,10 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   | E_block b -> block ctx b
   | E_if i -> if_ ctx span i
   | E_match { scrutinee; arms } -> match_ ctx span scrutinee arms
-  | E_binary_literal _ -> unsupported span "a binary literal"
+  | E_binary_literal segments ->
+      (* Each value is lowered in order, before the call that takes them all. *)
+      let values = List.map (fun (s : segment) -> (s.segment_kind, expr ctx s.segment)) segments in
+      Lbinary.literal span values
   | E_spawn _ -> unsupported span "`spawn`"
   | E_unsafe b -> body ctx b
   | E_call { callee; args; trailing } ->

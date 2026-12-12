@@ -16,7 +16,17 @@ pub type ReadWrite
 pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)
-  derive(Eq, Show)
+  derive(Eq)
+
+/// Shows what went wrong as a sentence: `../secrets.txt is outside todo-data`.
+impl Show for FsError {
+  fn show(self) -> String {
+    match self {
+      NotFound(name)     -> "#{name} was not found"
+      Outside(name, dir) -> "#{name} is outside #{dir}"
+    }
+  }
+}
 
 /// Creates the directory and any missing parents.
 pub fn Dir.create(self) -> Result[(), FsError]

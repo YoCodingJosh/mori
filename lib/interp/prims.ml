@@ -700,7 +700,7 @@ let table =
   List.fold_left
     (fun m (name, make) -> Smap.add name make m)
     Smap.empty
-    (entries @ Prims_regex.entries @ Prims_json.entries)
+    (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries)
 
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =

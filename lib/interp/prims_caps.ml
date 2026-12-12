@@ -1,0 +1,77 @@
+(* The capabilities' primitives (design: Capabilities; D0035, D0063). A directory handle
+   reaches only its directory and what is under it: a name that is absolute, or whose `..`
+   climbs above the directory, fails with `Outside` before anything is touched. Paths are
+   relative to the directory the program runs in. *)
+
+open Prim
+module V = Value
+
+(* std/fs's FsError, numbered as std/fs declares it. *)
+let not_found name = V.Con { tag = 0; name = "NotFound"; args = [| V.Str name |] }
+let outside name dir = V.Con { tag = 1; name = "Outside"; args = [| V.Str name; V.Str dir |] }
+
+let dir_of = function
+  | V.Handle (Dir { path; writable }) -> (path, writable)
+  | v -> V.wrong "a directory handle" v
+
+(* Whether [name] stays inside the directory it is relative to. *)
+let inside name =
+  Filename.is_relative name
+  &&
+  let depth =
+    List.fold_left
+      (fun depth part ->
+        if depth < 0 then depth
+        else match part with "" | "." -> depth | ".." -> depth - 1 | _ -> depth + 1)
+      0 (String.split_on_char '/' name)
+  in
+  depth >= 0
+
+let rec make_dirs path =
+  if path <> "" && path <> "." && path <> "/" && not (Sys.file_exists path) then begin
+    make_dirs (Filename.dirname path);
+    Sys.mkdir path 0o755
+  end
+
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+
+let entries : entry list =
+  [
+    pure "Fs.dir(_:)"
+      (A2 (fun _ path -> V.Handle (Dir { path = V.to_string path; writable = true })));
+    pure "fs.Dir.create()"
+      (A1
+         (fun d ->
+           let path, _ = dir_of d in
+           match make_dirs path with
+           | () -> V.ok V.Unit
+           | exception Sys_error _ -> V.err (not_found path)));
+    pure "fs.Dir.read_only()"
+      (A1
+         (fun d ->
+           let path, _ = dir_of d in
+           V.Handle (Dir { path; writable = false })));
+    pure "fs.Dir.read(_:)"
+      (A2
+         (fun d name ->
+           let path, _ = dir_of d and name = V.to_string name in
+           if not (inside name) then V.err (outside name path)
+           else
+             match read_file (Filename.concat path name) with
+             | text -> V.ok (V.Str text)
+             | exception Sys_error _ -> V.err (not_found name)));
+    pure "fs.Dir[ReadWrite].write(_:text:)"
+      (A3
+         (fun d name text ->
+           let path, _ = dir_of d and name = V.to_string name in
+           if not (inside name) then V.err (outside name path)
+           else
+             match
+               Out_channel.with_open_bin (Filename.concat path name) (fun oc ->
+                   output_string oc (V.to_string text))
+             with
+             | () -> V.ok V.Unit
+             | exception Sys_error _ -> V.err (not_found name)));
+    pure "Vars.get(_:)"
+      (A2 (fun _ name -> V.of_option (Option.map str (Sys.getenv_opt (V.to_string name)))));
+  ]

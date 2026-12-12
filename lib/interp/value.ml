@@ -10,6 +10,7 @@ type t =
   | Sized of Mori_core.Ir.sized * int64
   | Float of float
   | Str of string
+  | Bytes of string  (** immutable, so a slice may share its bytes *)
   | Duration of int64  (** nanoseconds *)
   | Instant of int64  (** nanoseconds since the clock's start *)
   | Con of { tag : int; name : string; args : t array }
@@ -77,6 +78,7 @@ let wrong what (v : t) =
     | Range _ -> "a Range"
     | Closure _ | Native _ -> "a function"
     | Handle _ -> "a capability"
+    | Bytes _ -> "Bytes"
     | Regex _ -> "a Regex"
     | Match _ -> "a Match"
   in

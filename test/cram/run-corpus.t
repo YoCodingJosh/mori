@@ -33,6 +33,8 @@ status other than 0 shows it.
   $ run json-pretty
   $ run shapes
   $ run csv-to-json
+  $ run frame-parser
+  $ run todo-cli
   $ run log-analyzer
   $ run markdown-lite
   $ run game-of-life

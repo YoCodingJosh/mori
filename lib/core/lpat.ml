@@ -63,5 +63,5 @@ let rec pattern (ctx : L.t) ~var (p : pattern) : Decision.pat =
           else Con { con = info.con; count = info.count; args }
       | None -> Mori_diag.Ice.fail "Lpat.pattern: a constructor pattern has no definition")
   | P_tuple ps -> Tuple (List.map (pattern ctx ~var) ps)
-  | P_binary _ -> Lbasic.unsupported p.span "a binary pattern"
+  | P_binary segments -> Lbinary.pattern ctx p.span segments
   | P_error -> Mori_diag.Ice.fail "Lpat.pattern: a parse error reached lowering"
