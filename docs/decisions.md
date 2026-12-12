@@ -1199,7 +1199,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0066 · Methods of a generic type, and of one instantiation
 
-- **Status:** proposed (M6); changes D0013 and D0057, so it needs Josh's review
+- **Status:** accepted; changes D0013 and D0057
 - **Context:** M6 types method calls, so the prelude must declare the methods the corpus
   calls on `String`, `List[T]`, `Map[K, V]` and the rest (coverage.md, Library surface). A
   method on every list needs the list's `T` in its signature. Some methods exist only
@@ -1240,6 +1240,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   Swift spells the same idea `extension Array where Element == String`, and Rust spells it
   `impl Vec<String>`. Here the instantiation goes in the `extend` line, which needs no
   new syntax.
+- **Josh Says:** Approved at the M6 gate.
 
 ## D0067 · Regex captures are typed fields
 
