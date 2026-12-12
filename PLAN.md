@@ -270,6 +270,20 @@ This milestone binds every name in the corpus to exactly one definition.
 
 **Gate:** the corpus resolves cleanly, and every resolution error code has a cram test showing its fix.
 
+**Done 2026-12-11.** Deviations and notes:
+
+- The standard library is Mori source in `stdlib/`, embedded in the binary (D0057). Built-ins have no bodies there, and only there. It declares what resolution reaches: types, constructors, constants, free functions and `fn T.name` functions. Methods, and the bodies of `Eq`, `Ord`, `Json`, `IntoResponse` and `Actor`, arrive with M6. The http `Method` variants and `Response.created`'s signature are guesses until a program needs more.
+- Writing the prelude surfaced three clashes, settled as decision records: D0058 builds `CallError` and `EvalError` on `ExitReason`, D0059 renames `PI` to the constant `pi`, and D0060 keeps `env`, `print` and `stdin` out of a script's functions. D0061 records the shadowing default. shapes, plugin-sandbox, the design and the README changed to match; no other corpus file did.
+- `mori check` ships here, running the parser and the resolver, with `--json`; M6 adds types to it. `mori query` is a command group, with `def` its first subcommand.
+- The regex parser runs in the lexer, as string escapes do, so `mori parse` reports bad patterns too (E0039, E0040). A plain `(...)` group is an error, since it would capture text no name can reach.
+- Uses are keyed by file and the name's start offset rather than by node id, which also covers record puns, which have no node of their own. M6 reads bindings from `Program.uses`, type applications from `Program.type_apps`, and each module's visible extensions from `Program.visible_extensions`.
+- What only types can decide waits for M6: methods and fields on values (so the design's `m.usr` capture error is M6's), two visible extensions adding one method, assignment to a `let` or to a captured `var` (D0043), a pattern's arity, and how many type arguments a generic takes. Capture names do get did-you-mean, as unknown names in a match arm.
+- An `it` inside a block that declares parameters is the enclosing block's `it`, which D0009 allows: only nested blocks that both bind `it` conflict.
+- D0037's header rule is checked for imported modules only (E0056). A program's own header is free, as with bank-transfer's `module Bank`.
+- Warnings have their own numbering: W0001 is the `"{name}"` hint.
+- Four codes have no fix, because no single edit is right: a private name (E0045; making it `pub` is the other module's decision), an import cycle (E0046), a name defined twice (E0047) and an opaque constructor outside its module (E0051). Their cram tests show the error and its notes. Every other resolution code's fix is applied by a unit test, which resolves the result again.
+- A QCheck property deletes random spans of corpus files and checks the resolver never raises.
+
 ### M6 · Type checker
 
 This is the largest milestone, so run it as eight steps with a commit and green tests after each.

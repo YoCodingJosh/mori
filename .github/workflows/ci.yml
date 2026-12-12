@@ -29,3 +29,6 @@ jobs:
 
       # The M4 gate: every corpus and stdlib file is committed in the canonical Mori style.
       - run: opam exec -- dune exec mori -- fmt --check examples/ stdlib/
+
+      # The M5 gate: every corpus program resolves cleanly.
+      - run: opam exec -- dune exec mori -- check examples/*.mori examples/lib/*.mori
