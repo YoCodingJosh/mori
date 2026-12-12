@@ -314,8 +314,13 @@ let item (i : item) =
           @ members ms)
     | I_test { test_name; test_body; _ } ->
         tagged "test" (atom (S.quote test_name) :: body test_body)
-    | I_const { const_name; annot; value } ->
-        tagged "const" (pub @ [ name const_name ] @ opt type_ annot @ opt expr value)
+    | I_const { const_owner; const_name; annot; value } ->
+        let full =
+          match const_owner with
+          | Some o -> atom (o.text ^ "." ^ const_name.text)
+          | None -> name const_name
+        in
+        tagged "const" (pub @ [ full ] @ opt type_ annot @ opt expr value)
     | I_extern { abi; library; functions } ->
         tagged "extern"
           (pub

@@ -2,7 +2,8 @@
    before any body is resolved, so items can refer to each other in any order (D0012).
    Types, protocols and actors share the type namespace; functions, constructors and
    constants the value namespace, where functions may share a name if their labels
-   differ (D0007, D0061); `fn T.name` goes in `T`'s namespace (D0013). *)
+   differ (D0007, D0061); `fn T.name` and `const T.name` go in `T`'s namespace (D0013,
+   D0070). *)
 
 open Mori_diag
 open Mori_syntax
@@ -83,8 +84,8 @@ let header_labels (params : param list) =
       | Param { label = None; name; _ } -> Some (Some name.text))
     params
 
-type pending = { owner : name; fn : Def.t }
-(** A [fn T.name], placed once every type in the module is known. *)
+type pending = { owner : name; member : Def.t }
+(** A [fn T.name] or [const T.name], placed once every type in the module is known. *)
 
 (* An [extend T] block's methods, which [Program.module_] keeps for the files that see them
    (D0038). [T] is checked when the walk resolves the block. *)
@@ -132,8 +133,8 @@ let item prog (m : P.module_) (i : item) : pending list =
       add_to prog m.values (def ~site:n.span n.text (fn_kind f ~owner:None));
       []
   | I_fn ({ fn_name = Fn_in_type { type_name; name }; _ } as f) ->
-      let fn = def ~site:name.span name.text (fn_kind f ~owner:(Some type_name.text)) in
-      [ { owner = type_name; fn } ]
+      let member = def ~site:name.span name.text (fn_kind f ~owner:(Some type_name.text)) in
+      [ { owner = type_name; member } ]
   | I_fn { fn_name = Fn_sigil n; _ } ->
       let d = def ~site:n.span n.text Sigil in
       P.defined prog d;
@@ -184,9 +185,11 @@ let item prog (m : P.module_) (i : item) : pending list =
         (def ~site:actor_name.span actor_name.text
            (Actor { header = Option.map header_labels header }));
       []
-  | I_const { const_name; _ } ->
+  | I_const { const_owner = None; const_name; _ } ->
       add_to prog m.values (def ~site:const_name.span const_name.text Const);
       []
+  | I_const { const_owner = Some owner; const_name; _ } ->
+      [ { owner; member = def ~site:const_name.span const_name.text Const } ]
   | I_extern { functions; _ } ->
       List.iter
         (fun (member : member) ->
@@ -204,15 +207,16 @@ let item prog (m : P.module_) (i : item) : pending list =
       []
   | I_impl _ | I_derive _ | I_test _ | I_error -> []
 
-(** Builds [m]'s tables. A [fn T.name] for one of [m]'s own types goes in that type's namespace; the
-    walk reports the others, once it can tell an unknown type from another module's. *)
+(** Builds [m]'s tables. A [fn T.name] or [const T.name] for one of [m]'s own types goes in that
+    type's namespace; the walk reports the others, once it can tell an unknown type from another
+    module's. *)
 let module_ prog (m : P.module_) =
   let pending =
     List.concat_map (function Top_item i -> item prog m i | Top_stmt _ -> []) m.file.top
   in
   List.iter
-    (fun { owner; fn } ->
+    (fun { owner; member } ->
       match Hashtbl.find_opt m.types owner.text with
-      | Some t -> add_to prog (P.namespace prog t) fn
+      | Some t -> add_to prog (P.namespace prog t) member
       | None -> ())
     pending

@@ -253,7 +253,12 @@ and item_kind =
       members : member list;
     }
   | I_test of { test_name : string; name_span : Span.t; test_body : body }
-  | I_const of { const_name : name; annot : type_expr option; value : expr option }
+  | I_const of {
+      const_owner : name option;  (** [Some Money] for [const Money.zero] (D0070) *)
+      const_name : name;
+      annot : type_expr option;
+      value : expr option;
+    }
       (** [value] is [None] for a value the runtime provides, only in the standard library (D0057)
       *)
   | I_extern of { abi : string; library : string option; functions : member list }

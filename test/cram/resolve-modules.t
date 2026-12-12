@@ -69,7 +69,7 @@ type's constructor works only in its own (D0023).
     |                          ^^^^^
     = note: only `pub` names can be used outside `lib/money`
   
-  error[E0044]: `Response` has no function `txt`
+  error[E0044]: `Response` has no function or constant `txt`
    --> members.mori:3:22
     |
   3 | let reply = Response.txt("ok")

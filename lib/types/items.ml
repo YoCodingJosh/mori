@@ -264,7 +264,7 @@ let signatures (env : Env.t) (m : P.module_) =
               Hashtbl.replace env.handlers d.id
                 (List.map (handler_of env) (member_handlers members)))
             (type_def m protocol_name)
-      | I_const { const_name; annot; value } -> (
+      | I_const { const_name; annot; value; const_owner = _ } -> (
           match Env.def_at env const_name.span with
           | None -> ()
           | Some d ->

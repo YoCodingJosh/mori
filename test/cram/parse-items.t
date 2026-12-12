@@ -221,3 +221,13 @@ function with no body and a constant with a type and no value. Each ends its lin
   (fn pub List.length (params self) (-> Int))
   (fn pub print (params (_ text String)))
   (const pub stdin Stdio)
+
+A constant may live in a type's namespace, as a function may (D0070).
+
+  $ cat > owned.mori <<'EOF'
+  > const Money.zero: Money = Money { cents: 0 }
+  > pub const Int.max: Int
+  > EOF
+  $ mori parse owned.mori
+  (const Money.zero Money (record Money (cents 0)))
+  (const pub Int.max Int)

@@ -191,6 +191,10 @@ let%expect_test "built-in declarations keep their shape" =
     pub const env: Env
     |}]
 
+let%expect_test "a constant in a type's namespace keeps its owner (D0070)" =
+  show "const  Money . zero :Money=Money { cents: 0 }";
+  [%expect {| const Money.zero: Money = Money { cents: 0 } |}]
+
 let%expect_test "a file with errors is not formatted" =
   show "fn f( {";
   [%expect

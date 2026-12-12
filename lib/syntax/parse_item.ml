@@ -392,15 +392,24 @@ let test p : item_kind =
 
 let const p : item_kind =
   ignore (P.advance p);
+  (* `const Money.zero` puts the constant in `Money`'s namespace (D0070). *)
+  let const_owner =
+    match ((P.peek p).kind, (P.peek_nth p 1).kind) with
+    | Upper type_name, Punct Dot ->
+        let t = P.advance p in
+        ignore (P.advance p);
+        Some { text = type_name; span = t.span }
+    | _ -> None
+  in
   match C.lower_name p ~what:"a constant's name" with
   | None -> I_error
   | Some const_name ->
       let annot = if P.eat p Colon then Some (T.type_ p) else None in
       if Option.is_some annot && (not (P.at p Assign)) && line_ends p then
-        I_const { const_name; annot; value = None }
+        I_const { const_owner; const_name; annot; value = None }
       else begin
         ignore (C.expect p Assign);
-        I_const { const_name; annot; value = Some (E.expr p) }
+        I_const { const_owner; const_name; annot; value = Some (E.expr p) }
       end
 
 (* `extern "C" from "z" { ... }`. `from` is an ordinary name except here (D0054). *)

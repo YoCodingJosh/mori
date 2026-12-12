@@ -196,10 +196,11 @@ let item ctx (item : item) =
     | I_test { name_span; test_body; _ } ->
         let body = E.broken_body ctx test_body in
         text "test " ^^ text (Tr.slice ctx name_span) ^^ text " " ^^ body
-    | I_const { const_name; annot; value } ->
+    | I_const { const_owner; const_name; annot; value } ->
         let annot = E.annotation ctx annot in
         let value = match value with Some v -> text " = " ^^ E.expr ctx v | None -> empty in
-        text "const " ^^ Leaf.name const_name ^^ annot ^^ value
+        let owner = match const_owner with Some o -> text (o.text ^ ".") | None -> empty in
+        text "const " ^^ owner ^^ Leaf.name const_name ^^ annot ^^ value
     | I_extern { library; functions; _ } ->
         (* The tree keeps the ABI and library as text; their tokens give the source. *)
         let extern = Tr.find_from ctx item.span.start (Keyword Extern) in

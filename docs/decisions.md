@@ -1309,7 +1309,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0069 · What a hole reports
 
-- **Status:** accepted (M6 default); the `Money.zero()` reading needs Josh's review
+- **Status:** accepted (M6 default)
 - **Context:** The design says a `todo` reports "its expected type and the in-scope values
   that fit", and gives one example report, with `in scope` and `candidates` lines. It does
   not say which values count as fitting, what a candidate is, or whether a hole stops a
@@ -1323,17 +1323,42 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     a candidate calls a method on.
   - **candidates** are expressions one step away, at most five, in this order: a method on
     a local value whose arguments are other local values, nearest receiver first; a function
-    in the type's namespace that takes nothing, as `Money.zero()`; a constructor that takes
-    nothing, as `None`. An operator protocol's methods, such as `plus`, are written as the
+    in the type's namespace that takes nothing, as `Money.empty()`, or a constant there, as
+    `Money.zero`; a constructor that takes nothing, as `None`. An operator protocol's methods, such as `plus`, are written as the
     operator, so they are not candidates.
-  - The design's `Money.zero` is read as a function that takes nothing, written
-    `Money.zero()`.
+  - A constant in the type's namespace is a candidate as written, as `Money.zero` (D0070).
   - A hole whose type nothing fixes says so and offers nothing. A hole whose type is only
     partly known names what is known. A hole whose type is an error is silent, since the
     error is already reported.
   - A diagnostic may carry details, lines shown as `= heading: text` before its notes, and
     under `details` in JSON.
-- **Consequences:** The report matches the design's example except for `Money.zero()`, and
-  one column of indentation that the design's hand-written example has and every rendered
-  diagnostic lacks. Candidates take one step, so a hole that needs two, such as
+- **Consequences:** The report matches the design's example except for one column of
+  indentation that the design's hand-written example has and every rendered diagnostic
+  lacks. Candidates take one step, so a hole that needs two, such as
   `tax.apply(to: subtotal) + subtotal`, lists only the parts.
+- **Amended at the M6 gate:** at first the design's `Money.zero` was read as a function,
+  written `Money.zero()`, since nothing else could hold it. Josh accepted constants in a
+  type's namespace (D0070), so the example's `Money.zero` is a constant and the report
+  writes it as the design does.
+
+## D0070 · Constants in a type's namespace
+
+- **Status:** accepted
+- **Context:** The design's hole report offers `Money.zero` as a candidate, but a constant's
+  name was lowercase and unqualified (D0052, D0059), so `Money.zero` could only be a
+  function called as `Money.zero()`. Swift's `Int.max`, Rust's associated constants and
+  Kotlin's companion objects put such values with their type. At the M6 gate Josh accepted
+  them, if they made sense.
+- **Decision:**
+  - `const T.name: Type = value` puts a constant in type `T`'s namespace, read as `T.name`.
+    It mirrors `fn T.name` (D0013): it is for the module's own types (E0055 otherwise; an
+    extension holds only methods), `pub` works as for functions, and a `pub const` gives
+    its type (D0052).
+  - A name in a type's namespace is a function or a constant, not both (E0047).
+  - A constant is computed while compiling, as any `const` is. M6 checks its type; M7's
+    interpreter computes it.
+  - The prelude's `pi` stays a plain constant (D0059). Constants such as `Int.max` and
+    `Duration.zero` come when a program needs them.
+- **Consequences:** A type's natural values, such as zero, sit with the type and read
+  without parentheses. The hole report's candidates include them, so it matches the
+  design's example.

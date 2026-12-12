@@ -27,12 +27,10 @@ no error, so the check passes.
   >   }
   > }
   > 
-  > fn Money.zero() -> Money {
-  >   Money { cents: 0 }
-  > }
+  > const Money.zero: Money = Money { cents: 0 }
   > 
   > fn Money.sum(amounts: List[Money]) -> Money {
-  >   amounts.fold(Money.zero()) { total, amount -> total + amount }
+  >   amounts.fold(Money.zero) { total, amount -> total + amount }
   > }
   > 
   > fn TaxTable.apply(self, to amount: Money) -> Money {
@@ -46,7 +44,7 @@ no error, so the check passes.
   3 |   subtotal + todo
     |              ^^^^ expected Money
     = in scope: subtotal: Money, tax: TaxTable
-    = candidates: tax.apply(to: subtotal), Money.zero()
+    = candidates: tax.apply(to: subtotal), Money.zero
   
 
 A hole whose type nothing fixes says so, and offers nothing.

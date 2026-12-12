@@ -96,7 +96,8 @@ let constructor (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
                      (Printf.sprintf "`%s` is a type, not a value" q.name.text));
               None))
 
-(** The functions named [field] in type [t]'s namespace that [ctx] may call. *)
+(** The functions or constant named [field] in type [t]'s namespace that [ctx] may use (D0013,
+    D0070). *)
 let static (ctx : Ctx.t) (t : Def.t) (field : Ast.name) =
   let table = P.namespace ctx.prog t in
   match P.values_of table field.text with
@@ -107,7 +108,7 @@ let static (ctx : Ctx.t) (t : Def.t) (field : Ast.name) =
       let label, fixes = Hints.did_you_mean field.span suggestion in
       Ctx.report ctx
         (Diagnostic.error Codes.not_in_module field.span
-           (Printf.sprintf "`%s` has no function `%s`" t.name field.text)
+           (Printf.sprintf "`%s` has no function or constant `%s`" t.name field.text)
            ?label ~fixes);
       []
   | defs -> (

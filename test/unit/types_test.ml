@@ -1458,7 +1458,8 @@ fn name(m: Method) -> String {
   }
 }
 |};
-  [%expect {|
+  [%expect
+    {|
     error[E0073]: `match` does not cover `http.Other(_)`
      --> /p/main.mori:3:9
       |
@@ -2241,6 +2242,7 @@ let%expect_test "fixes leave code that checks" =
       "type Inner = { n: Int }\ntype Outer = | Wrap(Inner) derive(Eq)\n";
       "protocol L {\n  on hear(line: String)\n  on count() -> Int\n}\nactor A: L {\n}\n";
       "actor W {\n  on watch(_ r: Ref[Actor]) { monitor(r) }\n}\n";
+      "type Money = { cents: Int }\npub const Money.cent = Money { cents: 1 }\n";
       "actor S {\n\
       \  on put(_ k: String) {}\n\
        }\n\
@@ -2377,6 +2379,9 @@ let%expect_test "fixes leave code that checks" =
         todo
       }
     }
+    E0064 ->
+    type Money = { cents: Int }
+    pub const Money.cent: Money = Money { cents: 1 }
     E0089,E0090 ->
     actor S {
       on put(_ k: String) {}

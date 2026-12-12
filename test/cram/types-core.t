@@ -176,6 +176,64 @@ A `pub const` writes its type, and constants cannot need each other's values (D0
   
   [1]
 
+A constant in a type's namespace is read as `Money.zero` (D0070). It is for the module's
+own types, and shares the namespace with the type's functions.
+
+  $ cat > owned.mori <<'MORI'
+  > type Money = { cents: Int }
+  > const Money.zero: Money = Money { cents: 0 }
+  > fn Money.zero() -> Money { Money.zero }
+  > const Int.answer = 42
+  > MORI
+  $ mori check owned.mori
+  error[E0047]: `zero` is defined twice
+   --> owned.mori:3:10
+    |
+  2 | const Money.zero: Money = Money { cents: 0 }
+    |             ---- first defined here
+  3 | fn Money.zero() -> Money { Money.zero }
+    |          ^^^^
+    = note: give one of them another name
+  
+  error[E0055]: `Int` is defined in `std/prelude`, not this module
+   --> owned.mori:4:7
+    |
+  4 | const Int.answer = 42
+    |       ^^^
+    = note: `const Int.name` is only for the module's own types; another module's constant goes in a plain `const` (D0070)
+  
+  [1]
+  $ cat > owned-types.mori <<'MORI'
+  > type Money = { cents: Int }
+  > const Money.zero: Money = Money { cents: 0 }
+  > pub const Money.cent = Money { cents: 1 }
+  > let total: Money = Money.zero
+  > let count: Int = Money.zero
+  > let called = Money.zero()
+  > MORI
+  $ mori check owned-types.mori
+  error[E0064]: public constant `cent` has no type
+   --> owned-types.mori:3:17
+    |
+  3 | pub const Money.cent = Money { cents: 1 }
+    |                 ^^^^
+    = note: a `pub const` gives its type, as a public function does (D0052)
+    = help: write its type, `Money`
+  
+  error[E0057]: expected `Int`, found `Money`
+   --> owned-types.mori:5:18
+    |
+  5 | let count: Int = Money.zero
+    |                  ^^^^^^^^^^ expected `Int`
+  
+  error[E0059]: `Money` is not a function
+   --> owned-types.mori:6:14
+    |
+  6 | let called = Money.zero()
+    |              ^^^^^^^^^^ called here
+  
+  [1]
+
 `mori query type` prints the type of the expression at a position.
 
   $ cat > query.mori <<'MORI'

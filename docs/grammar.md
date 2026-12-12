@@ -168,7 +168,7 @@ item       = { doc_comment } [ "pub" ]
 
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
-const_item = "const" LOWER_IDENT [ ":" type ] "=" expr ;
+const_item = "const" [ UPPER_IDENT "." ] LOWER_IDENT [ ":" type ] "=" expr ;
 extern_item = "extern" STRING [ "from" STRING ] "{" { { doc_comment } extern_fn } "}" ;
 extern_fn  = "fn" LOWER_IDENT "(" [ params ] ")" [ "->" type ] ;
 params     = param { "," param } [ "," ] ;
@@ -207,6 +207,9 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 - `comptime fn ~name` defines a sigil (D0024).
 - A `const` is computed while compiling, and every function in the file sees it. A
   `pub const` gives its type (D0052).
+- `const T.name` puts a constant in type `T`'s namespace, read as `T.name`, as
+  `Money.zero`. Like `fn T.name`, it is for the module's own types, and one name in the
+  namespace is a function or a constant, not both (D0070).
 - `extern "C" from "z" { ... }` declares C functions without bodies, found in the library
   `libz`. `from` is not a keyword: it means this only between the ABI string and the `{`.
   Calling an extern function needs `unsafe` (D0054).

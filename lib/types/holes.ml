@@ -2,8 +2,8 @@
    runs while incomplete, and reaching one crashes. Once every body is checked, each hole
    reports the type it needs, the values in scope that fit, and expressions one step away
    that fill it: a method on a value in scope whose arguments are other values in scope, a
-   function in the type's namespace that takes nothing, or a constructor that takes
-   nothing.
+   constant in the type's namespace or a function there that takes nothing, or a
+   constructor that takes nothing.
 
    Candidates are tried on fresh copies of each signature against types with no unknowns
    left, so trying one binds only its own fresh variables and changes no type the program
@@ -120,24 +120,30 @@ let method_calls (env : Env.t) (m : P.module_) ~expected all =
 let reachable (m : P.module_) (d : Def.t) =
   d.module_path = m.path || d.module_path = "std/prelude" || d.pub
 
-(* `Money.zero()`: functions in the namespace of [expected]'s type that take nothing and
-   give it. *)
+(* `Money.zero` and `Money.empty()`: constants in the namespace of [expected]'s type, and
+   functions there that take nothing, that give it (D0070). *)
 let namespace_calls (env : Env.t) (m : P.module_) ~expected =
   match Ty.repr expected with
   | Con (t, _) when reachable m t -> (
       match Hashtbl.find_opt env.prog.namespaces t.id with
       | None -> []
       | Some table ->
+          let gives scheme = Env.instantiate env ~level:1 scheme in
           Hashtbl.fold (fun _ defs acc -> defs @ acc) table []
+          |> List.filter (fun (d : Def.t) -> d.module_path = m.path || d.pub)
           |> List.filter_map (fun (d : Def.t) ->
               match (d.kind, Hashtbl.find_opt env.values d.id) with
-              | Fn { method_ = false; labels = []; _ }, Some scheme
-                when d.module_path = m.path || d.pub -> (
-                  match Ty.repr (Env.instantiate env ~level:1 scheme) with
+              | Const, Some scheme when unifies env (gives scheme) expected ->
+                  Some (Printf.sprintf "%s.%s" t.name d.name)
+              | Fn { method_ = false; labels = []; _ }, Some scheme -> (
+                  match Ty.repr (gives scheme) with
                   | Fn ([], result) when unifies env result expected ->
                       Some (Printf.sprintf "%s.%s()" t.name d.name)
                   | Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error -> None)
-              | _, (Some _ | None) -> None)
+              | ( ( Const | Fn _ | Module _ | Type _ | Protocol | Actor _ | Type_param
+                  | Constructor _ | Sigil | Local _ | Field ),
+                  (Some _ | None) ) ->
+                  None)
           |> List.sort compare)
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
 

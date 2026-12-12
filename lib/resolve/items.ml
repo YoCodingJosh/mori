@@ -116,6 +116,25 @@ let fn_in_type (ctx : Ctx.t) (i : item) (f : fn_def) ~(owner : name) ~(name : na
              ~fixes:(into_extension i f ~owner ~name))
     | None -> Hints.unknown_type ctx owner.text owner.span
 
+(* `const T.name` is for the module's own types, as `fn T.name` is; an extension holds only
+   methods, so another module's type cannot take one (D0070). *)
+let const_owner_check (ctx : Ctx.t) (owner : name) =
+  if not (Hashtbl.mem ctx.m.types owner.text) then
+    match Scope.find_type ctx.scope owner.text with
+    | Some (_, d) ->
+        P.use ctx.prog owner.span (One d);
+        Ctx.report ctx
+          (Diagnostic.error Codes.foreign_type owner.span
+             (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
+             ~notes:
+               [
+                 Printf.sprintf
+                   "`const %s.name` is only for the module's own types; another module's constant \
+                    goes in a plain `const` (D0070)"
+                   owner.text;
+               ])
+    | None -> Hints.unknown_type ctx owner.text owner.span
+
 (* An extension of the module's own type becomes `fn T.name` items: the `extend T {` line
    and its `}` go, and each function's name gains `T.`. *)
 let out_of_extension (ctx : Ctx.t) (i : item) (t : Def.t) (members : member list) =
@@ -393,7 +412,8 @@ let item (ctx : Ctx.t) (i : item) =
   | I_actor { header; protocols; members = ms; actor_name } ->
       actor ctx ~name:actor_name ~header ~protocols ms
   | I_test { test_body; _ } -> Walk.body ctx test_body
-  | I_const { const_name; annot; value } ->
+  | I_const { const_owner; const_name; annot; value } ->
+      Option.iter (const_owner_check ctx) const_owner;
       Option.iter (Annot.type_expr ctx) annot;
       (match value with
       | Some v -> Walk.expr ctx v
