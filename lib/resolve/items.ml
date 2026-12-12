@@ -1,0 +1,284 @@
+(* The walk over items: each one's signature and body in a scope of its own, under the
+   module's items and the prelude. Methods see `self`; protocols, impls and derives see
+   `Self` (D0044); an actor's handlers see its header, its fields and `State` (D0041,
+   D0053). The rules that depend on where an item is also live here: built-ins only in
+   the standard library (D0057), `fn T.name` only for the module's own types and
+   `extend` only for another's (D0013). *)
+
+open Mori_diag
+open Mori_syntax
+open Ast
+module P = Program
+
+let has_self (f : fn_def) =
+  List.exists
+    (fun (p : param) -> match p.param with Self_param _ -> true | Param _ -> false)
+    f.params
+
+(* Where `self` would go in a function that could be a method and is not one. *)
+let self_fix (ctx : Ctx.t) (f : fn_def) (name : name) =
+  if has_self f then None
+  else
+    match f.params with
+    | p :: _ -> Some (Diagnostic.replace (Span.point ~file:p.span.file p.span.start) "self, ")
+    | [] -> (
+        match String.index_from_opt ctx.m.src.text name.span.stop '(' with
+        | Some i -> Some (Diagnostic.replace (Span.point ~file:name.span.file (i + 1)) "self")
+        | None -> None)
+
+let fn_name_span (f : fn_def) =
+  match f.fn_name with Fn_plain n | Fn_sigil n | Fn_in_type { name = n; _ } -> n
+
+let params (ctx : Ctx.t) frame (ps : param list) =
+  List.iter
+    (fun (p : param) ->
+      match p.param with
+      | Self_param { var_ } ->
+          ignore (Ctx.bind_value ctx frame ~span:p.span "self" (Local { var = var_ }))
+      | Param { name; annot; _ } ->
+          Annot.type_expr ctx annot;
+          ignore (Ctx.bind_value ctx frame ~span:name.span name.text (Local { var = false })))
+    ps
+
+(** A function's type parameters and parameters enclose its body (D0061). [method_like] says whether
+    it could take [self], for the fix when its body uses [self] without it. *)
+let fn_def (ctx : Ctx.t) ~method_like (f : fn_def) =
+  let frame, inner = Ctx.push ctx in
+  Annot.type_params inner frame f.type_params;
+  params inner frame f.params;
+  Option.iter (Annot.type_expr inner) f.result;
+  let fix = if method_like then self_fix ctx f (fn_name_span f) else None in
+  Option.iter (Walk.body { inner with self_site = Some { fix; reported = false } }) f.fn_body
+
+let handler (ctx : Ctx.t) (h : handler) =
+  let frame, inner = Ctx.push ctx in
+  params inner frame h.params;
+  Option.iter (Annot.type_expr inner) h.result;
+  Option.iter (Walk.body inner) h.body
+
+(** {1 Built-ins (D0057)} *)
+
+(* [message] says what is missing; [fix] is the offset and text of a hole that fills it. *)
+let built_in (ctx : Ctx.t) (span : Span.t) message ~fix =
+  if not ctx.m.std then
+    Ctx.report ctx
+      (Diagnostic.error Codes.built_in_outside_std span message
+         ~notes:
+           [ "only the standard library declares built-ins, which the runtime provides (D0057)" ]
+         ~fixes:
+           (Option.to_list
+              (Option.map
+                 (fun (at, text) ->
+                   Diagnostic.fix "fill it in with a hole"
+                     [ Diagnostic.replace (Span.point ~file:span.file at) text ])
+                 fix)))
+
+let body_hole = " { todo }"
+
+(** {1 Owners of functions} *)
+
+(* `fn T.name` goes on a type of this module (D0013). *)
+let fn_in_type (ctx : Ctx.t) (owner : name) =
+  if not (Hashtbl.mem ctx.m.types owner.text) then
+    match Scope.find_type ctx.scope owner.text with
+    | Some (_, d) ->
+        P.use ctx.prog owner.span (One d);
+        Ctx.report ctx
+          (Diagnostic.error Codes.foreign_type owner.span
+             (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
+             ~notes:
+               [
+                 Printf.sprintf
+                   "`fn %s.name` is only for the module's own types; add methods to another \
+                    module's type with `extend %s { ... }` (D0013)"
+                   owner.text owner.text;
+               ])
+    | None -> Hints.unknown_type ctx owner.text owner.span
+
+(* `extend T` is for another module's type (D0013), and cannot add what [T] already has
+   (D0038). *)
+let extension (ctx : Ctx.t) (extended : type_expr) =
+  match Annot.named_type ctx extended with
+  | None -> ()
+  | Some t when t.module_path = ctx.m.path ->
+      Ctx.report ctx
+        (Diagnostic.error Codes.foreign_type extended.span
+           (Printf.sprintf "`%s` is defined in this module" t.name)
+           ~notes:
+             [
+               Printf.sprintf
+                 "`extend` is for another module's type; write this module's methods as `fn \
+                  %s.name(self, ...)` (D0013)"
+                 t.name;
+             ])
+  | Some t ->
+      let own = P.namespace ctx.prog t in
+      List.iter
+        (fun (d : Def.t) ->
+          match d.kind with
+          | Fn { owner = Some owner; labels; _ } when owner = t.name -> (
+              let same (e : Def.t) =
+                match e.kind with
+                | Fn f -> f.labels = labels
+                | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Const
+                | Sigil | Local _ | Field ->
+                    false
+              in
+              match (List.find_opt same (P.values_of own d.name), d.site) with
+              | Some first, Some span ->
+                  Ctx.report ctx
+                    (Diagnostic.error Codes.duplicate_definition span
+                       (Printf.sprintf "`%s` already has `%s`" t.name (Def.signature first))
+                       ~notes:[ "an extension adds methods a type does not have (D0038)" ])
+              | Some _, None | None, (Some _ | None) -> ())
+          | Fn _ | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Const
+          | Sigil | Local _ | Field ->
+              ())
+        ctx.m.extensions
+
+(** {1 Items} *)
+
+let members (ctx : Ctx.t) ~method_like (ms : member list) =
+  List.iter
+    (fun (m : member) ->
+      match m.member with
+      | M_fn f -> fn_def ctx ~method_like f
+      | M_handler h -> handler ctx h
+      | M_state { annot; init; _ } ->
+          Annot.type_expr ctx annot;
+          Walk.expr ctx init
+      | M_error -> ())
+    ms
+
+(* Inside a protocol, impl or derive, `Self` is the implementing type (D0044). *)
+let with_self (ctx : Ctx.t) (self : Def.t) =
+  let frame, inner = Ctx.push ctx in
+  Hashtbl.replace frame.types "Self" self;
+  (frame, inner)
+
+let record_fields (ctx : Ctx.t) (fields : record_field list) =
+  let frame = Scope.frame Local in
+  List.iter
+    (fun (f : record_field) ->
+      Annot.type_expr ctx f.field_type;
+      let d = Ctx.def ctx ~site:f.field_name.span f.field_name.text Field in
+      match Scope.bind_value frame d with
+      | Ok () -> ()
+      | Error first -> Ctx.rebound ctx first f.field_name.span f.field_name.text)
+    fields
+
+let type_item (ctx : Ctx.t) ~opaque ~(type_name : name) ~type_params ~type_body ~derives =
+  let frame, inner = Ctx.push ctx in
+  Annot.type_params inner frame type_params;
+  (match type_body with
+  | Variants vs ->
+      List.iter
+        (fun (v : variant) ->
+          List.iter (fun (f : variant_field) -> Annot.type_expr inner f.field_type) v.fields)
+        vs
+  | Record fields -> record_fields inner fields
+  | Alias t ->
+      (* The parser has reported an alias that is not opaque (E0032); its target would only
+         add errors about the same text. *)
+      if opaque then Annot.type_expr inner t
+  | Built_in ->
+      built_in ctx type_name.span
+        (Printf.sprintf "type `%s` has no definition" type_name.text)
+        ~fix:None);
+  List.iter (Annot.bound ctx) derives
+
+(** An actor's header and fields are in scope by name in its handlers and functions, with [State]
+    for the record of its fields (D0041, D0053). Its handlers are messages, reached through a [Ref],
+    so they bind no names here. *)
+let actor (ctx : Ctx.t) ~header ~protocols (ms : member list) =
+  List.iter (fun q -> ignore (Names.type_name ctx q)) protocols;
+  let frame, inner = Ctx.push ctx in
+  Option.iter (params inner frame) header;
+  let fields =
+    List.filter_map
+      (fun (m : member) ->
+        match m.member with
+        | M_state { state_name; annot; init } ->
+            Annot.type_expr inner annot;
+            Walk.expr inner init;
+            Some
+              (Ctx.bind_value inner frame ~span:state_name.span state_name.text
+                 (Local { var = true }))
+        | M_fn _ | M_handler _ | M_error -> None)
+      ms
+  in
+  let state =
+    Ctx.def inner "State" (Type { fields = Some fields; opaque = false; built_in = false })
+  in
+  Hashtbl.replace frame.types "State" state;
+  List.iter
+    (fun (m : member) ->
+      match m.member with
+      | M_fn ({ fn_name = Fn_plain n; _ } as f) ->
+          Collect.add_to ctx.prog frame.values
+            (Ctx.def inner ~site:n.span n.text (Collect.fn_kind f ~owner:None))
+      | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error -> ())
+    ms;
+  List.iter
+    (fun (m : member) ->
+      match m.member with
+      | M_fn f -> fn_def inner ~method_like:false f
+      | M_handler h ->
+          if Option.is_none h.body then
+            built_in inner h.handler_name.span
+              (Printf.sprintf "handler `%s` has no body" h.handler_name.text)
+              ~fix:(Some (m.span.stop, body_hole));
+          handler inner h
+      | M_state _ | M_error -> ())
+    ms
+
+let item (ctx : Ctx.t) (i : item) =
+  match i.item with
+  | I_fn f ->
+      (match f.fn_name with
+      | Fn_in_type { type_name; _ } -> fn_in_type ctx type_name
+      | Fn_plain _ | Fn_sigil _ -> ());
+      if Option.is_none f.fn_body then
+        built_in ctx (fn_name_span f).span
+          (Printf.sprintf "function `%s` has no body" (fn_name_span f).text)
+          ~fix:(Some (i.span.stop, body_hole));
+      let method_like =
+        match f.fn_name with Fn_in_type _ -> true | Fn_plain _ | Fn_sigil _ -> false
+      in
+      fn_def ctx ~method_like f
+  | I_type { type_name; type_params; type_body; derives; opaque } ->
+      type_item ctx ~opaque ~type_name ~type_params ~type_body ~derives
+  | I_protocol { type_params; members = ms; protocol_name = _ } ->
+      let self = Ctx.def ctx "Self" Type_param in
+      let frame, inner = with_self ctx self in
+      Annot.type_params inner frame type_params;
+      members inner ~method_like:true ms
+  | I_impl { protocol; target; members = ms } ->
+      Annot.type_expr ctx protocol;
+      let self =
+        Option.value (Annot.named_type ctx target) ~default:(Ctx.def ctx "Self" Type_param)
+      in
+      let _, inner = with_self ctx self in
+      members inner ~method_like:true ms
+  | I_derive { derived; target; members = ms } ->
+      Annot.bound ctx derived;
+      let frame, inner = Ctx.push ctx in
+      let t = Ctx.bind_type inner frame ~span:target.span target.text Type_param in
+      Hashtbl.replace frame.types "Self" t;
+      members inner ~method_like:true ms
+  | I_extend { extended; members = ms } ->
+      extension ctx extended;
+      members ctx ~method_like:true ms
+  | I_actor { header; protocols; members = ms; actor_name = _ } -> actor ctx ~header ~protocols ms
+  | I_test { test_body; _ } -> Walk.body ctx test_body
+  | I_const { const_name; annot; value } ->
+      Option.iter (Annot.type_expr ctx) annot;
+      (match value with
+      | Some v -> Walk.expr ctx v
+      | None ->
+          built_in ctx const_name.span
+            (Printf.sprintf "constant `%s` has no value" const_name.text)
+            ~fix:(Some (i.span.stop, " = todo")));
+      ()
+  | I_extern { functions; _ } -> members ctx ~method_like:false functions
+  | I_error -> ()

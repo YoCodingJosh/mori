@@ -1,9 +1,6 @@
 Each subcommand whose milestone has not landed names that milestone and exits
 with code 2. Remove a line here when its subcommand is implemented.
 
-  $ mori check hello.mori
-  mori check: not implemented yet (arrives in M6)
-  [2]
   $ mori run hello.mori
   mori run: not implemented yet (arrives in M7)
   [2]
@@ -12,8 +9,3 @@ with code 2. Remove a line here when its subcommand is implemented.
   [2]
 
 Stubs accept no arguments too, so they never fail with a usage error first.
-
-
-  $ mori check
-  mori check: not implemented yet (arrives in M6)
-  [2]

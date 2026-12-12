@@ -53,10 +53,18 @@ let parse_cmd =
   in
   Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ json $ paths)
 
+(* Until M6 adds types, checking resolves names: the syntax, every name's definition,
+   labels, visibility and imports. *)
 let check_cmd =
-  let doc = "Type-check files and report diagnostics." in
-  Cmd.v (Cmd.info "check" ~doc ~exits)
-    (stub ~name:"check" ~milestone:"M6" (files ~doc:"The Mori source files to check."))
+  let doc = "Check files and report diagnostics." in
+  let json =
+    Arg.(
+      value & flag
+      & info [ "json" ] ~doc:"Print the diagnostics as a JSON array on standard output.")
+  in
+  let paths = files ~doc:"The Mori source files to check." in
+  let run json paths = Check_command.run ~json paths in
+  Cmd.v (Cmd.info "check" ~doc ~exits:parse_exits) Term.(const run $ json $ paths)
 
 let fmt_cmd =
   let doc = "Format files in Mori's canonical style." in

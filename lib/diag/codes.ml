@@ -54,6 +54,32 @@ let misplaced_header = { id = "E0038"; title = "import or module header out of p
 let invalid_regex = { id = "E0039"; title = "invalid regex" }
 let capture_name = { id = "E0040"; title = "invalid capture name" }
 
+(* Name resolution (M5). *)
+
+let unknown_name = { id = "E0041"; title = "unknown name" }
+let unknown_type = { id = "E0042"; title = "unknown type" }
+let unknown_module = { id = "E0043"; title = "unknown module" }
+let not_in_module = { id = "E0044"; title = "name not found in a module or type" }
+let private_item = { id = "E0045"; title = "private name" }
+let import_cycle = { id = "E0046"; title = "import cycle" }
+let duplicate_definition = { id = "E0047"; title = "name defined twice" }
+let call_labels = { id = "E0048"; title = "labels that no function takes" }
+let ambiguous_call = { id = "E0049"; title = "call that could mean two functions" }
+let unknown_field = { id = "E0050"; title = "unknown field" }
+let opaque_constructor = { id = "E0051"; title = "opaque constructor outside its module" }
+
+let built_in_outside_std =
+  { id = "E0052"; title = "built-in declaration outside the standard library" }
+
+let nested_it = { id = "E0053"; title = "`it` in a block inside another that uses `it`" }
+let self_outside_method = { id = "E0054"; title = "`self` outside a method" }
+let foreign_type = { id = "E0055"; title = "function or extension on the wrong module's type" }
+let module_header = { id = "E0056"; title = "module header that does not match its file" }
+
+(* Warnings. Their codes start with W and are numbered on their own. *)
+
+let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
+
 let all =
   [
     unexpected_character;
@@ -96,4 +122,21 @@ let all =
     misplaced_header;
     invalid_regex;
     capture_name;
+    unknown_name;
+    unknown_type;
+    unknown_module;
+    not_in_module;
+    private_item;
+    import_cycle;
+    duplicate_definition;
+    call_labels;
+    ambiguous_call;
+    unknown_field;
+    opaque_constructor;
+    built_in_outside_std;
+    nested_it;
+    self_outside_method;
+    foreign_type;
+    module_header;
+    plain_string_braces;
   ]

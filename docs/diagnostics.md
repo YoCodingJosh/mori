@@ -1,7 +1,7 @@
 # Diagnostics as JSON
 
-`mori parse --json` (and, from M6, `mori check --json`) prints diagnostics as one JSON
-array on standard output, for agents and editors. This schema is stable: later versions may
+`mori parse --json` and `mori check --json` print diagnostics as one JSON array on
+standard output, for agents and editors. This schema is stable: later versions may
 add fields, but never rename or remove one or change what it means.
 
 ```json

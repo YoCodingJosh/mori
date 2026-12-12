@@ -1,2 +1,95 @@
-(* Name resolution: binds every name to one definition, builds module and
-   scope tables, and checks visibility and argument labels. Filled in by M5. *)
+(* Name resolution: binds every name to its definition. It loads the checked file with the
+   prelude and everything they import, builds each module's items frame, then walks every
+   module's bodies. A module sees its items and imports, under the prelude's `pub` names
+   (D0057); a script's statements also see `env`, `print` and `stdin` (D0060). *)
+
+open Mori_diag
+open Mori_syntax
+module P = Program
+
+type result = {
+  program : P.t;
+  main : P.module_;
+  sources : Source.t list;  (** every module loaded, the standard library's included *)
+  diagnostics : Diagnostic.t list;  (** in file order *)
+}
+
+(* The [pub] names of a std module, as a frame below a module's own. *)
+let public_frame kind (m : P.module_ option) =
+  let frame = Scope.frame kind in
+  Option.iter
+    (fun (m : P.module_) ->
+      Hashtbl.iter
+        (fun name (d : Def.t) -> if d.pub then Hashtbl.replace frame.types name d)
+        m.types;
+      Hashtbl.iter
+        (fun name ds ->
+          match List.filter (fun (d : Def.t) -> d.pub) ds with
+          | [] -> ()
+          | pub -> Hashtbl.replace frame.values name pub)
+        m.values)
+    m;
+  frame
+
+(* Each project module that an import reads has its header checked once (D0037). *)
+let check_headers prog =
+  let seen = Hashtbl.create 8 in
+  List.iter
+    (fun (m : P.module_) ->
+      List.iter
+        (fun (import : Ast.import) ->
+          let path = Load.path_text import in
+          match P.find_module prog path with
+          | Some target when (not target.std) && not (Hashtbl.mem seen path) ->
+              Hashtbl.replace seen path ();
+              Imports.check_header prog import target
+          | Some _ | None -> ())
+        m.file.imports)
+    (List.rev prog.P.order)
+
+let walk prog ~prelude ~script (m : P.module_) =
+  let below = if m.path = "std/prelude" then [] else [ prelude ] in
+  let ctx =
+    {
+      Ctx.prog;
+      m;
+      scope = m.items :: below;
+      it_block = None;
+      in_function = true;
+      script_frame = None;
+      self_site = None;
+    }
+  in
+  (* A script's statements run first, so a function's unknown name can say when the
+     statements bind it (D0012). *)
+  let ctx =
+    if P.is_script m then begin
+      let frame = Scope.frame Local in
+      let top = { ctx with scope = frame :: script :: ctx.scope; in_function = false } in
+      List.iter (function Ast.Top_stmt s -> Walk.stmt top frame s | Top_item _ -> ()) m.file.top;
+      { ctx with script_frame = Some frame }
+    end
+    else ctx
+  in
+  List.iter (function Ast.Top_item i -> Items.item ctx i | Top_stmt _ -> ()) m.file.top
+
+(** Resolves the file [path], whose text is [text], with imports read through [read] relative to
+    [root] (D0037). Source ids start at [first_file], so several results can be shown together. *)
+let resolve ~read ~root ?(first_file = 0) ~path text =
+  let prog = P.create ~read ~root ~first_file in
+  let src = Source.make ~id:(P.fresh_file prog) ~path text in
+  let prelude = Load.load prog ~stack:[] "std/prelude" in
+  let script = Load.load prog ~stack:[] "std/script" in
+  let module_path = Filename.remove_extension (Filename.basename path) in
+  let main = Load.add prog ~stack:[] ~path:module_path ~std:false src in
+  let modules = List.rev prog.order in
+  List.iter (fun (m : P.module_) -> m.items <- Imports.frame prog m) modules;
+  check_headers prog;
+  let prelude = public_frame Prelude prelude and script = public_frame Script script in
+  List.iter (walk prog ~prelude ~script) modules;
+  {
+    program = prog;
+    main;
+    sources = List.map (fun (m : P.module_) -> m.src) modules;
+    diagnostics = Diagnostic.sort prog.diagnostics;
+  }

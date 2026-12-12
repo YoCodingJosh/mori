@@ -1,0 +1,106 @@
+(* The state of one resolution: the modules loaded, the definitions made so far, what
+   each use binds to, and the diagnostics found. This is the one mutable record the
+   resolver threads through its passes, as CLAUDE.md asks of mutable state. *)
+
+open Mori_diag
+open Mori_syntax
+
+(** What a use of a name binds to: one definition, or a function's overloads when a name is used
+    without a call that picks one by its labels. *)
+type binding = One of Def.t | Overloads of Def.t list
+
+type module_ = {
+  path : string;  (** [std/json], [lib/inflect], or the checked file's name without [.mori] *)
+  src : Source.t;
+  file : Ast.file;
+  std : bool;
+  types : (string, Def.t) Hashtbl.t;  (** its own items in the type namespace *)
+  values : (string, Def.t list) Hashtbl.t;  (** its own items in the value namespace *)
+  sigils : (string, Def.t) Hashtbl.t;
+  mutable extensions : Def.t list;  (** the methods its [extend] blocks add (D0038) *)
+  mutable items : Scope.frame;  (** its items with what its imports bring in *)
+  mutable imports : module_ list;  (** the modules it imports, in any form *)
+}
+
+type t = {
+  read : string -> string option;  (** reads a project module's text, by path *)
+  root : string;  (** the source root that project imports are relative to (D0037) *)
+  mutable next_def : int;
+  mutable next_file : int;
+  modules : (string, module_) Hashtbl.t;
+  mutable order : module_ list;  (** in the order they were loaded, newest first *)
+  namespaces : (int, (string, Def.t list) Hashtbl.t) Hashtbl.t;
+      (** each type's functions, [fn T.name], keyed by the type's id *)
+  uses : (int * int, Span.t * binding) Hashtbl.t;
+      (** by file and the name's start offset; definitions bind their own names too *)
+  type_apps : (int * int, unit) Hashtbl.t;  (** [e[...]] nodes that apply types (D0005) *)
+  mutable diagnostics : Diagnostic.t list;
+}
+
+let create ~read ~root ~first_file =
+  {
+    read;
+    root;
+    next_def = 0;
+    next_file = first_file;
+    modules = Hashtbl.create 16;
+    order = [];
+    namespaces = Hashtbl.create 64;
+    uses = Hashtbl.create 1024;
+    type_apps = Hashtbl.create 16;
+    diagnostics = [];
+  }
+
+let report prog d = prog.diagnostics <- d :: prog.diagnostics
+
+let fresh_file prog =
+  let id = prog.next_file in
+  prog.next_file <- id + 1;
+  id
+
+let def prog (m : module_) ?site ?(pub = false) name kind : Def.t =
+  let id = prog.next_def in
+  prog.next_def <- id + 1;
+  { id; name; kind; site; module_path = m.path; pub }
+
+(** Records that the name at [span] means [binding]. A later record for the same name replaces an
+    earlier one, as when a call picks one of the overloads a name first bound to. *)
+let use prog (span : Span.t) binding =
+  Hashtbl.replace prog.uses (span.file, span.start) (span, binding)
+
+(** Records a definition's own name, so a query at a definition finds it. *)
+let defined prog (d : Def.t) = match d.site with Some span -> use prog span (One d) | None -> ()
+
+(** The functions in type [t]'s namespace, made on first use. *)
+let namespace prog (t : Def.t) =
+  match Hashtbl.find_opt prog.namespaces t.id with
+  | Some table -> table
+  | None ->
+      let table = Hashtbl.create 8 in
+      Hashtbl.replace prog.namespaces t.id table;
+      table
+
+let find_module prog path = Hashtbl.find_opt prog.modules path
+let values_of tbl name = Option.value (Hashtbl.find_opt tbl name) ~default:[]
+
+(** A module's definitions of [name] in either namespace, public or not. *)
+let defined_in (m : module_) name =
+  Option.to_list (Hashtbl.find_opt m.types name) @ values_of m.values name
+
+(** The name for qualified access: the last part of the path (D0037). *)
+let qualifier_of path =
+  match String.rindex_opt path '/' with
+  | Some i -> String.sub path (i + 1) (String.length path - i - 1)
+  | None -> path
+
+(** Whether the module's source is a script: a file with no [module] header. *)
+let is_script (m : module_) = Option.is_none m.file.module_name
+
+(** The extension methods visible in [m]: its own, and the [pub] ones of each module it imports, in
+    any form (D0038). M6 looks methods up here after the type's own namespace. *)
+let visible_extensions (m : module_) =
+  let imported = List.sort_uniq (fun (a : module_) b -> compare a.path b.path) m.imports in
+  m.extensions
+  @ List.concat_map
+      (fun (i : module_) -> List.filter (fun (d : Def.t) -> d.pub) i.extensions)
+      imported

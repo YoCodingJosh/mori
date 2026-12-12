@@ -13,8 +13,8 @@ The help lists every subcommand and documents exit code 2 for stubs.
          implemented yet exit with code 2.
   
   COMMANDS
-         check [OPTION]… [FILE]…
-             Type-check files and report diagnostics.
+         check [--json] [OPTION]… [FILE]…
+             Check files and report diagnostics.
   
          explain [OPTION]… [CODE]…
              Explain an error code, such as E0005, in long form.
