@@ -138,7 +138,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `BigInt` | plugin-sandbox (inside a plugin, in `plugin-sandbox.in`) |
 | Durations `250ms` | rate-limiter, traffic-light, http-retry |
 | `Instant` and `Duration` arithmetic (D0042) | rate-limiter, traffic-light, http-retry |
-| `**` and `PI` | shapes |
+| `**` and `pi` (D0059) | shapes |
 | List literals `[a, b]` | shapes, bank-transfer, config-loader, markdown-lite, frame-parser, game-of-life, inventory |
 | Indexing `xs[i]` | csv-to-json, todo-cli, chat-room, plugin-sandbox |
 | Map literals `%{ k => v }` | word-count (`%{}`), log-analyzer, inventory, kv-store, chat-room, url-shortener |
@@ -302,8 +302,8 @@ to provide. Each entry names its first user.
 
 - `Int` division `/` truncates toward zero; dividing by zero crashes. (calc)
 - `Float`: `sqrt()`, `to_fixed(_ places: Int) -> String` (rounding the exact binary value
-  to nearest, ties to even), and `PI`. `Float` implements `Ord` by IEEE 754 total order, so
-  sorting by a Float never fails. (shapes)
+  to nearest, ties to even), and the constant `pi` (D0059). `Float` implements `Ord` by
+  IEEE 754 total order, so sorting by a Float never fails. (shapes)
 - `Decimal`: exact `+` and `-`, comparison, `places() -> Int` (digits after the point, as
   written), and `to_fixed(_ places: Int) -> String`. (bank-transfer)
 - `Decimal` also has exact `*` and `sum()`, and shows with its places as written:

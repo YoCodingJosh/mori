@@ -14,7 +14,7 @@ protocol Measured {
 
   /// How much area each unit of boundary encloses, scaled so a circle scores 1.0.
   fn roundness(self) -> Float {
-    4.0 * PI * self.area() / self.perimeter() ** 2
+    4.0 * pi * self.area() / self.perimeter() ** 2
   }
 }
 
@@ -22,7 +22,7 @@ protocol Measured {
 impl Measured for Shape {
   fn area(self) -> Float {
     match self {
-      Circle(r)         -> PI * r ** 2
+      Circle(r)         -> pi * r ** 2
       Rect(w, h)        -> w * h
       Triangle(a, b, c) -> {
         // Heron's formula, from the three side lengths.
@@ -34,7 +34,7 @@ impl Measured for Shape {
 
   fn perimeter(self) -> Float {
     match self {
-      Circle(r)         -> 2.0 * PI * r
+      Circle(r)         -> 2.0 * pi * r
       Rect(w, h)        -> 2.0 * (w + h)
       Triangle(a, b, c) -> a + b + c
     }

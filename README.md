@@ -21,7 +21,7 @@ type Shape =
 
 fn area(shape: Shape) -> Float {
   match shape {
-    Circle(r)  -> PI * r ** 2
+    Circle(r)  -> pi * r ** 2
     Rect(w, h) -> w * h
   }
 }

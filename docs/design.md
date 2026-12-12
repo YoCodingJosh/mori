@@ -146,7 +146,7 @@ type User = { name: String, email: Email, joined: Date } derive(Eq, Show, Json)
 
 fn area(s: Shape) -> Float {
   match s {
-    Circle(r)  -> PI * r ** 2
+    Circle(r)  -> pi * r ** 2
     Rect(w, h) -> w * h
   }
 }

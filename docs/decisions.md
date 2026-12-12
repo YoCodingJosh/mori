@@ -132,7 +132,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0012 · Script structure
 
-- **Status:** accepted
+- **Status:** accepted; D0060 keeps `env`, `print` and `stdin` out of functions
 - **Context:** calc and json-pretty define types and functions, and their script statements
   call functions defined further down. json-pretty wanted a top-level `let width = 60` that
   its functions could read.
@@ -635,7 +635,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0041 · Actors
 
-- **Status:** accepted
+- **Status:** accepted; D0058 changes `CallError` to `Timeout | Ended(ExitReason)`
 - **Context:** rate-limiter, kv-store and job-queue are the first actor programs. The design
   shows an actor, the five ways to send to one, and a message protocol, and leaves the
   details open.
@@ -770,7 +770,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0047 · Supervisors, links and monitors
 
-- **Status:** accepted
+- **Status:** accepted; D0058 wraps `ExitReason` in `CallError`'s `Ended`
 - **Context:** The design names links, monitors and supervisors and sketches
   `Supervisor.start(strategy: supervisor.OneForOne, children: [worker(Store), ...])`, but
   `worker(RateLimiter, capacity: 100, ...)` passes an actor and its arguments as values,
@@ -829,7 +829,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0049 · Sandboxed evaluation
 
-- **Status:** accepted
+- **Status:** accepted; D0058 renames `EvalError`'s `Crashed` to `Failed`
 - **Context:** The design promises `Mori.eval(code, caps: [...])` under a reduction and
   memory budget. Mori has no type for "any capability", and the result needs a type.
 - **Decision:**
@@ -898,7 +898,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0052 · Module-level constants
 
-- **Status:** accepted
+- **Status:** accepted; D0059 declares the prelude's `pi`
 - **Context:** json-pretty wanted a shared `let width = 60` and wrote a function instead,
   because functions never see a script's top-level bindings (D0012). Josh likes the idea of
   module-level constants.
@@ -1015,3 +1015,102 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Labels read as English, as Swift's `sleep(for:)` does. A keyword label
   cannot be punned (D0046), since no binding can have a keyword's name. A parameter's own
   name is still an ordinary identifier.
+
+## D0057 · Built-in declarations in the standard library
+
+- **Status:** accepted
+- **Context:** M5 resolves `import std/json` against `stdlib/`, and the prelude is
+  `stdlib/prelude.mori` (PLAN.md), so the standard modules must exist as Mori files. Much of
+  the library has no body Mori can write: `Int` and `List` are primitive, `print` writes to a
+  file descriptor, and `json.decode` runs OCaml under the interpreter. The grammar requires a
+  top-level function to have a body and a type to have `=`. Josh chose bodiless declarations
+  over `extern "mori"` blocks and over tables written in OCaml.
+- **Decision:**
+  - In a file under `stdlib/`, a top-level `fn`, including `fn T.name`, may leave out its
+    body, and the runtime provides it. `type Name[T]` without `=` declares a built-in type,
+    whose values only built-in functions make and take apart. `const name: Type` without `=`
+    is a value the runtime provides. Anywhere else, each is an error.
+  - Every other rule holds in std files: `pub`, D0013 (`fn T.name` only for the module's own
+    types), D0014 and D0038.
+  - `stdlib/prelude.mori` is the prelude. Every module sees its `pub` names, except where the
+    module defines or imports the same name. `import std/json` reads `stdlib/json.mori`. The
+    compiler embeds `stdlib/`, so it works wherever `mori` is installed.
+  - The protocols that `derive` builds in, `Eq`, `Show`, `Json` and `IntoResponse` (D0050),
+    are prelude names, since a derive clause takes bare names.
+  - The prelude may import other std modules for its own signatures: `Env`'s `random` field
+    is `std/random`'s `Random`. A module's use of the prelude is not an import, so this is
+    no cycle under D0037.
+- **Consequences:** The library's surface is written, documented and resolved as Mori, like
+  any other module. M7 gives each bodiless declaration an OCaml primitive, and a test should
+  fail when one has none. User code still reaches C through `extern` (D0054).
+
+## D0058 · How a process ended, in the prelude
+
+- **Status:** accepted
+- **Context:** D0014 forbids two types in one module from sharing a constructor name, so the
+  resolver can bind constructors without types. The prelude's `CallError` (D0041),
+  `ExitReason` (D0047) and `EvalError` (D0049) each defined `Crashed(String)`, and the first
+  two also `Stopped`. Only plugin-sandbox names one of them. Josh chose to build the other
+  two on `ExitReason`.
+- **Decision:**
+  - `ExitReason` stays `Crashed(String) | Stopped`, as D0047 has it.
+  - `CallError` is `Timeout | Ended(ExitReason)`: a call fails because it timed out or
+    because the actor ended. `Ended(reason)` shows as its reason does, so the text stays
+    `timed out`, `crashed: REASON` and `stopped`, as D0041 has it.
+  - `EvalError` is `Rejected(List[Diagnostic]) | OutOfBudget(Limit) | Failed(String)`.
+    A plugin runs in a process of its own that nothing else can stop, so it ends only by
+    crashing, and `Failed` holds the crash's reason. plugin-sandbox's arm reads
+    `Failed(reason)`.
+- **Consequences:** The prelude has one `Crashed` and one `Stopped`, and both mean how a
+  process ended. A caller that cares why a call failed matches `Err(Ended(Crashed(reason)))`,
+  one level deeper than before.
+
+## D0059 · π is a lowercase constant
+
+- **Status:** accepted
+- **Context:** shapes, the design and the README write `PI * r ** 2`. A capitalized name in an
+  expression is a constructor (D0014), and a constant's name is lowercase (D0052), so the
+  prelude cannot declare `PI`. Josh chose the lowercase name.
+- **Decision:** The prelude declares `pub const pi: Float = 3.141592653589793`, the Float
+  nearest π. shapes, the design and the README write `pi`.
+- **Consequences:** Constants keep one naming rule, and others such as `tau` follow it when a
+  program needs them.
+
+## D0060 · A script's `env`, `print` and `stdin`
+
+- **Status:** accepted
+- **Context:** The design gives a script `env`, `print` and `stdin`, and D0012 lets a script's
+  functions see items only, which leaves open whether those three are items. No corpus
+  function uses them. Josh chose to keep them out of functions.
+- **Decision:** `env`, `print` and `stdin` are bound for a script's top-level statements, as a
+  top-level `let` is, and a script's functions do not see them. A function that prints takes
+  a `Stdio`, such as `env.stdio`, as module code does. `stdlib/script.mori` declares the
+  three as `pub const env: Env`, `pub fn print(_ text: String)` and `pub const stdin: Stdio`
+  (D0057). A module never sees them.
+- **Consequences:** A function written in a script works unchanged in a module, and
+  capabilities reach functions only as parameters, even in scripts. A one-off helper that
+  prints takes one more parameter. Naming one of the three inside a function is an error
+  whose note says why.
+
+## D0061 · Shadowing and redefinition
+
+- **Status:** accepted (plan default)
+- **Context:** PLAN.md's M5 makes shadowing in a nested block legal and redefinition in the
+  same block an error, and asks for a record.
+- **Decision:**
+  - Scopes nest. The module's items and imports are outermost, under the prelude. A
+    function's type parameters and parameters enclose its body. A pattern's bindings, in a
+    `for`, `if let`, match arm or block, enclose the body they guard. Each body in braces is a
+    scope of its own, and so are a script's top-level statements.
+  - A binding may reuse a name from an enclosing scope: an outer binding, a parameter, an
+    item, an import or a prelude name. From there to the end of its scope, the name means
+    the new binding. `let line = line.trim()` in a function body shadows the parameter.
+  - Binding one name twice in one scope is an error: two `let`s in the same body, a
+    parameter repeated, or `(x, x)` in one pattern.
+  - In a module, two items in one namespace cannot share a name, except functions whose
+    labels differ (D0007). Types, protocols and actors share the type namespace; functions,
+    constructors and constants share the value namespace; `fn T.name` is in `T`'s own.
+    An import that brings in a name the module defines is an error too.
+- **Consequences:** As in Swift and Go, a name means one thing within one scope, so a reader
+  never has to find which of two `let`s in a body is in force. Rust's habit of rebinding
+  the same name step by step in one body needs new names.

@@ -30,7 +30,7 @@ fn describe(error: EvalError) -> String {
       "rejected: #{reasons.join("; ")}"
     }
     OutOfBudget(limit) -> "stopped after #{limit}"
-    Crashed(reason)    -> "crashed: #{reason}"
+    Failed(reason)     -> "crashed: #{reason}"
   }
 }
 
