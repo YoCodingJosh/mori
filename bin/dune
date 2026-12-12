@@ -22,4 +22,4 @@
  (action
   (with-stdout-to
    %{target}
-   (run %{exe:gen/embed_pages.exe} %{deps}))))
+   (run %{exe:../tools/embed/embed.exe} %{deps}))))

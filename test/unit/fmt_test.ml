@@ -9,9 +9,11 @@ let format ?(path = "test.mori") text =
       let src = Source.make ~id:0 ~path text in
       String.concat "" (List.map (Render.text ~source:(fun _ -> src)) ds)
 
-let%expect_test "every corpus file is committed formatted" =
+let%expect_test "every corpus and stdlib file is committed formatted" =
   let files =
-    Corpus_test.mori_files "../../examples" @ Corpus_test.mori_files "../../examples/lib"
+    Corpus_test.mori_files "../../examples"
+    @ Corpus_test.mori_files "../../examples/lib"
+    @ Corpus_test.mori_files "../../stdlib"
   in
   List.iter
     (fun path ->
@@ -19,7 +21,7 @@ let%expect_test "every corpus file is committed formatted" =
       if format ~path text <> text then Printf.printf "not formatted: %s\n" path)
     files;
   Printf.printf "%d files\n" (List.length files);
-  [%expect {| 27 files |}]
+  [%expect {| 35 files |}]
 
 let show text = print_string (format text)
 

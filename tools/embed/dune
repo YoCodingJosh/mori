@@ -1,0 +1,5 @@
+; Turns files into an OCaml module, so the binary carries what it needs wherever it is
+; installed: the error pages for `mori explain`, and the standard library.
+
+(executable
+ (name embed))

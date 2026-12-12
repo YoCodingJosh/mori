@@ -1,0 +1,30 @@
+// JSON values, and conversion to and from types that implement `Json` (coverage.md,
+// std/json). `derive(Json)` is built in.
+
+module Json
+
+/// A JSON document. Object keys keep their order in the document.
+pub type Value =
+  | Null
+  | Bool(Bool)
+  | Int(Int)
+  | Float(Float)
+  | String(String)
+  | Array(List[Value])
+  | Object(Map[String, Value])
+
+/// Why text is not JSON, or a value not the type asked for. Shows as
+/// `year: expected an integer, found a string`.
+pub type Error
+
+/// Parses a document. A number without a fraction or exponent is an `Int` when it fits.
+pub fn parse(_ text: String) -> Result[Value, Error]
+
+/// Compact JSON for `value`, with record fields in declaration order.
+pub fn encode[T: Json](_ value: T) -> String
+
+/// Parses `text`, then converts it as `from_value` does.
+pub fn decode[T: Json](_ text: String) -> Result[T, Error]
+
+/// Converts a parsed value, checking record fields in declaration order.
+pub fn from_value[T: Json](_ value: Value) -> Result[T, Error]

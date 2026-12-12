@@ -9,6 +9,7 @@
    %{project_root}/docs/grammar.md
    (glob_files %{project_root}/examples/*.mori)
    (glob_files %{project_root}/examples/lib/*.mori)
+   (glob_files %{project_root}/stdlib/*.mori)
    (glob_files %{project_root}/docs/errors/*.md)
    (glob_files %{project_root}/test/cram/*.t)))
  (preprocess

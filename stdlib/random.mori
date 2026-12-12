@@ -1,0 +1,11 @@
+// Randomness, reached through the `env.random` capability (coverage.md, Other
+// capabilities).
+
+module Random
+
+/// A source of random values.
+pub type Random
+
+/// The characters a random string draws from.
+pub type Alphabet =
+  | UrlSafe

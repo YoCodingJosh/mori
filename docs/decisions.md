@@ -1026,8 +1026,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   top-level function to have a body and a type to have `=`. Josh chose bodiless declarations
   over `extern "mori"` blocks and over tables written in OCaml.
 - **Decision:**
-  - In a file under `stdlib/`, a top-level `fn`, including `fn T.name`, may leave out its
-    body, and the runtime provides it. `type Name[T]` without `=` declares a built-in type,
+  - In a file under `stdlib/`, a top-level `fn`, including `fn T.name`, and an actor's `on`
+    handler may leave out its body, and the runtime provides it. `type Name[T]` without `=` declares a built-in type,
     whose values only built-in functions make and take apart. `const name: Type` without `=`
     is a value the runtime provides. Anywhere else, each is an error.
   - Every other rule holds in std files: `pub`, D0013 (`fn T.name` only for the module's own

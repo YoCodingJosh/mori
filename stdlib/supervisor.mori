@@ -1,0 +1,16 @@
+// Supervisors restart crashed children in place (D0047).
+
+module Supervisor
+
+pub type Strategy =
+  | OneForOne
+  | OneForAll
+  | RestForOne
+
+pub actor Supervisor {
+  /// How many restarts this supervisor has made.
+  on restarts() -> Int
+}
+
+/// Starts a supervisor that links to each child and restarts it by `strategy`.
+pub fn Supervisor.start(strategy strategy: Strategy, children: List[Ref[Actor]]) -> Ref[Supervisor]

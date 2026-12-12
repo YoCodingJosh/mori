@@ -27,5 +27,5 @@ jobs:
       - run: opam exec -- dune runtest
       - run: opam exec -- dune build @fmt
 
-      # The M4 gate: every corpus file is committed in the canonical Mori style.
-      - run: opam exec -- dune exec mori -- fmt --check examples/
+      # The M4 gate: every corpus and stdlib file is committed in the canonical Mori style.
+      - run: opam exec -- dune exec mori -- fmt --check examples/ stdlib/

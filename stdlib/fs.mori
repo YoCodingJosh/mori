@@ -1,0 +1,15 @@
+// Files, reached through a directory handle that `env.fs.dir(path)` gives (coverage.md,
+// std/fs). A handle reaches only its directory and what is under it.
+
+module Fs
+
+/// A directory handle. `Dir[Read]` can read but not write; M6 settles how it relates to
+/// `Dir`, which can do both.
+pub type Dir
+
+/// The access a read-only handle has.
+pub type Read
+
+pub type FsError =
+  | NotFound(String)
+  | Outside(String, dir: String)

@@ -1,0 +1,244 @@
+// The prelude. Every module sees its `pub` names, except where the module defines or
+// imports the same name (D0057). A declaration without a body is a built-in, which the
+// runtime provides.
+//
+// M5 declares what name resolution reaches: types, constructors, protocols, functions,
+// functions in a type's namespace, constants and sigils. Methods, which a call reaches
+// through its receiver's type, arrive with the type checker in M6.
+
+module Prelude
+
+import std/fs
+import std/random
+
+// Numbers (design: Numbers and collections; D0031).
+
+pub type Int
+pub type Float
+pub type Decimal
+pub type BigInt
+pub type Int8
+pub type Int16
+pub type Int32
+pub type Int64
+pub type UInt8
+pub type UInt16
+pub type UInt32
+pub type UInt64
+
+/// The Float nearest π (D0059).
+pub const pi: Float = 3.141592653589793
+
+/// The smaller of two values; `a` when they are equal.
+pub fn min[T: Ord](_ a: T, _ b: T) -> T
+
+/// The larger of two values; `a` when they are equal.
+pub fn max[T: Ord](_ a: T, _ b: T) -> T
+
+// Text, regex and binaries.
+
+pub type Bool
+pub type String
+pub type Bytes
+pub type Regex
+
+/// A regex match. Its fields are the regex's named captures, which the checker types for
+/// each regex literal.
+pub type Match
+
+/// The text of `bytes`, or `None` if they are not valid UTF-8.
+pub fn String.from_utf8(_ bytes: Bytes) -> String?
+
+/// Two hex digits per byte, in either case, with optional whitespace between bytes.
+pub fn Bytes.from_hex(_ text: String) -> Bytes?
+
+// Collections.
+
+pub type List[T]
+pub type Map[K, V]
+
+/// A range of `Int`s, written `a..<b` or `a..=b` (D0032).
+pub type Range
+
+/// A map of the pairs in order. A repeated key keeps its first position and its last value.
+pub fn Map.from_list[K, V](_ pairs: List[(K, V)]) -> Map[K, V]
+
+// Options and results (design: No null, no exceptions).
+
+pub type Option[T] =
+  | Some(T)
+  | None
+
+pub type Result[T, E] =
+  | Ok(T)
+  | Err(E)
+
+/// Every value, or the first error.
+pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E]
+
+// Protocols. Operators call the protocols in D0045; `==` and the orderings come from `Eq`
+// and `Ord`. The members that no record fixes yet arrive with the checker in M6.
+
+/// How a value reads in a string (D0017).
+pub protocol Show {
+  fn show(self) -> String
+}
+
+pub protocol Eq {}
+
+pub protocol Ord {}
+
+/// Values that std/json can encode and decode.
+pub protocol Json {}
+
+/// Values a handler can answer with; `derive(IntoResponse)` is built in (D0050).
+pub protocol IntoResponse {}
+
+pub protocol Add {
+  fn plus(self, other: Self) -> Self
+}
+
+pub protocol Subtract {
+  fn minus(self, other: Self) -> Self
+}
+
+pub protocol Negate {
+  fn negated(self) -> Self
+}
+
+pub protocol Multiply[By] {
+  fn times(self, factor: By) -> Self
+}
+
+pub protocol Divide[By] {
+  fn divided(self, by divisor: By) -> Self
+}
+
+pub protocol Remainder[By] {
+  fn remainder(self, divisor: By) -> Self
+}
+
+// Time (D0042).
+
+pub type Duration
+pub type Instant
+
+// Values with sigils (D0024).
+
+pub type Url
+pub type UrlError
+pub type Version
+pub type VersionError
+pub type Date
+pub type DateError
+
+pub fn Url.parse(_ text: String) -> Result[Url, UrlError]
+pub fn Version.parse(_ text: String) -> Result[Version, VersionError]
+pub fn Date.parse(_ text: String) -> Result[Date, DateError]
+
+pub comptime fn ~u(text: String) -> Result[Url, String]
+pub comptime fn ~v(text: String) -> Result[Version, String]
+pub comptime fn ~d(text: String) -> Result[Date, String]
+
+// Capabilities (design: Capabilities; D0035, D0051).
+
+/// What `main` receives: the root capabilities, and the command-line arguments.
+pub type Env = {
+  fs: Fs,
+  net: Net,
+  clock: Clock,
+  random: random.Random,
+  stdio: Stdio,
+  vars: Vars,
+  args: List[String],
+}
+
+pub type Fs
+pub type Net
+pub type Clock
+pub type Stdio
+pub type Vars
+
+/// Writes `value` and the expression that made it to standard error, and returns it.
+pub fn dbg[T: Show](_ value: T) -> T
+
+// Actors (D0041, D0047, D0058).
+
+pub type Ref[T]
+pub type Task[T]
+pub type Monitor
+
+/// Every actor implements `Actor`, so any `Ref[T]` converts to a `Ref[Actor]`.
+pub protocol Actor {}
+
+/// How a process ended.
+pub type ExitReason =
+  | Crashed(String)
+  | Stopped
+
+/// Why a call failed: it timed out, or the actor ended.
+pub type CallError =
+  | Timeout
+  | Ended(ExitReason)
+
+/// Every task's result, in the tasks' order.
+pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]
+
+/// Ties the caller's life to `ref`'s, and returns `ref`.
+pub fn link[T](_ ref: Ref[T]) -> Ref[T]
+
+/// Asks for `down(watch:reason:)` when `ref` ends.
+pub fn monitor(_ ref: Ref[Actor]) -> Monitor
+
+pub fn demonitor(_ watch: Monitor)
+
+// Simulation tests (D0048).
+
+pub type Sim
+
+/// Runs `body` under a simulated scheduler, once per seed.
+pub fn simulate(runs runs: Int, _ body: (Sim) -> ())
+
+// Sandboxed evaluation (D0049, D0058).
+
+/// The namespace of `Mori.eval`.
+pub type Mori
+
+pub type Grant =
+  | Stdio(Stdio)
+  | Clock(Clock)
+  | Random(random.Random)
+  | Net(Net)
+  | Dir(fs.Dir)
+
+pub type Budget = { reductions: Int, bytes: Int }
+
+/// A problem in evaluated code; `line` counts from the start of that code.
+pub type Diagnostic = { line: Int, message: String }
+
+/// The budget a plugin ran out of.
+pub type Limit
+
+pub type EvalError =
+  | Rejected(List[Diagnostic])
+  | OutOfBudget(Limit)
+  | Failed(String)
+
+/// Checks `code` as a script and runs it in a process of its own, with only the
+/// capabilities granted. Its last statement is its value.
+pub fn Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result[T, EvalError]
+
+// C interop (D0054).
+
+pub type Ptr[T]
+pub type CInt
+pub type CUInt
+pub type CLong
+pub type CULong
+pub type CSize
+
+pub fn CInt.from(_ n: Int) -> CInt
+pub fn CUInt.from(_ n: Int) -> CUInt
+pub fn CLong.from(_ n: Int) -> CLong
+pub fn CULong.from(_ n: Int) -> CULong
+pub fn CSize.from(_ n: Int) -> CSize

@@ -1,0 +1,14 @@
+// What a script has in scope besides the prelude: `env`, `print` and `stdin`, for its
+// top-level statements only (D0060). A module never sees these, and neither does a
+// script's function, which takes what it needs as parameters.
+
+module Script
+
+/// The root capabilities and the command-line arguments, as `main` receives them.
+pub const env: Env
+
+/// Writes `text` and a newline to standard output.
+pub fn print(_ text: String)
+
+/// Standard input; also `env.stdio`.
+pub const stdin: Stdio

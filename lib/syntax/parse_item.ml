@@ -130,7 +130,7 @@ let handler p ~container start : member_kind =
       let result = if P.eat p Arrow then Some (T.type_ p) else None in
       let body =
         match container with
-        | In_actor -> Some (E.body p)
+        | In_actor -> if line_ends p && not (P.at p Lbrace) then None else Some (E.body p)
         | In_protocol ->
             if P.at p Lbrace then
               misplaced_member p (E.body p).span "a message in a protocol has no body";

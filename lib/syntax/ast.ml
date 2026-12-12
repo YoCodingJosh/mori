@@ -208,7 +208,8 @@ type handler = {
   result : type_expr option;
   body : body option;
 }
-(** [on name(...)]; [body] is [None] for a message declared in a protocol. *)
+(** [on name(...)]; [body] is [None] for a message declared in a protocol, or for a built-in actor's
+    handler in the standard library (D0057). *)
 
 type member = {
   member : member_kind;

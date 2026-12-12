@@ -1,0 +1,13 @@
+// Time that moves only when told, so a run repeats (coverage.md, Time).
+
+module Time
+
+/// An actor whose time moves only when told. It starts at a fixed instant, and making
+/// one needs no capability, because it grants none.
+pub actor ManualClock {
+  on now() -> Instant
+  on advance(by step: Duration) -> Instant
+
+  /// A `Clock` that reads this one.
+  on clock() -> Clock
+}
