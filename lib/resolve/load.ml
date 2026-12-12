@@ -23,14 +23,22 @@ let read_source prog path =
     let file = project_file prog path in
     prog.read file |> Option.map (fun text -> (text, file, false))
 
-(* The new module's tables are empty until [Collect] fills them. *)
-let make prog ~path ~std src =
+(* The new module's tables are empty until [Collect] fills them. With [examples], its doc
+   examples join it as tests (D0040). *)
+let make prog ~path ~std ~examples src =
   let result = Parser.parse src in
   List.iter (P.report prog) (Parser.diagnostics result);
+  let file =
+    if not examples then result.file
+    else
+      let tests, diagnostics = Doc_examples.items src result.file ~first_id:result.next_id in
+      List.iter (P.report prog) diagnostics;
+      { result.file with top = result.file.top @ List.map (fun i -> Ast.Top_item i) tests }
+  in
   {
     P.path;
     src;
-    file = result.file;
+    file;
     std;
     types = Hashtbl.create 16;
     values = Hashtbl.create 32;
@@ -103,8 +111,8 @@ let rec load prog ~stack ?import path =
           Some (add prog ~stack ~path ~std src))
 
 (** Adds an already-read module, such as the file being checked, and loads its imports. *)
-and add prog ~stack ~path ~std src =
-  let m = make prog ~path ~std src in
+and add ?(examples = false) prog ~stack ~path ~std src =
+  let m = make prog ~path ~std ~examples src in
   Hashtbl.replace prog.P.modules path m;
   prog.order <- m :: prog.order;
   Collect.module_ prog m;

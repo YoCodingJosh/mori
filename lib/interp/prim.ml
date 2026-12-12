@@ -16,6 +16,7 @@ type entry = string * (Rt.t -> Mori_diag.Span.t -> impl)
 let pure name impl : entry = (name, fun _ _ -> impl)
 let with_rt name f : entry = (name, fun rt _ -> f rt)
 let at name f : entry = (name, fun _ at -> f at)
+let rt_at name f : entry = (name, fun rt at -> f rt at)
 let call1 (rt : Rt.t) f x = rt.apply f [| x |]
 let call2 (rt : Rt.t) f x y = rt.apply f [| x; y |]
 let str s = V.Str s

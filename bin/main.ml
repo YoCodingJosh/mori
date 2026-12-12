@@ -1,29 +1,7 @@
-(* The mori command line.
-
-   Every subcommand exists from M0 on, so `mori --help` already shows the whole tool.
-   Until its milestone lands, a subcommand is a stub that names that milestone and
-   exits with code 2. When one is implemented, replace its stub and update its line in
-   test/cram/stubs.t. *)
+(* The mori command line. Every subcommand existed from M0 on, as a stub naming its
+   milestone until that milestone landed; `mori test`, in M7, was the last. *)
 
 open Cmdliner
-
-(* Exit code for a subcommand whose milestone has not landed. It is distinct from
-   cmdliner's own codes (123-125) so scripts can tell "not yet" from "failed". *)
-let exit_not_implemented = 2
-
-let exits =
-  Cmd.Exit.info exit_not_implemented ~doc:"when the subcommand is not implemented yet."
-  :: Cmd.Exit.defaults
-
-(* A stub accepts any arguments, so a call that will be valid later already
-   reaches the "not implemented" message instead of a usage error. *)
-let stub ~name ~milestone args =
-  let ignore_args = Term.(const (fun (_ : string list) -> ()) $ args) in
-  let run () =
-    Printf.eprintf "mori %s: not implemented yet (arrives in %s)\n%!" name milestone;
-    exit_not_implemented
-  in
-  Term.(const run $ ignore_args)
 
 (* Paths are plain strings, not cmdliner's [file] converter: a missing file is a
    user error, and user errors are Mori diagnostics, not cmdliner usage errors. *)
@@ -151,8 +129,12 @@ let dump_cmd =
 
 let test_cmd =
   let doc = "Run test blocks, property tests and doc examples." in
-  Cmd.v (Cmd.info "test" ~doc ~exits)
-    (stub ~name:"test" ~milestone:"M7" (files ~doc:"The Mori source files to test."))
+  let test_exits =
+    Cmd.Exit.info exit_errors ~doc:"when a test fails or a file has errors." :: Cmd.Exit.defaults
+  in
+  Cmd.v
+    (Cmd.info "test" ~doc ~exits:test_exits)
+    Term.(const Run_command.test $ files ~doc:"The Mori source files to test.")
 
 let explain_cmd =
   let doc = "Explain an error code, such as E0005, in long form." in
@@ -178,7 +160,7 @@ let main_cmd =
          interpreter. Subcommands that are not implemented yet exit with code 2.";
     ]
   in
-  let info = Cmd.info "mori" ~version:Build_info.version ~doc ~man ~exits in
+  let info = Cmd.info "mori" ~version:Build_info.version ~doc ~man ~exits:Cmd.Exit.defaults in
   (* With no subcommand, show the help instead of a usage error. *)
   let default = Term.(ret (const (`Help (`Auto, None)))) in
   Cmd.group info ~default

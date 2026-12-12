@@ -148,10 +148,33 @@ and element ctx span t =
 
 and forall_binding ctx = function
   | Forall_type { name; annot } ->
-      Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span (Annot.type_expr ctx.env annot)
+      let t = Annot.type_expr ctx.env annot in
+      if not (drawable ctx t) then
+        Ctx.report ctx
+          (Diagnostic.error Codes.forall_type annot.span
+             (Printf.sprintf "`forall` cannot draw values of `%s`" (Ctx.show ctx t))
+             ~label:"no generator for this type"
+             ~notes:
+               [
+                 "`forall` draws `Int`, `Float`, `String` and `Bool`, and lists, options and \
+                  tuples of them (D0039)";
+                 "to test other values, draw from a list of them: `x in [a, b, c]`";
+               ]);
+      Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span t
   | Forall_in { name; values } ->
       let t = element ctx values.span (Ctx.infer ctx values) in
       Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span t
+
+(* Whether `forall` can generate values of [t] (D0039). *)
+and drawable ctx t =
+  let k = Ctx.known ctx in
+  match Ty.repr t with
+  | Con (d, []) -> List.exists (Known.is d) [ k.int; k.float; k.string; k.bool ]
+  | Con (d, [ inner ]) -> (Known.is d k.list || Known.is d k.option) && drawable ctx inner
+  | Con (_, _) -> false
+  | Tuple ts -> ts <> [] && List.for_all (drawable ctx) ts
+  | Error -> true
+  | Fn _ | Var _ | Param _ -> false
 
 and jump ctx (j : jump) =
   match j.jump with

@@ -80,9 +80,13 @@ and expr_kind =
 
 let mk span e = { e; span }
 
+type test_case = { test_name : string; example : bool; test_span : Span.t; test_body : expr }
+(** A test or doc example (D0039, D0040), which `mori test` runs. *)
+
 type program = {
   defs : (global * expr) list;  (** in the order they were made; any may refer to any other *)
   main : expr;  (** what running the program does *)
+  tests : test_case list;  (** in file order; empty unless lowered for `mori test` *)
 }
 
 (** {1 Free variables} *)

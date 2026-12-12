@@ -79,7 +79,16 @@ let rec expr ~here (e : expr) =
 
 (** A program: its definitions, one S-expression each, then what running it does. *)
 let rec program ~here (p : program) =
-  definitions ~here p.defs ^ S.to_string (tagged "main" [ expr ~here p.main ]) ^ "\n"
+  definitions ~here p.defs
+  ^ S.to_string (tagged "main" [ expr ~here p.main ])
+  ^ "\n"
+  ^ String.concat ""
+      (List.map
+         (fun (t : test_case) ->
+           S.to_string
+             (tagged "test" [ S.Atom (Printf.sprintf "%S" t.test_name); expr ~here t.test_body ])
+           ^ "\n")
+         p.tests)
 
 (** Definitions, one S-expression each. *)
 and definitions ~here (defs : (global * expr) list) =

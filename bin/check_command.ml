@@ -17,11 +17,13 @@ type checked = {
   diagnostics : Diagnostic.t list;  (** both stages', in file order *)
 }
 
-let check_one ~first_file path =
+let check_one ?(examples = false) ~first_file path =
   match Report.read ~command:"check" path with
   | None -> None
   | Some text ->
-      let resolved = Resolver.resolve ~read ~root:(Filename.dirname path) ~first_file ~path text in
+      let resolved =
+        Resolver.resolve ~examples ~read ~root:(Filename.dirname path) ~first_file ~path text
+      in
       let typed =
         if List.exists Diagnostic.is_error resolved.diagnostics then None
         else Some (Checker.check resolved)

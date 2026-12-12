@@ -388,7 +388,8 @@ let test p : item_kind =
   ignore (P.advance p);
   match C.plain_string p ~what:"a test's name" with
   | None -> I_error
-  | Some (test_name, name_span) -> I_test { test_name; name_span; test_body = E.body p }
+  | Some (test_name, name_span) ->
+      I_test { test_name; name_span; test_body = E.body p; example = false }
 
 let const p : item_kind =
   ignore (P.advance p);

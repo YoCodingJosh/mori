@@ -79,13 +79,13 @@ let walk prog ~prelude ~script (m : P.module_) =
 
 (** Resolves the file [path], whose text is [text], with imports read through [read] relative to
     [root] (D0037). Source ids start at [first_file], so several results can be shown together. *)
-let resolve ~read ~root ?(first_file = 0) ~path text =
+let resolve ?(examples = false) ~read ~root ?(first_file = 0) ~path text =
   let prog = P.create ~read ~root ~first_file in
   let src = Source.make ~id:(P.fresh_file prog) ~path text in
   let prelude = Load.load prog ~stack:[] "std/prelude" in
   let script = Load.load prog ~stack:[] "std/script" in
   let module_path = Filename.remove_extension (Filename.basename path) in
-  let main = Load.add prog ~stack:[] ~path:module_path ~std:false src in
+  let main = Load.add ~examples prog ~stack:[] ~path:module_path ~std:false src in
   let modules = List.rev prog.order in
   List.iter (fun (m : P.module_) -> m.items <- Imports.frame prog m) modules;
   check_headers prog;

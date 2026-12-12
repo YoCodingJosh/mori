@@ -14,6 +14,7 @@ type result = {
   tokens : Token.t list;  (** as the parser read them, ending with Eof *)
   lex_diagnostics : Diagnostic.t list;
   parse_diagnostics : Diagnostic.t list;
+  next_id : int;  (** past every node id in [file] *)
 }
 
 (* `name` in an import: lowercase or capitalized. *)
@@ -127,7 +128,7 @@ let parse (src : Source.t) =
   let p = P.make src in
   let file = file_of p in
   let tokens, lex_diagnostics = P.tokens p in
-  { file; tokens; lex_diagnostics; parse_diagnostics = P.diagnostics p }
+  { file; tokens; lex_diagnostics; parse_diagnostics = P.diagnostics p; next_id = p.next_id }
 
 (** Every diagnostic, lexical and syntactic, in file order. *)
 let diagnostics r = Diagnostic.sort (r.lex_diagnostics @ r.parse_diagnostics)

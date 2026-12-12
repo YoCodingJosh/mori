@@ -8,6 +8,8 @@ type t = {
   args : string list;  (** the command-line arguments after the program's path (D0035) *)
   mutable input : string option;  (** standard input, read the first time it is asked for *)
   mutable apply : V.t -> V.t array -> V.t;  (** calls a function value; set by [Eval] *)
+  mutable test_name : string;  (** the test running, whose name seeds its `forall`s (D0039) *)
+  mutable cases : int;  (** how many cases the running test's `forall`s have run *)
 }
 
 let create ~args =
@@ -15,6 +17,8 @@ let create ~args =
     args;
     input = None;
     apply = (fun _ _ -> Mori_diag.Ice.fail "Rt.apply: called before the evaluator was ready");
+    test_name = "";
+    cases = 0;
   }
 
 let input rt =

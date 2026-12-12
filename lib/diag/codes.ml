@@ -126,6 +126,7 @@ let unhandled_message =
   { id = "E0091"; title = "actor that does not handle a message its protocol declares" }
 
 let no_down_handler = { id = "E0092"; title = "actor that monitors without a `down` handler" }
+let forall_type = { id = "E0093"; title = "`forall` over a type it cannot draw values of" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -230,6 +231,7 @@ let all =
     not_a_message;
     unhandled_message;
     no_down_handler;
+    forall_type;
     plain_string_braces;
     unreachable_arm;
     catch_all;

@@ -99,6 +99,17 @@ let show (ctx : L.t) span ty value =
 
 (** {1 Expressions} *)
 
+let comparison_prim : binary_op -> string option = function
+  | Eq -> Some "=="
+  | Not_eq -> Some "!="
+  | Lt -> Some "<"
+  | Le -> Some "<="
+  | Gt -> Some ">"
+  | Ge -> Some ">="
+  | Add | Sub | Mul | Div | Rem | Pow | Matches | And | Or | Coalesce | Range_excl | Range_incl
+  | Pipe ->
+      None
+
 let def_of (ctx : L.t) span =
   match L.def_at ctx span with
   | Some d -> d
@@ -693,13 +704,60 @@ and stmt ctx (s : stmt) rest =
   | S_jump { jump = j; guard = Some cond } ->
       let c = expr ctx cond in
       mk span (Ir.If { cond = c; then_ = jump ctx j; else_ = continue_ () })
+  | S_assert ({ expr = E_binary { op; op_span; left; right }; _ } as e)
+    when Option.is_some (comparison_prim op) ->
+      (* A failed comparison shows both sides (D0039). A doc example's comparison is
+         written as its prompt, `>`, and its failure says what it expected (D0040). *)
+      let prim = Option.get (comparison_prim op) in
+      let style = if source_text ctx op_span = ">" then "example" else "comparison" in
+      let header = L.string span (source_text ctx e.span) in
+      let check =
+        L.share ctx span "left" (L.expr_type ctx left) (expr ctx left) (fun l ->
+            L.share ctx span "right" (L.expr_type ctx right) (expr ctx right) (fun r ->
+                let failed = L.prim e.span "assert.failed" [ header; l; r; L.string span style ] in
+                mk span
+                  (Ir.If
+                     { cond = L.prim op_span prim [ l; r ]; then_ = L.unit span; else_ = failed })))
+      in
+      L.seq span check (continue_ ())
   | S_assert e ->
       let c = expr ctx e in
       let message = L.string span ("assertion failed: " ^ source_text ctx e.span) in
       L.seq span
-        (mk span (Ir.If { cond = c; then_ = L.unit span; else_ = mk span (Ir.Panic message) }))
+        (mk span (Ir.If { cond = c; then_ = L.unit span; else_ = mk e.span (Ir.Panic message) }))
         (continue_ ())
-  | S_forall _ -> unsupported span "`forall`"
+  | S_forall { bindings; body = b } ->
+      (* Each binding draws from a type or from a list or range (D0039), and the body is a
+         function of the drawn values, which the runtime calls once per case. *)
+      let drawn =
+        List.map
+          (function
+            | Forall_type { name; annot = _ } ->
+                let d = def_of ctx name.span in
+                let ty = (scheme ctx d).body in
+                ( name.text,
+                  d,
+                  ty,
+                  mk span
+                    (Ir.Tuple
+                       [
+                         L.string span "type";
+                         L.string span (Mori_types.Ty_print.to_string ~here:ctx.m.path ty);
+                       ]) )
+            | Forall_in { name; values } ->
+                let d = def_of ctx name.span in
+                let source = expr ctx values in
+                ( name.text,
+                  d,
+                  (scheme ctx d).body,
+                  mk span (Ir.Tuple [ L.string span "in"; source ]) ))
+          bindings
+      in
+      let params = List.map (fun (_, d, ty, _) -> L.bind ctx d ty) drawn in
+      let fn = mk span (Ir.Lam { params; body = body ctx b; name = "forall" }) in
+      let names = mk span (Ir.Tuple (List.map (fun (n, _, _, _) -> L.string span n) drawn)) in
+      let sources = mk span (Ir.Tuple (List.map (fun (_, _, _, s) -> s) drawn)) in
+      L.seq span (L.prim span "forall" [ names; sources; fn ]) (continue_ ())
   | S_error -> Ice.fail "Lexpr.stmt: a parse error reached lowering"
 
 and source_text ctx (span : Span.t) = String.sub ctx.m.src.text span.start (span.stop - span.start)

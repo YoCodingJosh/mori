@@ -432,6 +432,25 @@ let entries : entry list =
              match f with
              | V.Float f -> str (Printf.sprintf "%.*f" (max 0 (Int64.to_int (V.to_int n))) f)
              | v -> V.wrong "a Float" v));
+      rt_at "forall" (fun rt at ->
+          A3
+            (fun names sources body ->
+              (match (names, sources) with
+              | V.Tuple names, V.Tuple sources -> Forall.run rt ~at ~names ~sources body
+              | _ -> V.wrong "a forall's names and sources" names);
+              V.Unit));
+      (* A failed comparison: its source, both sides, and whether it is a doc example,
+         whose failure says what it expected (D0039, D0040). *)
+      at "assert.failed" (fun at ->
+          An
+            (function
+            | [| header; l; r; Str "example" |] ->
+                V.crash at "> %s\nexpected: %s\nfound:    %s" (V.to_string header)
+                  (Debug_text.value r) (Debug_text.value l)
+            | [| header; l; r; _ |] ->
+                V.crash at "assertion failed: %s\nleft:  %s\nright: %s" (V.to_string header)
+                  (Debug_text.value l) (Debug_text.value r)
+            | _ -> Mori_diag.Ice.fail "assert.failed takes four arguments"));
       with_rt "dbg(_:)" (fun rt ->
           A3
             (fun dict value where ->

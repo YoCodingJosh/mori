@@ -252,7 +252,12 @@ and item_kind =
       protocols : qualified list;
       members : member list;
     }
-  | I_test of { test_name : string; name_span : Span.t; test_body : body }
+  | I_test of {
+      test_name : string;
+      name_span : Span.t;
+      test_body : body;
+      example : bool;  (** made from a doc example (D0040) rather than written *)
+    }
   | I_const of {
       const_owner : name option;  (** [Some Money] for [const Money.zero] (D0070) *)
       const_name : name;

@@ -1,7 +1,7 @@
 (* `mori run FILE ARGS...` checks a program, lowers it to Core and runs it. A program
    with errors does not run; its warnings and holes are shown, and it runs up to the
-   first hole it reaches. `mori dump core FILE` prints the Core instead, for golden
-   tests. *)
+   first hole it reaches. `mori test FILE...` runs files' tests and doc examples instead
+   (D0039), and `mori dump core FILE` prints the Core, for golden tests. *)
 
 open Mori_diag
 
@@ -9,15 +9,15 @@ open Mori_diag
 let exit_crash = 101
 
 (* The checked program, or the exit code to stop with, once its diagnostics are shown. *)
-let checked ~command path =
-  match Check_command.check_one ~first_file:0 path with
+let checked ?(tests = false) ~command path =
+  match Check_command.check_one ~examples:tests ~first_file:0 path with
   | None -> Error 1
   | Some c -> (
       let sources = c.resolved.sources in
       Report.print Human ~sources c.diagnostics;
       match c.typed with
       | Some typed when not (List.exists Diagnostic.is_error c.diagnostics) ->
-          Ok (Mori_core.Litems.program typed.env c.resolved.program c.resolved.main, sources)
+          Ok (Mori_core.Litems.program ~tests typed.env c.resolved.program c.resolved.main, sources)
       | Some _ | None ->
           ignore command;
           Error 1)
@@ -28,6 +28,9 @@ let position (sources : Source.t list) (at : Span.t) =
       let p = Source.position src at.start in
       Printf.sprintf "%s:%d:%d" src.path p.line p.column
   | None -> "an unknown place"
+
+(* A message's later lines, indented under its first. *)
+let continued message = String.concat "\n  " (String.split_on_char '\n' message)
 
 let run = function
   | [] ->
@@ -44,8 +47,24 @@ let run = function
               0
           | exception Mori_interp.Value.Crash { message; at } ->
               flush stdout;
-              Printf.eprintf "crash: %s\n  at %s\n%!" message (position sources at);
+              Printf.eprintf "crash: %s\n  at %s\n%!" (continued message) (position sources at);
               exit_crash))
+
+(** Runs each file's tests, and exits with 1 if any fail or a file has errors. *)
+let test paths =
+  if paths = [] then begin
+    prerr_endline "mori test: give one or more files";
+    1
+  end
+  else
+    let ok path =
+      match checked ~tests:true ~command:"test" path with
+      | Error _ -> false
+      | Ok (program, sources) ->
+          let rt = Mori_interp.Rt.create ~args:[] in
+          Mori_interp.Test_runner.run rt program ~position:(position sources)
+    in
+    if List.for_all Fun.id (List.map ok paths) then 0 else 1
 
 let dump_core path =
   match checked ~command:"dump core" path with

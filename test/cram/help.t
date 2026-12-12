@@ -1,4 +1,4 @@
-The help lists every subcommand and documents exit code 2 for stubs.
+The help lists every subcommand.
 
   $ mori --help=plain
   NAME
@@ -54,8 +54,6 @@ The help lists every subcommand and documents exit code 2 for stubs.
          mori exits with:
   
          0   on success.
-  
-         2   when the subcommand is not implemented yet.
   
          123 on indiscriminate errors reported on standard error.
   

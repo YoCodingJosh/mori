@@ -316,18 +316,39 @@ let run_main (ctx : L.t) (d : Def.t) =
              default = None;
            }))
 
+(* The module's tests and doc examples, in file order (D0039). The examples were added
+   after the file's own items, so they are sorted into place. *)
+
 (** The program that running [main] does: a script's statements, or a module's [main]. *)
-let program env (prog : P.t) (m : P.module_) : Ir.program =
+let tests_of ctx (m : P.module_) =
+  List.sort (fun (a : Ir.test_case) b -> Int.compare a.test_span.start b.test_span.start)
+  @@ List.filter_map
+       (function
+         | Top_item { item = I_test { test_name; name_span; test_body; example }; _ } ->
+             Some
+               {
+                 Ir.test_name;
+                 example;
+                 test_span = name_span;
+                 test_body = Lexpr.body ctx test_body;
+               }
+         | Top_item _ | Top_stmt _ -> None)
+       m.file.top
+
+(** The program [m] makes: running it, or with [~tests], running its tests instead. *)
+let program ?(tests = false) env (prog : P.t) (m : P.module_) : Ir.program =
   let st = L.create env prog ~main:m.path in
   index st;
   let ctx = L.context st m in
   let statements =
     List.filter_map (function Top_stmt s -> Some s | Top_item _ -> None) m.file.top
   in
-  let main =
-    match (statements, P.values_of m.values "main") with
-    | [], [ d ] -> run_main ctx d
-    | stmts, _ -> Lexpr.stmts ctx ~span:m.file.span stmts
+  let main, tests =
+    if tests then (L.unit m.file.span, tests_of ctx m)
+    else
+      match (statements, P.values_of m.values "main") with
+      | [], [ d ] -> (run_main ctx d, [])
+      | stmts, _ -> (Lexpr.stmts ctx ~span:m.file.span stmts, [])
   in
   drain st;
-  { defs = List.rev st.defs; main }
+  { defs = List.rev st.defs; main; tests }

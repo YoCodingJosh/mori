@@ -308,8 +308,11 @@ and loop ev sc var collection body =
 
 (** {1 Running} *)
 
+(* Makes the program's globals ready, each computed the first time it is read, and gives
+   back a function that runs an expression among them. *)
+
 (** Compiles [program] and runs it. *)
-let run (rt : Rt.t) (program : Ir.program) =
+let load (rt : Rt.t) (program : Ir.program) =
   let ev = { rt; index = Hashtbl.create 256; globals = [||] } in
   rt.apply <- apply;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
@@ -327,6 +330,10 @@ let run (rt : Rt.t) (program : Ir.program) =
          (fun (code, size) ->
            lazy (code { V.locals = Array.make (max size 1) V.Unit; free = [||] }))
          codes);
-  let sc = new_scope () in
-  let main = compile ev sc program.main in
-  ignore (main { V.locals = Array.make (max sc.size 1) V.Unit; free = [||] })
+  fun e ->
+    let sc = new_scope () in
+    let code = compile ev sc e in
+    code { V.locals = Array.make (max sc.size 1) V.Unit; free = [||] }
+
+(** Runs the program's [main]. *)
+let run rt (program : Ir.program) = ignore (load rt program program.main)
