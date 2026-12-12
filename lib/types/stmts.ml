@@ -62,12 +62,16 @@ and discard ctx (e : expr) =
 and stmt ctx (s : stmt) =
   match s.stmt with
   | S_let { pattern; annot; value; else_ } -> let_ ctx pattern annot value else_
-  | S_var { pattern; annot; value } -> Pat.pattern ctx pattern (annotated ctx annot value)
+  | S_var { pattern; annot; value } ->
+      let t = annotated ctx annot value in
+      Pat.pattern ctx pattern t;
+      Env.later ctx.env (fun () -> Coverage.refutable ctx Var_site pattern t)
   | S_assign { place; op; value } ->
       Assign.check ctx place op value ~infer:Ctx.infer ~check:Ctx.check
   | S_for { pattern; iterable; body = b; comptime = _ } ->
       let element = element ctx iterable.span (Ctx.infer ctx iterable) in
       Pat.pattern ctx pattern element;
+      Env.later ctx.env (fun () -> Coverage.refutable ctx For_site pattern element);
       ignore (body { ctx with in_loop = true } b Discard)
   | S_jump { jump = j; guard } ->
       Option.iter (fun g -> Ctx.check ctx g (bool ctx)) guard;
@@ -95,9 +99,13 @@ and let_ ctx pattern annot value else_ =
       let t = annotated (Ctx.deeper ctx) annot value in
       let scheme = Env.generalize ctx.env ~level:ctx.level t in
       Pat.pattern ctx pattern t ~bind:(fun d _ -> Hashtbl.replace ctx.env.values d.id scheme)
-  | (P_bind _ | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error), _ ->
-      Pat.pattern ctx pattern (annotated ctx annot value);
-      Option.iter (else_body ctx) else_
+  | (P_bind _ | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error), _
+    -> (
+      let t = annotated ctx annot value in
+      Pat.pattern ctx pattern t;
+      match else_ with
+      | Some b -> else_body ctx b
+      | None -> Env.later ctx.env (fun () -> Coverage.refutable ctx (Let_site { value }) pattern t))
 
 (* The `else` of `let ... else` must leave the block it is in (grammar §5). *)
 and else_body ctx (b : body) =
@@ -220,4 +228,5 @@ and match_ ctx scrutinee arms expect =
       | Arm_expr e, Check t -> Ctx.check ctx e t
       | Arm_expr e, Infer -> Ctx.check ctx e result)
     arms;
+  Env.later ctx.env (fun () -> Coverage.match_ ctx ~span:scrutinee.span s arms);
   result

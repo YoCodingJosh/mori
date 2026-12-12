@@ -40,6 +40,8 @@ type t = {
       (** each expression's and pattern's type, by file and node id *)
   mutable literals : (Span.t * string * Ty.t) list;
       (** integer literals, checked against their type once the item is done (D0031) *)
+  mutable later : (unit -> unit) list;
+      (** checks that wait until the item is done, newest first, such as a [match]'s coverage *)
   mutable diagnostics : Diagnostic.t list;
 }
 
@@ -58,10 +60,14 @@ let create prog =
     depths = Hashtbl.create 1024;
     nodes = Hashtbl.create 4096;
     literals = [];
+    later = [];
     diagnostics = [];
   }
 
 let report env d = env.diagnostics <- d :: env.diagnostics
+
+(** Runs [check] when the current item is done, once its types are settled. *)
+let later env check = env.later <- check :: env.later
 
 let fresh env ~level =
   let id = env.next_var in

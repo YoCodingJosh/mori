@@ -963,6 +963,216 @@ fn wrong(_ a: Int?) -> Int { a ?? "zero" }
     11:12 a: Int?
     |}]
 
+(** {1 Step 3: patterns} *)
+
+let diagnostics_only text =
+  let r, c = check_text text in
+  print_string (render r (diagnostics r c))
+
+let%expect_test "a `match` covers every value, and names what it misses" =
+  diagnostics_only
+    {|type Shape =
+  | Circle(Float)
+  | Rect(Float, Float)
+  | Dot
+fn area(_ s: Shape) -> Float {
+  match s {
+    Circle(r) -> r * r
+    Rect(w, h) -> w * h
+  }
+}
+fn both(_ a: Bool, _ b: Bool) -> Int {
+  match (a, b) {
+    (true, true) -> 1
+    (false, _) -> 0
+  }
+}
+fn nested(_ s: Shape?) -> Int {
+  match s {
+    Some(Circle(_)) -> 1
+    None -> 0
+  }
+}
+fn number(_ n: Int) -> String {
+  match n {
+    0 -> "zero"
+    1 -> "one"
+  }
+}
+fn fine(_ r: Result[Shape, String]) -> Int {
+  match r {
+    Ok(Circle(_)) -> 1
+    Ok(Rect(_, _)) -> 2
+    Ok(Dot) -> 3
+    Err(_) -> 4
+  }
+}
+|};
+  [%expect
+    {|
+    error[E0073]: `match` does not cover `Dot`
+     --> /p/main.mori:6:9
+      |
+    6 |   match s {
+      |         ^ not every value has an arm
+      = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+      = help: add an arm for each
+
+    error[E0073]: `match` does not cover `(true, false)`
+      --> /p/main.mori:12:9
+       |
+    12 |   match (a, b) {
+       |         ^^^^^^ not every value has an arm
+       = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+       = help: add an arm for each
+
+    error[E0073]: `match` does not cover `Some(Rect(_, _))` and `Some(Dot)`
+      --> /p/main.mori:18:9
+       |
+    18 |   match s {
+       |         ^ not every value has an arm
+       = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+       = help: add an arm for each
+
+    error[E0073]: `match` does not cover `_`
+      --> /p/main.mori:24:9
+       |
+    24 |   match n {
+       |         ^ not every value has an arm
+       = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+       = help: add an arm for each
+    |}]
+
+let%expect_test "an arm that earlier arms cover never matches" =
+  diagnostics_only
+    {|fn sign(_ n: Int) -> Int {
+  match n {
+    0 -> 0
+    x -> 1
+    0 -> 2
+  }
+}
+fn flags(_ p: (Bool, Bool)) -> Int {
+  match p {
+    (true, _) -> 1
+    (false, _) -> 0
+    (true, true) -> 2
+  }
+}
+|};
+  [%expect
+    {|
+    warning[W0002]: this arm never matches
+     --> /p/main.mori:5:5
+      |
+    5 |     0 -> 2
+      |     ^ the arms before it match every value it does
+      = help: remove the arm
+
+    warning[W0002]: this arm never matches
+      --> /p/main.mori:12:5
+       |
+    12 |     (true, true) -> 2
+       |     ^^^^^^^^^^^^ the arms before it match every value it does
+       = help: remove the arm
+    |}]
+
+let%expect_test "a catch-all over this package's variant type draws a warning (D0019)" =
+  diagnostics_only
+    {|type Token =
+  | Plus
+  | Minus
+  | Star
+  | Number(Int)
+fn describe(_ t: Token) -> String {
+  match t {
+    Plus -> "plus"
+    _ -> "other"
+  }
+}
+fn named(_ t: Token) -> String {
+  match t {
+    Number(n) -> "#{n}"
+    other -> "op"
+  }
+}
+fn optional(_ t: Token?) -> Bool {
+  match t {
+    Some(Plus) -> true
+    _ -> false
+  }
+}
+fn text(_ s: String) -> Int {
+  match s {
+    "a" -> 1
+    _ -> 0
+  }
+}
+|};
+  [%expect
+    {|
+    warning[W0003]: a catch-all arm over `Token` would hide a new variant
+     --> /p/main.mori:9:5
+      |
+    9 |     _ -> "other"
+      |     ^ this covers `Minus`, `Star` and `Number(_)`
+      = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently (D0019)
+      = help: write an arm for each
+
+    warning[W0003]: a catch-all arm over `Token` would hide a new variant
+      --> /p/main.mori:15:5
+       |
+    15 |     other -> "op"
+       |     ^^^^^ this covers `Plus`, `Minus` and `Star`
+       = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently (D0019)
+    |}]
+
+let%expect_test "`let`, `var`, `for` and block parameters take patterns that cannot fail (D0016)" =
+  diagnostics_only
+    {|type Money = | Money(Int)
+type Shape = | Circle(Float) | Dot
+fn f(_ m: Money, _ s: Shape, _ xs: List[Int?], _ o: Int?) -> Int {
+  let Money(amount) = m
+  let (a, b) = (1, 2)
+  let Circle(r) = s
+  var Some(n) = o
+  for Some(x) in xs {}
+  let g = { Circle(r) -> r }
+  amount
+}
+|};
+  [%expect
+    {|
+    error[E0074]: `let` needs a pattern that cannot fail
+     --> /p/main.mori:6:7
+      |
+    6 |   let Circle(r) = s
+      |       ^^^^^^^^^ this does not match `Dot`
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+      = help: write `let ... else`
+
+    error[E0074]: `var` needs a pattern that cannot fail
+     --> /p/main.mori:7:7
+      |
+    7 |   var Some(n) = o
+      |       ^^^^^^^ this does not match `None`
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+
+    error[E0074]: `for` needs a pattern that cannot fail
+     --> /p/main.mori:8:7
+      |
+    8 |   for Some(x) in xs {}
+      |       ^^^^^^^ this does not match `None`
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+
+    error[E0074]: a block parameter needs a pattern that cannot fail
+     --> /p/main.mori:9:13
+      |
+    9 |   let g = { Circle(r) -> r }
+      |             ^^^^^^^^^ this does not match `Dot`
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -1011,6 +1221,10 @@ let%expect_test "fixes leave code that checks" =
        let p = P { width: 1, height: 2 }\n\
        let a = p.widht\n\
        let e = { width: 1, height: 2 }\n";
+      "type S = | A | B | C\nfn f(_ s: S) -> Int {\n  match s {\n    A -> 1\n  }\n}\n";
+      "type S = | A | B | C\nfn f(_ s: S) -> Int {\n  match s {\n    A -> 1\n    _ -> 0\n  }\n}\n";
+      "fn f(_ n: Int) -> Int {\n  match n {\n    x -> 1\n    0 -> 2\n  }\n}\n";
+      "fn f(_ o: Int?) -> Int {\n  let Some(n) = o\n  n\n}\n";
       "type A = { x: Int }\n\
        fn f(_ a: A, _ n: Int) -> Int? {\n\
       \  let b = a?.x\n\
@@ -1049,6 +1263,35 @@ let%expect_test "fixes leave code that checks" =
     let p = P { width: 1, height: 2 }
     let a = p.width
     let e = P { width: 1, height: 2 }
+    E0073 ->
+    type S = | A | B | C
+    fn f(_ s: S) -> Int {
+      match s {
+        A -> 1
+        B -> todo
+        C -> todo
+      }
+    }
+    W0003 ->
+    type S = | A | B | C
+    fn f(_ s: S) -> Int {
+      match s {
+        A -> 1
+        B -> 0
+        C -> 0
+      }
+    }
+    W0002 ->
+    fn f(_ n: Int) -> Int {
+      match n {
+        x -> 1
+      }
+    }
+    E0074 ->
+    fn f(_ o: Int?) -> Int {
+      let Some(n) = o else { panic("no match") }
+      n
+    }
     E0071,E0069,E0071 ->
     type A = { x: Int }
     fn f(_ a: A, _ n: Int) -> Int? {

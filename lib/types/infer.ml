@@ -216,14 +216,18 @@ and const_item (env : Env.t) (d : Def.t) (item : Env.const_item) =
          ~notes:[ "a `pub const` gives its type, as a public function does (D0052)" ]
          ~fixes)
 
-(** Runs [check] on one item's code, then settles the integer literals it made (D0031). *)
+(** Runs [check] on one item's code, then settles the integer literals it made (D0031) and runs the
+    checks that wait for settled types, such as a [match]'s coverage. *)
 and within_item : 'a. Ctx.t -> (unit -> 'a) -> 'a =
  fun ctx check ->
-  let outer = ctx.env.literals in
+  let outer = (ctx.env.literals, ctx.env.later) in
   ctx.env.literals <- [];
+  ctx.env.later <- [];
   let result = check () in
   Lit.finish ctx ctx.env.literals;
-  ctx.env.literals <- outer;
+  List.iter (fun check -> check ()) (List.rev ctx.env.later);
+  ctx.env.literals <- fst outer;
+  ctx.env.later <- snd outer;
   result
 
 (** {1 Blocks (D0011, D0026)} *)
@@ -244,7 +248,11 @@ and block ctx (b : block) ~expected : Ty.t =
           | Some (ps, _) when List.length ps = List.length b.params -> ps
           | Some _ | None -> List.map (fun _ -> Ctx.fresh ctx) b.params
         in
-        List.iter2 (fun p t -> Pat.pattern inner p t) b.params ts;
+        List.iter2
+          (fun p t ->
+            Pat.pattern inner p t;
+            Env.later ctx.env (fun () -> Coverage.refutable ctx Param_site p t))
+          b.params ts;
         fun () -> ts
     | [] ->
         let it_type = match expected_fn with Some ([ p ], _) -> Some p | Some _ | None -> None in

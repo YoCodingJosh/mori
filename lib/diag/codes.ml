@@ -97,10 +97,14 @@ let try_operand =
 let try_context = { id = "E0070"; title = "`?` where the function cannot return the failure" }
 let not_optional = { id = "E0071"; title = "`?.` or `??` on a value that is not optional" }
 let pattern_arity = { id = "E0072"; title = "constructor pattern with the wrong number of fields" }
+let non_exhaustive = { id = "E0073"; title = "`match` that does not cover every value" }
+let refutable = { id = "E0074"; title = "pattern that can fail where one that cannot is needed" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
+let unreachable_arm = { id = "W0002"; title = "`match` arm that never matches" }
+let catch_all = { id = "W0003"; title = "catch-all arm over a variant type" }
 
 let all =
   [
@@ -176,5 +180,9 @@ let all =
     try_context;
     not_optional;
     pattern_arity;
+    non_exhaustive;
+    refutable;
     plain_string_braces;
+    unreachable_arm;
+    catch_all;
   ]
