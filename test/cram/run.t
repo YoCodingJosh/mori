@@ -87,3 +87,113 @@ concatenates, and a method call is a call with its receiver first.
           ", "
           (%Int.show (%String.length() label/0))
           " letters"))))
+
+A `match` compiles to a decision tree (Maranget). Here the tuple splits into its parts,
+and the second arm is reached from two leaves, once for each first part, so it becomes a
+join point that both jump to rather than code written twice.
+
+  $ cat > tree.mori <<'MORI'
+  > fn describe(_ pair: (Int?, Int?)) -> String {
+  >   match pair {
+  >     (Some(a), Some(b)) -> "both: #{a + b}"
+  >     (_, None) -> "no second"
+  >     (None, Some(b)) -> "second: #{b}"
+  >   }
+  > }
+  > print(describe((Some(1), Some(2))))
+  > print(describe((Some(1), None)))
+  > print(describe((None, Some(2))))
+  > MORI
+  $ mori run tree.mori
+  both: 3
+  no second
+  second: 2
+  $ mori dump core tree.mori
+  (def @describe
+    (fn
+      ((pair/0 (Int?, Int?)))
+      (join k5
+        ()
+        "no second"
+        (let
+          (part0/8 _)
+          (.0 pair/0)
+          (let
+            (part1/9 _)
+            (.1 pair/0)
+            (switch part0/8
+              (Some#0
+                (let
+                  (part0/10 _)
+                  (.0 part0/8)
+                  (switch part1/9
+                    (Some#0
+                      (let
+                        (part0/11 _)
+                        (.0 part1/9)
+                        (let
+                          (a/1 Int)
+                          part0/10
+                          (let (b/2 Int) part0/11 (%String.concat "both: " (%Int.show (%+ a/1 b/2)))))))
+                    (None#1 (jump k5)))))
+              (None#1
+                (switch part1/9
+                  (None#1 (jump k5))
+                  (Some#0
+                    (let
+                      (part0/12 _)
+                      (.0 part1/9)
+                      (let (b/3 Int) part0/12 (%String.concat "second: " (%Int.show b/3)))))))))))))
+  (main
+    (seq
+      (%script.print(_:) (@describe (tuple (Some 1) (Some 2))))
+      (seq
+        (%script.print(_:) (@describe (tuple (Some 1) (None))))
+        (%script.print(_:) (@describe (tuple (None) (Some 2)))))))
+
+A regex pattern finds its first match and binds its captures; one in an optional group
+is a `String?` (D0067).
+
+  $ cat > orders.mori <<'MORI'
+  > for line in ["ship 3 tea", "ship 12", "return mug"] {
+  >   match line {
+  >     /^ship (?<count>\d+)(?: (?<item>\w+))?$/ -> print("#{count} of #{item ?? "anything"}")
+  >     _ -> print("not an order: #{line}")
+  >   }
+  > }
+  > MORI
+  $ mori run orders.mori
+  3 of tea
+  12 of anything
+  not an order: return mug
+
+`?` returns a `None` or an `Err` from the function, `?.` reaches through an option,
+and `??` gives a default.
+
+  $ cat > options.mori <<'MORI'
+  > fn first_word_length(_ text: String) -> Int? {
+  >   let words = text.split(" ")
+  >   let word = words.get(0)?
+  >   Some(word.length())
+  > }
+  > print("#{first_word_length("forest path") ?? -1}")
+  > let none: String? = None
+  > print("#{none?.length() ?? 0}")
+  > MORI
+  $ mori run options.mori
+  6
+  0
+
+Assigning to a place rebuilds what holds it, and a `var self` method gives back its
+changed receiver (D0029).
+
+  $ cat > places.mori <<'MORI'
+  > type Shelf = { name: String, counts: List[Int] }
+  > var shelf = Shelf { name: "tea", counts: [1, 2, 3] }
+  > shelf.counts[1] = 20
+  > shelf.counts[2] += 5
+  > shelf.counts.append(4)
+  > print("#{shelf.name}: #{shelf.counts}")
+  > MORI
+  $ mori run places.mori
+  tea: [1, 20, 8, 4]

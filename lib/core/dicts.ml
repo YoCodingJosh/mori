@@ -58,7 +58,7 @@ let call (ctx : Lctx.t) span (protocol : Def.t) dict name args =
 (** {1 Dictionaries for impls} *)
 
 let key_of (i : Proto.impl) : Lctx.impl_key =
-  match (i.target, i.source) with
+  match (Ty.repr i.target, i.source) with
   | Tuple ts, Built_in -> Tuple_impl (i.protocol.id, List.length ts)
   | (Tuple _ | Con _ | Fn _ | Var _ | Param _ | Error), (Written _ | Derived _ | Built_in) -> Impl i
 

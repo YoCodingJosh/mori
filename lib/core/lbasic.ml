@@ -59,19 +59,24 @@ let nanoseconds amount (unit : Token.time_unit) =
   | Some n when unit = Ns -> n
   | Some _ | None -> Int64.of_float (Float.round (float_of_string amount *. scale))
 
+(* A regex literal is compiled once, as a global (design: Text, regex and binaries). *)
+let regex (ctx : L.t) span pattern flags =
+  let g, fresh = L.named_global ctx.st ("/" ^ pattern ^ "/" ^ flags) in
+  if fresh then
+    L.define ctx.st g (L.prim span "Regex.compile" [ L.string span pattern; L.string span flags ]);
+  mk span (Ir.Global g)
+
 let literal (ctx : L.t) span ty (lit : literal) : Ir.expr =
-  let lit : Ir.lit =
-    match lit with
-    | L_int text -> int_literal ctx ty text
-    | L_float text -> Float (float_of_string text)
-    | L_decimal text -> Decimal text
-    | L_duration { amount; unit } -> Duration (nanoseconds amount unit)
-    | L_bool b -> Bool b
-    | L_string { text; _ } | L_raw_string text -> String text
-    | L_sigil _ -> unsupported span "a sigil literal"
-    | L_regex _ -> unsupported span "a regex literal"
-  in
-  mk span (Ir.Lit lit)
+  let plain (l : Ir.lit) = mk span (Ir.Lit l) in
+  match lit with
+  | L_int text -> plain (int_literal ctx ty text)
+  | L_float text -> plain (Float (float_of_string text))
+  | L_decimal text -> plain (Decimal text)
+  | L_duration { amount; unit } -> plain (Duration (nanoseconds amount unit))
+  | L_bool b -> plain (Bool b)
+  | L_string { text; _ } | L_raw_string text -> plain (String text)
+  | L_sigil _ -> unsupported span "a sigil literal"
+  | L_regex { pattern; flags } -> regex ctx span pattern flags
 
 (** {1 Options and results} *)
 

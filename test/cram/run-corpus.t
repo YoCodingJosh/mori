@@ -27,3 +27,9 @@ status other than 0 shows it.
   > }
 
   $ run hello
+  $ run grep-lite
+  $ run word-count
+  $ run log-analyzer
+  $ run markdown-lite
+  $ run game-of-life
+  $ run string-ext

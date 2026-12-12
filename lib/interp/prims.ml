@@ -5,14 +5,7 @@
 
 open Mori_diag
 module V = Value
-
-type impl =
-  | A0 of (unit -> V.t)
-  | A1 of (V.t -> V.t)
-  | A2 of (V.t -> V.t -> V.t)
-  | A3 of (V.t -> V.t -> V.t -> V.t)
-  | An of (V.t array -> V.t)
-
+open Prim
 module Smap = Map.Make (String)
 
 (** {1 Text} *)
@@ -267,16 +260,7 @@ let sorted_by rt xs key =
 
 (** {1 The table} *)
 
-let call1 rt f x = rt.Rt.apply f [| x |]
-let call2 rt f x y = rt.Rt.apply f [| x; y |]
-let str s = V.Str s
-let int n = V.Int (Int64.of_int n)
-let bool b = V.Bool b
-
-let entries : (string * (Rt.t -> Span.t -> impl)) list =
-  let pure name impl = (name, fun _ _ -> impl) in
-  let with_rt name f = (name, fun rt _ -> f rt) in
-  let at name f = (name, fun _ at -> f at) in
+let entries : entry list =
   let shows =
     List.concat_map
       (fun t ->
@@ -699,7 +683,10 @@ let entries : (string * (Rt.t -> Span.t -> impl)) list =
              go [] (Array.to_list (V.to_list rs))));
     ]
 
-let table = List.fold_left (fun m (name, make) -> Smap.add name make m) Smap.empty entries
+let table =
+  List.fold_left
+    (fun m (name, make) -> Smap.add name make m)
+    Smap.empty (entries @ Prims_regex.entries)
 
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =

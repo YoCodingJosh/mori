@@ -148,7 +148,9 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   | E_field { target; field; optional = false } -> (
       match L.def_at ctx field.span with
       | Some d -> reference ctx field.span ~evidence:field.span d
-      | None -> read_field ctx span (L.expr_type ctx target) (expr ctx target) field)
+      | None ->
+          let value = read_field ctx span (L.expr_type ctx target) (expr ctx target) field in
+          optional_capture ctx e value)
   | E_field { target; field; optional = true } ->
       let t = L.expr_type ctx target in
       let inner = option_inner ctx t in
@@ -213,6 +215,16 @@ and field_type (ctx : L.t) t (field : name) =
           | None -> Ty.Error)
       | None -> Ty.Error)
   | Tuple _ | Fn _ | Var _ | Param _ | Error -> Ty.Error
+
+(* A regex capture that a match may leave unset reads as a [String?] (D0067). *)
+and optional_capture ctx (e : expr) (value : Ir.expr) =
+  match value.e with
+  | Prim { prim = "Match.capture"; args } when is_option ctx (L.expr_type ctx e) ->
+      { value with e = Prim { prim = "Match.optional_capture"; args } }
+  | Prim _ | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _
+  | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _
+  | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ ->
+      value
 
 and read_field (ctx : L.t) span t target (field : name) =
   let k = known ctx in
@@ -424,7 +436,10 @@ and try_ ctx span inner =
 and binary ctx (e : expr) op op_span left right =
   let span = e.span in
   let k = known ctx in
-  let both prim = L.prim span prim [ expr ctx left; expr ctx right ] in
+  let both prim =
+    let l = expr ctx left in
+    L.prim span prim [ l; expr ctx right ]
+  in
   let arithmetic prim protocol name =
     let lt = L.expr_type ctx left in
     if is_number_type ctx lt then both prim
@@ -501,15 +516,16 @@ and block ctx (b : block) =
           | P_bind _ -> (L.bind inner (def_of ctx p.span) (L.pattern_type ctx p), None)
           | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error ->
               let v = L.fresh ctx "arg" (L.pattern_type ctx p) in
-              (v, Some (v, p))
+              (v, Some (v, Lpat.pattern inner ~var:false p))
         in
         let pairs = List.map each ps in
         (List.map fst pairs, List.filter_map snd pairs)
   in
+  (* The parameters' patterns bind their names before the body is lowered. *)
   let body = stmts inner ~span:b.span b.body in
   let body =
     List.fold_right
-      (fun ((v : Ir.var), p) body -> destructure inner b.span (L.var b.span v) p body)
+      (fun ((v : Ir.var), pat) body -> irrefutable inner b.span (L.var b.span v) pat body)
       prelude body
   in
   mk b.span (Ir.Lam { params; body; name = "block" })
@@ -564,9 +580,13 @@ and decision_ctx ctx span : Decision.ctx =
     mutables = L.is_mutable ctx;
   }
 
-(* Binds pattern [p] to [value] around [rest]; the checker has made sure it cannot fail. *)
+(* Binds pattern [p] to [value] around [rest ()], which is lowered once the pattern's names
+   are bound; the checker has made sure it cannot fail. *)
 and destructure ctx span value (p : pattern) rest =
   let pat = Lpat.pattern ctx ~var:false p in
+  irrefutable ctx span value pat (rest ())
+
+and irrefutable ctx span value pat rest =
   decide ctx span value
     [ (pat, rest) ]
     ~fail:(mk span (Ir.Panic (L.string span "a pattern did not match")))
@@ -647,11 +667,13 @@ and stmt ctx (s : stmt) rest =
             mk span (Ir.For { var; collection; body = body ctx b })
         | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error ->
             let var = L.fresh ctx "element" (L.pattern_type ctx pattern) in
-            let inner = destructure ctx span (L.var span var) pattern (body ctx b) in
+            let inner = destructure ctx span (L.var span var) pattern (fun () -> body ctx b) in
             mk span (Ir.For { var; collection; body = inner })
       in
       L.seq span loop (continue_ ())
-  | S_jump { jump = j; guard = None } -> L.seq span (jump ctx j) (continue_ ())
+  | S_jump { jump = j; guard = None } ->
+      let first = jump ctx j in
+      L.seq span first (continue_ ())
   | S_jump { jump = j; guard = Some cond } ->
       let c = expr ctx cond in
       mk span (Ir.If { cond = c; then_ = jump ctx j; else_ = continue_ () })

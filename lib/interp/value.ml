@@ -22,6 +22,14 @@ type t =
   | Native of { name : string; arity : int; fn : t array -> t }
       (** a function the runtime provides, such as a capability's method *)
   | Handle of handle  (** a capability *)
+  | Regex of regex
+  | Match of { groups : Re.Group.t; regex : regex }
+
+and regex = {
+  re : Re.re;
+  source : string;  (** as written, flags included: [/a+/i] *)
+  names : (string * int) list;  (** each capture's group number *)
+}
 
 and map = { keys : t array; values : t array }
 (** Entries in insertion order. *)
@@ -69,6 +77,8 @@ let wrong what (v : t) =
     | Range _ -> "a Range"
     | Closure _ | Native _ -> "a function"
     | Handle _ -> "a capability"
+    | Regex _ -> "a Regex"
+    | Match _ -> "a Match"
   in
   Mori_diag.Ice.fail "the interpreter expected %s, found %s" what kind
 

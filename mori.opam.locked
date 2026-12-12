@@ -59,7 +59,7 @@ depends: [
   "ppxlib" {= "0.39.0" & with-test}
   "ppxlib_jane" {= "v0.17.4" & with-test}
   "qcheck-core" {= "0.91" & with-test}
-  "re" {= "1.14.0" & with-dev-setup}
+  "re" {= "1.14.0"}
   "sexplib0" {= "v0.17.0" & (with-test | with-dev-setup)}
   "stdio" {= "v0.17.0" & (with-test | with-dev-setup)}
   "time_now" {= "v0.17.0" & with-test}

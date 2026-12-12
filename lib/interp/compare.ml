@@ -36,7 +36,8 @@ let rec compare (a : V.t) (b : V.t) =
       if c <> 0 then c else arrays x.values y.values
   | Handle x, Handle y -> Stdlib.compare x y
   | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Str _ | Duration _ | Instant _ | Con _
-      | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _ | Native _ ),
+      | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _ | Native _ | Regex _
+      | Match _ ),
       _ ) ->
       Mori_diag.Ice.fail "Compare.compare: values of different kinds, or functions"
 
@@ -63,7 +64,8 @@ let rec equal (a : V.t) (b : V.t) =
            (fun k v -> match find y k with Some w -> equal v w | None -> false)
            x.keys x.values
   | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Str _ | Duration _ | Instant _ | Con _
-      | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _ | Native _ ),
+      | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _ | Native _ | Regex _
+      | Match _ ),
       _ ) ->
       compare a b = 0
 

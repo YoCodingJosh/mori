@@ -31,11 +31,7 @@ let member_fns (ms : member list) =
 let index (st : L.state) =
   let add span source =
     match Env.def_at st.env span with
-    | Some (d : Def.t) -> (
-        Hashtbl.replace st.sources d.id source;
-        match source with
-        | L.Default_src (_, _, p) -> Hashtbl.replace st.defaults (p.id, d.name) d
-        | L.Fn_src _ | L.Const_src _ -> ())
+    | Some (d : Def.t) -> Hashtbl.replace st.sources d.id source
     | None -> ()
   in
   List.iter
@@ -50,11 +46,12 @@ let index (st : L.state) =
                   List.iter (fun f -> add (fn_name f).span (L.Fn_src (m, f))) (member_fns members)
               | I_protocol { protocol_name; members; _ } -> (
                   match Env.def_at st.env protocol_name.span with
-                  | Some p ->
+                  | Some protocol ->
                       List.iter
                         (fun (f : fn_def) ->
                           if Option.is_some f.fn_body then
-                            add (fn_name f).span (L.Default_src (m, f, p)))
+                            Hashtbl.replace st.defaults (protocol.id, (fn_name f).text)
+                              { L.in_module = m; code = f; protocol; lowered = None })
                         (member_fns members)
                   | None -> ())
               | I_const { const_name; value; _ } -> add const_name.span (L.Const_src (m, value))
@@ -138,21 +135,32 @@ let definition (st : L.state) (d : Def.t) =
       let s = Lexpr.scheme ctx d in
       let ctx, dicts = with_dicts ctx (Dicts.bounds ctx s) in
       fn_lambda ctx ~name:(Def.signature d) ~dicts f
-  | Some (Default_src (m, f, protocol)) ->
-      (* A default method takes the dictionary of the type it runs for, which its calls of
-         the protocol's other methods use (D0044). *)
-      let ctx = L.context st m in
-      let self = L.fresh ctx "self_dict" Ty.Error in
-      let pid =
-        match Hashtbl.find_opt st.prog.selves protocol.id with Some s -> s.id | None -> -1
-      in
-      let ctx = { ctx with dicts = [ ((pid, protocol.id), L.var (fn_name f).span self) ] } in
-      fn_lambda ctx ~name:(protocol.name ^ "." ^ d.name) ~dicts:[ self ] f
   | Some (Const_src (m, Some value)) -> Lexpr.expr (L.context st m) value
   | Some (Const_src (_, None)) ->
       let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
       L.prim span (L.prim_key st d) []
   | None -> Ice.fail "Litems.definition: `%s` has no code" d.name
+
+(* A default method takes the dictionary of the type it runs for, which its calls of the
+   protocol's other methods use (D0044). *)
+let default_method (st : L.state) (dm : L.default) =
+  let ctx = L.context st dm.in_module in
+  let self = L.fresh ctx "self_dict" Ty.Error in
+  let pid =
+    match Hashtbl.find_opt st.prog.selves dm.protocol.id with Some s -> s.id | None -> -1
+  in
+  let ctx = { ctx with dicts = [ ((pid, dm.protocol.id), L.var (fn_name dm.code).span self) ] } in
+  fn_lambda ctx ~name:(dm.protocol.name ^ "." ^ (fn_name dm.code).text) ~dicts:[ self ] dm.code
+
+(* The global of a default method, lowered once something uses it. *)
+let default_global (st : L.state) (dm : L.default) =
+  match dm.lowered with
+  | Some g -> g
+  | None ->
+      let g = L.dict_global st (dm.protocol.name ^ "." ^ (fn_name dm.code).text) in
+      dm.lowered <- Some g;
+      st.extra <- (g, fun () -> default_method st dm) :: st.extra;
+      g
 
 (** {1 Dictionaries} *)
 
@@ -220,11 +228,11 @@ let written_dict (ctx : L.t) span (g : Ir.global) (protocol : Def.t) (i : Proto.
         fn_lambda (L.context ctx.st m) ~name:label ~dicts:[] f
     | None -> (
         match Hashtbl.find_opt ctx.st.defaults (protocol.id, name) with
-        | Some d ->
+        | Some dm ->
+            let default = default_global ctx.st dm in
             Lexpr.eta ctx span name
               (List.init arity (fun _ -> Ty.Error))
-              (fun args ->
-                L.app span (mk span (Ir.Global (L.global ctx.st d))) (mk span (Ir.Global g) :: args))
+              (fun args -> L.app span (mk span (Ir.Global default)) (mk span (Ir.Global g) :: args))
         | None -> Ice.fail "Litems.written_dict: `%s` has no `%s`" protocol.name name)
   in
   mk span (Ir.Tuple (List.map method_ (Dicts.methods ctx protocol)))
@@ -266,7 +274,13 @@ let rec drain (st : L.state) =
       st.to_make <- rest;
       L.define st g (dictionary st key g);
       drain st
-  | None, [] -> ()
+  | None, [] -> (
+      match st.extra with
+      | (g, make) :: rest ->
+          st.extra <- rest;
+          L.define st g (make ());
+          drain st
+      | [] -> ())
 
 (* A module program runs `main` with the root capabilities; an error it returns is
    written as `error: ` and its `show`, and the program exits with status 1 (D0027). *)

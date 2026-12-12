@@ -27,10 +27,16 @@ type con_info = {
 
 (** Where a definition's code is. *)
 type source =
-  | Fn_src of P.module_ * Ast.fn_def  (** a function, or a method of an impl or an extension *)
-  | Default_src of P.module_ * Ast.fn_def * Def.t
-      (** a protocol's default method, by the protocol *)
+  | Fn_src of P.module_ * Ast.fn_def  (** a function, or a method of an extension *)
   | Const_src of P.module_ * Ast.expr option  (** [None] for a value the runtime provides *)
+
+type default = {
+  in_module : P.module_;
+  code : Ast.fn_def;
+  protocol : Def.t;
+  mutable lowered : Ir.global option;  (** its global, once a dictionary uses it *)
+}
+(** A protocol's default method, which has no definition of its own. *)
 
 type state = {
   env : Env.t;
@@ -47,8 +53,10 @@ type state = {
   pending : Def.t Queue.t;  (** definitions whose globals are used and not lowered yet *)
   cons : (int, con_info) Hashtbl.t;  (** each constructor, by its definition's id *)
   sources : (int, source) Hashtbl.t;  (** each function's and constant's code, by its id *)
-  defaults : (int * string, Def.t) Hashtbl.t;
+  defaults : (int * string, default) Hashtbl.t;
       (** each protocol's default methods, by the protocol's id and the method's name *)
+  mutable extra : (Ir.global * (unit -> Ir.expr)) list;
+      (** globals that no definition names, to lower, such as default methods *)
 }
 
 type t = {
@@ -78,6 +86,7 @@ let create env prog ~main =
     cons = Hashtbl.create 64;
     sources = Hashtbl.create 512;
     defaults = Hashtbl.create 16;
+    extra = [];
   }
 
 let context st m =
@@ -270,8 +279,7 @@ let prim_key st (d : Def.t) =
 let built_in st (d : Def.t) =
   match Hashtbl.find_opt st.sources d.id with
   | Some (Fn_src (_, { fn_body = None; _ })) | Some (Const_src (_, None)) -> true
-  | Some (Fn_src (_, { fn_body = Some _; _ }) | Default_src _ | Const_src (_, Some _)) | None ->
-      false
+  | Some (Fn_src (_, { fn_body = Some _; _ }) | Const_src (_, Some _)) | None -> false
 
 let label st () = fresh_id st
 
