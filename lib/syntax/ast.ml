@@ -185,7 +185,8 @@ type fn_def = {
   type_params : type_param list;
   params : param list;
   result : type_expr option;
-  fn_body : body option;  (** [None] in a protocol's required method or an extern block *)
+  fn_body : body option;
+      (** [None] in a protocol's required method, an extern block or a built-in (D0057) *)
 }
 
 type variant_field = { field_label : name option; field_type : type_expr; span : Span.t }
@@ -199,6 +200,7 @@ type type_body =
   | Variants of variant list
   | Record of record_field list
   | Alias of type_expr  (** only with [opaque] (D0023) *)
+  | Built_in  (** [type Int] with no [=], allowed only in the standard library (D0057) *)
 
 type handler = {
   handler_name : name;
@@ -250,7 +252,9 @@ and item_kind =
       members : member list;
     }
   | I_test of { test_name : string; name_span : Span.t; test_body : body }
-  | I_const of { const_name : name; annot : type_expr option; value : expr }
+  | I_const of { const_name : name; annot : type_expr option; value : expr option }
+      (** [value] is [None] for a value the runtime provides, only in the standard library (D0057)
+      *)
   | I_extern of { abi : string; library : string option; functions : member list }
   | I_error
 

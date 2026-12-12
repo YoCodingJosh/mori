@@ -54,8 +54,14 @@ let params p =
 
 (** {1 Functions} *)
 
+(* [Built_in] is a top-level function's rule: the body may be missing where the line ends,
+   which the resolver allows only in the standard library (D0057). *)
+
 (** Whether a function in this place has a body. *)
-type body_rule = Required | Optional | Forbidden
+type body_rule = Required | Optional | Built_in | Forbidden
+
+(* Whether the declaration being read stops here, with nothing more on its line. *)
+let line_ends p = (P.peek p).newline_before || P.at_eof p
 
 let fn_name p =
   match ((P.peek p).kind, (P.peek_nth p 1).kind) with
@@ -85,6 +91,7 @@ let fn_def p ~comptime ~body:rule : fn_def option =
         match rule with
         | Required -> Some (E.body p)
         | Optional -> if P.at p Lbrace then Some (E.body p) else None
+        | Built_in -> if line_ends p && not (P.at p Lbrace) then None else Some (E.body p)
         | Forbidden ->
             if P.at p Lbrace then begin
               let b = E.body p in
@@ -311,10 +318,14 @@ let type_item p ~opaque : item_kind =
   | None -> I_error
   | Some type_name ->
       let type_params = T.type_params p in
-      ignore (C.expect p Assign);
-      let type_body = type_body p ~opaque in
-      let derives = derives p in
-      I_type { opaque; type_name; type_params; type_body; derives }
+      if (not opaque) && (not (P.at p Assign)) && line_ends p then
+        I_type { opaque; type_name; type_params; type_body = Built_in; derives = [] }
+      else begin
+        ignore (C.expect p Assign);
+        let type_body = type_body p ~opaque in
+        let derives = derives p in
+        I_type { opaque; type_name; type_params; type_body; derives }
+      end
 
 (** {1 Other items} *)
 
@@ -383,8 +394,12 @@ let const p : item_kind =
   | None -> I_error
   | Some const_name ->
       let annot = if P.eat p Colon then Some (T.type_ p) else None in
-      ignore (C.expect p Assign);
-      I_const { const_name; annot; value = E.expr p }
+      if Option.is_some annot && (not (P.at p Assign)) && line_ends p then
+        I_const { const_name; annot; value = None }
+      else begin
+        ignore (C.expect p Assign);
+        I_const { const_name; annot; value = Some (E.expr p) }
+      end
 
 (* `extern "C" from "z" { ... }`. `from` is an ordinary name except here (D0054). *)
 let extern p : item_kind =
@@ -402,7 +417,7 @@ let extern p : item_kind =
       I_extern { abi; library; functions = members p ~container:In_extern }
 
 let fn_item p ~comptime : item_kind =
-  match fn_def p ~comptime ~body:Required with Some f -> I_fn f | None -> I_error
+  match fn_def p ~comptime ~body:Built_in with Some f -> I_fn f | None -> I_error
 
 (* Whether the token [n] ahead starts an item, not counting `pub`. *)
 let item_keyword_at p n =

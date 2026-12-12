@@ -147,6 +147,7 @@ let type_item ctx (item : item) ~opaque ~type_name ~type_params ~type_body ~deri
       let target = Ty.type_ ctx target in
       let ds = derives ctx ds in
       head ^^ text " = " ^^ target ^^ if is_empty ds then empty else text " " ^^ ds
+  | Built_in -> head
 
 (** {1 Items} *)
 
@@ -197,8 +198,8 @@ let item ctx (item : item) =
         text "test " ^^ text (Tr.slice ctx name_span) ^^ text " " ^^ body
     | I_const { const_name; annot; value } ->
         let annot = E.annotation ctx annot in
-        let value = E.expr ctx value in
-        text "const " ^^ Leaf.name const_name ^^ annot ^^ text " = " ^^ value
+        let value = match value with Some v -> text " = " ^^ E.expr ctx v | None -> empty in
+        text "const " ^^ Leaf.name const_name ^^ annot ^^ value
     | I_extern { library; functions; _ } ->
         (* The tree keeps the ABI and library as text; their tokens give the source. *)
         let extern = Tr.find_from ctx item.span.start (Keyword Extern) in

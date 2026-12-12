@@ -283,6 +283,7 @@ let type_body = function
            (fun (f : record_field) -> S.List [ name f.field_name; type_ f.field_type ])
            fields)
   | Alias t -> tagged "alias" [ type_ t ]
+  | Built_in -> atom "built-in"
 
 let item (i : item) =
   let pub = pub_flag i.pub in
@@ -314,7 +315,7 @@ let item (i : item) =
     | I_test { test_name; test_body; _ } ->
         tagged "test" (atom (S.quote test_name) :: body test_body)
     | I_const { const_name; annot; value } ->
-        tagged "const" (pub @ [ name const_name ] @ opt type_ annot @ [ expr value ])
+        tagged "const" (pub @ [ name const_name ] @ opt type_ annot @ opt expr value)
     | I_extern { abi; library; functions } ->
         tagged "extern"
           (pub

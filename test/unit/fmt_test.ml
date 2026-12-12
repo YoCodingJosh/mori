@@ -179,6 +179,16 @@ let%expect_test "a triple-quoted string moves with its line" =
     }
     |}]
 
+let%expect_test "built-in declarations keep their shape" =
+  show
+    "pub type  Map[K,V]\npub fn Map.from_list( _ pairs:List[(K,V)])->Map[K,V]\npub const env :Env";
+  [%expect
+    {|
+    pub type Map[K, V]
+    pub fn Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]
+    pub const env: Env
+    |}]
+
 let%expect_test "a file with errors is not formatted" =
   show "fn f( {";
   [%expect

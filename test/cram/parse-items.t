@@ -178,7 +178,9 @@ Imports come first, after the `module` header.
   
   [1]
 
-A missing name or body.
+A missing name is an error. A function that ends its line without a body parses, since
+the standard library declares built-ins that way (D0057); `mori check` rejects one
+anywhere else.
 
   $ cat > missing.mori <<'EOF'
   > fn (x: Int) -> Int { x }
@@ -188,7 +190,7 @@ A missing name or body.
   > EOF
   $ mori parse missing.mori
   <error>
-  (fn later (params) (-> Int) (body))
+  (fn later (params) (-> Int))
   <error>
   (fn last (params) (body 1))
   error[E0017]: expected a function name, found `(`
@@ -197,12 +199,6 @@ A missing name or body.
   1 | fn (x: Int) -> Int { x }
     |    ^
   
-  error[E0017]: expected `{`, found the end of the line
-   --> missing.mori:2:18
-    |
-  2 | fn later() -> Int
-    |                  ^
-  
   error[E0017]: expected a type name, found `=`
    --> missing.mori:3:6
     |
@@ -210,3 +206,18 @@ A missing name or body.
     |      ^
   
   [1]
+
+The standard library declares built-ins without bodies (D0057): a type with no `=`, a
+function with no body and a constant with a type and no value. Each ends its line.
+
+  $ cat > builtins.mori <<'EOF'
+  > pub type List[T]
+  > pub fn List.length(self) -> Int
+  > pub fn print(_ text: String)
+  > pub const stdin: Stdio
+  > EOF
+  $ mori parse builtins.mori
+  (type pub List (type-params T) built-in)
+  (fn pub List.length (params self) (-> Int))
+  (fn pub print (params (_ text String)))
+  (const pub stdin Stdio)
