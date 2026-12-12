@@ -80,6 +80,61 @@ let show_body (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
         ]
   | Built_in | Other -> Ice.fail "Derive.show_body: `%s` cannot derive `Show`" decl.def.name
 
+(* `Json` for a record: an object of its fields, and back, checking them in declaration
+   order (coverage.md, std/json). An option is its value or `null`. *)
+let json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
+  let k = L.known ctx in
+  let subst t = Ty.subst (List.map2 (fun (p : Ty.param) a -> (p.pid, a)) decl.params args) t in
+  let convert name ty value =
+    Dicts.call ctx span k.json (Dicts.for_type ctx span k.json ty) name [ value ]
+  in
+  match decl.body with
+  | Variants _ when decl.def.name = "Option" && decl.def.module_path = "std/prelude" ->
+      let methods =
+        List.map
+          (fun name ->
+            Lexpr.eta ctx span name [ Ty.Error ] (fun xs ->
+                L.prim span ("Option." ^ name) (List.map (fun (_, _, v) -> L.var span v) needs @ xs)))
+          [ "to_json"; "from_json" ]
+      in
+      mk span (Ir.Tuple methods)
+  | Record fields ->
+      let fields = List.map (fun ((f : Def.t), t) -> (f.name, subst t)) fields in
+      let to_json =
+        Lexpr.eta ctx span "to_json" [ Ty.Error ] (fun xs ->
+            let x = List.hd xs in
+            L.prim span "json.object"
+              (List.concat
+                 (List.mapi
+                    (fun i (name, ty) ->
+                      [
+                        L.string span name;
+                        convert "to_json" ty (mk span (Ir.Field { target = x; index = i; name }));
+                      ])
+                    fields)))
+      in
+      let make =
+        Lexpr.eta ctx span "make" (List.map snd fields) (fun values ->
+            mk span (Ir.Record { type_name = decl.def.name; fields = values }))
+      in
+      let from_json =
+        Lexpr.eta ctx span "from_json" [ Ty.Error ] (fun xs ->
+            let converters =
+              List.concat_map
+                (fun (name, ty) ->
+                  [
+                    L.string span name;
+                    Lexpr.eta ctx span name [ Ty.Error ] (fun vs ->
+                        convert "from_json" ty (List.hd vs));
+                  ])
+                fields
+            in
+            L.prim span "json.record" [ List.hd xs; mk span (Ir.Tuple converters); make ])
+      in
+      mk span (Ir.Tuple [ to_json; from_json ])
+  | Variants _ | Opaque _ | Built_in | Other ->
+      Lbasic.unsupported span ("deriving `Json` for " ^ decl.def.name)
+
 (** The dictionary of the derived impl [i]. *)
 let dict (ctx : L.t) span (i : Proto.impl) =
   let k = L.known ctx in
@@ -115,6 +170,7 @@ let dict (ctx : L.t) span (i : Proto.impl) =
                 name = "Show for " ^ decl.def.name;
               }))
         (mk span (Ir.Tuple [ L.var span f; L.var span f ]))
+    else if Known.is i.protocol k.json then json_dict ctx span decl args ~needs
     else Lbasic.unsupported span ("deriving `" ^ i.protocol.name ^ "`")
   in
   match needs with

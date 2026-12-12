@@ -315,6 +315,19 @@ and call ctx (e : expr) ~piped callee args trailing =
 
 and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
   match d.kind with
+  | Fn _ when L.built_in ctx.st d && L.prim_key ctx.st d = "dbg(_:)" ->
+      (* `dbg` writes `[FILE:LINE] EXPR = VALUE`, so it is passed where it was called and the
+         text of its argument (coverage.md). *)
+      let where =
+        match args with
+        | [ a ] ->
+            let p = Source.position ctx.m.src a.value.span.start in
+            Printf.sprintf "[%s:%d] %s"
+              (Filename.basename ctx.m.src.path)
+              p.line (source_text ctx a.value.span)
+        | _ -> "[dbg]"
+      in
+      call_fn ctx span ~evidence d (supplied ctx ~piped args trailing @ [ L.string span where ])
   | Fn _ -> call_fn ctx span ~evidence d (supplied ctx ~piped args trailing)
   | Constructor _ -> construct ctx span d (supplied ctx ~piped args trailing)
   | Local _ | Const ->

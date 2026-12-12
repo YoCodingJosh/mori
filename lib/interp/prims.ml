@@ -425,6 +425,19 @@ let entries : entry list =
       pure "Int.to_float()" (A1 (fun n -> V.Float (Int64.to_float (V.to_int n))));
       pure "Float.sqrt()"
         (A1 (function V.Float f -> V.Float (Float.sqrt f) | v -> V.wrong "a Float" v));
+      (* C's `%.*f` rounds the exact binary value to nearest, ties to even (coverage.md). *)
+      pure "Float.to_fixed(_:)"
+        (A2
+           (fun f n ->
+             match f with
+             | V.Float f -> str (Printf.sprintf "%.*f" (max 0 (Int64.to_int (V.to_int n))) f)
+             | v -> V.wrong "a Float" v));
+      with_rt "dbg(_:)" (fun rt ->
+          A3
+            (fun dict value where ->
+              flush stdout;
+              prerr_endline (V.to_string where ^ " = " ^ debug_with rt dict value);
+              value));
       at "min(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a < 0 then b else a));
       at "max(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a > 0 then b else a));
       (* Lists. *)
@@ -686,7 +699,8 @@ let entries : entry list =
 let table =
   List.fold_left
     (fun m (name, make) -> Smap.add name make m)
-    Smap.empty (entries @ Prims_regex.entries)
+    Smap.empty
+    (entries @ Prims_regex.entries @ Prims_json.entries)
 
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =

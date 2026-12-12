@@ -29,6 +29,10 @@ status other than 0 shows it.
   $ run hello
   $ run grep-lite
   $ run word-count
+  $ run calc
+  $ run json-pretty
+  $ run shapes
+  $ run csv-to-json
   $ run log-analyzer
   $ run markdown-lite
   $ run game-of-life

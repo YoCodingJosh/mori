@@ -81,7 +81,7 @@ let impl_global (ctx : Lctx.t) (key : Lctx.impl_key) ~protocol ~target =
   | Some (_, g) -> g
   | None ->
       let g =
-        Lctx.dict_global ctx.st (Printf.sprintf "%s for %s" protocol.Def.name (type_head target))
+        Lctx.dict_global ctx.st (Printf.sprintf "%s[%s]" protocol.Def.name (type_head target))
       in
       ctx.st.impls <- (key, g) :: ctx.st.impls;
       ctx.st.to_make <- (key, g) :: ctx.st.to_make;

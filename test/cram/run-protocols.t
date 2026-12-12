@@ -1,0 +1,93 @@
+Protocols run through dictionaries (D0071). A derived `Show` writes the code that builds
+the value, quoting strings inside it, and an option shows its value's `debug`.
+
+  $ cat > show.mori <<'MORI'
+  > type Ship = | Ship(String, count: Int) | Empty derive(Show)
+  > type Point = { x: Int, y: Int } derive(Show)
+  > print("#{Ship("TEA-01", count: 9)} #{Empty} #{Point { x: 1, y: 2 }}")
+  > let found: String? = Some("tea")
+  > print("#{found} #{[found, None]} #{["a", "b"]} #{(1, "one")}")
+  > MORI
+  $ mori run show.mori
+  Ship("TEA-01", count: 9) Empty Point { x: 1, y: 2 }
+  Some("tea") [Some("tea"), None] ["a", "b"] (1, "one")
+
+A written impl gives a protocol's methods, and a default method calls them through the
+impl's own dictionary. A generic function takes a dictionary for each bound.
+
+  $ cat > measured.mori <<'MORI'
+  > protocol Named {
+  >   fn name(self) -> String
+  >   fn greeting(self) -> String {
+  >     "hello, #{self.name()}"
+  >   }
+  > }
+  > type Cat = { called: String }
+  > impl Named for Cat {
+  >   fn name(self) -> String {
+  >     self.called
+  >   }
+  > }
+  > fn greet_all[T: Named](_ all: List[T]) -> String {
+  >   all.map { it.greeting() }.join("; ")
+  > }
+  > print(greet_all([Cat { called: "Tom" }, Cat { called: "Mog" }]))
+  > MORI
+  $ mori run measured.mori
+  hello, Tom; hello, Mog
+  $ mori dump core measured.mori
+  (def @greet_all
+    (fn
+      ((named_T/0 _) (all/1 List[T]))
+      (%List[String].join(_:) (%List.map(_:) all/1 (fn ((it/2 T)) ((.1 named_T/0) it/2))) "; ")))
+  (def @Named[Cat]
+    (tuple
+      (fn ((self/3 Cat)) (.called self/3))
+      (fn ((greeting0/4 _)) (@Named.greeting @Named[Cat] greeting0/4))))
+  (def @Named.greeting
+    (fn ((self_dict/5 _) (self/6 Self)) (%String.concat "hello, " ((.0 self_dict/5) self/6))))
+  (main (%script.print(_:) (@greet_all @Named[Cat] (%List.of (record Cat "Tom") (record Cat "Mog")))))
+
+Operators on a program's own types call the operator protocols (D0045); `==` and the
+orderings compare structurally, so a derived `Ord` orders constructors as declared.
+
+  $ cat > money.mori <<'MORI'
+  > type Money = { cents: Int } derive(Eq, Ord)
+  > impl Add for Money {
+  >   fn plus(self, other: Money) -> Money {
+  >     Money { cents: self.cents + other.cents }
+  >   }
+  > }
+  > impl Show for Money {
+  >   fn show(self) -> String {
+  >     "$#{self.cents / 100}.#{self.cents % 100}"
+  >   }
+  > }
+  > type Size = | Small | Large derive(Eq, Ord)
+  > let total = Money { cents: 150 } + Money { cents: 275 }
+  > print("#{total} #{total == Money { cents: 425 }} #{Small < Large} #{max(Small, Large) == Large}")
+  > MORI
+  $ mori run money.mori
+  $4.25 true true true
+
+`json.encode` and `json.from_value` use a derived `Json`, which checks fields in
+declaration order and says which one failed.
+
+  $ cat > books.mori <<'MORI'
+  > import std/json
+  > type Book = { title: String, year: Int, rating: Float?, tags: List[String] } derive(Json)
+  > print(json.encode(Book { title: "Dune", year: 1965, rating: Some(4.4), tags: ["sf"] }))
+  > print(json.encode(Book { title: "Draft", year: 2026, rating: None, tags: [] }))
+  > let bad = json.parse("{\"title\": \"Dune\", \"year\": \"old\", \"tags\": []}")
+  > match bad {
+  >   Ok(value) -> match json.from_value[Book](value) {
+  >     Ok(book) -> print(book.title)
+  >     Err(error) -> print("#{error}")
+  >   }
+  >   Err(error) -> print("#{error}")
+  > }
+  > MORI
+  $ mori run books.mori
+  {"title":"Dune","year":1965,"rating":4.4,"tags":["sf"]}
+  {"title":"Draft","year":2026,"rating":null,"tags":[]}
+  year: expected an integer, found a string
