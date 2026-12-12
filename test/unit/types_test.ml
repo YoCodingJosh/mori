@@ -452,7 +452,7 @@ for x in 5 {}
     2:11 x: String
     6:7 n: Int
     7:9 f: [A] () -> A
-    10:12 first: _
+    10:12 first: String
     10:42 none: Bool
     13:5 x: _
     |}]
@@ -965,8 +965,8 @@ fn wrong(_ a: Int?) -> Int { a ?? "zero" }
 
 (** {1 Step 3: patterns} *)
 
-let diagnostics_only text =
-  let r, c = check_text text in
+let diagnostics_only ?files text =
+  let r, c = check_text ?files text in
   print_string (render r (diagnostics r c))
 
 let%expect_test "a `match` covers every value, and names what it misses" =
@@ -1428,6 +1428,304 @@ fn g() -> Bool {
     6:17 b: _
     |}]
 
+(** {1 Step 5: methods, captures and binaries} *)
+
+let%expect_test "a method is found through its receiver's type, and labels pick among them" =
+  types
+    {|type Stack = { items: List[Int] }
+fn Stack.top(self) -> Int? { self.items.last() }
+fn Stack.push(var self, _ n: Int) { self.items.append(n) }
+fn Stack.peek(self, at index: Int) -> Int? { self.items.get(index) }
+fn Stack.peek(self, from_top depth: Int) -> Int? { self.items.get(self.items.length() - depth) }
+fn f() -> Int {
+  var s = Stack { items: [] }
+  s.push(1)
+  let words = "a b".split(" ").map { it.length() }
+  let firsts = [[1], [2]].flatten()
+  let joined = ["a"].join(", ")
+  s.peek(at: 0) ?? s.peek(from_top: 1) ?? 0
+}
+|};
+  [%expect
+    {|
+    2:10 top: (Stack) -> Int?
+    2:14 self: Stack
+    3:10 push: (Stack, Int) -> ()
+    3:15 self: Stack
+    3:27 n: Int
+    4:10 peek: (Stack, Int) -> Int?
+    4:15 self: Stack
+    4:24 index: Int
+    5:10 peek: (Stack, Int) -> Int?
+    5:15 self: Stack
+    5:30 depth: Int
+    6:4 f: () -> Int
+    7:7 s: Stack
+    9:7 words: List[Int]
+    10:7 firsts: List[Int]
+    11:7 joined: String
+    |}]
+
+let%expect_test
+    "methods of a generic type see its parameters, and may restate them with bounds (D0066)" =
+  types
+    {|type Box[T] = | Box(T)
+fn Box.get(self) -> T {
+  let Box(x) = self
+  x
+}
+fn Box.holds[T: Eq](self, _ x: T) -> Bool { self.get() == x }
+type Opaque = | Opaque
+fn f(b: Box[Int]) -> Bool { b.holds(b.get()) }
+fn g(b: Box[Opaque]) -> Bool { b.holds(Opaque) }
+fn h(xs: List[Int], ys: List[Float]) -> Float { xs.sum().to_float() + ys.sum() }
+|};
+  [%expect
+    {|
+    error[E0075]: `Opaque` does not implement `Eq`
+     --> /p/main.mori:9:34
+      |
+    9 | fn g(b: Box[Opaque]) -> Bool { b.holds(Opaque) }
+      |                                  ^^^^^ `holds` needs `T: Eq`
+      = help: derive `Eq`
+
+    2:8 get: [T] (Box[T]) -> T
+    2:12 self: Box[T]
+    3:11 x: T
+    6:8 holds: [T] (Box[T], T) -> Bool
+    6:21 self: Box[T]
+    6:29 x: T
+    8:4 f: (Box[Int]) -> Bool
+    8:6 b: Box[Int]
+    9:4 g: (Box[Opaque]) -> Bool
+    9:6 b: Box[Opaque]
+    10:4 h: (List[Int], List[Float]) -> Float
+    10:6 xs: List[Int]
+    10:21 ys: List[Float]
+    |}]
+
+let%expect_test "method errors: unknown, mislabeled, on an unknown type, or changing a non-place" =
+  diagnostics_only
+    {|type P = { x: Int, f: (Int) -> Int }
+fn P.bump(var self) { self.x += 1 }
+fn P.get(self) -> Int { self.x }
+fn f(p: P) -> Int {
+  let n = p.gte()
+  let m = p.x()
+  let s = "a".replace("b", by: "c")
+  let q = P { x: 1, f: { it } }
+  q.bump()
+  P { x: 1, f: { it } }.bump()
+  let g = { v -> v.size() }
+  1.lenght()
+}
+|};
+  [%expect
+    {|
+    error[E0083]: `P` has no method `gte`
+     --> /p/main.mori:5:13
+      |
+    5 |   let n = p.gte()
+      |             ^^^ did you mean `get`?
+      = help: use `get`
+
+    error[E0083]: `P` has no method `x`
+     --> /p/main.mori:6:13
+      |
+    6 |   let m = p.x()
+      |             ^
+      = note: `x` is a field, not a method; read it without parentheses
+
+    error[E0048]: no method `replace` of `String` takes the labels `(_:by:)`
+     --> /p/main.mori:7:15
+      |
+    7 |   let s = "a".replace("b", by: "c")
+      |               ^^^^^^^
+      = note: the candidates are `replace(_:with:)`, `replace(matches:with:)`
+      = help: call `replace(_:with:)`
+
+    error[E0061]: `q` is not a `var`, so `bump` cannot change it
+     --> /p/main.mori:9:3
+      |
+    8 |   let q = P { x: 1, f: { it } }
+      |       - bound here
+    9 |   q.bump()
+      |   ^ `bump` takes `var self`
+      = help: bind it with `var`
+
+    error[E0085]: `bump` changes its receiver, but this value is not stored anywhere
+      --> /p/main.mori:10:3
+       |
+    10 |   P { x: 1, f: { it } }.bump()
+       |   ^^^^^^^^^^^^^^^^^^^^^ a temporary value
+       = note: a `var self` method changes a place: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes (D0029); bind the value with `var` first
+
+    error[E0084]: cannot tell the type of the value `.size()` is used on
+      --> /p/main.mori:11:18
+       |
+    11 |   let g = { v -> v.size() }
+       |                  ^ its type is not known yet here
+       = note: methods and fields are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
+
+    error[E0083]: `Int` has no method `lenght`
+      --> /p/main.mori:12:5
+       |
+    12 |   1.lenght()
+       |     ^^^^^^
+    |}]
+
+let%expect_test "protocol methods: through an impl, a bound, or `Self` in a default" =
+  diagnostics_only
+    {|protocol Area {
+  fn area(self) -> Float
+  fn double(self) -> Float { self.area() * 2.0 }
+}
+type Sq = { side: Float }
+impl Area for Sq {
+  fn area(self) -> Float { self.side * self.side }
+}
+fn total[T: Area](_ xs: List[T]) -> Float { xs.map { it.area() }.sum() }
+fn f(s: Sq) -> Float { s.double() + total([s]) + 1.0.area() }
+|};
+  [%expect
+    {|
+    error[E0083]: `Float` has no method `area`
+      --> /p/main.mori:10:54
+       |
+    10 | fn f(s: Sq) -> Float { s.double() + total([s]) + 1.0.area() }
+       |                                                      ^^^^
+    |}]
+
+let%expect_test "extensions are methods where their module is visible (D0038)" =
+  diagnostics_only
+    ~files:
+      [
+        ( "lib/shout",
+          "module Shout\n\nextend String {\n  pub fn shout(self) -> String { self.upper() }\n}\n" );
+        ("lib/other", "module Other\n\nimport lib/shout\n");
+      ]
+    {|import lib/other
+fn f() -> String { "a".shout() }
+|};
+  [%expect
+    {|
+    error[E0083]: `String` has no method `shout`
+     --> /p/main.mori:2:24
+      |
+    2 | fn f() -> String { "a".shout() }
+      |                        ^^^^^
+      = note: `lib/shout` adds `shout` in an `extend` block; import it to use it (D0038)
+    |}]
+
+let%expect_test "regex captures are typed fields, optional where a match may skip them (D0067)" =
+  types
+    {|fn f(line: String) -> String? {
+  let r = /(?<key>\w+)(?:=(?<value>\w*))?|(?<flag>-\w)/
+  let m = r.find(line)?
+  let key = m.key
+  let value = m.value
+  let all = r.find_all(line).map { it.text() }
+  let swapped = line.replace(matches: /(?<a>\w)(?<b>\w)/) { "#{it.b}#{it.a}" }
+  match line {
+    /^(?<word>\w+)(?<rest>.*)?$/ -> Some(word)
+    _ -> m.vaule
+  }
+}
+fn first(_ r: Regex, in text: String) -> Match? { r.find(text) }
+fn g() -> String? { first(/(?<n>\d+)/, in: "a1")?.n }
+fn h(_ m: Match) -> String { m.n }
+|};
+  [%expect
+    {|
+    error[E0050]: `Match` has no field `vaule`
+      --> /p/main.mori:10:12
+       |
+    10 |     _ -> m.vaule
+       |            ^^^^^ did you mean `value`?
+       = note: its fields are `key`, `value`, `flag`
+       = help: use `value`
+
+    error[E0050]: `Match` has no field `n`
+      --> /p/main.mori:15:32
+       |
+    15 | fn h(_ m: Match) -> String { m.n }
+       |                                ^
+       = note: this `Match` comes from whichever regex the caller passes, so its captures are not known here; read them where the regex literal is in view (D0067)
+
+    1:4 f: (String) -> String?
+    1:6 line: String
+    2:7 r: Regex
+    3:7 m: Match
+    4:7 key: String?
+    5:7 value: String?
+    6:7 all: List[String]
+    7:7 swapped: String
+    9:10 word: String
+    9:22 rest: String?
+    13:4 first: (Regex, String) -> Match?
+    13:12 r: Regex
+    13:25 text: String
+    14:4 g: () -> String?
+    15:4 h: (Match) -> String
+    15:8 m: Match
+    |}]
+
+let%expect_test "binary patterns bind sized integers and bytes (D0030)" =
+  types
+    {|fn f(packet: Bytes) -> Int {
+  match packet {
+    <<0xCA, 0xFE, version: u8, len: u16be, body: bytes(len), rest: bytes>> ->
+      version.to_int() + len.to_int() + body.length() + rest.length()
+    <<n: i32le, _: bytes>> -> n.to_int()
+    <<300, x: u24, _: bytes, y>> -> 0
+    _ -> 0
+  }
+}
+fn g(n: Int, tail: Bytes) -> Bytes { <<1, n: u16be, tail: bytes, "x": u8>> }
+|};
+  [%expect
+    {|
+    error[E0060]: `300` does not fit in `UInt8`
+     --> /p/main.mori:6:7
+      |
+    6 |     <<300, x: u24, _: bytes, y>> -> 0
+      |       ^^^ `UInt8` holds 0 to 255
+
+    error[E0086]: `u24` is not a segment kind
+     --> /p/main.mori:6:15
+      |
+    6 |     <<300, x: u24, _: bytes, y>> -> 0
+      |               ^^^
+      = note: the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes` (D0030)
+
+    error[E0087]: `bytes` takes every byte left, so only the last segment can have it
+     --> /p/main.mori:6:20
+      |
+    6 |     <<300, x: u24, _: bytes, y>> -> 0
+      |                    ^^^^^^^^
+      = note: give it a size, `bytes(n)`, or move it to the end (D0030)
+
+    error[E0057]: a `u8` segment takes an integer, found `String`
+      --> /p/main.mori:10:66
+       |
+    10 | fn g(n: Int, tail: Bytes) -> Bytes { <<1, n: u16be, tail: bytes, "x": u8>> }
+       |                                                                  ^^^
+       = note: an integer of any type will do; it must fit the segment (D0030)
+
+    1:4 f: (Bytes) -> Int
+    1:6 packet: Bytes
+    3:19 version: UInt8
+    3:32 len: UInt16
+    3:44 body: Bytes
+    3:62 rest: Bytes
+    5:7 n: Int32
+    6:12 x: _
+    6:30 y: UInt8
+    10:4 g: (Int, Bytes) -> Bytes
+    10:6 n: Int
+    10:14 tail: Bytes
+    |}]
+
 (** {1 Fixes} *)
 
 let apply text (edits : Diagnostic.edit list) =
@@ -1495,6 +1793,20 @@ let%expect_test "fixes leave code that checks" =
       \  Some(n?)\n\
        }\n\
        fn g(_ n: Int) -> Int { n ?? 0 }\n";
+      "type P = { x: Int }\n\
+       fn P.bump(var self) { self.x += 1 }\n\
+       fn f(_ p: P) -> String {\n\
+      \  let q = p\n\
+      \  q.bump()\n\
+      \  \"a\".replace(\"b\", by: \"c\")\n\
+       }\n";
+      "fn f(_ s: String) -> Int { s.lenght() }\n";
+      "fn f(_ b: Bytes) -> Int {\n\
+      \  match b {\n\
+      \    <<n: u16b, _: bytes>> -> n.to_int()\n\
+      \    _ -> 0\n\
+      \  }\n\
+       }\n";
     ];
   [%expect
     {|
@@ -1584,6 +1896,23 @@ let%expect_test "fixes leave code that checks" =
       Some(n)
     }
     fn g(_ n: Int) -> Int { n }
+    E0061,E0048 ->
+    type P = { x: Int }
+    fn P.bump(var self) { self.x += 1 }
+    fn f(_ p: P) -> String {
+      var q = p
+      q.bump()
+      "a".replace("b", with: "c")
+    }
+    E0083 ->
+    fn f(_ s: String) -> Int { s.length() }
+    E0086 ->
+    fn f(_ b: Bytes) -> Int {
+      match b {
+        <<n: u16be, _: bytes>> -> n.to_int()
+        _ -> 0
+      }
+    }
     |}]
 
 (** {1 Robustness} *)

@@ -55,3 +55,22 @@ pub fn Response.text(_ body: String, status: Int) -> Response
 
 /// The response, or the error's own answer.
 pub fn Response.from_result[E: IntoResponse](_ result: Result[Response, E]) -> Response
+
+/// The port it listens on.
+pub fn Server.port(self) -> Int
+
+/// Stops serving.
+pub fn Server.stop(self)
+
+pub fn Client.get(self, _ url: String) -> Result[Response, Error]
+
+/// A request that fails with `TimedOut` when no answer comes in time.
+pub fn Client.get(self, _ url: String, timeout: Duration) -> Result[Response, Error]
+
+/// Posts `json` as a JSON object.
+pub fn Client.post(self, _ url: String, json: Map[String, String]) -> Result[Response, Error]
+
+pub fn Client.post(self, _ url: String, body: String) -> Result[Response, Error]
+
+/// The value of the header `name`, in any case.
+pub fn Response.header(self, _ name: String) -> String?

@@ -10,3 +10,6 @@ pub type Random
 pub type Alphabet =
   | UrlSafe
   derive(Eq, Show)
+
+/// `length` characters drawn from `alphabet`.
+pub fn Random.string(self, length length: Int, from alphabet: Alphabet) -> String

@@ -10,8 +10,11 @@ module Def = Mori_resolve.Def
 type field = Def.t * Ty.t
 
 (** The declaration of the record type [t] is, with its fields for [t]'s arguments. *)
-let fields_of (ctx : Ctx.t) t : (Decl.t * field list) option =
+let rec fields_of (ctx : Ctx.t) t : (Decl.t * field list) option =
   match Ty.repr t with
+  | Con (d, [ captures ]) when Known.is d (Ctx.known ctx).match_ ->
+      (* A match's fields are its regex's captures (D0067). *)
+      fields_of ctx captures
   | Con (d, args) -> (
       match Hashtbl.find_opt ctx.env.decls d.id with
       | Some decl -> Option.map (fun fs -> (decl, fs)) (Decl.fields decl args)
@@ -179,10 +182,23 @@ let read (ctx : Ctx.t) t (field : name) =
           unknown_field ctx ~owner:(Ctx.quoted ctx t) fields field;
           Ty.Error)
   | None -> (
+      let k = Ctx.known ctx in
       match Ty.repr t with
-      (* A value whose type is not known yet is a method's result or a block's parameter,
-         which step 5 types; an integer literal's is known to be an integer. *)
-      | Var _ when not (Errors.is_literal t) -> Ty.Error
+      | Con (d, [ captures ]) when Known.is d k.match_ -> (
+          match Ty.repr captures with
+          | Param _ ->
+              unknown_field ctx ~owner:(Ctx.quoted ctx t) [] field
+                ~notes:
+                  [
+                    "this `Match` comes from whichever regex the caller passes, so its captures \
+                     are not known here; read them where the regex literal is in view (D0067)";
+                  ];
+              Ty.Error
+          | Con _ | Tuple _ | Fn _ | Var _ | Error -> Ty.Error)
+      (* An integer literal's type is known to be an integer, which has no fields. *)
+      | Var _ when not (Errors.is_literal t) ->
+          Errors.unknown_receiver ctx ~span:field.span ~what:(Printf.sprintf "`.%s`" field.text);
+          Ty.Error
       | Error -> Ty.Error
       | Var _ | Con _ | Tuple _ | Fn _ | Param _ ->
           unknown_field ctx ~owner:(Ctx.quoted ctx t) [] field

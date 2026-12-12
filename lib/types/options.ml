@@ -144,23 +144,22 @@ let not_optional (ctx : Ctx.t) span found ~what ~fixes =
        ~notes:[ "a value of type `T?` may be `None`; other values are always there" ]
        ~fixes)
 
-(** [target?.field]: [None] when [target] is, and otherwise the field, which is not wrapped again
-    when it is already an option. *)
-let chain (ctx : Ctx.t) target (field : name) =
+(** What [a?.f] and [a?.f(...)] reach through: the value inside the option [t], which [target] has,
+    and how to wrap what they find, as an option that is not nested. *)
+let through (ctx : Ctx.t) (target : expr) (field : name) t =
   let k = Ctx.known ctx in
-  let t = Ctx.infer ctx target in
   let wrap ft =
     match shape k ft with
     | Option _ | Unknown | Erroneous -> ft
     | Result _ | Neither -> Known.option k ft
   in
   match shape k t with
-  | Erroneous -> Ty.Error
-  | Option inner -> wrap (Records.read ctx inner field)
+  | Erroneous -> (Ty.Error, fun _ -> Ty.Error)
+  | Option inner -> (inner, wrap)
   | Unknown ->
       let inner = Ctx.fresh ctx in
       Errors.expect ctx target.span ~expected:(Known.option k inner) ~found:t;
-      wrap (Records.read ctx inner field)
+      (inner, wrap)
   | Result _ | Neither ->
       let fixes =
         match operator_before ctx.m.src.text ~before:field.span "?." with
@@ -169,7 +168,13 @@ let chain (ctx : Ctx.t) target (field : name) =
         | Some _ | None -> []
       in
       not_optional ctx target.span t ~what:"`?.`" ~fixes;
-      Records.read ctx t field
+      (t, Fun.id)
+
+(** [target?.field]: [None] when [target] is, and otherwise the field, which is not wrapped again
+    when it is already an option. *)
+let chain (ctx : Ctx.t) (target : expr) (field : name) =
+  let inner, wrap = through ctx target field (Ctx.infer ctx target) in
+  wrap (Records.read ctx inner field)
 
 (** [left ?? right]: the value in [left], or [right] when [left] is [None]. *)
 let coalesce (ctx : Ctx.t) left right =

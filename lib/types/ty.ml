@@ -25,6 +25,12 @@ and unbound = {
 and param = { pid : int; name : string }
 (** A declared parameter's [pid] is its definition's id; a generalized variable's is negative. *)
 
+(** The name of the parameter a [Regex] or [Match] has for its captures (D0067). It is lowercase, so
+    no written type parameter has it, and messages leave it out. *)
+let captures_name = "captures"
+
+let is_captures (p : param) = p.name = captures_name
+
 type scheme = { quantified : param list; body : t }
 (** A type with parameters that each use replaces by fresh variables. *)
 
@@ -63,3 +69,14 @@ let rec subst pairs t =
   | Tuple ts -> Tuple (List.map (subst pairs) ts)
   | Fn (params, result) -> Fn (List.map (subst pairs) params, subst pairs result)
   | (Var _ | Error) as t -> t
+
+(** The parameters [t] mentions, each once, in order of first mention. *)
+let params t =
+  let rec go acc t =
+    match repr t with
+    | Param p -> if List.exists (fun (q : param) -> q.pid = p.pid) acc then acc else acc @ [ p ]
+    | Var _ | Error -> acc
+    | Con (_, ts) | Tuple ts -> List.fold_left go acc ts
+    | Fn (ps, r) -> go (List.fold_left go acc ps) r
+  in
+  go [] t

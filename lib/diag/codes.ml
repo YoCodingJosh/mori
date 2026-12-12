@@ -110,6 +110,11 @@ let impl_signature =
 let orphan_impl = { id = "E0080"; title = "`impl` outside the packages of its protocol and type" }
 let duplicate_impl = { id = "E0081"; title = "type that implements a protocol twice" }
 let not_protocol = { id = "E0082"; title = "bound or `impl` that names something not a protocol" }
+let unknown_method = { id = "E0083"; title = "method the receiver's type does not have" }
+let unknown_receiver = { id = "E0084"; title = "method call on a value whose type is not known" }
+let not_place = { id = "E0085"; title = "`var self` method called on a value that is not a place" }
+let segment_kind = { id = "E0086"; title = "binary segment kind that does not exist" }
+let rest_not_last = { id = "E0087"; title = "`bytes` segment before the end of a pattern" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -201,6 +206,11 @@ let all =
     orphan_impl;
     duplicate_impl;
     not_protocol;
+    unknown_method;
+    unknown_receiver;
+    not_place;
+    segment_kind;
+    rest_not_last;
     plain_string_braces;
     unreachable_arm;
     catch_all;

@@ -33,6 +33,10 @@ let named (env : Env.t) (d : Def.t) (args : Ty.t list) (span : Span.t) =
   | Type _ when args = [] && Known.is d env.known.dir ->
       (* `Dir` alone can read and write (D0063). *)
       Ty.Con (d, [ Known.con env.known.read_write ])
+  | Type _ when args = [] && (Known.is d env.known.regex || Known.is d env.known.match_) ->
+      (* Captures that a written type does not track; a signature gives them a parameter
+         (Captures.in_signature, D0067). *)
+      Ty.Con (d, [ Ty.Error ])
   | Type _ | Protocol | Actor _ ->
       if List.length args = arity env d then Ty.Con (d, args)
       else begin

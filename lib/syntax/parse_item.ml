@@ -117,7 +117,9 @@ let container_name = function
 
 let fn_rule = function
   | In_protocol -> Optional
-  | In_impl | In_derive | In_extend | In_actor -> Required
+  (* The standard library extends its own types with built-in methods (D0057, D0066). *)
+  | In_extend -> Built_in
+  | In_impl | In_derive | In_actor -> Required
   | In_extern -> Forbidden
 
 (* `on name(params) -> T { ... }`: a handler in an actor, a message in a protocol. *)

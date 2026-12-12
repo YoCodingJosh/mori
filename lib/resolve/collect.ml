@@ -91,6 +91,11 @@ type pending = { owner : name; fn : Def.t }
 let extension prog (m : P.module_) (extended : type_expr) (members : member list) =
   match extended.ty with
   | T_named { name; _ } ->
+      let written =
+        String.concat ""
+          (String.split_on_char ' '
+             (String.sub m.src.text extended.span.start (extended.span.stop - extended.span.start)))
+      in
       List.iter
         (fun (member : member) ->
           match member.member with
@@ -100,9 +105,12 @@ let extension prog (m : P.module_) (extended : type_expr) (members : member list
                   (fn_kind f ~owner:(Some name.name.text))
               in
               P.defined prog d;
+              Hashtbl.replace prog.extended d.id written;
               let same (e : Def.t) =
                 match (e.kind, d.kind) with
-                | Fn a, Fn b -> e.name = d.name && a.owner = b.owner && a.labels = b.labels
+                | Fn a, Fn b ->
+                    e.name = d.name && a.owner = b.owner && a.labels = b.labels
+                    && Hashtbl.find_opt prog.extended e.id = Some written
                 | ( ( Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _
                     | Const | Sigil | Local _ | Field ),
                     _ ) ->

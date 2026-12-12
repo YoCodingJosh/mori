@@ -22,6 +22,13 @@ type it_slot = { mutable it_type : Ty.t option; it_level : int }
 (** The parameter of a block that declares none (D0026): its type, once the expected type or a use
     of [it] fixes it, and the block's level, where a variable for it belongs. *)
 
+(** The method a call chose, for lowering. *)
+type method_choice =
+  | Function of Def.t  (** a [fn T.name(self, ...)] or an extension's method *)
+  | Protocol_method of Def.t * string
+      (** a protocol's method, by the protocol and the method's name; the evidence recorded at the
+          call says which impl gives it *)
+
 type t = {
   prog : P.t;
   known : Known.t;
@@ -40,6 +47,9 @@ type t = {
       (** each expression's and pattern's type, by file and node id *)
   mutable literals : (Span.t * string * Ty.t) list;
       (** integer literals, checked against their type once the item is done (D0031) *)
+  var_self : (int, unit) Hashtbl.t;  (** the methods that take [var self] (D0029), by id *)
+  methods : (int * int, method_choice) Hashtbl.t;
+      (** the method each call chose, by the file and offset of the method's name *)
   protos : (int, Proto.protocol) Hashtbl.t;  (** each protocol, by its id *)
   impls : (int, Proto.impl list) Hashtbl.t;  (** each protocol's implementations, by its id *)
   bounds : (int, Def.t list) Hashtbl.t;  (** the protocols each type parameter needs, by pid *)
@@ -68,6 +78,8 @@ let create prog =
     depths = Hashtbl.create 1024;
     nodes = Hashtbl.create 4096;
     literals = [];
+    var_self = Hashtbl.create 64;
+    methods = Hashtbl.create 256;
     protos = Hashtbl.create 32;
     impls = Hashtbl.create 32;
     bounds = Hashtbl.create 32;

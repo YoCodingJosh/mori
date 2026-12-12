@@ -15,6 +15,7 @@ type t = {
   string : Def.t;
   bytes : Def.t;
   regex : Def.t;
+  match_ : Def.t;  (** a regex match, whose fields are its regex's captures (D0067) *)
   list : Def.t;
   map : Def.t;
   range : Def.t;
@@ -58,6 +59,7 @@ let make (prog : P.t) =
     string = find "String";
     bytes = find "Bytes";
     regex = find "Regex";
+    match_ = find "Match";
     list = find "List";
     map = find "Map";
     range = find "Range";
@@ -88,6 +90,12 @@ let make (prog : P.t) =
 
 let is (d : Def.t) (k : Def.t) = d.id = k.id
 let is_integer k (d : Def.t) = List.exists (is d) k.integers
+
+(** The integer type named [name], such as [UInt16]. *)
+let integer k name =
+  match List.find_opt (fun (d : Def.t) -> d.name = name) k.integers with
+  | Some d -> d
+  | None -> Ice.fail "the prelude declares no integer type `%s`" name
 
 (** The types the arithmetic operators are built in for, each with itself only (D0031). *)
 let is_number k (d : Def.t) = is_integer k d || is d k.float || is d k.decimal

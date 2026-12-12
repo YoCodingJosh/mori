@@ -17,3 +17,17 @@ pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)
   derive(Eq, Show)
+
+/// Creates the directory and any missing parents.
+pub fn Dir.create(self) -> Result[(), FsError]
+
+/// A handle to the same directory that can read but not write.
+pub fn Dir.read_only(self) -> Dir[Read]
+
+/// The text of the file `name`, which must not lead outside the directory.
+pub fn Dir.read(self, _ name: String) -> Result[String, FsError]
+
+extend Dir[ReadWrite] {
+  /// Replaces the file `name` with `text`.
+  pub fn write(self, _ name: String, text: String) -> Result[(), FsError]
+}

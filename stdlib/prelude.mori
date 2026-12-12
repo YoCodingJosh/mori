@@ -2,9 +2,10 @@
 // imports the same name (D0057). A declaration without a body is a built-in, which the
 // runtime provides.
 //
-// M5 declares what name resolution reaches: types, constructors, protocols, functions,
-// functions in a type's namespace, constants and sigils. Methods, which a call reaches
-// through its receiver's type, arrive with the type checker in M6.
+// A method on every instantiation of a generic type is `fn T.name(self, ...)`, which sees
+// the type's parameters; one that only some instantiations have, such as `join` on a
+// `List[String]`, is in an `extend` of that instantiation (D0066). The methods are those
+// the corpus calls (coverage.md, Library surface), with the obvious partners.
 
 module Prelude
 
@@ -35,6 +36,49 @@ pub fn min[T: Ord](_ a: T, _ b: T) -> T
 /// The larger of two values; `a` when they are equal.
 pub fn max[T: Ord](_ a: T, _ b: T) -> T
 
+pub fn Int.to_float(self) -> Float
+pub fn Int.to_decimal(self) -> Decimal
+pub fn Int.to_big_int(self) -> BigInt
+
+/// The nearest `Float` to the square root; `NaN` for a negative number.
+pub fn Float.sqrt(self) -> Float
+
+/// The number rounded to `places` digits after the point, as text.
+pub fn Float.to_fixed(self, _ places: Int) -> String
+
+/// How many digits follow the point, as written: `59.00d` has 2.
+pub fn Decimal.places(self) -> Int
+
+/// The number rounded to `places` digits after the point, as text.
+pub fn Decimal.to_fixed(self, _ places: Int) -> String
+
+// Sized integers convert explicitly, and `wrapping_add` wraps where `+` would crash.
+
+pub fn Int8.to_int(self) -> Int
+pub fn Int8.to_float(self) -> Float
+pub fn Int8.wrapping_add(self, _ other: Int8) -> Int8
+pub fn Int16.to_int(self) -> Int
+pub fn Int16.to_float(self) -> Float
+pub fn Int16.wrapping_add(self, _ other: Int16) -> Int16
+pub fn Int32.to_int(self) -> Int
+pub fn Int32.to_float(self) -> Float
+pub fn Int32.wrapping_add(self, _ other: Int32) -> Int32
+pub fn Int64.to_int(self) -> Int
+pub fn Int64.to_float(self) -> Float
+pub fn Int64.wrapping_add(self, _ other: Int64) -> Int64
+pub fn UInt8.to_int(self) -> Int
+pub fn UInt8.to_float(self) -> Float
+pub fn UInt8.wrapping_add(self, _ other: UInt8) -> UInt8
+pub fn UInt16.to_int(self) -> Int
+pub fn UInt16.to_float(self) -> Float
+pub fn UInt16.wrapping_add(self, _ other: UInt16) -> UInt16
+pub fn UInt32.to_int(self) -> Int
+pub fn UInt32.to_float(self) -> Float
+pub fn UInt32.wrapping_add(self, _ other: UInt32) -> UInt32
+pub fn UInt64.to_int(self) -> Int
+pub fn UInt64.to_float(self) -> Float
+pub fn UInt64.wrapping_add(self, _ other: UInt64) -> UInt64
+
 // Text, regex and binaries.
 
 pub type Bool
@@ -49,8 +93,96 @@ pub type Match
 /// The text of `bytes`, or `None` if they are not valid UTF-8.
 pub fn String.from_utf8(_ bytes: Bytes) -> String?
 
+/// How many Unicode scalar values the text has.
+pub fn String.length(self) -> Int
+pub fn String.is_empty(self) -> Bool
+pub fn String.lower(self) -> String
+pub fn String.upper(self) -> String
+
+/// The text without whitespace at either end.
+pub fn String.trim(self) -> String
+
+/// The text without whitespace at its end.
+pub fn String.trim_end(self) -> String
+
+/// The text with its first scalar value uppercased.
+pub fn String.capitalized(self) -> String
+
+/// The first `count` scalar values.
+pub fn String.take(self, _ count: Int) -> String
+
+/// The text without its last `count` scalar values.
+pub fn String.drop_last(self, _ count: Int) -> String
+
+pub fn String.starts_with(self, _ prefix: String) -> Bool
+pub fn String.ends_with(self, _ suffix: String) -> Bool
+
+/// The text without `suffix`, or `None` if it does not end with it.
+pub fn String.strip_suffix(self, _ suffix: String) -> String?
+
+/// The text `times` times over.
+pub fn String.repeat(self, _ times: Int) -> String
+
+/// The text with spaces added up to `width` scalar values.
+pub fn String.pad_right(self, _ width: Int) -> String
+
+/// The text with every occurrence of `target` replaced.
+pub fn String.replace(self, _ target: String, with replacement: String) -> String
+
+/// The text with every match of `pattern`, left to right, replaced by what `replace`
+/// returns for it.
+pub fn String.replace(self, matches pattern: Regex, with replace: (Match) -> String) -> String
+
+/// The text of every match of `pattern`, as Ruby's `scan`.
+pub fn String.scan(self, _ pattern: Regex) -> List[String]
+
+/// One string per Unicode scalar value (D0018).
+pub fn String.chars(self) -> List[String]
+
+/// The pieces between each `separator`, keeping empty ones.
+pub fn String.split(self, _ separator: String) -> List[String]
+
+/// The lines, without a final empty one.
+pub fn String.lines(self) -> List[String]
+
+/// The number the text reads as, or `None` if it is not one or does not fit.
+pub fn String.to_int(self) -> Int?
+pub fn String.to_float(self) -> Float?
+pub fn String.to_decimal(self) -> Decimal?
+
+/// The duration a literal such as `2500ms` reads as.
+pub fn String.to_duration(self) -> Duration?
+
+pub fn String.to_utf8(self) -> Bytes
+
 /// Two hex digits per byte, in either case, with optional whitespace between bytes.
 pub fn Bytes.from_hex(_ text: String) -> Bytes?
+
+pub fn Bytes.length(self) -> Int
+pub fn Bytes.is_empty(self) -> Bool
+
+/// The first `count` bytes.
+pub fn Bytes.take(self, _ count: Int) -> Bytes
+
+/// Two lowercase hex digits per byte, with no separators.
+pub fn Bytes.to_hex(self) -> String
+
+pub fn Bytes.to_list(self) -> List[UInt8]
+
+/// A pointer to the first byte, for C (D0054).
+pub fn Bytes.ptr(self) -> Ptr[UInt8]
+
+/// The first match in `text`.
+pub fn Regex.find(self, _ text: String) -> Match?
+
+/// Every match in `text` that does not overlap an earlier one.
+pub fn Regex.find_all(self, _ text: String) -> List[Match]
+
+/// The text the whole regex matched.
+pub fn Match.text(self) -> String
+
+/// Where the match starts, as a byte offset in the searched text.
+pub fn Match.start(self) -> Int
 
 // Collections.
 
@@ -62,6 +194,109 @@ pub type Range
 
 /// A map of the pairs in order. A repeated key keeps its first position and its last value.
 pub fn Map.from_list[K, V](_ pairs: List[(K, V)]) -> Map[K, V]
+
+pub fn List.length(self) -> Int
+pub fn List.is_empty(self) -> Bool
+
+/// The element at `index`, or `None` for any index out of range, negative ones included.
+pub fn List.get(self, _ index: Int) -> T?
+
+pub fn List.last(self) -> T?
+
+/// The first `count` elements.
+pub fn List.take(self, _ count: Int) -> List[T]
+
+/// The list without its first `count` elements.
+pub fn List.drop(self, _ count: Int) -> List[T]
+
+/// The list without its last `count` elements.
+pub fn List.drop_last(self, _ count: Int) -> List[T]
+
+pub fn List.reversed(self) -> List[T]
+
+/// Adds `item` at the end (D0029).
+pub fn List.append(var self, _ item: T)
+
+/// A copy with `item` at the end.
+pub fn List.appended(self, _ item: T) -> List[T]
+
+/// Takes out the element at `index` and returns it; crashes when `index` is out of range.
+pub fn List.remove(var self, at index: Int) -> T
+
+pub fn List.map[U](self, _ transform: (T) -> U) -> List[U]
+pub fn List.filter(self, _ keep: (T) -> Bool) -> List[T]
+
+/// The values `transform` gives, leaving out each `None`.
+pub fn List.filter_map[U](self, _ transform: (T) -> U?) -> List[U]
+
+pub fn List.find(self, _ predicate: (T) -> Bool) -> T?
+pub fn List.count(self, _ predicate: (T) -> Bool) -> Int
+pub fn List.all(self, _ predicate: (T) -> Bool) -> Bool
+pub fn List.any(self, _ predicate: (T) -> Bool) -> Bool
+pub fn List.fold[A](self, _ initial: A, _ step: (A, T) -> A) -> A
+
+/// Each element with its position, counting from 0.
+pub fn List.enumerate(self) -> List[(Int, T)]
+
+/// Pairs of elements at the same position, as long as the shorter list.
+pub fn List.zip[U](self, _ other: List[U]) -> List[(T, U)]
+
+/// A copy in the order of `key`, keeping the order of elements with equal keys.
+pub fn List.sorted_by[K: Ord](self, _ key: (T) -> K) -> List[T]
+
+/// The elements under each key, keys in the order they first appear.
+pub fn List.group_by[K: Eq](self, _ key: (T) -> K) -> Map[K, List[T]]
+
+pub fn List.contains[T: Eq](self, _ item: T) -> Bool
+
+/// The first position of `item`.
+pub fn List.index_of[T: Eq](self, _ item: T) -> Int?
+
+pub fn List.max[T: Ord](self) -> T?
+pub fn List.min[T: Ord](self) -> T?
+
+extend List[List[T]] {
+  pub fn flatten(self) -> List[T]
+}
+
+extend List[String] {
+  pub fn join(self, _ separator: String) -> String
+}
+
+extend List[Int] {
+  pub fn sum(self) -> Int
+}
+
+extend List[Float] {
+  pub fn sum(self) -> Float
+}
+
+extend List[Decimal] {
+  pub fn sum(self) -> Decimal
+}
+
+pub fn Map.length(self) -> Int
+pub fn Map.is_empty(self) -> Bool
+pub fn Map.get(self, _ key: K) -> V?
+pub fn Map.get(self, _ key: K, default: V) -> V
+pub fn Map.contains_key(self, _ key: K) -> Bool
+
+/// The keys, in insertion order.
+pub fn Map.keys(self) -> List[K]
+
+/// The values, in insertion order.
+pub fn Map.values(self) -> List[V]
+
+/// The pairs, in insertion order.
+pub fn Map.entries(self) -> List[(K, V)]
+
+/// Takes out the value under `key` and returns it (D0029).
+pub fn Map.remove(var self, _ key: K) -> V?
+
+pub fn Range.contains(self, _ n: Int) -> Bool
+pub fn Range.map[U](self, _ transform: (Int) -> U) -> List[U]
+pub fn Range.filter(self, _ keep: (Int) -> Bool) -> List[Int]
+pub fn Range.to_list(self) -> List[Int]
 
 // Options and results (design: No null, no exceptions).
 
@@ -77,6 +312,14 @@ pub type Result[T, E] =
 
 /// Every value, or the first error.
 pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E]
+
+pub fn Option.map[U](self, _ transform: (T) -> U) -> U?
+
+/// The value, or `Err(error)` when there is none.
+pub fn Option.ok_or[E](self, _ error: E) -> Result[T, E]
+
+pub fn Result.map[U](self, _ transform: (T) -> U) -> Result[U, E]
+pub fn Result.map_err[F](self, _ transform: (E) -> F) -> Result[T, F]
 
 // Protocols. Operators call the protocols in D0045; `==` and the orderings come from `Eq`
 // and `Ord`. The members that no record fixes yet arrive with the checker in M6.
@@ -161,6 +404,30 @@ pub type Clock
 pub type Stdio
 pub type Vars
 
+/// A handle that reaches only the directory at `path` and what is under it. Nothing is
+/// touched until it is used.
+pub fn Fs.dir(self, _ path: String) -> fs.Dir
+
+/// A `Net` that reaches only `hosts`.
+pub fn Net.only(self, hosts hosts: List[String]) -> Net
+
+pub fn Clock.now(self) -> Instant
+
+/// Returns once the clock has moved `duration` on.
+pub fn Clock.sleep(self, for duration: Duration)
+
+/// Writes `text` and a newline.
+pub fn Stdio.print(self, _ text: String)
+
+/// All of standard input, split at newlines, without a final empty line.
+pub fn Stdio.lines(self) -> List[String]
+
+/// All of standard input.
+pub fn Stdio.read_all(self) -> String
+
+/// An environment variable.
+pub fn Vars.get(self, _ name: String) -> String?
+
 /// Writes `value` and the expression that made it to standard error, and returns it.
 pub fn dbg[T: Show](_ value: T) -> T
 
@@ -188,6 +455,9 @@ pub type CallError =
 /// Every task's result, in the tasks' order.
 pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]
 
+/// Waits for the task's result; crashes if its call failed.
+pub fn Task.await(self) -> T
+
 /// Ties the caller's life to `ref`'s, and returns `ref`.
 pub fn link[T](_ ref: Ref[T]) -> Ref[T]
 
@@ -202,6 +472,9 @@ pub type Sim
 
 /// Runs `body` under a simulated scheduler, once per seed.
 pub fn simulate(runs runs: Int, _ body: (Sim) -> ())
+
+/// Runs every actor until none has a message left.
+pub fn Sim.settle(self)
 
 // Sandboxed evaluation (D0049, D0058).
 
@@ -247,3 +520,5 @@ pub fn CUInt.from(_ n: Int) -> CUInt
 pub fn CLong.from(_ n: Int) -> CLong
 pub fn CULong.from(_ n: Int) -> CULong
 pub fn CSize.from(_ n: Int) -> CSize
+
+pub fn CULong.to_int(self) -> Int

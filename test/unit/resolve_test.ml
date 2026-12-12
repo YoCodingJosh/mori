@@ -247,7 +247,7 @@ let%expect_test "extensions are visible where their module is imported (D0038)" 
     {|
     string-ext: String.truncated(to:) String.plural() String.title_case() String.slug() Int.ordinal() Int.counted(_:)
     lib/inflect: String.plural() String.title_case() String.slug() Int.ordinal() Int.counted(_:)
-    std/prelude:
+    std/prelude: List.flatten() List.join(_:) List.sum() List.sum() List.sum() Dir.write(_:text:)
     |}]
 
 (** {1 Fixes} *)

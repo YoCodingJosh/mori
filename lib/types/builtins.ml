@@ -53,7 +53,9 @@ let table : (string * args * string list) list =
     ("Multiply", By "Int", [ "Duration" ]);
   ]
 
-let identity_only = [ "Ref" ]
+(* The types whose protocols need nothing of their arguments: a `Ref` compares by
+   identity, and a `Regex` shows its pattern whatever its captures (D0067). *)
+let needs_nothing = [ "Ref"; "Regex" ]
 
 (** Adds the table's impls to [env]. *)
 let register (env : Env.t) =
@@ -96,7 +98,7 @@ let register (env : Env.t) =
                     | By_self -> [ target ]
                     | By other -> [ Ty.Con (find other, []) ]);
                   requires =
-                    (if List.mem type_name identity_only then []
+                    (if List.mem type_name needs_nothing then []
                      else List.map (fun p -> (p, protocol)) params);
                   source = Built_in;
                   package_std = true;

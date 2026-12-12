@@ -99,3 +99,17 @@ let block_notes (b : Mori_syntax.Ast.block) expected =
   | [], Fn ([], _) ->
       [ "`it` makes a block take one argument, and a block here takes none (D0026)" ]
   | ([] | _ :: _), (Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error) -> []
+
+(** A method call or field read on a value whose type nothing has fixed yet, as a block's parameter
+    that no expected type gave a type. [what] is the call or read: "`.name()`". *)
+let unknown_receiver (ctx : Ctx.t) ~(span : Span.t) ~what =
+  Ctx.report ctx
+    (Diagnostic.error Codes.unknown_receiver span
+       (Printf.sprintf "cannot tell the type of the value %s is used on" what)
+       ~label:"its type is not known yet here"
+       ~notes:
+         [
+           "methods and fields are found through the value's type, so that type must be known \
+            where they are used; give the binding that holds it a type, or pass a block where a \
+            function type is expected";
+         ])

@@ -11,6 +11,10 @@ let name ~here (d : Def.t) =
 
 let is_option (d : Def.t) = d.name = "Option" && d.module_path = "std/prelude"
 
+(* A `Regex` or `Match` carries its regex's captures, which messages leave out (D0067). *)
+let carries_captures (d : Def.t) =
+  (d.name = "Regex" || d.name = "Match") && d.module_path = "std/prelude"
+
 let rec to_string ~here t =
   let go = to_string ~here in
   let list ts = String.concat ", " (List.map go ts) in
@@ -21,6 +25,7 @@ let rec to_string ~here t =
       | Fn _ -> "(" ^ go inner ^ ")?"
       | Con _ | Tuple _ | Var _ | Param _ | Error -> go inner ^ "?")
   | Con (d, []) -> name ~here d
+  | Con (d, [ _ ]) when carries_captures d -> name ~here d
   | Con (d, args) -> name ~here d ^ "[" ^ list args ^ "]"
   | Tuple ts -> "(" ^ list ts ^ ")"
   | Fn (params, result) -> "(" ^ list params ^ ") -> " ^ go result
@@ -36,7 +41,7 @@ let quoted ~here t =
 
 (** A scheme with its parameters first, as a generic function declares them: [[A] (A) -> A]. *)
 let scheme ~here (s : Ty.scheme) =
-  match s.quantified with
+  match List.filter (fun p -> not (Ty.is_captures p)) s.quantified with
   | [] -> to_string ~here s.body
   | ps ->
       "["

@@ -98,6 +98,7 @@ let declare_protocol (env : Env.t) (d : Def.t) type_params members =
                     match p.param with Param { name; _ } -> Some name.text | Self_param _ -> None)
                   f.params;
               has_default = Option.is_some f.fn_body;
+              var_self = Items.takes_var_self f;
             })
           (fns members)
       in

@@ -145,7 +145,7 @@ let binary ctx ~span op left right =
   | Eq | Not_eq | Lt | Le | Gt | Ge -> compare ctx ~span op left right
   | Matches ->
       Ctx.check ctx left (Ctx.string ctx);
-      Ctx.check ctx right (Known.con k.regex);
+      Ctx.check ctx right (Ty.Con (k.regex, [ Ctx.fresh ctx ]));
       Ctx.bool ctx
   | And | Or ->
       Ctx.check ctx left (Ctx.bool ctx);

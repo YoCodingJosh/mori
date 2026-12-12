@@ -20,7 +20,7 @@ let simple (ctx : Ctx.t) (lit : Ast.literal) =
   | L_duration _ -> Known.con k.duration
   | L_bool _ -> Known.con k.bool
   | L_string _ | L_raw_string _ -> Known.con k.string
-  | L_regex _ -> Known.con k.regex
+  | L_regex _ -> Ty.Con (k.regex, [ Ty.Error ])
   | L_int _ | L_sigil _ -> Ice.fail "Lit.simple called on an integer or sigil"
 
 (** A sigil literal's type is the [T] in its function's [Result[T, String]] (D0024); its text is

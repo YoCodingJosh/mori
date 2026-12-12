@@ -1,7 +1,7 @@
 (* Calls. The resolver has chosen which function a call means by its labels (D0007), so
    arguments meet parameters in order: the piped value first and a trailing block last
    (D0025). A block argument learns its parameters' types from its parameter (D0026). A
-   method call's callee is a field of a value, which step 5 types. *)
+   method call's callee is a field of its receiver, and Methods finds the method. *)
 
 open Mori_diag
 open Mori_syntax
@@ -14,30 +14,60 @@ type supplied = Piped of Ty.t * Span.t | Arg of expr | Trailing of block
 
 (** {1 Calls} *)
 
-let rec call (ctx : Ctx.t) ~piped callee (args : arg list) trailing =
+(* A call checked against a type learns its result's type before its arguments are
+   checked, so `fold(0) { sum, byte -> sum.wrapping_add(byte) }` returning a `UInt8` gives
+   `sum` that type (D0031). A mismatch is left for the caller to report. *)
+let expect_result (ctx : Ctx.t) ~expected result =
+  match expected with
+  | Some t when Solve.compatible result t -> ignore (Unify.unify (Ctx.known ctx) result t)
+  | Some _ | None -> ()
+
+let rec call (ctx : Ctx.t) ?expected ~piped callee (args : arg list) trailing =
   let supplied =
     (match piped with Some (t, span) -> [ Piped (t, span) ] | None -> [])
     @ List.map (fun (a : arg) -> Arg a.value) args
     @ match trailing with Some b -> [ Trailing b ] | None -> []
   in
-  apply ctx ~callee (callee_type ctx callee) supplied
-
-and callee_type (ctx : Ctx.t) (callee : expr) =
   match callee.expr with
-  | E_field { target; field; _ } when Option.is_none (Env.def_at ctx.env field.span) ->
-      ignore (Ctx.infer ctx target);
-      Ty.Error
+  | E_field { target; field; optional } when Option.is_none (Env.def_at ctx.env field.span) ->
+      let labelled =
+        Mori_resolve.Labels.supplied ~piped:(Option.is_some piped) args
+          ~trailing:(Option.is_some trailing)
+      in
+      method_call ctx ?expected ~callee ~target ~field ~optional supplied labelled
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
   | E_unary _ | E_message _ | E_binary _ | E_error ->
-      Ctx.infer ctx callee
+      apply ctx ?expected ~callee (Ctx.infer ctx callee) supplied
+
+(* [x.name(args)] passes [x] as the method's [self]; [x?.name(args)] does when [x] holds a
+   value, and gives [None] when it does not. The receiver's type is unified first, so a
+   block argument learns its parameters' types from it. *)
+and method_call (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional supplied labelled =
+  let t = Ctx.infer ctx target in
+  let receiver, wrap = if optional then Options.through ctx target field t else (t, Fun.id) in
+  match Methods.find ctx ~target ~field receiver labelled with
+  | None ->
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+  | Some ft -> (
+      Env.record ctx.env callee.span callee.id ft;
+      match Ty.repr ft with
+      | Fn (self :: params, result) when List.length params = List.length supplied ->
+          Errors.expect ctx target.span ~expected:self ~found:receiver;
+          if not optional then expect_result ctx ~expected result;
+          List.iter2 (supply ctx) params supplied;
+          wrap result
+      | Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error ->
+          Ice.fail "Calls.method_call: a method chosen by its labels takes other arguments")
 
 (* Arguments meet parameters in order: the resolver has matched their labels (D0007). *)
-and apply (ctx : Ctx.t) ~(callee : expr) ft supplied =
+and apply (ctx : Ctx.t) ?expected ~(callee : expr) ft supplied =
   let given = List.length supplied in
   match Ty.repr ft with
   | Fn (params, result) when List.length params = given ->
+      expect_result ctx ~expected result;
       List.iter2 (supply ctx) params supplied;
       result
   | Var _ when not (Errors.is_literal ft) -> (

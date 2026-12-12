@@ -19,12 +19,12 @@ let bind_name (ctx : Ctx.t) ~(bind : binder) (span : Span.t) t =
       bind d t
   | None -> ()
 
-(* The regex's named captures are `String`s; M6's step 5 types the optional ones. *)
+(* A regex pattern binds each named capture: a `String`, or a `String?` when a match may
+   leave it unset (D0067). *)
 let captures (ctx : Ctx.t) ~bind:b (span : Span.t) text =
-  let regex = Regex.parse ~file:span.file ~offset:(span.start + 1) text in
   List.iter
-    (fun (c : Regex.capture) -> bind_name ctx ~bind:b c.span (Known.con (Ctx.known ctx).string))
-    regex.captures
+    (fun ((c : Regex.capture), t) -> bind_name ctx ~bind:b c.span t)
+    (Captures.of_literal (Ctx.known ctx) span text)
 
 let literal (ctx : Ctx.t) ~bind (p : pattern) (lit : literal) =
   match lit with
@@ -99,9 +99,4 @@ let rec pattern (ctx : Ctx.t) ?(bind = mono ctx) (p : pattern) (expected : Ty.t)
             List.iter (fun p -> pattern ctx ~bind p Ty.Error) given))
   | P_binary segments ->
       against (Known.con (Ctx.known ctx).bytes);
-      List.iter
-        (fun (s : segment_pattern) ->
-          match s.value with
-          | Seg_bind n -> bind_name ctx ~bind n.span Ty.Error
-          | Seg_int _ | Seg_wildcard -> ())
-        segments
+      Binary.pattern ctx ~bind:(fun span t -> bind_name ctx ~bind span t) segments

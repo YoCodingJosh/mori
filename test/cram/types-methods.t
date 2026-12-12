@@ -1,0 +1,100 @@
+A method is found through its receiver's type: the type's own `fn T.name(self)`, an
+extension, or a protocol's method (D0013, D0038, D0066). Labels pick among methods of one
+name, and a `var self` method changes a place (D0029).
+
+  $ cat > methods.mori <<'MORI'
+  > type Stack = { items: List[Int] }
+  > fn Stack.push(var self, _ n: Int) { self.items.append(n) }
+  > fn Stack.top(self) -> Int? { self.items.last() }
+  > fn rows() -> List[Int] { [] }
+  > fn main_(s: Stack) -> Int {
+  >   let t = s.tpo()
+  >   let u = "a".replace("b", by: "c")
+  >   s.push(1)
+  >   rows().append(2)
+  >   let size = { v -> v.length() }
+  >   0
+  > }
+  > MORI
+  $ mori check methods.mori
+  error[E0083]: `Stack` has no method `tpo`
+   --> methods.mori:6:13
+    |
+  6 |   let t = s.tpo()
+    |             ^^^ did you mean `top`?
+    = help: use `top`
+  
+  error[E0048]: no method `replace` of `String` takes the labels `(_:by:)`
+   --> methods.mori:7:15
+    |
+  7 |   let u = "a".replace("b", by: "c")
+    |               ^^^^^^^
+    = note: the candidates are `replace(_:with:)`, `replace(matches:with:)`
+    = help: call `replace(_:with:)`
+  
+  error[E0061]: `s` is not a `var`, so `push` cannot change it
+   --> methods.mori:8:3
+    |
+  5 | fn main_(s: Stack) -> Int {
+    |          - bound here
+  8 |   s.push(1)
+    |   ^ `push` takes `var self`
+    = note: only `var` bindings and an actor's `state` fields can be assigned
+  
+  error[E0085]: `append` changes its receiver, but this value is not stored anywhere
+   --> methods.mori:9:3
+    |
+  9 |   rows().append(2)
+    |   ^^^^^^ a temporary value
+    = note: a `var self` method changes a place: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes (D0029); bind the value with `var` first
+  
+  error[E0084]: cannot tell the type of the value `.length()` is used on
+    --> methods.mori:10:21
+     |
+  10 |   let size = { v -> v.length() }
+     |                     ^ its type is not known yet here
+     = note: methods and fields are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
+  
+  [1]
+
+A regex literal's named captures are its matches' fields (D0067), and a binary pattern's
+segments name kinds from D0030.
+
+  $ cat > bits.mori <<'MORI'
+  > fn version(line: String) -> String? {
+  >   let m = /^v(?<major>\d+)(?:\.(?<minor>\d+))?$/.find(line)?
+  >   m.mjaor
+  > }
+  > fn length(packet: Bytes) -> Int {
+  >   match packet {
+  >     <<len: u16, _: bytes>> -> len.to_int()
+  >     <<body: bytes, check: u8>> -> body.length()
+  >     _ -> 0
+  >   }
+  > }
+  > MORI
+  $ mori check bits.mori
+  error[E0050]: `Match` has no field `mjaor`
+   --> bits.mori:3:5
+    |
+  3 |   m.mjaor
+    |     ^^^^^ did you mean `major`?
+    = note: its fields are `major`, `minor`
+    = help: use `major`
+  
+  error[E0086]: `u16` is not a segment kind
+   --> bits.mori:7:12
+    |
+  7 |     <<len: u16, _: bytes>> -> len.to_int()
+    |            ^^^
+    = note: a kind wider than a byte names its byte order: `u16be` or `u16le`
+    = note: the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes` (D0030)
+  
+  error[E0087]: `bytes` takes every byte left, so only the last segment can have it
+   --> bits.mori:8:7
+    |
+  8 |     <<body: bytes, check: u8>> -> body.length()
+    |       ^^^^^^^^^^^
+    = note: give it a size, `bytes(n)`, or move it to the end (D0030)
+  
+  [1]

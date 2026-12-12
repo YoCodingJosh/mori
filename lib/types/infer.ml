@@ -2,7 +2,7 @@
    [check] pushes an expected one in, so a block learns its parameters' types from the
    function it is passed to (D0026) and an integer literal takes the integer type wanted
    (D0031). Each expression's type is recorded for queries and lowering. What a later step
-   of M6 types, such as a method call, is the error type here, which fits anything.
+   of M6 types, such as a message to an actor, is the error type here, which fits anything.
    Statements live in Stmts and calls in Calls; both call back in through [Ctx.walk]. *)
 
 open Mori_diag
@@ -43,6 +43,12 @@ and check_kind ctx (e : expr) expected =
   | E_match { scrutinee; arms } -> Stmts.match_ ctx scrutinee arms (Ctx.Check expected)
   | E_unsafe b -> Stmts.body ctx b (Ctx.Check expected)
   | E_todo -> expected
+  | E_call { callee; args; trailing } ->
+      let t =
+        Calls.call ctx ~expected ~piped:None callee (Option.value args ~default:[]) trailing
+      in
+      Errors.expect ctx e.span ~expected ~found:t;
+      t
   | E_list es -> (
       match Ty.repr expected with
       | Con (d, [ element ]) when Known.is d k.list ->
@@ -60,8 +66,8 @@ and check_kind ctx (e : expr) expected =
       Errors.expect ctx e.span ~expected ~found:t;
       t
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_unit | E_map _
-  | E_binary_literal _ | E_spawn _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _
-  | E_message _ | E_binary _ | E_error ->
+  | E_binary_literal _ | E_spawn _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
+  | E_binary _ | E_error ->
       against ctx e expected
 
 and infer_kind ctx (e : expr) : Ty.t =
@@ -69,6 +75,7 @@ and infer_kind ctx (e : expr) : Ty.t =
   match e.expr with
   | E_literal (L_int text) -> Lit.integer ctx e.span text
   | E_literal (L_sigil _) -> Lit.sigil ctx e.span
+  | E_literal (L_regex { pattern; _ }) -> Captures.literal ctx e.span pattern
   | E_literal lit -> Lit.simple ctx lit
   | E_string { parts; _ } ->
       List.iter
@@ -102,9 +109,7 @@ and infer_kind ctx (e : expr) : Ty.t =
   | E_block b -> block ctx b ~expected:None
   | E_if i -> Stmts.if_ ctx e.span i Ctx.Infer
   | E_match { scrutinee; arms } -> Stmts.match_ ctx scrutinee arms Ctx.Infer
-  | E_binary_literal segments ->
-      List.iter (fun (s : segment) -> ignore (infer ctx s.segment)) segments;
-      Known.con k.bytes
+  | E_binary_literal segments -> Binary.literal ctx ~infer:(infer ctx) ~check:(check ctx) segments
   | E_spawn { actor; args } -> (
       List.iter (fun (a : arg) -> ignore (infer ctx a.value)) args;
       match Env.def_at ctx.env actor.name.span with
@@ -256,8 +261,9 @@ and block ctx (b : block) ~expected : Ty.t =
   let expected_fn =
     match Option.map Ty.repr expected with
     | Some (Fn (params, result)) -> Some (params, result)
-    (* A block passed where nothing is known, as to a method step 5 has yet to type, has
-       parameters of the error type too, so nothing it does is checked twice. *)
+    (* A block passed where nothing is known, as to a call already in error or a message
+       step 7 has yet to type, has parameters of the error type too, so nothing it does is
+       reported twice. *)
     | Some Error ->
         Some
           ( (match b.params with [] -> [ Ty.Error ] | ps -> List.map (fun _ -> Ty.Error) ps),

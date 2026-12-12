@@ -1196,3 +1196,75 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A block that compares or adds its parameters works at one type, which
   is what every corpus block does. A generic helper over several types is a function with
   bounds, whose signature says what it needs.
+
+## D0066 · Methods of a generic type, and of one instantiation
+
+- **Status:** proposed (M6); changes D0013 and D0057, so it needs Josh's review
+- **Context:** M6 types method calls, so the prelude must declare the methods the corpus
+  calls on `String`, `List[T]`, `Map[K, V]` and the rest (coverage.md, Library surface). A
+  method on every list needs the list's `T` in its signature. Some methods exist only
+  for some element types: `join` on `List[String]`, `flatten` on `List[List[T]]`, `sum` on
+  lists of `Int`, `Float` and `Decimal`, and `contains` and `index_of` need `T: Eq`. D0013
+  writes a module's own methods as `fn T.name`, which covers every instantiation, and
+  keeps `extend` for other modules' types. frame-parser calls `sum.wrapping_add(byte)` on
+  a value from an integer literal, which D0031 says needs no annotation.
+- **Decision:**
+  - A method of a generic type sees the type's parameters by their declared names:
+    `fn List.get(self, _ index: Int) -> T?`.
+  - A method may restate one of those parameters with bounds, `fn List.contains[T:
+    Eq](self, _ item: T) -> Bool`. It then exists only where the argument meets them.
+  - In the module that declares a generic type, `extend T[Args] { ... }` adds methods
+    that only that instantiation has: `extend List[String] { pub fn join(self, _
+    separator: String) -> String }`. The arguments may name the type's parameters, as
+    `extend List[List[T]]` does. One module may give two instantiations a method of the
+    same name, as `sum` on `List[Int]` and `List[Float]`. An `extend` of the bare type in
+    its own module stays an error (D0013).
+  - These methods belong to the type, like `fn T.name` methods: they are visible wherever
+    the type is, with no import. Another module's extensions still need an import
+    (D0038).
+  - In a standard library file, a function in an `extend` block may leave out its body,
+    as a top-level one may (D0057).
+  - `x.name(...)` looks first among the methods of x's type, its own module's extensions
+    and the extensions visible here, which D0038 keeps from overlapping. Then it looks
+    at the methods of protocols that x's type implements or that a type parameter's
+    bounds name. The first group with a method whose labels fit wins, so a type's own
+    method comes before a protocol's, as Rust's inherent methods come before its
+    traits'.
+  - A method called on an integer literal whose type nothing has fixed yet is the
+    method of `Int`, the type such a literal takes (D0031). A call checked against a
+    type passes that type to its result before its arguments are checked, so in
+    `fold(0) { sum, byte -> sum.wrapping_add(byte) }` returning a `UInt8`, `sum` is a
+    `UInt8` already.
+- **Consequences:** The library's methods are declared in Mori, without a table in OCaml.
+  `xs.join(", ")` on a `List[Int]` is an error that names the receiver's type.
+  Swift spells the same idea `extension Array where Element == String`, and Rust spells it
+  `impl Vec<String>`. Here the instantiation goes in the `extend` line, which needs no
+  new syntax.
+
+## D0067 · Regex captures are typed fields
+
+- **Status:** accepted (M6 default)
+- **Context:** The design says a regex literal's named captures become typed fields, and
+  that `m.usr` is a compile error when the regex has no `usr` group. csv-to-json's two
+  captures sit in the two branches of an alternation, and bank-transfer's `times` sits
+  in an optional group, and both programs read them as `String?`. The prelude declares
+  `Regex` and `Match` with no type parameters.
+- **Decision:**
+  - A capture is a `String` when every match sets it. It is a `String?` when its group
+    is inside an optional group, a group that repeats from zero, or one branch of an
+    alternation.
+  - Each regex literal has a type of its own for its captures. A `Regex` from a literal,
+    and the `Match` values its methods return, carry that type, though messages write
+    them as `Regex` and `Match`. A match's fields are its captures, so `m.usr` is an
+    error with the nearest capture as the fix. In a `match` arm, a regex pattern binds
+    its captures with the same types.
+  - In a function's signature, every `Regex` and `Match` stands for one regex, whichever
+    the caller passes. So `fn first(_ r: Regex, in text: String) -> Match?` returns
+    matches with `r`'s captures. Inside such a function the captures are unknown, and
+    reading one is an error.
+  - Anywhere else, such as a record field typed `Regex`, the type does not track
+    captures, and reading one through it is not checked.
+- **Consequences:** Captures are checked with no syntax for them. A function that reads
+  captures needs the literal in view, as every corpus program has it. Tracking captures
+  through a record field would need a type parameter that programs write, which waits
+  for a program that needs one.

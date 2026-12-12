@@ -47,7 +47,10 @@ let declare (env : Env.t) (m : P.module_) ~opaque ~(type_name : name) ~type_para
   match type_def m type_name with
   | None -> ()
   | Some d ->
-      let params = Annot.type_params env type_params in
+      let params =
+        if Captures.carries env.known d then [ Captures.declared env ]
+        else Annot.type_params env type_params
+      in
       let self = Ty.Con (d, List.map (fun p -> Ty.Param p) params) in
       let constructor name fields =
         let c = constructor_def m name in
@@ -106,6 +109,12 @@ let has_self (f : fn_def) =
     (fun (p : param) -> match p.param with Self_param _ -> true | Param _ -> false)
     f.params
 
+(* A method that may change its receiver (D0029). *)
+let takes_var_self (f : fn_def) =
+  List.exists
+    (fun (p : param) -> match p.param with Self_param { var_ } -> var_ | Param _ -> false)
+    f.params
+
 (** A function's parameter and result types; [self] is the type of its [self]. *)
 let fn_type (env : Env.t) ~self (f : fn_def) =
   let params =
@@ -126,14 +135,32 @@ let sign (env : Env.t) ?(owner : Decl.t option) ~self (f : fn_def) =
   match Env.def_at env (fn_name f).span with
   | None -> ()
   | Some d ->
-      let owner_params =
-        match owner with Some o when has_self f -> o.params | Some _ | None -> []
+      if takes_var_self f then Hashtbl.replace env.var_self d.id ();
+      let own = Annot.type_params env f.type_params in
+      let quantified, self =
+        match owner with
+        | Some o when has_self f ->
+            (* A method's own `[T: Eq]` restates its type's `T` with a bound (D0066). *)
+            let restated (p : Ty.param) =
+              List.find_opt (fun (q : Ty.param) -> q.name = p.name) own
+            in
+            let args =
+              List.map
+                (fun p -> match restated p with Some q -> Ty.Param q | None -> Ty.Param p)
+                o.params
+            in
+            (own @ List.filter (fun p -> Option.is_none (restated p)) o.params, Ty.Con (o.def, args))
+        | Some _ | None ->
+            (* An extension's [self] may mention its type's parameters (D0066). *)
+            let free =
+              List.filter
+                (fun (p : Ty.param) -> not (List.exists (fun (q : Ty.param) -> q.pid = p.pid) own))
+                (Ty.params self)
+            in
+            (own @ free, self)
       in
-      Hashtbl.replace env.values d.id
-        {
-          Ty.quantified = Annot.type_params env f.type_params @ owner_params;
-          body = fn_type env ~self f;
-        }
+      let body, captures = Captures.in_signature env (fn_type env ~self f) in
+      Hashtbl.replace env.values d.id { Ty.quantified = quantified @ Option.to_list captures; body }
 
 let owner_decl (env : Env.t) (m : P.module_) (owner : name) =
   Option.bind (type_def m owner) (fun (d : Def.t) -> Hashtbl.find_opt env.decls d.id)

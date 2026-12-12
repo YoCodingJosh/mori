@@ -34,6 +34,11 @@ type t = {
   uses : (int * int, Span.t * binding) Hashtbl.t;
       (** by file and the name's start offset; definitions bind their own names too *)
   type_apps : (int * int, unit) Hashtbl.t;  (** [e[...]] nodes that apply types (D0005) *)
+  extended : (int, string) Hashtbl.t;
+      (** the type each extension method extends, as written without spaces, by the method's id: one
+          module may extend [List[Int]] and [List[Float]] with methods of one name (D0066) *)
+  type_params : (int, Def.t list) Hashtbl.t;
+      (** each generic type's parameters, by the type's id, which its methods see (D0066) *)
   selves : (int, Def.t) Hashtbl.t;
       (** each protocol's [Self], by the protocol's id; it has no name site of its own (D0044) *)
   mutable diagnostics : Diagnostic.t list;
@@ -50,6 +55,8 @@ let create ~read ~root ~first_file =
     namespaces = Hashtbl.create 64;
     uses = Hashtbl.create 1024;
     type_apps = Hashtbl.create 16;
+    extended = Hashtbl.create 32;
+    type_params = Hashtbl.create 32;
     selves = Hashtbl.create 16;
     diagnostics = [];
   }

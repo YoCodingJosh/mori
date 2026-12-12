@@ -68,7 +68,7 @@ file itself, in an imported module or in the standard library.
   $ mori query def query.mori:8:3
   query.mori:1:8: module `json`
   $ mori query def query.mori:6:22
-  stdlib/prelude.mori:41:10: type `String`
+  stdlib/prelude.mori:85:10: type `String`
   $ mori query def query.mori:6:37
   stdlib/json.mori:7:10: type `Value`
   $ mori query def query.mori:2:1

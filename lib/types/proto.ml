@@ -12,6 +12,7 @@ type method_ = {
   labels : string option list;  (** each parameter's label after [self]; [None] for [_] *)
   names : string list;  (** each parameter's name after [self], for messages and fixes *)
   has_default : bool;
+  var_self : bool;  (** whether it changes its receiver (D0029) *)
 }
 
 type protocol = {

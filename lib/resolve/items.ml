@@ -145,9 +145,46 @@ let out_of_extension (ctx : Ctx.t) (i : item) (t : Def.t) (members : member list
 
 (* `extend T` is for another module's type (D0013), and cannot add what [T] already has
    (D0038). *)
+(* A method of a generic type sees the type's parameters by their declared names, as the
+   `T` of `fn List.first(self) -> T?` (D0066). *)
+let with_owner (ctx : Ctx.t) (owner : Def.t) =
+  match Hashtbl.find_opt ctx.prog.type_params owner.id with
+  | None | Some [] -> ctx
+  | Some params ->
+      let frame, inner = Ctx.push ctx in
+      List.iter (fun (p : Def.t) -> Hashtbl.replace frame.types p.name p) params;
+      inner
+
+let takes_self (f : fn_def) =
+  List.exists
+    (fun (p : param) -> match p.param with Self_param _ -> true | Param _ -> false)
+    f.params
+
+(* The type an `extend` names, resolved with that type's parameters in scope so the
+   arguments may use them, as `extend List[List[T]]` does (D0066). Returns the scope its
+   methods see. *)
+let extended_type (ctx : Ctx.t) (extended : type_expr) =
+  match extended.ty with
+  | T_named { name; args } -> (
+      match Names.type_name ctx name with
+      | Some t ->
+          let inner = with_owner ctx t in
+          List.iter (Annot.type_expr inner) args;
+          (Some t, args <> [], inner)
+      | None ->
+          List.iter (Annot.type_expr ctx) args;
+          (None, false, ctx))
+  | T_option _ | T_unit | T_error | T_tuple _ | T_function _ ->
+      Annot.type_expr ctx extended;
+      (None, false, ctx)
+
 let extension (ctx : Ctx.t) (i : item) (extended : type_expr) (members : member list) =
-  match Annot.named_type ctx extended with
+  let t, instantiated, inner = extended_type ctx extended in
+  (match t with
   | None -> ()
+  (* An instantiation of this module's own generic type, as `extend List[String]`, has
+     methods only that instantiation has, which `fn T.name` cannot say (D0066). *)
+  | Some t when t.module_path = ctx.m.path && instantiated -> ()
   | Some t when t.module_path = ctx.m.path ->
       Ctx.report ctx
         (Diagnostic.error Codes.foreign_type extended.span
@@ -183,7 +220,8 @@ let extension (ctx : Ctx.t) (i : item) (extended : type_expr) (members : member 
           | Fn _ | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Const
           | Sigil | Local _ | Field ->
               ())
-        ctx.m.extensions
+        ctx.m.extensions);
+  inner
 
 (** {1 Items} *)
 
@@ -219,6 +257,13 @@ let record_fields (ctx : Ctx.t) (fields : record_field list) =
 let type_item (ctx : Ctx.t) ~opaque ~(type_name : name) ~type_params ~type_body ~derives =
   let frame, inner = Ctx.push ctx in
   Annot.type_params inner frame type_params;
+  Option.iter
+    (fun (t : Def.t) ->
+      Hashtbl.replace ctx.prog.type_params t.id
+        (List.filter_map
+           (fun (p : type_param) -> Hashtbl.find_opt frame.types p.param_name.text)
+           type_params))
+    (Hashtbl.find_opt ctx.m.types type_name.text);
   (match type_body with
   | Variants vs ->
       List.iter
@@ -294,6 +339,14 @@ let item (ctx : Ctx.t) (i : item) =
       let method_like =
         match f.fn_name with Fn_in_type _ -> true | Fn_plain _ | Fn_sigil _ -> false
       in
+      let ctx =
+        match f.fn_name with
+        | Fn_in_type { type_name; _ } when takes_self f -> (
+            match Hashtbl.find_opt ctx.m.types type_name.text with
+            | Some owner -> with_owner ctx owner
+            | None -> ctx)
+        | Fn_in_type _ | Fn_plain _ | Fn_sigil _ -> ctx
+      in
       fn_def ctx ~method_like f
   | I_type { type_name; type_params; type_body; derives; opaque } ->
       type_item ctx ~opaque ~type_name ~type_params ~type_body ~derives
@@ -319,8 +372,17 @@ let item (ctx : Ctx.t) (i : item) =
       Hashtbl.replace frame.types "Self" t;
       members inner ~method_like:true ms
   | I_extend { extended; members = ms } ->
-      extension ctx i extended ms;
-      members ctx ~method_like:true ms
+      let inner = extension ctx i extended ms in
+      List.iter
+        (fun (m : member) ->
+          match m.member with
+          | M_fn ({ fn_body = None; _ } as f) ->
+              built_in ctx (fn_name_span f).span
+                (Printf.sprintf "function `%s` has no body" (fn_name_span f).text)
+                ~fix:(Some (m.span.stop, body_hole))
+          | M_fn { fn_body = Some _; _ } | M_handler _ | M_state _ | M_error -> ())
+        ms;
+      members inner ~method_like:true ms
   | I_actor { header; protocols; members = ms; actor_name = _ } -> actor ctx ~header ~protocols ms
   | I_test { test_body; _ } -> Walk.body ctx test_body
   | I_const { const_name; annot; value } ->
