@@ -53,8 +53,7 @@ let parse_cmd =
   in
   Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ json $ paths)
 
-(* Until M6 adds types, checking resolves names: the syntax, every name's definition,
-   labels, visibility and imports. *)
+(* Checking reads the syntax, resolves every name and checks types. *)
 let check_cmd =
   let doc = "Check files and report diagnostics." in
   let json =
@@ -83,7 +82,23 @@ let query_cmd =
     in
     Cmd.v (Cmd.info "def" ~doc ~exits:def_exits) Term.(const Query_command.def $ position)
   in
-  Cmd.group (Cmd.info "query" ~doc) [ def_cmd ]
+  let type_cmd =
+    let doc = "Print the type of the expression or pattern at FILE:LINE:COL." in
+    let position =
+      Arg.(
+        required
+        & pos 0 (some string) None
+        & info [] ~docv:"FILE:LINE:COL"
+            ~doc:"A position inside the expression, with line and column from 1.")
+    in
+    let type_exits =
+      Cmd.Exit.info exit_errors
+        ~doc:"when the position holds no expression, or the file cannot be read or has errors."
+      :: Cmd.Exit.defaults
+    in
+    Cmd.v (Cmd.info "type" ~doc ~exits:type_exits) Term.(const Query_command.type_ $ position)
+  in
+  Cmd.group (Cmd.info "query" ~doc) [ def_cmd; type_cmd ]
 
 let fmt_cmd =
   let doc = "Format files in Mori's canonical style." in

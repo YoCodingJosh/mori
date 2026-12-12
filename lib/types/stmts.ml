@@ -1,0 +1,223 @@
+(* Bodies, statements and the branches of `if` and `match`. A body's value is its last
+   expression, unless nothing uses it (D0062); a jump fits any type (D0015). Expressions
+   are checked through [Ctx.infer] and [Ctx.check], which the expression checker provides. *)
+
+open Mori_diag
+open Mori_syntax
+open Ast
+open Ctx
+
+let body_note = "a body's value is its last expression"
+
+(** {1 Bodies and statements} *)
+
+let rec body ctx (b : body) expect = stmts ctx b.stmts ~span:b.span expect
+
+and stmts ctx (ss : stmt list) ~span expect =
+  match ss with
+  | [] -> no_value ctx span expect
+  | [ last ] -> last_stmt ctx last expect
+  | s :: rest ->
+      stmt ctx s;
+      stmts ctx rest ~span expect
+
+(* A body that ends without a value has the value [()]. *)
+and no_value ctx span expect =
+  match expect with
+  | Check t ->
+      Errors.expect ctx span ~expected:t ~found:Ty.unit ~notes:[ body_note ];
+      t
+  | Infer | Discard -> Ty.unit
+
+and last_stmt ctx (s : stmt) expect =
+  match (s.stmt, expect) with
+  | S_expr e, Discard ->
+      discard ctx e;
+      Ty.unit
+  | S_expr e, Check t ->
+      Ctx.check ctx e t;
+      t
+  | S_expr e, Infer -> Ctx.infer ctx e
+  | S_jump { jump = j; guard = None }, _ -> (
+      (* A body that ends in a jump never ends normally, so it fits any type (D0015). *)
+      jump ctx j;
+      match expect with Check t -> t | Infer -> Ctx.fresh ctx | Discard -> Ty.unit)
+  | (S_let _ | S_var _ | S_assign _ | S_for _ | S_jump _ | S_assert _ | S_forall _ | S_error), _ ->
+      stmt ctx s;
+      no_value ctx s.span expect
+
+(* An expression whose value nothing uses. An `if` or `match` here may have branches of
+   different types. *)
+and discard ctx (e : expr) =
+  match e.expr with
+  | E_if i -> Env.record ctx.env e.span e.id (if_ ctx e.span i Discard)
+  | E_match { scrutinee; arms } ->
+      Env.record ctx.env e.span e.id (match_ ctx scrutinee arms Discard)
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_binary_literal _ | E_spawn _
+  | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _
+  | E_error ->
+      ignore (Ctx.infer ctx e)
+
+and stmt ctx (s : stmt) =
+  match s.stmt with
+  | S_let { pattern; annot; value; else_ } -> let_ ctx pattern annot value else_
+  | S_var { pattern; annot; value } -> Pat.pattern ctx pattern (annotated ctx annot value)
+  | S_assign { place; op; value } ->
+      Assign.check ctx place op value ~infer:Ctx.infer ~check:Ctx.check
+  | S_for { pattern; iterable; body = b; comptime = _ } ->
+      let element = element ctx iterable.span (Ctx.infer ctx iterable) in
+      Pat.pattern ctx pattern element;
+      ignore (body { ctx with in_loop = true } b Discard)
+  | S_jump { jump = j; guard } ->
+      Option.iter (fun g -> Ctx.check ctx g (bool ctx)) guard;
+      jump ctx j
+  | S_assert e -> Ctx.check ctx e (bool ctx)
+  | S_forall { bindings; body = b } ->
+      List.iter (forall_binding ctx) bindings;
+      ignore (body ctx b Discard)
+  | S_expr e -> discard ctx e
+  | S_error -> ()
+
+and annotated ctx annot value =
+  match annot with
+  | Some a ->
+      let t = Annot.type_expr ctx.env a in
+      Ctx.check ctx value t;
+      t
+  | None -> Ctx.infer ctx value
+
+(* A `let` of one name is generalized, so a block bound to a name can be used at several
+   types. *)
+and let_ ctx pattern annot value else_ =
+  match (pattern.pat, else_) with
+  | P_bind _, None ->
+      let t = annotated (Ctx.deeper ctx) annot value in
+      let scheme = Env.generalize ctx.env ~level:ctx.level t in
+      Pat.pattern ctx pattern t ~bind:(fun d _ -> Hashtbl.replace ctx.env.values d.id scheme)
+  | (P_bind _ | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error), _ ->
+      Pat.pattern ctx pattern (annotated ctx annot value);
+      Option.iter (else_body ctx) else_
+
+(* The `else` of `let ... else` must leave the block it is in (grammar §5). *)
+and else_body ctx (b : body) =
+  ignore (body ctx b Discard);
+  let leaves =
+    match List.rev b.stmts with
+    | { stmt = S_jump { guard = None; _ }; _ } :: _ -> true
+    | _ :: _ | [] -> false
+  in
+  if not leaves then
+    let closing = Span.make ~file:b.span.file ~start:(b.span.stop - 1) ~stop:b.span.stop in
+    Ctx.report ctx
+      (Diagnostic.error Codes.else_falls_through closing
+         "the `else` of `let ... else` must leave the block"
+         ~label:"the `else` can reach its end here"
+         ~notes:
+           [
+             "end it with `return`, `break`, `continue` or `panic`, since the pattern's names \
+              would be unbound after it";
+           ])
+
+(* What a `for` binds each time round: a list's elements, or a range's `Int`s (D0032). *)
+and element ctx span t =
+  let k = Ctx.known ctx in
+  match Ty.repr t with
+  | Con (d, [ element ]) when Known.is d k.list -> element
+  | Con (d, []) when Known.is d k.range -> int ctx
+  | Var _ when not (Errors.is_literal t) ->
+      let element = Ctx.fresh ctx in
+      Errors.expect ctx span ~expected:(Known.list k element) ~found:t;
+      element
+  | Error -> Ty.Error
+  | Con _ | Tuple _ | Fn _ | Param _ | Var _ ->
+      Ctx.report ctx
+        (Diagnostic.error Codes.mismatched_types span
+           (Printf.sprintf "`for` cannot iterate %s" (Ctx.quoted ctx t))
+           ~label:"expected a `List` or a `Range`"
+           ~notes:[ "`for` iterates a list's elements or a range's integers (D0020, D0032)" ]);
+      Ty.Error
+
+and forall_binding ctx = function
+  | Forall_type { name; annot } ->
+      Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span (Annot.type_expr ctx.env annot)
+  | Forall_in { name; values } ->
+      let t = element ctx values.span (Ctx.infer ctx values) in
+      Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span t
+
+and jump ctx (j : jump) =
+  match j.jump with
+  | J_return value -> (
+      match (ctx.result, value) with
+      | Some r, Some e -> Ctx.check ctx e r
+      | Some r, None -> Errors.expect ctx j.span ~expected:r ~found:Ty.unit
+      | None, Some e -> ignore (Ctx.infer ctx e)
+      | None, None -> ())
+  | J_break | J_continue ->
+      if not ctx.in_loop then
+        let keyword =
+          match j.jump with
+          | J_break -> "break"
+          | J_continue -> "continue"
+          | J_return _ | J_panic _ -> Ice.fail "only break and continue need a loop"
+        in
+        Ctx.report ctx
+          (Diagnostic.error Codes.jump_outside_loop j.span
+             (Printf.sprintf "`%s` is not inside a `for`" keyword)
+             ~notes:
+               [
+                 "`break` and `continue` belong to the nearest `for` in the same function or \
+                  block, and cannot leave a block (D0036)";
+               ])
+  | J_panic e -> Ctx.check ctx e (string ctx)
+
+(** {1 Branches} *)
+
+and if_ ctx span (i : if_expr) expect =
+  (match i.condition with
+  | Cond c -> Ctx.check ctx c (bool ctx)
+  | Cond_let { pattern; value } -> Pat.pattern ctx pattern (Ctx.infer ctx value));
+  match (i.else_, expect) with
+  | None, _ ->
+      ignore (body ctx i.then_ Discard);
+      (match expect with
+      | Check t ->
+          Errors.expect ctx span ~expected:t ~found:Ty.unit
+            ~notes:[ "an `if` without `else` has no value" ]
+      | Infer | Discard -> ());
+      Ty.unit
+  | Some else_, Discard ->
+      ignore (body ctx i.then_ Discard);
+      else_branch ctx else_ Discard;
+      Ty.unit
+  | Some else_, Check t ->
+      ignore (body ctx i.then_ (Ctx.Check t));
+      else_branch ctx else_ (Ctx.Check t);
+      t
+  | Some else_, Infer ->
+      let t = body ctx i.then_ Infer in
+      else_branch ctx else_ (Ctx.Check t);
+      t
+
+and else_branch ctx else_ expect =
+  match (else_, expect) with
+  | Else b, _ -> ignore (body ctx b expect)
+  | Else_if e, Discard -> discard ctx e
+  | Else_if e, Check t -> Ctx.check ctx e t
+  | Else_if e, Infer -> ignore (Ctx.infer ctx e)
+
+and match_ ctx scrutinee arms expect =
+  let s = Ctx.infer ctx scrutinee in
+  let result = match expect with Check t -> t | Infer -> Ctx.fresh ctx | Discard -> Ty.unit in
+  let arm_expect = match expect with Discard -> Discard | Check _ | Infer -> Check result in
+  List.iter
+    (fun (a : arm) ->
+      Pat.pattern ctx a.pattern s;
+      match (a.result, arm_expect) with
+      | Arm_body b, _ -> ignore (body ctx b arm_expect)
+      | Arm_jump j, _ -> jump ctx j
+      | Arm_expr e, Discard -> discard ctx e
+      | Arm_expr e, Check t -> Ctx.check ctx e t
+      | Arm_expr e, Infer -> Ctx.check ctx e result)
+    arms;
+  result

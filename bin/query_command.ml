@@ -1,9 +1,13 @@
 (* `mori query def FILE:LINE:COL`: where the name at a position is defined, printed as
    `PATH:LINE:COL` with what it is, one line per definition. A function named without a
-   call that picks one by its labels prints each overload. *)
+   call that picks one by its labels prints each overload.
+
+   `mori query type FILE:LINE:COL`: the type of the innermost expression or pattern at a
+   position, in Mori's syntax. *)
 
 open Mori_diag
 open Mori_resolve
+open Mori_types
 
 (* FILE:LINE:COL, splitting from the right so a path may hold colons. *)
 let parse_position text =
@@ -40,24 +44,43 @@ let describe (r : Resolver.result) (d : Def.t) =
           let p = Source.position src span.start in
           Printf.sprintf "%s:%d:%d: %s" src.path p.line p.column what)
 
-let def position =
+(* Checks the file at [position] and runs [answer] on the offset there. *)
+let at ~query position answer =
   match parse_position position with
   | None ->
-      Printf.eprintf "mori query def: expected FILE:LINE:COL, got %s\n%!" position;
+      Printf.eprintf "mori query %s: expected FILE:LINE:COL, got %s\n%!" query position;
       1
   | Some (path, line, col) -> (
       match Check_command.check_one ~first_file:0 path with
       | None -> 1
-      | Some r -> (
-          match offset_of r.main.src ~line ~col with
+      | Some c -> (
+          match offset_of c.resolved.main.src ~line ~col with
           | None ->
-              Printf.eprintf "mori query def: %s has no line %d, column %d\n%!" path line col;
+              Printf.eprintf "mori query %s: %s has no line %d, column %d\n%!" query path line col;
               1
-          | Some offset -> (
-              match Resolver.definition_at r ~offset with
-              | Some defs ->
-                  List.iter (fun d -> print_endline (describe r d)) defs;
-                  0
-              | None ->
-                  Printf.eprintf "mori query def: no name at %s\n%!" position;
-                  1)))
+          | Some offset -> answer c offset))
+
+let def position =
+  at ~query:"def" position (fun c offset ->
+      match Resolver.definition_at c.resolved ~offset with
+      | Some defs ->
+          List.iter (fun d -> print_endline (describe c.resolved d)) defs;
+          0
+      | None ->
+          Printf.eprintf "mori query def: no name at %s\n%!" position;
+          1)
+
+let type_ position =
+  at ~query:"type" position (fun c offset ->
+      match c.typed with
+      | None ->
+          Report.print Human ~sources:c.resolved.sources c.diagnostics;
+          1
+      | Some typed -> (
+          match Checker.type_at typed ~file:c.resolved.main.src.id ~offset with
+          | Some (_, t) ->
+              print_endline (Ty_print.to_string ~here:c.resolved.main.path t);
+              0
+          | None ->
+              Printf.eprintf "mori query type: no expression at %s\n%!" position;
+              1))

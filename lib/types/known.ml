@@ -1,0 +1,80 @@
+(* The standard library's definitions that the checker itself needs: the types literals
+   have, the types that syntax builds (`T?`, lists, maps, ranges), and the integer types an
+   integer literal may take (D0031). They are found by name in std/prelude, which every
+   program loads (D0057), and in std/fs, which the prelude imports. *)
+
+open Mori_diag
+module Def = Mori_resolve.Def
+module P = Mori_resolve.Program
+
+type t = {
+  int : Def.t;
+  float : Def.t;
+  decimal : Def.t;
+  bool : Def.t;
+  string : Def.t;
+  bytes : Def.t;
+  regex : Def.t;
+  list : Def.t;
+  map : Def.t;
+  range : Def.t;
+  option : Def.t;
+  result : Def.t;
+  duration : Def.t;
+  instant : Def.t;
+  ref_ : Def.t;
+  actor : Def.t;  (** the protocol every actor implements (D0047) *)
+  dir : Def.t;  (** std/fs's directory handle, whose argument may be left off (D0063) *)
+  read_write : Def.t;
+  integers : Def.t list;  (** what an integer literal can be (D0031) *)
+}
+
+let find (prelude : P.module_) name =
+  match Hashtbl.find_opt prelude.types name with
+  | Some d -> d
+  | None -> Ice.fail "the prelude declares no type `%s`" name
+
+let make (prog : P.t) =
+  let std path =
+    match P.find_module prog path with Some m -> m | None -> Ice.fail "%s was not loaded" path
+  in
+  let fs = find (std "std/fs") in
+  let find = find (std "std/prelude") in
+  {
+    int = find "Int";
+    float = find "Float";
+    decimal = find "Decimal";
+    bool = find "Bool";
+    string = find "String";
+    bytes = find "Bytes";
+    regex = find "Regex";
+    list = find "List";
+    map = find "Map";
+    range = find "Range";
+    option = find "Option";
+    result = find "Result";
+    duration = find "Duration";
+    instant = find "Instant";
+    ref_ = find "Ref";
+    actor = find "Actor";
+    dir = fs "Dir";
+    read_write = fs "ReadWrite";
+    integers =
+      List.map find
+        [
+          "Int"; "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64"; "BigInt";
+        ];
+  }
+
+let is (d : Def.t) (k : Def.t) = d.id = k.id
+let is_integer k (d : Def.t) = List.exists (is d) k.integers
+
+(** The types the arithmetic operators are built in for, each with itself only (D0031). *)
+let is_number k (d : Def.t) = is_integer k d || is d k.float || is d k.decimal
+
+(** {1 Types that syntax builds} *)
+
+let con d = Ty.Con (d, [])
+let option k t = Ty.Con (k.option, [ t ])
+let list k t = Ty.Con (k.list, [ t ])
+let map k key value = Ty.Con (k.map, [ key; value ])

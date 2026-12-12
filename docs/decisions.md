@@ -1114,3 +1114,42 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** As in Swift and Go, a name means one thing within one scope, so a reader
   never has to find which of two `let`s in a body is in force. Rust's habit of rebinding
   the same name step by step in one body needs new names.
+
+## D0062 · Bodies that return `()`
+
+- **Status:** accepted (M6 default)
+- **Context:** The grammar makes `-> Type` optional on functions and handlers, and the corpus
+  leaves it off only where nothing is returned: rate-limiter's `refill`, markdown-lite's
+  `Page.close`, and every handler that a send casts (D0041). PLAN.md's M6 calls a public
+  function without a full signature an error, but every parameter already declares its
+  type. Kotlin and Swift also let a body whose result is unused end in an expression of any
+  type.
+- **Decision:**
+  - A function, handler or protocol member without `->` returns `()`, public or not. Its
+    signature is therefore always complete, and only a `pub const` can lack a type
+    (D0052).
+  - A body that returns `()`, and a block whose expected type returns `()`, ignore the value
+    of their last expression, as they ignore every earlier statement's. Elsewhere a body's
+    value is its last expression, and a body that ends in a statement has the value `()`.
+  - An `if` without `else` has the value `()`. An `if` or `match` whose value nothing uses,
+    because it is a statement, may have branches of different types.
+- **Consequences:** `fn refill() { ...; last = last + every * earned }` and
+  `simulate(runs: 10) { sim -> ...; assert ok }` need no extra `()`. Result types are never
+  inferred from bodies, so a function's signature alone says what it returns, and a type
+  error stays inside the function that has it.
+
+## D0063 · Directory handles: `Dir` and `Dir[Read]`
+
+- **Status:** accepted (M6 default)
+- **Context:** The design writes `run_pipeline(src: Dir[Read], dst: Dir, ...)`, and todo-cli
+  saves through a `Dir` and loads through a `Dir[Read]` that `read_only()` made. std/fs
+  declared `Dir` without parameters and left how the two relate to M6.
+- **Decision:** std/fs declares `type Dir[Access]`, with the access types `Read` and
+  `ReadWrite`. `Dir` written without an argument means `Dir[ReadWrite]`; it is the only type
+  whose argument may be left off, as `T?` is the only type with its own syntax. Neither
+  converts to the other: `read_only()` makes a `Dir[Read]` from any `Dir`, `read` works on
+  both, and `write` and `create` only on `Dir[ReadWrite]`.
+- **Consequences:** The signature `dst: Dir` reads as the design writes it and still says the
+  handle can write. A function that only reads takes `Dir[Read]`, and its callers pass
+  `dir.read_only()`, which shows the narrowing at the call. A general rule for default
+  type arguments waits for a second type that needs one.

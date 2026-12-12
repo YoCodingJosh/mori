@@ -1,0 +1,29 @@
+(* Type checking: every module the resolver loaded, the standard library's included, in
+   four passes over items (see Items), then queries over the types found. *)
+
+open Mori_diag
+module Def = Mori_resolve.Def
+
+type result = { env : Env.t; diagnostics : Diagnostic.t list  (** in file order *) }
+
+let check (r : Mori_resolve.Resolver.result) =
+  let env = Env.create r.program in
+  let modules = List.rev r.program.order in
+  List.iter (Items.arities env) modules;
+  List.iter (Items.declarations env) modules;
+  List.iter (Items.signatures env) modules;
+  List.iter (Items.bodies env) modules;
+  { env; diagnostics = Diagnostic.sort env.diagnostics }
+
+(** {1 Queries} *)
+
+(** The type of the innermost expression or pattern in [file] whose span holds [offset]. *)
+let type_at c ~file ~offset =
+  Hashtbl.fold
+    (fun (f, _) ((span : Span.t), t) best ->
+      if f = file && span.start <= offset && offset < max span.stop (span.start + 1) then
+        match best with
+        | Some ((b : Span.t), _) when Span.length b <= Span.length span -> best
+        | Some _ | None -> Some (span, t)
+      else best)
+    c.env.nodes None

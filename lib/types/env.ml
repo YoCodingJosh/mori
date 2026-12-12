@@ -1,0 +1,114 @@
+(* The state of one type check, threaded through every pass as the resolver threads its
+   Program: the type of each definition, each type declaration, the type found for each
+   expression and pattern, and the diagnostics. It also hands out fresh variables, so no
+   counter lives outside it (CLAUDE.md). *)
+
+open Mori_diag
+open Mori_syntax
+module Def = Mori_resolve.Def
+module P = Mori_resolve.Program
+
+type const_item = {
+  const_module : P.module_;
+  const_name : Ast.name;
+  pub : bool;
+  annot : Ast.type_expr option;
+  value : Ast.expr option;  (** [None] for a built-in (D0057) *)
+}
+
+type const_state = Unchecked of const_item | Checking  (** a use while its value is checked *)
+
+type it_slot = { mutable it_type : Ty.t option; it_level : int }
+(** The parameter of a block that declares none (D0026): its type, once the expected type or a use
+    of [it] fixes it, and the block's level, where a variable for it belongs. *)
+
+type t = {
+  prog : P.t;
+  known : Known.t;
+  mutable next_var : int;
+  mutable next_param : int;
+  values : (int, Ty.scheme) Hashtbl.t;  (** each value definition's type, by its id *)
+  decls : (int, Decl.t) Hashtbl.t;  (** each type declaration, by the type's id *)
+  arities : (int, int) Hashtbl.t;  (** how many arguments each generic type takes *)
+  protocols : (int, Def.t list) Hashtbl.t;  (** the protocols each actor declares (D0041) *)
+  consts : (int, const_state) Hashtbl.t;  (** constants not yet checked (D0052) *)
+  its : (int * int, it_slot) Hashtbl.t;  (** each block's [it], by the block's file and start *)
+  depths : (int, int) Hashtbl.t;
+      (** how many blocks enclose each local binding, so an assignment can tell a captured one
+          (D0043) *)
+  nodes : (int * int, Span.t * Ty.t) Hashtbl.t;
+      (** each expression's and pattern's type, by file and node id *)
+  mutable literals : (Span.t * string * Ty.t) list;
+      (** integer literals, checked against their type once the item is done (D0031) *)
+  mutable diagnostics : Diagnostic.t list;
+}
+
+let create prog =
+  {
+    prog;
+    known = Known.make prog;
+    next_var = 0;
+    next_param = -1;
+    values = Hashtbl.create 1024;
+    decls = Hashtbl.create 64;
+    arities = Hashtbl.create 64;
+    protocols = Hashtbl.create 16;
+    consts = Hashtbl.create 8;
+    its = Hashtbl.create 64;
+    depths = Hashtbl.create 1024;
+    nodes = Hashtbl.create 4096;
+    literals = [];
+    diagnostics = [];
+  }
+
+let report env d = env.diagnostics <- d :: env.diagnostics
+
+let fresh env ~level =
+  let id = env.next_var in
+  env.next_var <- id + 1;
+  Ty.Var (ref (Ty.Unbound { id; level; literal = false }))
+
+let fresh_literal env ~level =
+  let id = env.next_var in
+  env.next_var <- id + 1;
+  Ty.Var (ref (Ty.Unbound { id; level; literal = true }))
+
+(** The definition the resolver bound the name at [span] to, if it bound one. *)
+let def_at env (span : Span.t) =
+  match Hashtbl.find_opt env.prog.uses (span.file, span.start) with
+  | Some (_, One d) -> Some d
+  | Some (_, Overloads _) | None -> None
+
+(** Records the type found for a node, for queries and for lowering. *)
+let record env (span : Span.t) id t = Hashtbl.replace env.nodes (span.file, id) (span, t)
+
+(** {1 Schemes} *)
+
+let instantiate env ~level (s : Ty.scheme) =
+  match s.quantified with
+  | [] -> s.body
+  | qs -> Ty.subst (List.map (fun (p : Ty.param) -> (p.pid, fresh env ~level)) qs) s.body
+
+(* Names for generalized variables, which messages rarely show: A, B, ... *)
+let param_name i = if i < 26 then String.make 1 (Char.chr (65 + i)) else Printf.sprintf "T%d" i
+
+(** Quantifies the variables in [t] that were made deeper than [level], so each use of the binding
+    gets its own. A literal's variable stays, so later uses can still fix its integer type (D0031).
+*)
+let generalize env ~level t =
+  let found = ref [] in
+  let rec go t =
+    match Ty.repr t with
+    | Ty.Var ({ contents = Unbound u } as cell) when u.level > level && not u.literal ->
+        let p = { Ty.pid = env.next_param; name = param_name (List.length !found) } in
+        env.next_param <- env.next_param - 1;
+        found := p :: !found;
+        cell := Link (Param p)
+    | Var _ | Param _ | Error -> ()
+    | Con (_, args) | Tuple args -> List.iter go args
+    | Fn (params, result) ->
+        List.iter go params;
+        go result
+  in
+  go t;
+  { Ty.quantified = List.rev !found; body = t }

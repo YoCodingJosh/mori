@@ -1,0 +1,147 @@
+(* Calls. The resolver has chosen which function a call means by its labels (D0007), so
+   arguments meet parameters in order: the piped value first and a trailing block last
+   (D0025). A block argument learns its parameters' types from its parameter (D0026). A
+   method call's callee is a field of a value, which step 5 types. *)
+
+open Mori_diag
+open Mori_syntax
+open Ast
+module Def = Mori_resolve.Def
+
+(** What a call's arguments are, in order: the piped value, the written arguments and a trailing
+    block. *)
+type supplied = Piped of Ty.t * Span.t | Arg of expr | Trailing of block
+
+(** {1 Calls} *)
+
+let rec call (ctx : Ctx.t) ~piped callee (args : arg list) trailing =
+  let supplied =
+    (match piped with Some (t, span) -> [ Piped (t, span) ] | None -> [])
+    @ List.map (fun (a : arg) -> Arg a.value) args
+    @ match trailing with Some b -> [ Trailing b ] | None -> []
+  in
+  apply ctx ~callee (callee_type ctx callee) supplied
+
+and callee_type (ctx : Ctx.t) (callee : expr) =
+  match callee.expr with
+  | E_field { target; field; _ } when Option.is_none (Env.def_at ctx.env field.span) ->
+      ignore (Ctx.infer ctx target);
+      Ty.Error
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_binary _ | E_error ->
+      Ctx.infer ctx callee
+
+(* Arguments meet parameters in order: the resolver has matched their labels (D0007). *)
+and apply (ctx : Ctx.t) ~(callee : expr) ft supplied =
+  let given = List.length supplied in
+  match Ty.repr ft with
+  | Fn (params, result) when List.length params = given ->
+      List.iter2 (supply ctx) params supplied;
+      result
+  | Var _ when not (Errors.is_literal ft) -> (
+      let params = List.map (fun _ -> Ctx.fresh ctx) supplied and result = Ctx.fresh ctx in
+      match Unify.unify (Ctx.known ctx) ft (Ty.Fn (params, result)) with
+      | Ok () ->
+          List.iter2 (supply ctx) params supplied;
+          result
+      | Error failure ->
+          Errors.mismatch ctx callee.span ~expected:(Ty.Fn (params, result)) ~found:ft failure;
+          List.iter (supply ctx Ty.Error) supplied;
+          Ty.Error)
+  | Error ->
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+  | Fn (params, _) ->
+      let n = List.length params in
+      Ctx.report ctx
+        (Diagnostic.error Codes.call_type callee.span
+           (Printf.sprintf "this function takes %d argument%s, but %d %s given" n
+              (if n = 1 then "" else "s")
+              given
+              (if given = 1 then "is" else "are"))
+           ~label:(Printf.sprintf "its type is %s" (Ctx.quoted ctx ft)));
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+  | Con _ | Tuple _ | Param _ | Var _ ->
+      Ctx.report ctx
+        (Diagnostic.error Codes.call_type callee.span
+           (Printf.sprintf "%s is not a function" (Ctx.quoted ctx ft))
+           ~label:"called here");
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+
+and supply ctx param = function
+  | Piped (t, span) -> Errors.expect ctx span ~expected:param ~found:t
+  | Arg e -> Ctx.check ctx e param
+  | Trailing b ->
+      let t = Ctx.block ctx b ~expected:(Some param) in
+      Errors.expect ctx b.span ~expected:param ~found:t ~notes:(Errors.block_notes b param)
+
+(** {1 Indexes, type arguments and fields} *)
+
+(* [e[...]] applies types to a generic function, or indexes a list or map (D0005). *)
+and index (ctx : Ctx.t) (e : expr) target args =
+  let k = Ctx.known ctx in
+  if Hashtbl.mem ctx.env.prog.type_apps (e.span.file, e.id) then type_apply ctx target args
+  else
+    let t = Ctx.infer ctx target in
+    match (Ty.repr t, args) with
+    | Con (d, [ element ]), [ a ] when Known.is d k.list ->
+        Ctx.check ctx a.value (Ctx.int ctx);
+        element
+    | Con (d, [ key; value ]), [ a ] when Known.is d k.map ->
+        Ctx.check ctx a.value key;
+        value
+    | (Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error), _ ->
+        List.iter (fun (a : arg) -> ignore (Ctx.infer ctx a.value)) args;
+        Ty.Error
+
+and type_apply (ctx : Ctx.t) target args =
+  let types = List.map (fun (a : arg) -> Annot.of_expr ctx.env a.value) args in
+  let def =
+    match target.expr with
+    | E_name _ -> Env.def_at ctx.env target.span
+    | E_field { field; _ } -> Env.def_at ctx.env field.span
+    | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _
+    | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
+    | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _ | E_message _ | E_binary _
+    | E_error ->
+        None
+  in
+  let scheme (d : Def.t) = Option.map (fun s -> (d, s)) (Hashtbl.find_opt ctx.env.values d.id) in
+  match Option.bind def scheme with
+  | Some (_, s) when List.length s.quantified = List.length types ->
+      let t = Ty.subst (List.map2 (fun (p : Ty.param) t -> (p.pid, t)) s.quantified types) s.body in
+      Env.record ctx.env target.span target.id t;
+      t
+  | Some (d, s) ->
+      Annot.wrong_arity ctx.env d target.span ~expected:(List.length s.quantified)
+        ~given:(List.length types);
+      Ty.subst (List.map (fun (p : Ty.param) -> (p.pid, Ty.Error)) s.quantified) s.body
+  | None ->
+      ignore (Ctx.infer ctx target);
+      Ty.Error
+
+(** {1 Pipes} *)
+
+(* [x |> f] is [f(x)], and [x |> f(y)] is [f(x, y)] (D0025). *)
+and pipe (ctx : Ctx.t) left right =
+  let piped = Ctx.infer ctx left in
+  match right.expr with
+  | E_call { callee; args; trailing } ->
+      let t =
+        call ctx ~piped:(Some (piped, left.span)) callee (Option.value args ~default:[]) trailing
+      in
+      Env.record ctx.env right.span right.id t;
+      t
+  | E_block _ ->
+      let result = Ctx.fresh ctx in
+      Ctx.check ctx right (Ty.Fn ([ piped ], result));
+      result
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_if _ | E_match _ | E_binary_literal _
+  | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _
+  | E_error ->
+      apply ctx ~callee:right (Ctx.infer ctx right) [ Piped (piped, left.span) ]

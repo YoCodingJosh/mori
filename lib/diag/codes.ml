@@ -76,6 +76,19 @@ let self_outside_method = { id = "E0054"; title = "`self` outside a method" }
 let foreign_type = { id = "E0055"; title = "function or extension on the wrong module's type" }
 let module_header = { id = "E0056"; title = "module header that does not match its file" }
 
+(* Type errors (M6). *)
+
+let mismatched_types = { id = "E0057"; title = "mismatched types" }
+let type_arity = { id = "E0058"; title = "wrong number of type arguments" }
+let call_type = { id = "E0059"; title = "call that does not fit the callee's type" }
+let integer_range = { id = "E0060"; title = "integer literal out of range" }
+let not_var = { id = "E0061"; title = "assignment to a binding that is not `var`" }
+let captured_assignment = { id = "E0062"; title = "assignment to a captured binding" }
+let jump_outside_loop = { id = "E0063"; title = "`break` or `continue` outside a loop" }
+let pub_const_type = { id = "E0064"; title = "public constant without a type" }
+let const_cycle = { id = "E0065"; title = "constants that refer to each other" }
+let else_falls_through = { id = "E0066"; title = "`let ... else` whose `else` does not leave" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -138,5 +151,15 @@ let all =
     self_outside_method;
     foreign_type;
     module_header;
+    mismatched_types;
+    type_arity;
+    call_type;
+    integer_range;
+    not_var;
+    captured_assignment;
+    jump_outside_loop;
+    pub_const_type;
+    const_cycle;
+    else_falls_through;
     plain_string_braces;
   ]

@@ -1,0 +1,193 @@
+Type checking (M6) runs after names resolve. Each value has one type, and Mori has no
+implicit conversions; an integer literal takes the integer type its place asks for, but
+never becomes a Float or a Decimal (D0031).
+
+  $ cat > mismatch.mori <<'MORI'
+  > fn area(w: Float, h: Float) -> Float { w * h }
+  > let a = area(2, h: 3.5)
+  > let b: Int = "ten"
+  > let c: UInt8 = 300
+  > MORI
+  $ mori check mismatch.mori
+  error[E0057]: expected `Float`, found an integer
+   --> mismatch.mori:2:14
+    |
+  2 | let a = area(2, h: 3.5)
+    |              ^ an integer literal
+    = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d` (D0031)
+    = help: write `2.0`
+  
+  error[E0057]: expected `Int`, found `String`
+   --> mismatch.mori:3:14
+    |
+  3 | let b: Int = "ten"
+    |              ^^^^^ expected `Int`
+  
+  error[E0060]: `300` does not fit in `UInt8`
+   --> mismatch.mori:4:16
+    |
+  4 | let c: UInt8 = 300
+    |                ^^^ `UInt8` holds 0 to 255
+  
+  [1]
+
+A generic type takes as many type arguments as it declares (D0005), and only a function,
+constructor or block can be called.
+
+  $ cat > calls.mori <<'MORI'
+  > let counts: Map[String] = %{}
+  > let limit = 10
+  > let a = limit(3)
+  > let add = { x, y -> x + y }
+  > let b = add(1)
+  > MORI
+  $ mori check calls.mori
+  error[E0058]: `Map` takes 2 type arguments, but 1 is given
+   --> calls.mori:1:13
+    |
+  1 | let counts: Map[String] = %{}
+    |             ^^^^^^^^^^^
+    = note: write `Map[_, _]`
+  
+  error[E0059]: an integer is not a function
+   --> calls.mori:3:9
+    |
+  3 | let a = limit(3)
+    |         ^^^^^ called here
+  
+  error[E0059]: this function takes 2 arguments, but 1 is given
+   --> calls.mori:5:9
+    |
+  5 | let b = add(1)
+    |         ^^^ its type is `(_, _) -> _`
+  
+  [1]
+
+Only a `var` can be assigned, and a block cannot assign what it captured (D0043). The
+fixes bind with `var`, or take `var self` (D0029).
+
+  $ cat > assign.mori <<'MORI'
+  > type Point = { x: Int }
+  > fn Point.reset(self) {
+  >   self = Point { x: 0 }
+  > }
+  > fn count(words: List[String]) -> Int {
+  >   let total = 0
+  >   for w in words {
+  >     total += 1
+  >   }
+  >   var seen = 0
+  >   let bump = { seen = seen + 1 }
+  >   total
+  > }
+  > MORI
+  $ mori check assign.mori
+  error[E0061]: `self` is not a `var`, so it cannot be assigned
+   --> assign.mori:3:3
+    |
+  2 | fn Point.reset(self) {
+    |                ---- bound here
+  3 |   self = Point { x: 0 }
+    |   ^^^^ assigned here
+    = note: a method that changes its receiver takes `var self` (D0029)
+    = help: take `var self`
+  
+  error[E0061]: `total` is not a `var`, so it cannot be assigned
+   --> assign.mori:8:5
+    |
+  6 |   let total = 0
+    |       ----- bound here
+  8 |     total += 1
+    |     ^^^^^ assigned here
+    = help: bind it with `var`
+  
+  error[E0062]: a block cannot assign `seen`, which it captured
+    --> assign.mori:11:16
+     |
+  10 |   var seen = 0
+     |       ---- bound outside it
+  11 |   let bump = { seen = seen + 1 }
+     |                ^^^^ assigned inside a block
+     = note: a block captures the values of the bindings it uses (D0043); use a `for` loop, or return the new value from the block
+  
+  [1]
+
+`break` and `continue` belong to a `for` in the same body (D0036), and the `else` of
+`let ... else` must leave.
+
+  $ cat > jumps.mori <<'MORI'
+  > fn first(rows: List[Int?]) -> Int {
+  >   for row in rows {
+  >     let skip = { continue }
+  >   }
+  >   break
+  >   let Some(n) = rows[0] else {
+  >     let missing = true
+  >   }
+  >   n
+  > }
+  > MORI
+  $ mori check jumps.mori
+  error[E0063]: `continue` is not inside a `for`
+   --> jumps.mori:3:18
+    |
+  3 |     let skip = { continue }
+    |                  ^^^^^^^^
+    = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block (D0036)
+  
+  error[E0063]: `break` is not inside a `for`
+   --> jumps.mori:5:3
+    |
+  5 |   break
+    |   ^^^^^
+    = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block (D0036)
+  
+  error[E0066]: the `else` of `let ... else` must leave the block
+   --> jumps.mori:8:3
+    |
+  8 |   }
+    |   ^ the `else` can reach its end here
+    = note: end it with `return`, `break`, `continue` or `panic`, since the pattern's names would be unbound after it
+  
+  [1]
+
+A `pub const` writes its type, and constants cannot need each other's values (D0052).
+
+  $ cat > consts.mori <<'MORI'
+  > pub const limit = 100
+  > const width = height * 2
+  > const height = width / 2
+  > MORI
+  $ mori check consts.mori
+  error[E0064]: public constant `limit` has no type
+   --> consts.mori:1:11
+    |
+  1 | pub const limit = 100
+    |           ^^^^^
+    = note: a `pub const` gives its type, as a public function does (D0052)
+    = help: write its type, `Int`
+  
+  error[E0065]: `width` needs its own value to find its type
+   --> consts.mori:3:16
+    |
+  3 | const height = width / 2
+    |                ^^^^^
+    = note: constants that refer to each other in a cycle have no value (D0052); give one of them a type, or break the cycle
+  
+  [1]
+
+`mori query type` prints the type of the expression at a position.
+
+  $ cat > query.mori <<'MORI'
+  > fn twice(_ f: (Int) -> Int, start: Int) -> Int { f(f(start)) }
+  > let n = twice({ it * 2 }, start: 3)
+  > let pairs = [(1, "one")]
+  > MORI
+  $ mori query type query.mori:2:5
+  Int
+  $ mori query type query.mori:2:17
+  Int
+  $ mori query type query.mori:3:14
+  (Int, String)
+  $ mori query type query.mori:1:51
+  Int
