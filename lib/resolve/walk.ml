@@ -303,6 +303,7 @@ and block (ctx : Ctx.t) (b : block) =
         Ctx.def ctx ~site:(Span.point ~file:b.span.file b.span.start) "it" (Local { var = false })
       in
       Hashtbl.replace frame.values "it" [ it ];
+      Hashtbl.replace ctx.prog.block_its (b.span.file, b.span.start) it;
       let it_block = { Ctx.it; block = b; uses = []; nested = []; parent = ctx.it_block } in
       stmts { inner with it_block = Some it_block } b.body;
       Hints.finish_it ctx it_block

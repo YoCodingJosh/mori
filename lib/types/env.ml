@@ -58,9 +58,9 @@ type t = {
   bounds : (int, Def.t list) Hashtbl.t;  (** the protocols each type parameter needs, by pid *)
   mutable wanted : Proto.wanted list;
       (** protocol needs on types not known yet, settled when the item is done *)
-  evidence : (int * int, Def.t * Proto.evidence) Hashtbl.t;
+  evidence : (int * int, Proto.need * Def.t * Proto.evidence) Hashtbl.t;
       (** how each protocol need was met, by the file and offset of the code that has it; a call to
-          a function with several bounds has several *)
+          a function with several bounds has several, told apart by [need] *)
   mutable later : (unit -> unit) list;
       (** checks that wait until the item is done, newest first, such as a [match]'s coverage *)
   mutable diagnostics : Diagnostic.t list;

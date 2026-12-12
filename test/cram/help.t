@@ -16,6 +16,9 @@ The help lists every subcommand and documents exit code 2 for stubs.
          check [--json] [OPTION]… [FILE]…
              Check files and report diagnostics.
   
+         dump COMMAND …
+             Print what the compiler makes of a program, for tests.
+  
          explain [OPTION]… [CODE]…
              Explain an error code, such as E0005, in long form.
   

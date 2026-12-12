@@ -126,8 +126,28 @@ let fmt_cmd =
 
 let run_cmd =
   let doc = "Run a program or script." in
-  Cmd.v (Cmd.info "run" ~doc ~exits)
-    (stub ~name:"run" ~milestone:"M7" (files ~doc:"The program to run, then its arguments."))
+  let run_exits =
+    Cmd.Exit.info exit_errors ~doc:"when the program has errors, or its $(b,main) returns an error."
+    :: Cmd.Exit.info Run_command.exit_crash ~doc:"when the program crashes."
+    :: Cmd.Exit.defaults
+  in
+  let args =
+    Arg.(
+      value & pos_all string []
+      & info [] ~docv:"FILE" ~doc:"The program to run, then its arguments.")
+  in
+  Cmd.v (Cmd.info "run" ~doc ~exits:run_exits) Term.(const Run_command.run $ args)
+
+let dump_cmd =
+  let doc = "Print what the compiler makes of a program, for tests." in
+  let core_cmd =
+    let doc = "Print the program's Core IR." in
+    let path =
+      Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE" ~doc:"The program.")
+    in
+    Cmd.v (Cmd.info "core" ~doc ~exits:parse_exits) Term.(const Run_command.dump_core $ path)
+  in
+  Cmd.group (Cmd.info "dump" ~doc) [ core_cmd ]
 
 let test_cmd =
   let doc = "Run test blocks, property tests and doc examples." in
@@ -162,6 +182,16 @@ let main_cmd =
   (* With no subcommand, show the help instead of a usage error. *)
   let default = Term.(ret (const (`Help (`Auto, None)))) in
   Cmd.group info ~default
-    [ parse_cmd; check_cmd; fmt_cmd; query_cmd; run_cmd; test_cmd; explain_cmd; version_cmd ]
+    [
+      parse_cmd;
+      check_cmd;
+      fmt_cmd;
+      query_cmd;
+      run_cmd;
+      test_cmd;
+      dump_cmd;
+      explain_cmd;
+      version_cmd;
+    ]
 
 let () = exit (Cmd.eval' main_cmd)

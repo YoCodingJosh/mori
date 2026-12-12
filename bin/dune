@@ -9,7 +9,9 @@
   mori_syntax
   mori_fmt
   mori_resolve
-  mori_types))
+  mori_types
+  mori_core
+  mori_interp))
 
 ; The version lives once, in dune-project; this rule copies it into the binary.
 

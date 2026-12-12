@@ -167,7 +167,7 @@ let unknown (ctx : Ctx.t) (w : Proto.wanted) =
        ~notes:[ "nothing here fixes the type; give a binding or a parameter its type" ])
 
 let record (env : Env.t) (w : Proto.wanted) ev =
-  Hashtbl.add env.evidence (w.span.file, w.span.start) (w.protocol, ev)
+  Hashtbl.add env.evidence (w.span.file, w.span.start) (w.need, w.protocol, ev)
 
 let attempt (ctx : Ctx.t) (w : Proto.wanted) ~final =
   match solve ctx.env ~level:w.level w.protocol w.args w.ty with
@@ -177,8 +177,9 @@ let attempt (ctx : Ctx.t) (w : Proto.wanted) ~final =
 
 (** Needs [protocol], with [args], of [ty] for the code at [span]. A need no impl can meet is
     reported now; one on a type not known yet waits for [finish]. *)
-let require (ctx : Ctx.t) ?(args = []) ~(span : Span.t) ~because (protocol : Def.t) ty =
-  attempt ctx { protocol; args; ty; span; because; level = ctx.level } ~final:false
+let require (ctx : Ctx.t) ?(args = []) ?(need = Proto.Plain) ~(span : Span.t) ~because
+    (protocol : Def.t) ty =
+  attempt ctx { protocol; need; args; ty; span; because; level = ctx.level } ~final:false
 
 (** Settles the needs that waited, once the item is done; one met may fix a type that another waits
     on, so this repeats while it makes progress. *)
@@ -200,6 +201,7 @@ let bounds (ctx : Ctx.t) ~(span : Span.t) ~(name : string) fresh =
     (fun ((p : Ty.param), t) ->
       List.iter
         (fun (b : Def.t) ->
-          require ctx ~span b t ~because:(Printf.sprintf "`%s` needs `%s: %s`" name p.name b.name))
+          require ctx ~span ~need:(Bound p.pid) b t
+            ~because:(Printf.sprintf "`%s` needs `%s: %s`" name p.name b.name))
         (Option.value (Hashtbl.find_opt ctx.env.bounds p.pid) ~default:[]))
     fresh

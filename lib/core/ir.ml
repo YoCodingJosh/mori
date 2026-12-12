@@ -1,4 +1,144 @@
-(* Core IR: a small, desugared, backend-neutral language with explicit
-   protocol dictionaries and patterns compiled to decision trees. The Phase 3
-   C backend starts here, so nothing in it may assume the interpreter.
-   Filled in by M7. *)
+(* Core IR: a small, desugared, backend-neutral language with explicit protocol
+   dictionaries and patterns compiled to decision trees. The Phase 3 C backend starts
+   here, so nothing in it may assume the interpreter.
+
+   Every binder is a variable with a unique id and its type. Arguments are positional:
+   labels are resolved by lowering. A `var` is the only mutable thing: [Let_mut] makes one
+   and [Assign] changes it. A lambda captures the values its free variables have when it is
+   made, so a block that uses a `var` sees it as it was then (D0043), and no lambda assigns
+   a variable it did not bind. Values are immutable, so updating a field or an index makes
+   a new value.
+
+   A protocol dictionary is a tuple of the protocol's methods, in declaration order, each a
+   function taking the receiver first. An impl with requirements, such as `List[T]: Show`
+   given `T: Show`, is a function from the dictionaries it requires to its own. *)
+
+open Mori_diag
+module Ty = Mori_types.Ty
+
+type var = { name : string; id : int; ty : Ty.t }
+
+type global = { gname : string; gid : int }
+(** A top-level definition: a function, constant, dictionary or built-in, by a unique id. *)
+
+(** The integer types narrower than [Int], or unsigned; [Int64] is [Int] at run time. *)
+type sized = I8 | I16 | I32 | U8 | U16 | U32 | U64
+
+type lit =
+  | Int of int64  (** an [Int] or an [Int64] *)
+  | Sized of sized * int64  (** a [UInt64] above [Int64]'s range wraps to a negative number *)
+  | Big of string  (** a [BigInt], as decimal digits *)
+  | Float of float
+  | Decimal of string  (** as written, so its places are kept: ["59.00"] *)
+  | Bool of bool
+  | String of string
+  | Duration of int64  (** nanoseconds *)
+  | Unit
+
+type con = { con_name : string; tag : int; type_name : string }
+(** A constructor: its tag is its position in the type's declaration. *)
+
+(** What one branch of a [Switch] tests the scrutinee against. *)
+type test = Tag of con | Lit of lit
+
+type expr = { e : expr_kind; span : Span.t }
+
+and expr_kind =
+  | Lit of lit
+  | Var of var
+  | Global of global
+  | Lam of { params : var list; body : expr; name : string }
+      (** [name] says where the function came from, for crash traces *)
+  | App of { fn : expr; args : expr list }
+  | Prim of { prim : string; args : expr list }  (** an operation the backend provides *)
+  | Let of { var : var; value : expr; body : expr }
+  | Let_rec of { bindings : (var * expr) list; body : expr }  (** each value is a [Lam] *)
+  | Let_mut of { var : var; value : expr; body : expr }
+  | Assign of { var : var; value : expr }  (** gives [()] *)
+  | Seq of expr * expr
+  | If of { cond : expr; then_ : expr; else_ : expr }
+  | Construct of { con : con; args : expr list }
+  | Record of { type_name : string; fields : expr list }  (** in declaration order *)
+  | Tuple of expr list
+  | Field of { target : expr; index : int; name : string }  (** a record's field *)
+  | Update of { target : expr; index : int; name : string; value : expr }
+      (** a copy of a record with one field changed *)
+  | Proj of { target : expr; index : int }  (** a tuple's element or a constructor's argument *)
+  | Switch of { scrutinee : expr; cases : (test * expr) list; default : expr option }
+      (** a decision tree's node: the first case whose test holds, else [default] *)
+  | Join of { label : int; params : var list; handler : expr; body : expr }
+      (** runs [body]; a [Jump] to [label] inside it, outside any nested [Lam], leaves it and runs
+          [handler] with [params] bound to the jump's arguments. A match arm that several leaves of
+          its decision tree reach is one, so its code is not copied. *)
+  | Jump of { label : int; args : expr list }
+  | For of { var : var; collection : expr; body : expr }
+      (** each element of a list, range, map or string in turn; gives [()] *)
+  | Break
+  | Continue
+  | Return of expr  (** leaves the innermost [Lam] *)
+  | Panic of expr  (** crashes with the message, a [String] *)
+
+let mk span e = { e; span }
+
+type program = {
+  defs : (global * expr) list;  (** in the order they were made; any may refer to any other *)
+  main : expr;  (** what running the program does *)
+}
+
+(** {1 Free variables} *)
+
+module Ids = Set.Make (Int)
+
+(** The variables [e] uses that it does not bind, each once, in the order first used. *)
+let free_vars (e : expr) =
+  let seen = Hashtbl.create 16 in
+  let found = ref [] in
+  let rec go bound (e : expr) =
+    match e.e with
+    | Var v ->
+        if (not (Ids.mem v.id bound)) && not (Hashtbl.mem seen v.id) then begin
+          Hashtbl.replace seen v.id ();
+          found := v :: !found
+        end
+    | Lit _ | Global _ | Break | Continue -> ()
+    | Lam { params; body; _ } -> go (List.fold_left (fun b v -> Ids.add v.id b) bound params) body
+    | App { fn; args } ->
+        go bound fn;
+        List.iter (go bound) args
+    | Prim { args; _ } | Construct { args; _ } | Record { fields = args; _ } | Tuple args ->
+        List.iter (go bound) args
+    | Let { var; value; body } | Let_mut { var; value; body } ->
+        go bound value;
+        go (Ids.add var.id bound) body
+    | Let_rec { bindings; body } ->
+        let bound = List.fold_left (fun b (v, _) -> Ids.add v.id b) bound bindings in
+        List.iter (fun (_, value) -> go bound value) bindings;
+        go bound body
+    | Assign { var; value } ->
+        go bound { e with e = Var var };
+        go bound value
+    | Seq (a, b) ->
+        go bound a;
+        go bound b
+    | If { cond; then_; else_ } ->
+        go bound cond;
+        go bound then_;
+        go bound else_
+    | Field { target; _ } | Proj { target; _ } | Return target | Panic target -> go bound target
+    | Update { target; value; _ } ->
+        go bound target;
+        go bound value
+    | Switch { scrutinee; cases; default } ->
+        go bound scrutinee;
+        List.iter (fun (_, body) -> go bound body) cases;
+        Option.iter (go bound) default
+    | Join { params; handler; body; label = _ } ->
+        go (List.fold_left (fun b v -> Ids.add v.id b) bound params) handler;
+        go bound body
+    | Jump { args; label = _ } -> List.iter (go bound) args
+    | For { var; collection; body } ->
+        go bound collection;
+        go (Ids.add var.id bound) body
+  in
+  go Ids.empty e;
+  List.rev !found

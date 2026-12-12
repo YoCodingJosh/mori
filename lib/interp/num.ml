@@ -1,0 +1,122 @@
+(* Integer arithmetic, checked. An `Int` is 64 bits (design: Numbers and collections) and
+   OCaml's own `int` has 63, so integers are [Int64]s, and every operation checks that its
+   result fits its type: overflow crashes, as does dividing by zero. Division truncates
+   toward zero. *)
+
+module V = Value
+
+let overflow at = V.crash at "integer overflow"
+
+let add at a b =
+  let r = Int64.add a b in
+  (* Overflow when both operands have one sign and the result the other. *)
+  if Int64.logand (Int64.logxor a r) (Int64.logxor b r) < 0L then overflow at else r
+
+let sub at a b =
+  let r = Int64.sub a b in
+  if Int64.logand (Int64.logxor a b) (Int64.logxor a r) < 0L then overflow at else r
+
+let mul at a b =
+  if a = 0L || b = 0L then 0L
+  else
+    let r = Int64.mul a b in
+    if (a = -1L && b = Int64.min_int) || (b = -1L && a = Int64.min_int) || Int64.div r b <> a then
+      overflow at
+    else r
+
+let div at a b =
+  if b = 0L then V.crash at "division by zero"
+  else if a = Int64.min_int && b = -1L then overflow at
+  else Int64.div a b
+
+let rem at a b =
+  if b = 0L then V.crash at "division by zero" else if b = -1L then 0L else Int64.rem a b
+
+let neg at a = if a = Int64.min_int then overflow at else Int64.neg a
+
+(* [a ** n], by squaring; a negative exponent crashes. *)
+let pow at a n =
+  if n < 0L then V.crash at "negative exponent %Ld" n
+  else
+    let rec go acc base n =
+      if n = 0L then acc
+      else
+        let acc = if Int64.logand n 1L = 1L then mul at acc base else acc in
+        let n = Int64.shift_right_logical n 1 in
+        if n = 0L then acc else go acc (mul at base base) n
+    in
+    go 1L a n
+
+(** {1 Sized integers} *)
+
+let range : Mori_core.Ir.sized -> int64 * int64 = function
+  | I8 -> (-128L, 127L)
+  | I16 -> (-32768L, 32767L)
+  | I32 -> (-2147483648L, 2147483647L)
+  | U8 -> (0L, 255L)
+  | U16 -> (0L, 65535L)
+  | U32 -> (0L, 4294967295L)
+  | U64 -> (0L, -1L)
+
+let fits (s : Mori_core.Ir.sized) n =
+  match s with
+  | U64 -> true
+  | I8 | I16 | I32 | U8 | U16 | U32 ->
+      let lo, hi = range s in
+      n >= lo && n <= hi
+
+let check at s n = if fits s n then n else overflow at
+
+(* A [UInt64] is unsigned, so its overflow checks compare without sign. *)
+let sized at (s : Mori_core.Ir.sized) op a b =
+  match (s, op) with
+  | U64, `Add ->
+      let r = Int64.add a b in
+      if Int64.unsigned_compare r a < 0 then overflow at else r
+  | U64, `Sub -> if Int64.unsigned_compare a b < 0 then overflow at else Int64.sub a b
+  | U64, `Mul ->
+      if a = 0L || b = 0L then 0L
+      else
+        let r = Int64.mul a b in
+        if Int64.unsigned_div r b <> a then overflow at else r
+  | U64, `Div -> if b = 0L then V.crash at "division by zero" else Int64.unsigned_div a b
+  | U64, `Rem -> if b = 0L then V.crash at "division by zero" else Int64.unsigned_rem a b
+  | (I8 | I16 | I32 | U8 | U16 | U32), `Add -> check at s (Int64.add a b)
+  | (I8 | I16 | I32 | U8 | U16 | U32), `Sub -> check at s (Int64.sub a b)
+  | (I8 | I16 | I32 | U8 | U16 | U32), `Mul -> check at s (Int64.mul a b)
+  | (I8 | I16 | I32 | U8 | U16 | U32), `Div -> check at s (div at a b)
+  | (I8 | I16 | I32 | U8 | U16 | U32), `Rem -> rem at a b
+
+(** [a + b] wrapped to the width of [s]. *)
+let wrap (s : Mori_core.Ir.sized) n =
+  let bits = match s with I8 | U8 -> 8 | I16 | U16 -> 16 | I32 | U32 -> 32 | U64 -> 64 in
+  if bits = 64 then n
+  else
+    let mask = Int64.sub (Int64.shift_left 1L bits) 1L in
+    let low = Int64.logand n mask in
+    match s with
+    | I8 | I16 | I32 ->
+        let sign = Int64.shift_left 1L (bits - 1) in
+        if Int64.logand low sign <> 0L then Int64.sub low (Int64.shift_left 1L bits) else low
+    | U8 | U16 | U32 | U64 -> low
+
+(** The decimal text of a sized integer. *)
+let sized_text (s : Mori_core.Ir.sized) n =
+  match s with
+  | U64 -> Printf.sprintf "%Lu" n
+  | I8 | I16 | I32 | U8 | U16 | U32 -> Int64.to_string n
+
+(** {1 Floats} *)
+
+(** The shortest text that reads back as the same Float, with a point (D0017). *)
+let float_text f =
+  if Float.is_nan f then "NaN"
+  else if Float.is_integer f && Float.abs f < 1e16 then Printf.sprintf "%.1f" f
+  else if f = Float.infinity then "Infinity"
+  else if f = Float.neg_infinity then "-Infinity"
+  else
+    let rec shortest p =
+      let s = Printf.sprintf "%.*g" p f in
+      if p >= 17 || float_of_string s = f then s else shortest (p + 1)
+    in
+    shortest 1

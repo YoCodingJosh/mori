@@ -1362,3 +1362,35 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A type's natural values, such as zero, sit with the type and read
   without parentheses. The hole report's candidates include them, so it matches the
   design's example.
+
+## D0071 · What a protocol dictionary holds
+
+- **Status:** accepted
+- **Context:** M7 lowers protocols to dictionaries (PLAN.md). The prelude's `Eq`, `Ord`,
+  `Json` and `IntoResponse` declare no methods, so a dictionary of their declared methods
+  would be empty, yet `==`, `<`, `json.encode` and a derived `Show` all need to do
+  something with a value of a type they do not know. A derived `Show` also quotes a
+  `String` field (D0017), which it cannot tell from the field's own `show` when the field's
+  type is a parameter, as in `Some("tea")`.
+- **Decision:**
+  - A dictionary is a tuple of the protocol's methods in declaration order, each taking its
+    receiver first. An impl with requirements, such as `List[T]: Show` given `T: Show`, is a
+    function from the dictionaries it requires to its own. A generic function takes one
+    dictionary for each bound, before its parameters.
+  - Only derives and the built-in types implement `Eq` and `Ord`, and both compare
+    structurally: constructors by their order in the declaration, then their fields, and
+    records, tuples and lists field by field. So the runtime compares any two values of one
+    type without help, and `Eq`'s and `Ord`'s dictionaries are empty. A `Float` orders by
+    IEEE 754's total order, as coverage.md asks, and equals by IEEE 754's `==`; a map equals
+    another with the same entries in any order.
+  - `Show`'s dictionary holds a hidden `debug` after `show`: the form a value takes inside
+    another's. A `String`'s `debug` is quoted with escapes; every other type's is its
+    `show`, and a written `impl Show` gives both. A derived `Show`, a list's and a map's
+    show each part's `debug`, so `Some("tea")` shows as `Some("tea")` and
+    `["a", "b"]` as `["a", "b"]`.
+  - `Json`'s dictionary holds the conversions to and from `json.Value` that a derive
+    writes, and `IntoResponse`'s the conversion to a `Response`, since converting needs the
+    type's shape.
+- **Consequences:** Nothing a program can write changes: the hidden methods have no names in
+  Mori. If a later decision lets a program implement `Eq` or `Ord` itself, their
+  dictionaries gain the method it writes and comparison stops being purely structural.

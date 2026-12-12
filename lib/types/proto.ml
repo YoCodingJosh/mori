@@ -52,8 +52,13 @@ type evidence =
   | By_bound of Ty.param  (** the bound on a type parameter in scope *)
   | Assumed  (** for a type already in error, so no second error follows *)
 
+(** Which need at one place a piece of evidence meets: a plain one, or the bound a generic
+    function's type parameter has, by the parameter's id, since one call can need several. *)
+type need = Plain | Bound of int
+
 type wanted = {
   protocol : Def.t;
+  need : need;
   args : Ty.t list;
   ty : Ty.t;
   span : Span.t;

@@ -1,8 +1,11 @@
-; Cram tests run the real mori binary. lex-corpus.t reads corpus files, so the
-; examples are dependencies too.
+; Cram tests run the real mori binary. lex-corpus.t and run-corpus.t read corpus
+; files, so the examples, with their inputs and outputs, are dependencies too.
 
 (cram
  (deps
   %{bin:mori}
   (glob_files %{project_root}/examples/*.mori)
+  (glob_files %{project_root}/examples/*.in)
+  (glob_files %{project_root}/examples/*.out)
+  (glob_files %{project_root}/examples/*.args)
   (glob_files %{project_root}/examples/lib/*.mori)))

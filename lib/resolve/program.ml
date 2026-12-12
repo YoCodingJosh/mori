@@ -45,6 +45,8 @@ type t = {
   self_aliases : (int, Ast.type_expr) Hashtbl.t;
       (** the type an [extend] block names, by the id of the [Self] it binds: [Self] there is that
           type with its arguments, as [Map[K, V]] (D0044) *)
+  block_its : (int * int, Def.t) Hashtbl.t;
+      (** the [it] each block without parameters binds, by the block's file and start (D0009) *)
   holes : (int * int, Def.t list) Hashtbl.t;
       (** the local bindings visible at each [todo], nearest first, by its file and node id *)
   mutable diagnostics : Diagnostic.t list;
@@ -67,6 +69,7 @@ let create ~read ~root ~first_file =
     states = Hashtbl.create 16;
     self_aliases = Hashtbl.create 8;
     holes = Hashtbl.create 8;
+    block_its = Hashtbl.create 64;
     diagnostics = [];
   }
 

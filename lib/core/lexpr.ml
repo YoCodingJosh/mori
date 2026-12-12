@@ -1,0 +1,746 @@
+(* Expressions and statements lowered to Core. The checker has typed every node and chosen
+   every method and impl, so lowering reads its tables: a call's arguments are already in
+   parameter order (D0007), a method call names its function, and evidence names each
+   dictionary. What is sugar in Mori becomes plain Core here: pipes and trailing blocks are
+   arguments, `?`, `?.` and `??` are matches on options and results, interpolation shows
+   and concatenates, a `var self` method returns its changed receiver beside its result
+   (D0029), and assigning to a place rebuilds the values it is inside. *)
+
+open Mori_diag
+open Mori_syntax
+open Ast
+module Def = Mori_resolve.Def
+module Env = Mori_types.Env
+module Ty = Mori_types.Ty
+module Known = Mori_types.Known
+module Proto = Mori_types.Proto
+module L = Lctx
+
+let mk = Ir.mk
+let known (ctx : L.t) = L.known ctx
+let unsupported = Lbasic.unsupported
+let literal = Lbasic.literal
+let int_literal = Lbasic.int_literal
+let some = Lbasic.some
+let none = Lbasic.none
+let on_option = Lbasic.on_option
+let is_option = Lbasic.is_option
+let option_inner = Lbasic.option_inner
+let constructor_of = Lbasic.constructor_of
+
+(** {1 Functions} *)
+
+let scheme (ctx : L.t) (d : Def.t) =
+  match Hashtbl.find_opt ctx.st.env.values d.id with
+  | Some s -> s
+  | None -> Ice.fail "Lexpr.scheme: `%s` has no type" d.name
+
+let params_of (t : Ty.t) =
+  match Ty.repr t with Fn (ps, _) -> ps | Con _ | Tuple _ | Var _ | Param _ | Error -> []
+
+(* A function that calls [make] with its parameters: a built-in, a constructor or a
+   function with dictionaries, used as a value. *)
+let eta (ctx : L.t) span name (param_types : Ty.t list) make =
+  let params = List.mapi (fun i t -> L.fresh ctx (Printf.sprintf "%s%d" name i) t) param_types in
+  mk span (Ir.Lam { params; body = make (List.map (L.var span) params); name })
+
+(** A call of function [d] with [args], passing the dictionaries the evidence at [evidence] names.
+*)
+let call_fn (ctx : L.t) span ~evidence (d : Def.t) args =
+  let dicts = Dicts.for_use ctx evidence (scheme ctx d) in
+  if L.built_in ctx.st d then L.prim span (L.prim_key ctx.st d) (dicts @ args)
+  else L.app span (mk span (Ir.Global (L.global ctx.st d))) (dicts @ args)
+
+let fn_value (ctx : L.t) span ~evidence (d : Def.t) =
+  let s = scheme ctx d in
+  if L.built_in ctx.st d || Dicts.bounds ctx s <> [] then
+    eta ctx span d.name (params_of s.body) (call_fn ctx span ~evidence d)
+  else mk span (Ir.Global (L.global ctx.st d))
+
+let construct (ctx : L.t) span (d : Def.t) args =
+  let info = L.con_info ctx.st d in
+  if info.opaque then
+    match args with
+    | [ value ] -> value
+    | _ -> Ice.fail "Lexpr.construct: opaque `%s` takes one value" d.name
+  else mk span (Ir.Construct { con = info.con; args })
+
+(* A constructor used as a value: a function when it takes values. *)
+let constructor_value (ctx : L.t) span ty (d : Def.t) =
+  match Ty.repr ty with
+  | Fn (params, _) -> eta ctx span d.name params (construct ctx span d)
+  | Con _ | Tuple _ | Var _ | Param _ | Error -> construct ctx span d []
+
+(** {1 Showing} *)
+
+let is_string (ctx : L.t) t =
+  match Ty.repr t with
+  | Con (d, []) -> Known.is d (known ctx).string
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
+(* A prelude type with no Mori declaration, whose protocols are all built in (D0064). *)
+let built_in_type (ctx : L.t) (d : Def.t) =
+  d.module_path = "std/prelude"
+  &&
+  match Hashtbl.find_opt ctx.st.env.decls d.id with
+  | Some { body = Built_in; _ } -> true
+  | Some { body = Variants _ | Record _ | Opaque _ | Other; _ } | None -> false
+
+(* [value] as text, for interpolation: a string is itself (D0017), and a built-in type with
+   no parameters calls its primitive directly. *)
+let show (ctx : L.t) span ty value =
+  if is_string ctx ty then value
+  else
+    match Ty.repr ty with
+    | Con (d, []) when built_in_type ctx d -> L.prim span (d.name ^ ".show") [ value ]
+    | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+        let k = known ctx in
+        Dicts.call ctx span k.show (Dicts.at ctx span k.show ty) "show" [ value ]
+
+(** {1 Expressions} *)
+
+let def_of (ctx : L.t) span =
+  match L.def_at ctx span with
+  | Some d -> d
+  | None -> Ice.fail "Lexpr.def_of: nothing is bound at %s" (Lbasic.span_text span)
+
+let is_number_type (ctx : L.t) t =
+  let k = known ctx in
+  match Ty.repr t with
+  | Con (d, []) -> Known.is_number k d || Known.is d k.duration || Known.is d k.instant
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
+let return_ (ctx : L.t) span value =
+  match ctx.self with
+  | Some self when ctx.var_self ->
+      mk span (Ir.Return (mk span (Ir.Tuple [ L.var span self; value ])))
+  | Some _ | None -> mk span (Ir.Return value)
+
+let rec expr (ctx : L.t) (e : expr) : Ir.expr =
+  let span = e.span in
+  match e.expr with
+  | E_literal lit -> literal ctx span (L.expr_type ctx e) lit
+  | E_string { parts; _ } -> interpolation ctx span parts
+  | E_name _ -> reference ctx span ~evidence:span (def_of ctx span)
+  | E_self -> (
+      match ctx.self with
+      | Some v -> L.var span v
+      | None -> Ice.fail "Lexpr.expr: `self` outside a method at %s" (Lbasic.span_text span))
+  | E_constructor q -> constructor_value ctx span (L.expr_type ctx e) (def_of ctx q.name.span)
+  | E_todo -> mk span (Ir.Panic (L.string span "reached a `todo`"))
+  | E_unit -> L.unit span
+  | E_paren inner -> expr ctx inner
+  | E_tuple es -> mk span (Ir.Tuple (List.map (expr ctx) es))
+  | E_list es -> L.prim span "List.of" (List.map (expr ctx) es)
+  | E_map entries ->
+      L.prim span "Map.of"
+        (List.concat_map (fun (m : map_entry) -> [ expr ctx m.key; expr ctx m.value ]) entries)
+  | E_record { base; fields; type_name = _ } -> record ctx e base fields
+  | E_block b -> block ctx b
+  | E_if i -> if_ ctx span i
+  | E_match { scrutinee; arms } -> match_ ctx span scrutinee arms
+  | E_binary_literal _ -> unsupported span "a binary literal"
+  | E_spawn _ -> unsupported span "`spawn`"
+  | E_unsafe b -> body ctx b
+  | E_call { callee; args; trailing } ->
+      call ctx e ~piped:None callee (Option.value args ~default:[]) trailing
+  | E_index { target; args } -> index ctx e target args
+  | E_field { target; field; optional = false } -> (
+      match L.def_at ctx field.span with
+      | Some d -> reference ctx field.span ~evidence:field.span d
+      | None -> read_field ctx span (L.expr_type ctx target) (expr ctx target) field)
+  | E_field { target; field; optional = true } ->
+      let t = L.expr_type ctx target in
+      let inner = option_inner ctx t in
+      L.share ctx span "opt" t (expr ctx target) (fun scrutinee ->
+          on_option ctx span scrutinee ~on_none:(none ctx span) ~on_some:(fun v ->
+              let value = read_field ctx span inner v field in
+              if is_option ctx (L.expr_type ctx e) && is_option ctx (field_type ctx inner field)
+              then value
+              else some ctx span value))
+  | E_try inner -> try_ ctx span inner
+  | E_unary { op = Neg; operand = { expr = E_literal (L_int text); _ } } ->
+      mk span (Ir.Lit (int_literal ctx (L.expr_type ctx e) ("-" ^ text)))
+  | E_unary { op = Neg; operand } ->
+      let t = L.expr_type ctx operand in
+      if is_number_type ctx t then L.prim span "neg" [ expr ctx operand ]
+      else
+        let k = known ctx in
+        Dicts.call ctx span k.negate (Dicts.at ctx span k.negate t) "negated" [ expr ctx operand ]
+  | E_unary { op = Not; operand } -> L.prim span "not" [ expr ctx operand ]
+  | E_message _ -> unsupported span "a message"
+  | E_binary { op; op_span; left; right } -> binary ctx e op op_span left right
+  | E_error -> Ice.fail "Lexpr.expr: a parse error reached lowering"
+
+(* A name in value position. *)
+and reference (ctx : L.t) span ~evidence (d : Def.t) =
+  match d.kind with
+  | Local _ -> L.var span (L.local ctx d)
+  | Fn _ -> fn_value ctx span ~evidence d
+  | Const -> mk span (Ir.Global (L.global ctx.st d))
+  | Constructor _ -> construct ctx span d []
+  | Module _ | Type _ | Protocol | Actor _ | Type_param | Sigil | Field ->
+      Ice.fail "Lexpr.reference: %s `%s` is not a value" (Def.describe d) d.name
+
+and interpolation ctx span parts =
+  let piece = function
+    | Text { text; span } -> L.string span text
+    | Interpolation e -> show ctx e.span (L.expr_type ctx e) (expr ctx e)
+  in
+  let written = function Text { text = ""; _ } -> false | Text _ | Interpolation _ -> true in
+  match List.map piece (List.filter written parts) with
+  | [] -> L.string span ""
+  | [ single ] -> single
+  | pieces -> L.prim span "String.concat" pieces
+
+(** {2 Records and fields} *)
+
+and record_def t =
+  match Ty.repr t with
+  | Con (d, _) -> d
+  | Tuple _ | Fn _ | Var _ | Param _ | Error -> Ice.fail "Lexpr.record_def: not a record type"
+
+and field_type (ctx : L.t) t (field : name) =
+  match Ty.repr t with
+  | Con (d, args) -> (
+      match Hashtbl.find_opt ctx.st.env.decls d.id with
+      | Some decl -> (
+          match Mori_types.Decl.fields decl args with
+          | Some fields -> (
+              match List.find_opt (fun ((f : Def.t), _) -> f.name = field.text) fields with
+              | Some (_, ft) -> ft
+              | None -> Ty.Error)
+          | None -> Ty.Error)
+      | None -> Ty.Error)
+  | Tuple _ | Fn _ | Var _ | Param _ | Error -> Ty.Error
+
+and read_field (ctx : L.t) span t target (field : name) =
+  let k = known ctx in
+  match Ty.repr t with
+  | Con (d, _) when Known.is d k.match_ ->
+      L.prim span "Match.capture" [ target; L.string span field.text ]
+  | Con (d, _) ->
+      mk span (Ir.Field { target; index = L.field_index ctx.st d field.text; name = field.text })
+  | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+      Ice.fail "Lexpr.read_field: `.%s` on a value that is not a record" field.text
+
+(* A record literal: its fields in declaration order, computed in written order; with a
+   base, a copy of the base with the written fields changed. *)
+and record ctx (e : expr) base (fields : field_init list) =
+  let span = e.span in
+  let t = L.expr_type ctx e in
+  let d = record_def t in
+  let value (f : field_init) =
+    match f.value with
+    | Some v -> expr ctx v
+    | None -> L.var f.span (L.local ctx (def_of ctx f.field.span))
+  in
+  match base with
+  | Some b ->
+      List.fold_left
+        (fun target (f : field_init) ->
+          mk span
+            (Ir.Update
+               {
+                 target;
+                 index = L.field_index ctx.st d f.field.text;
+                 name = f.field.text;
+                 value = value f;
+               }))
+        (expr ctx b) fields
+  | None ->
+      let written = List.map (fun (f : field_init) -> (f.field.text, value f)) fields in
+      let rec bind_all acc = function
+        | [] ->
+            let in_order =
+              List.map
+                (fun ((f : Def.t), _) ->
+                  match List.assoc_opt f.name acc with
+                  | Some v -> v
+                  | None -> Ice.fail "Lexpr.record: `%s` is missing `%s`" d.name f.name)
+                (L.record_fields ctx.st d)
+            in
+            mk span (Ir.Record { type_name = d.name; fields = in_order })
+        | (name, v) :: rest ->
+            L.share ctx span name Ty.Error v (fun v -> bind_all ((name, v) :: acc) rest)
+      in
+      bind_all [] written
+
+(** {2 Calls} *)
+
+and supplied ctx ~piped (args : arg list) trailing =
+  let piped = Option.to_list piped in
+  let written = List.map (fun (a : arg) -> expr ctx a.value) args in
+  piped @ written @ match trailing with Some b -> [ block ctx b ] | None -> []
+
+and call ctx (e : expr) ~piped callee args trailing =
+  let span = e.span in
+  match callee.expr with
+  | E_field { target; field; optional } when Option.is_none (L.def_at ctx field.span) ->
+      method_call ctx span ~piped ~callee ~target ~field ~optional args trailing
+  | E_constructor q ->
+      construct ctx span (def_of ctx q.name.span) (supplied ctx ~piped args trailing)
+  | E_name _ ->
+      named_call ctx span ~evidence:callee.span callee (def_of ctx callee.span) ~piped args trailing
+  | E_field { field; _ } ->
+      named_call ctx span ~evidence:field.span callee (def_of ctx field.span) ~piped args trailing
+  | E_index { target; _ } when Hashtbl.mem ctx.st.prog.type_apps (callee.span.file, callee.id) ->
+      let d =
+        match target.expr with
+        | E_field { field; _ } -> def_of ctx field.span
+        | E_name _ | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit
+        | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+        | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
+        | E_message _ | E_binary _ | E_error ->
+            def_of ctx target.span
+      in
+      named_call ctx span ~evidence:target.span callee d ~piped args trailing
+  | E_literal _ | E_string _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _ | E_list _ | E_map _
+  | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
+  | E_call _ | E_index _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+      let fn = expr ctx callee in
+      L.app span fn (supplied ctx ~piped args trailing)
+
+and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
+  match d.kind with
+  | Fn _ -> call_fn ctx span ~evidence d (supplied ctx ~piped args trailing)
+  | Constructor _ -> construct ctx span d (supplied ctx ~piped args trailing)
+  | Local _ | Const ->
+      let fn = reference ctx callee.span ~evidence d in
+      L.app span fn (supplied ctx ~piped args trailing)
+  | Module _ | Type _ | Protocol | Actor _ | Type_param | Sigil | Field ->
+      Ice.fail "Lexpr.named_call: %s `%s` is not callable" (Def.describe d) d.name
+
+(* [x.m(args)]: the method the checker chose, with [x] first. A [var self] method gives back
+   the changed receiver, which goes back where [x] came from (D0029). *)
+and method_call ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =
+  let env = ctx.st.env in
+  let choice =
+    match Hashtbl.find_opt env.methods (field.span.file, field.span.start) with
+    | Some c -> c
+    | None -> unsupported span "a message to an actor"
+  in
+  let receiver_type =
+    let t = L.expr_type ctx target in
+    if optional then option_inner ctx t else t
+  in
+  let invoke receiver args =
+    match choice with
+    | Function d -> call_fn ctx span ~evidence:field.span d (receiver :: args)
+    | Protocol_method (p, name) ->
+        Dicts.call ctx span p (Dicts.at ctx field.span p receiver_type) name (receiver :: args)
+  in
+  let var_self =
+    match choice with
+    | Function d -> Hashtbl.mem env.var_self d.id
+    | Protocol_method (p, name) -> (
+        match Hashtbl.find_opt env.protos p.id with
+        | Some proto ->
+            List.exists (fun (m : Proto.method_) -> m.name = name && m.var_self) proto.methods
+        | None -> false)
+  in
+  if optional then
+    let t = L.expr_type ctx target in
+    L.share ctx span "opt" t (expr ctx target) (fun scrutinee ->
+        on_option ctx span scrutinee ~on_none:(none ctx span) ~on_some:(fun receiver ->
+            let result = invoke receiver (supplied ctx ~piped args trailing) in
+            if returns_option ctx callee then result else some ctx span result))
+  else if var_self && is_place target then
+    place ctx target (fun ~read ~write ->
+        let args = supplied ctx ~piped args trailing in
+        let pair = L.fresh ctx "changed" Ty.Error in
+        L.let_ span pair (invoke read args)
+          (L.seq span
+             (write (mk span (Ir.Proj { target = L.var span pair; index = 0 })))
+             (mk span (Ir.Proj { target = L.var span pair; index = 1 }))))
+  else if var_self then
+    let receiver = expr ctx target in
+    mk span (Ir.Proj { target = invoke receiver (supplied ctx ~piped args trailing); index = 1 })
+  else
+    let receiver = expr ctx target in
+    invoke receiver (supplied ctx ~piped args trailing)
+
+(* Whether the method returns an option itself, which [?.] does not wrap again. The
+   callee's type, recorded at the call, is the method's, with [self] first. *)
+and returns_option ctx callee =
+  match L.expr_type ctx callee with
+  | Fn (_, result) -> is_option ctx result
+  | Con _ | Tuple _ | Var _ | Param _ | Error -> false
+
+and index ctx (e : expr) target args =
+  let span = e.span in
+  if Hashtbl.mem ctx.st.prog.type_apps (span.file, e.id) then
+    let d =
+      match target.expr with
+      | E_field { field; _ } -> def_of ctx field.span
+      | E_name _ | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+      | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+      | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
+      | E_message _ | E_binary _ | E_error ->
+          def_of ctx target.span
+    in
+    reference ctx span ~evidence:target.span d
+  else
+    match args with
+    | [ a ] -> index_read ctx span (L.expr_type ctx target) (expr ctx target) (expr ctx a.value)
+    | _ -> Ice.fail "Lexpr.index: an index takes one argument"
+
+and index_read ctx span t target key =
+  if is_list ctx t then L.prim span "List.index" [ target; key ]
+  else L.prim span "Map.index" [ target; key ]
+
+and index_write ctx span t target key value =
+  if is_list ctx t then L.prim span "List.set" [ target; key; value ]
+  else L.prim span "Map.set" [ target; key; value ]
+
+and is_list ctx t =
+  match Ty.repr t with
+  | Con (d, _) -> Known.is d (known ctx).list
+  | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
+(** {2 Operators} *)
+
+and try_ ctx span inner =
+  let k = known ctx in
+  let t = L.expr_type ctx inner in
+  L.share ctx span "tried" t (expr ctx inner) (fun scrutinee ->
+      let inside = mk span (Ir.Proj { target = scrutinee; index = 0 }) in
+      match Ty.repr t with
+      | Con (d, _) when Known.is d k.result ->
+          mk span
+            (Ir.Switch
+               {
+                 scrutinee;
+                 cases =
+                   [
+                     (Ir.Tag (constructor_of ctx k.result "Ok"), inside);
+                     (Ir.Tag (constructor_of ctx k.result "Err"), return_ ctx span scrutinee);
+                   ];
+                 default = None;
+               })
+      | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+          on_option ctx span scrutinee ~on_some:Fun.id ~on_none:(return_ ctx span scrutinee))
+
+and binary ctx (e : expr) op op_span left right =
+  let span = e.span in
+  let k = known ctx in
+  let both prim = L.prim span prim [ expr ctx left; expr ctx right ] in
+  let arithmetic prim protocol name =
+    let lt = L.expr_type ctx left in
+    if is_number_type ctx lt then both prim
+    else
+      let args =
+        if Known.is protocol k.add || Known.is protocol k.subtract then []
+        else [ L.expr_type ctx right ]
+      in
+      let dict = Dicts.at ctx op_span ~args protocol lt in
+      let l = expr ctx left in
+      let r = expr ctx right in
+      Dicts.call ctx span protocol dict name [ l; r ]
+  in
+  match op with
+  | Add -> arithmetic "+" k.add "plus"
+  | Sub -> arithmetic "-" k.subtract "minus"
+  | Mul -> arithmetic "*" k.multiply "times"
+  | Div -> arithmetic "/" k.divide "divided"
+  | Rem -> arithmetic "%" k.remainder "remainder"
+  | Pow -> both "**"
+  | Eq -> both "=="
+  | Not_eq -> both "!="
+  | Lt -> both "<"
+  | Le -> both "<="
+  | Gt -> both ">"
+  | Ge -> both ">="
+  | Matches -> both "=~"
+  | And ->
+      let l = expr ctx left in
+      mk span (Ir.If { cond = l; then_ = expr ctx right; else_ = mk span (Ir.Lit (Bool false)) })
+  | Or ->
+      let l = expr ctx left in
+      mk span (Ir.If { cond = l; then_ = mk span (Ir.Lit (Bool true)); else_ = expr ctx right })
+  | Coalesce ->
+      let lt = L.expr_type ctx left in
+      L.share ctx span "maybe" lt (expr ctx left) (fun scrutinee ->
+          on_option ctx span scrutinee ~on_some:Fun.id ~on_none:(expr ctx right))
+  | Range_excl -> both "Range.exclusive"
+  | Range_incl -> both "Range.inclusive"
+  | Pipe -> pipe ctx e left right
+
+(* [x |> f(args)] passes [x] first; [x |> f] and [x |> { ... }] call with [x] alone. *)
+and pipe ctx (e : expr) left right =
+  let piped = expr ctx left in
+  match right.expr with
+  | E_call { callee; args; trailing } ->
+      call ctx { right with span = e.span } ~piped:(Some piped) callee
+        (Option.value args ~default:[]) trailing
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _
+  | E_message _ | E_binary _ | E_error ->
+      L.app e.span (expr ctx right) [ piped ]
+
+(** {2 Blocks, conditionals and matches} *)
+
+(* A block is a function. One without parameters takes [it] when a function of one
+   parameter is expected (D0026). It captures the values of the variables it uses
+   (D0043), and its [return] leaves the block (D0036). *)
+and block ctx (b : block) =
+  let inner = { ctx with var_self = false } in
+  let params, prelude =
+    match b.params with
+    | [] -> (
+        match Hashtbl.find_opt ctx.st.env.its (b.span.file, b.span.start) with
+        | Some { it_type = Some t; _ } -> (
+            match Hashtbl.find_opt ctx.st.prog.block_its (b.span.file, b.span.start) with
+            | Some d -> ([ L.bind inner d t ], [])
+            | None -> Ice.fail "Lexpr.block: a block's `it` was not recorded")
+        | Some { it_type = None; _ } | None -> ([], []))
+    | ps ->
+        let each (p : pattern) =
+          match p.pat with
+          | P_bind _ -> (L.bind inner (def_of ctx p.span) (L.pattern_type ctx p), None)
+          | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error ->
+              let v = L.fresh ctx "arg" (L.pattern_type ctx p) in
+              (v, Some (v, p))
+        in
+        let pairs = List.map each ps in
+        (List.map fst pairs, List.filter_map snd pairs)
+  in
+  let body = stmts inner ~span:b.span b.body in
+  let body =
+    List.fold_right
+      (fun ((v : Ir.var), p) body -> destructure inner b.span (L.var b.span v) p body)
+      prelude body
+  in
+  mk b.span (Ir.Lam { params; body; name = "block" })
+
+and body ctx (b : body) = stmts ctx ~span:b.span b.stmts
+
+and if_ ctx span (i : if_expr) =
+  let otherwise () =
+    match i.else_ with
+    | None -> L.unit span
+    | Some (Else b) -> body ctx b
+    | Some (Else_if e) -> expr ctx e
+  in
+  match i.condition with
+  | Cond c ->
+      let cond = expr ctx c in
+      let then_ = body ctx i.then_ in
+      mk span (Ir.If { cond; then_; else_ = otherwise () })
+  | Cond_let { pattern; value } ->
+      let scrutinee = expr ctx value in
+      let p = Lpat.pattern ctx ~var:false pattern in
+      let then_ = body ctx i.then_ in
+      decide ctx span scrutinee [ (p, then_) ] ~fail:(otherwise ())
+
+and match_ ctx span scrutinee arms =
+  let s = expr ctx scrutinee in
+  let lowered =
+    List.map
+      (fun (a : arm) ->
+        let p = Lpat.pattern ctx ~var:false a.pattern in
+        let action =
+          match a.result with
+          | Arm_body b -> body ctx b
+          | Arm_jump j -> jump ctx j
+          | Arm_expr e -> expr ctx e
+        in
+        (p, action))
+      arms
+  in
+  decide ctx span s lowered ~fail:(mk span (Ir.Panic (L.string span "no arm matched")))
+
+and decide ctx span scrutinee arms ~fail =
+  let t = Ty.Error in
+  L.share ctx span "scrutinee" t scrutinee (fun s ->
+      Decision.compile (decision_ctx ctx span) s arms ~fail)
+
+and decision_ctx ctx span : Decision.ctx =
+  {
+    fresh = (fun name -> L.fresh ctx name Ty.Error);
+    label = L.label ctx.st;
+    span;
+    mutables = L.is_mutable ctx;
+  }
+
+(* Binds pattern [p] to [value] around [rest]; the checker has made sure it cannot fail. *)
+and destructure ctx span value (p : pattern) rest =
+  let pat = Lpat.pattern ctx ~var:false p in
+  decide ctx span value
+    [ (pat, rest) ]
+    ~fail:(mk span (Ir.Panic (L.string span "a pattern did not match")))
+
+and jump ctx (j : jump) =
+  let span = j.span in
+  match j.jump with
+  | J_return None -> return_ ctx span (L.unit span)
+  | J_return (Some e) -> return_ ctx span (expr ctx e)
+  | J_break -> mk span Ir.Break
+  | J_continue -> mk span Ir.Continue
+  | J_panic e -> mk span (Ir.Panic (expr ctx e))
+
+(** {2 Statements} *)
+
+(* A statement list is one expression: each statement wraps the ones after it, and the
+   last expression statement is the value. *)
+and stmts ctx ~(span : Span.t) (ss : stmt list) : Ir.expr =
+  match ss with
+  | [] -> L.unit (Span.point ~file:span.file span.stop)
+  | [ { stmt = S_expr e; _ } ] -> expr ctx e
+  | s :: rest -> stmt ctx s rest
+
+and stmt ctx (s : stmt) rest =
+  let span = s.span in
+  let continue_ () = stmts ctx ~span rest in
+  match s.stmt with
+  | S_expr e ->
+      let first = expr ctx e in
+      L.seq span first (continue_ ())
+  | S_let { pattern = { pat = P_bind _; _ } as p; value; else_ = None; annot = _ } ->
+      let v = expr ctx value in
+      let var = L.bind ctx (def_of ctx p.span) (L.pattern_type ctx p) in
+      L.let_ span var v (continue_ ())
+  | S_let { pattern; value; else_ = None; annot = _ } ->
+      let v = expr ctx value in
+      let pat = Lpat.pattern ctx ~var:false pattern in
+      decide ctx span v
+        [ (pat, continue_ ()) ]
+        ~fail:(mk span (Ir.Panic (L.string span "a pattern did not match")))
+  | S_let { pattern; value; else_ = Some otherwise; annot = _ } ->
+      let v = expr ctx value in
+      let pat = Lpat.pattern ctx ~var:false pattern in
+      let fail = body ctx otherwise in
+      decide ctx span v [ (pat, continue_ ()) ] ~fail
+  | S_var { pattern = { pat = P_bind _; _ } as p; value; annot = _ } ->
+      let v = expr ctx value in
+      let var = L.bind ctx (def_of ctx p.span) (L.pattern_type ctx p) in
+      L.mutable_ ctx var;
+      mk span (Ir.Let_mut { var; value = v; body = continue_ () })
+  | S_var { pattern; value; annot = _ } ->
+      let v = expr ctx value in
+      let pat = Lpat.pattern ctx ~var:true pattern in
+      decide ctx span v
+        [ (pat, continue_ ()) ]
+        ~fail:(mk span (Ir.Panic (L.string span "a pattern did not match")))
+  | S_assign { place = p; op; value } ->
+      let assignment =
+        place ctx p (fun ~read ~write ->
+            let v =
+              match op with
+              | Assign -> expr ctx value
+              | Add_assign -> compound ctx span p read value Add
+              | Sub_assign -> compound ctx span p read value Sub
+              | Mul_assign -> compound ctx span p read value Mul
+              | Div_assign -> compound ctx span p read value Div
+            in
+            write v)
+      in
+      L.seq span assignment (continue_ ())
+  | S_for { comptime = true; _ } -> unsupported span "`comptime for`"
+  | S_for { pattern; iterable; body = b; comptime = false } ->
+      let collection = expr ctx iterable in
+      let loop =
+        match pattern.pat with
+        | P_bind _ ->
+            let var = L.bind ctx (def_of ctx pattern.span) (L.pattern_type ctx pattern) in
+            mk span (Ir.For { var; collection; body = body ctx b })
+        | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error ->
+            let var = L.fresh ctx "element" (L.pattern_type ctx pattern) in
+            let inner = destructure ctx span (L.var span var) pattern (body ctx b) in
+            mk span (Ir.For { var; collection; body = inner })
+      in
+      L.seq span loop (continue_ ())
+  | S_jump { jump = j; guard = None } -> L.seq span (jump ctx j) (continue_ ())
+  | S_jump { jump = j; guard = Some cond } ->
+      let c = expr ctx cond in
+      mk span (Ir.If { cond = c; then_ = jump ctx j; else_ = continue_ () })
+  | S_assert e ->
+      let c = expr ctx e in
+      let message = L.string span ("assertion failed: " ^ source_text ctx e.span) in
+      L.seq span
+        (mk span (Ir.If { cond = c; then_ = L.unit span; else_ = mk span (Ir.Panic message) }))
+        (continue_ ())
+  | S_forall _ -> unsupported span "`forall`"
+  | S_error -> Ice.fail "Lexpr.stmt: a parse error reached lowering"
+
+and source_text ctx (span : Span.t) = String.sub ctx.m.src.text span.start (span.stop - span.start)
+
+(* [place op= value]: the operator applied to what the place holds. *)
+and compound ctx span (p : expr) read value op =
+  let t = L.expr_type ctx p in
+  let k = known ctx in
+  let r = expr ctx value in
+  let prim, protocol, name =
+    match op with
+    | Add -> ("+", k.add, "plus")
+    | Sub -> ("-", k.subtract, "minus")
+    | Mul -> ("*", k.multiply, "times")
+    | Div -> ("/", k.divide, "divided")
+    | Rem | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches | And | Or | Coalesce | Range_excl
+    | Range_incl | Pipe ->
+        Ice.fail "Lexpr.compound: not an assignment operator"
+  in
+  if is_number_type ctx t then L.prim span prim [ read; r ]
+  else
+    let args =
+      if Known.is protocol k.add || Known.is protocol k.subtract then []
+      else [ L.expr_type ctx value ]
+    in
+    Dicts.call ctx span protocol (Dicts.at ctx span ~args protocol t) name [ read; r ]
+
+(** {2 Places} *)
+
+and is_place (e : expr) =
+  match e.expr with
+  | E_name _ | E_self -> true
+  | E_field { target; optional = false; _ } -> is_place target
+  | E_index { target; _ } -> is_place target
+  | E_paren inner -> is_place inner
+  | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _ | E_map _
+  | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
+  | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+      false
+
+(* A place, as what it holds now and how to store a new value there, passed to [k]. A
+   field or an index is stored by storing a changed copy of what holds it, so
+   [a.b[i] = v] sets [a] to a copy with [b] changed at [i]. Each part is computed once. *)
+and place ctx (p : expr) (k : read:Ir.expr -> write:(Ir.expr -> Ir.expr) -> Ir.expr) : Ir.expr =
+  let span = p.span in
+  match p.expr with
+  | E_name _ -> (
+      let d = def_of ctx span in
+      match d.kind with
+      | Local _ ->
+          let v = L.local ctx d in
+          k ~read:(L.var span v) ~write:(fun value -> mk span (Ir.Assign { var = v; value }))
+      | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil
+      | Field ->
+          Ice.fail "Lexpr.place: `%s` is not a variable" d.name)
+  | E_self -> (
+      match ctx.self with
+      | Some v ->
+          k ~read:(L.var span v) ~write:(fun value -> mk span (Ir.Assign { var = v; value }))
+      | None -> Ice.fail "Lexpr.place: `self` outside a method")
+  | E_paren inner -> place ctx inner k
+  | E_field { target; field; optional = false } ->
+      let t = L.expr_type ctx target in
+      let d = record_def t in
+      let index = L.field_index ctx.st d field.text in
+      place ctx target (fun ~read ~write ->
+          L.share ctx span "holder" t read (fun holder ->
+              k
+                ~read:(mk span (Ir.Field { target = holder; index; name = field.text }))
+                ~write:(fun value ->
+                  write (mk span (Ir.Update { target = holder; index; name = field.text; value })))))
+  | E_index { target; args = [ a ] } ->
+      let t = L.expr_type ctx target in
+      place ctx target (fun ~read ~write ->
+          L.share ctx span "holder" t read (fun holder ->
+              L.share ctx span "key" (L.expr_type ctx a.value) (expr ctx a.value) (fun key ->
+                  k ~read:(index_read ctx span t holder key) ~write:(fun value ->
+                      write (index_write ctx span t holder key value)))))
+  | E_index _ | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _
+  | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _
+  | E_unsafe _ | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+      Ice.fail "Lexpr.place: the checker let a non-place be assigned at %s" (Lbasic.span_text span)

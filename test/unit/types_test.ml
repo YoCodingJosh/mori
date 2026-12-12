@@ -1207,7 +1207,7 @@ let evidence text =
   let src = r.main.src in
   let rows =
     Hashtbl.fold
-      (fun (file, offset) ((protocol : Mori_resolve.Def.t), ev) acc ->
+      (fun (file, offset) (_, (protocol : Mori_resolve.Def.t), ev) acc ->
         if file = src.id then
           let p = Source.position src offset in
           ( (p.line, p.column, protocol.name),
