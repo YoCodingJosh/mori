@@ -45,6 +45,8 @@ let%expect_test "fixes leave code that parses" =
       "pub let x = 1\n";
       "fn g() {\n  let x = 1\n";
       "let total = price * 2;\n";
+      "let date = /(\\d{4})-[z-a]x{5,2}/\nlet rule = /*=)/\n";
+      "let anchors = /^*a/\nlet names = /(?<Year>\\d+)/\n";
     ];
   [%expect
     {|
@@ -67,4 +69,8 @@ let%expect_test "fixes leave code that parses" =
       let x = 1
     }
     E0001 -> let total = price * 2
+    E0039,E0039,E0039,E0039,E0039 -> let date = /(?:\d{4})-[a-z]x{2,5}/
+    let rule = /\*=\)/
+    E0039,E0040 -> let anchors = /^a/
+    let names = /(?<year>\d+)/
     |}]

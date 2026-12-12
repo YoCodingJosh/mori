@@ -1,6 +1,6 @@
 (* Regex literals, which the lexer reads only when the parser expects an operand
    (D0002). The pattern stays as written, escapes included; lib/syntax/regex.ml
-   checks its syntax in M5. Only the flags are checked here. *)
+   checks its syntax, and the flags are checked here. *)
 
 open Mori_diag
 
@@ -55,4 +55,6 @@ let lex (ctx : Lex_ctx.t) start =
       let stop = flags_end (close + 1) in
       check_flags ctx ~start:(close + 1) ~stop;
       let pattern = String.sub text (start + 1) (close - start - 1) in
+      let parsed = Regex.parse ~file:ctx.src.id ~offset:(start + 1) pattern in
+      List.iter (fun d -> ctx.diagnostics <- d :: ctx.diagnostics) parsed.diagnostics;
       (Token.Regex { pattern; flags = String.sub text (close + 1) (stop - close - 1) }, stop)

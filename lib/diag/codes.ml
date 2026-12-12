@@ -49,6 +49,11 @@ let misplaced_member = { id = "E0036"; title = "member that does not belong here
 let spawn_label = { id = "E0037"; title = "unlabeled argument to `spawn`" }
 let misplaced_header = { id = "E0038"; title = "import or module header out of place" }
 
+(* Regex syntax (M5); the lexer checks each regex literal with lib/syntax/regex.ml. *)
+
+let invalid_regex = { id = "E0039"; title = "invalid regex" }
+let capture_name = { id = "E0040"; title = "invalid capture name" }
+
 let all =
   [
     unexpected_character;
@@ -89,4 +94,6 @@ let all =
     misplaced_member;
     spawn_label;
     misplaced_header;
+    invalid_regex;
+    capture_name;
   ]
