@@ -15,7 +15,8 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
   match v with
   | Unit -> lit Unit
   | Bool b -> lit (Bool b)
-  | Int n -> lit (Int n)
+  | Int n -> lit (Int (Int64.of_int n))
+  | Wide n -> lit (Int n)
   | Sized (s, n) -> lit (Sized (s, n))
   | Float f -> lit (Float f)
   | Decimal d -> lit (Decimal (Decimal.to_string d))

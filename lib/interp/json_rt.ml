@@ -29,10 +29,10 @@ let rec of_yojson (j : Yojson.Safe.t) : V.t =
   match j with
   | `Null -> null
   | `Bool b -> con 1 "Bool" (V.Bool b)
-  | `Int n -> con 2 "Int" (V.Int (Int64.of_int n))
+  | `Int n -> con 2 "Int" (V.Int n)
   | `Intlit s -> (
       match Int64.of_string_opt s with
-      | Some n -> con 2 "Int" (V.Int n)
+      | Some n -> con 2 "Int" (V.int64 n)
       | None -> con 3 "Float" (V.Float (float_of_string s)))
   | `Float f -> con 3 "Float" (V.Float f)
   | `String s -> con 4 "String" (V.Str s)
@@ -72,7 +72,8 @@ let rec encode (b : Buffer.t) (v : V.t) =
   match v with
   | Con { tag = 0; _ } -> Buffer.add_string b "null"
   | Con { tag = 1; args = [| Bool x |]; _ } -> Buffer.add_string b (string_of_bool x)
-  | Con { tag = 2; args = [| Int n |]; _ } -> Buffer.add_string b (Int64.to_string n)
+  | Con { tag = 2; args = [| Int n |]; _ } -> Buffer.add_string b (Int.to_string n)
+  | Con { tag = 2; args = [| Wide n |]; _ } -> Buffer.add_string b (Int64.to_string n)
   | Con { tag = 3; args = [| Float f |]; _ } -> Buffer.add_string b (Num.float_text f)
   | Con { tag = 3; args = [| Str raw |]; _ } -> Buffer.add_string b raw
   | Con { tag = 4; args = [| Str s |]; _ } -> Buffer.add_string b (quote s)
@@ -121,7 +122,8 @@ let int_of = function
 
 let float_of = function
   | V.Con { tag = 3; args = [| Float _ as f |]; _ } -> V.ok f
-  | V.Con { tag = 2; args = [| Int n |]; _ } -> V.ok (V.Float (Int64.to_float n))
+  | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } ->
+      V.ok (V.Float (Int64.to_float (V.to_int n)))
   | v -> expected "a number" v
 
 let bool_of = function

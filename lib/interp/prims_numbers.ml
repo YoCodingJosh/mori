@@ -11,7 +11,7 @@ let decimal = function V.Decimal d -> d | v -> V.wrong "a Decimal" v
 let raw_number text = Json_rt.con 3 "Float" (V.Str text)
 
 let number_text = function
-  | V.Con { tag = 2; args = [| Int n |]; _ } -> Some (Int64.to_string n)
+  | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } -> Some (Int64.to_string (V.to_int n))
   | V.Con { tag = 3; args = [| Float f |]; _ } -> Some (Num.float_text f)
   | V.Con { tag = 3; args = [| Str raw |]; _ } -> Some raw
   | _ -> None
@@ -22,13 +22,15 @@ let sized_json (name, (s : Mori_core.Ir.sized)) =
       (A1
          (function
          | V.Sized (U64, n) when n < 0L -> raw_number (Printf.sprintf "%Lu" n)
-         | V.Sized (_, n) -> Json_rt.con 2 "Int" (V.Int n)
+         | V.Sized (_, n) -> Json_rt.con 2 "Int" (V.int64 n)
          | v -> V.wrong "a sized integer" v));
     pure (name ^ ".from_json")
       (A1
          (fun j ->
            match j with
-           | V.Con { tag = 2; args = [| Int n |]; _ } when Num.fits s n -> V.ok (V.Sized (s, n))
+           | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } when Num.fits s (V.to_int n)
+             ->
+               V.ok (V.Sized (s, V.to_int n))
            | V.Con { tag = 2; _ } ->
                V.err (Json_rt.error (Printf.sprintf "expected %s, found a number outside it" name))
            | j -> Json_rt.expected "an integer" j));

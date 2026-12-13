@@ -21,44 +21,47 @@ type 'a t = {
 }
 
 let empty = { size = 0; shift = bits; root = Branch [||]; tail = [||] }
-let length v = v.size
+let[@inline] length v = v.size
 let is_empty v = v.size = 0
 
 (* The index of the tail's first element: the tree holds whole leaves only. *)
-let tail_offset size = if size < width then 0 else ((size - 1) lsr bits) lsl bits
+let[@inline] tail_offset size = if size < width then 0 else ((size - 1) lsr bits) lsl bits
 
-let get v i =
+(* The walks down the tree are top-level functions, not local ones: a local function that
+   uses [i] would be a closure allocated at every read. *)
+let rec get_below node i level =
+  match node with
+  | Branch children -> get_below children.((i lsr level) land mask) i (level - bits)
+  | Leaf items -> items.(i land mask)
+
+let[@inline] get v i =
   if i < 0 || i >= v.size then invalid_arg "Pvec.get"
-  else if i >= tail_offset v.size then v.tail.(i - tail_offset v.size)
   else
-    let rec down node level =
-      match node with
-      | Branch children -> down children.((i lsr level) land mask) (level - bits)
-      | Leaf items -> items.(i land mask)
-    in
-    down v.root v.shift
+    let t = tail_offset v.size in
+    if i >= t then v.tail.(i - t) else get_below v.root i v.shift
+
+let rec set_below node i x level =
+  match node with
+  | Branch children ->
+      let j = (i lsr level) land mask in
+      let children = Array.copy children in
+      children.(j) <- set_below children.(j) i x (level - bits);
+      Branch children
+  | Leaf items ->
+      let items = Array.copy items in
+      items.(i land mask) <- x;
+      Leaf items
 
 let set v i x =
   if i < 0 || i >= v.size then invalid_arg "Pvec.set"
-  else if i >= tail_offset v.size then begin
-    let tail = Array.copy v.tail in
-    tail.(i - tail_offset v.size) <- x;
-    { v with tail }
-  end
   else
-    let rec down node level =
-      match node with
-      | Branch children ->
-          let j = (i lsr level) land mask in
-          let children = Array.copy children in
-          children.(j) <- down children.(j) (level - bits);
-          Branch children
-      | Leaf items ->
-          let items = Array.copy items in
-          items.(i land mask) <- x;
-          Leaf items
-    in
-    { v with root = down v.root v.shift }
+    let t = tail_offset v.size in
+    if i >= t then begin
+      let tail = Array.copy v.tail in
+      tail.(i - t) <- x;
+      { v with tail }
+    end
+    else { v with root = set_below v.root i x v.shift }
 
 (* A chain of single-child branches from [level] down to [leaf]. *)
 let rec path level leaf = if level = 0 then leaf else Branch [| path (level - bits) leaf |]

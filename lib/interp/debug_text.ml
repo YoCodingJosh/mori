@@ -28,7 +28,8 @@ let rec value (v : V.t) =
   match v with
   | Unit -> "()"
   | Bool b -> string_of_bool b
-  | Int n -> Int64.to_string n
+  | Int n -> Int.to_string n
+  | Wide n -> Int64.to_string n
   | Sized (s, n) -> Num.sized_text s n
   | Float f -> Num.float_text f
   | Decimal d -> Decimal.to_string d ^ "d"

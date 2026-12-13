@@ -6,7 +6,9 @@
    own slot, and the values it captured, which were copied when the function value was
    made (D0043). A global is computed the first time it is read. Leaving early is an OCaml
    exception: [return] to the innermost function, [break] and [continue] to the innermost
-   loop, and a jump to its join point. Actor operations arrive with the scheduler in M8. *)
+   loop, and a jump to its join point. A [return] in tail position is only its value, and
+   a function or loop with nothing to catch sets up no handler. Actor operations arrive
+   with the scheduler in M8. *)
 
 open Mori_core
 module V = Value
@@ -16,15 +18,40 @@ type slot = Local of int | Free of int
 type scope = {
   slots : (int, slot) Hashtbl.t;  (** each variable's slot, by its id *)
   mutable size : int;  (** how many locals the frame needs so far *)
+  mutable returns : bool;  (** whether the code so far returns other than in tail position *)
+  mutable breaks : bool;  (** whether the innermost loop's body so far has a [break] *)
+  mutable continues : bool;  (** ... or a [continue] *)
 }
+
+(* A global's value, computed the first time it is read. A [Lazy.t] would do, but forcing
+   one is a C call, and a global is read at every call of a top-level function. *)
+type cell = { mutable state : state }
+and state = Ready of V.t | Waiting of (unit -> V.t) | Computing
 
 type t = {
   rt : Rt.t;
-  index : (int, int) Hashtbl.t;  (** each global's place in [globals], by its id *)
-  mutable globals : V.t Lazy.t array;
+  index : (int, int) Hashtbl.t;  (** each global's place in [cells], by its id *)
+  mutable cells : cell array;
 }
 
-let new_scope () = { slots = Hashtbl.create 16; size = 0 }
+let new_scope () =
+  { slots = Hashtbl.create 16; size = 0; returns = false; breaks = false; continues = false }
+
+(* A constant whose value reads itself, through a function it calls, has none; the design
+   computes constants while compiling, where this will be an error. *)
+let force (cell : cell) ~name ~at =
+  match cell.state with
+  | Ready v -> v
+  | Computing -> V.crash at "`%s` is read while its value is being computed" name
+  | Waiting init -> (
+      cell.state <- Computing;
+      match init () with
+      | v ->
+          cell.state <- Ready v;
+          v
+      | exception e ->
+          cell.state <- Waiting init;
+          raise e)
 
 let local sc (v : Ir.var) =
   let i = sc.size in
@@ -41,7 +68,7 @@ let read sc v : V.frame -> V.t =
   match slot sc v with Local i -> fun f -> f.locals.(i) | Free j -> fun f -> f.free.(j)
 
 let literal : Ir.lit -> V.t = function
-  | Int n -> Int n
+  | Int n -> V.int64 n
   | Sized (s, n) -> Sized (s, n)
   | Float f -> Float f
   | Bool b -> Bool b
@@ -54,45 +81,49 @@ let literal : Ir.lit -> V.t = function
       | Some d -> Decimal d
       | None -> Mori_diag.Ice.fail "Eval.literal: `%s` is not a decimal" text)
 
-(* Whether [e] returns from its own function: a [Return] outside any nested lambda. *)
-let rec returns (e : Ir.expr) =
+(* [e], with each [Return] in tail position replaced by the value it returns: leaving
+   from there is the same as finishing, so it needs no exception. *)
+let rec untail (e : Ir.expr) : Ir.expr =
+  let k e' = { e with e = e' } in
   match e.e with
-  | Return _ -> true
-  | Lam _ | Lit _ | Var _ | Global _ | Break | Continue -> false
-  | App { fn; args } -> returns fn || List.exists returns args
-  | Prim { args; _ } | Construct { args; _ } | Record { fields = args; _ } | Tuple args ->
-      List.exists returns args
-  | Let { value; body; _ } | Let_mut { value; body; _ } -> returns value || returns body
-  | Let_rec { bindings; body } -> List.exists (fun (_, v) -> returns v) bindings || returns body
-  | Assign { value; _ } -> returns value
-  | Seq (a, b) -> returns a || returns b
-  | If { cond; then_; else_ } -> returns cond || returns then_ || returns else_
-  | Field { target; _ } | Proj { target; _ } | Panic target -> returns target
-  | Update { target; value; _ } -> returns target || returns value
-  | Switch { scrutinee; cases; default } ->
-      returns scrutinee
-      || List.exists (fun (_, b) -> returns b) cases
-      || Option.fold ~none:false ~some:returns default
-  | Join { handler; body; _ } -> returns handler || returns body
-  | Jump { args; _ } -> List.exists returns args
-  | For { collection; body; _ } -> returns collection || returns body
+  | Return value -> untail value
+  | If r -> k (If { r with then_ = untail r.then_; else_ = untail r.else_ })
+  | Let r -> k (Let { r with body = untail r.body })
+  | Let_mut r -> k (Let_mut { r with body = untail r.body })
+  | Let_rec r -> k (Let_rec { r with body = untail r.body })
+  | Seq (a, b) -> k (Seq (a, untail b))
+  | Switch r ->
+      k
+        (Switch
+           {
+             r with
+             cases = List.map (fun (t, body) -> (t, untail body)) r.cases;
+             default = Option.map untail r.default;
+           })
+  | Join r -> k (Join { r with handler = untail r.handler; body = untail r.body })
+  | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Assign _ | Construct _ | Record _ | Tuple _
+  | Field _ | Update _ | Proj _ | Jump _ | For _ | Break | Continue | Panic _ ->
+      e
+
+(* Runs closure [c] on a frame holding [locals], noting the call while it runs (Rt). *)
+let run_closure st site (c : V.closure) locals =
+  Rt.enter st site c.callee;
+  let v = c.code.run { locals; free = c.captured } in
+  Rt.leave st;
+  v
+
+let run_native st site name fn args =
+  Rt.enter st site (Rt.native st name);
+  let v = fn args in
+  Rt.leave st;
+  v
 
 (** Calls a function value from [site], for a primitive or the runtime. Each call is noted in the
     run's state while it runs, so a crash can say what it was inside (Rt). *)
 let apply (st : Rt.state) site (callee : V.t) (args : V.t array) =
   match callee with
-  | Closure c ->
-      let locals = Array.make (max c.frame_size 1) V.Unit in
-      Array.blit args 0 locals 0 (Array.length args);
-      Rt.enter st site c.name false;
-      let v = c.code.run { locals; free = c.captured } in
-      Rt.leave st;
-      v
-  | Native n ->
-      Rt.enter st site n.name true;
-      let v = n.fn args in
-      Rt.leave st;
-      v
+  | Closure c -> run_closure st site c (Locals.with_args c.frame_size args)
+  | Native n -> run_native st site n.name n.fn args
   | v -> V.wrong "a function" v
 
 let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
@@ -104,7 +135,10 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
   | Var v -> read sc v
   | Global g -> (
       match Hashtbl.find_opt ev.index g.gid with
-      | Some i -> fun _ -> Lazy.force ev.globals.(i)
+      | Some i -> (
+          let cell = ev.cells.(i) and name = g.gname and at = e.span in
+          fun _ ->
+            match cell.state with Ready v -> v | Waiting _ | Computing -> force cell ~name ~at)
       | None -> Mori_diag.Ice.fail "Eval.compile: global `%s` was never defined" g.gname)
   | Lam { params; body; name } -> lambda ev sc e ~params ~body ~name
   | App { fn; args } -> call ev sc e.span fn args
@@ -132,8 +166,8 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
         ignore (a f);
         b f
   | If { cond; then_; else_ } ->
-      let cond = compile cond and then_ = compile then_ and else_ = compile else_ in
-      fun f -> if V.to_bool (cond f) then then_ f else else_ f
+      let cond = test ev sc cond and then_ = compile then_ and else_ = compile else_ in
+      fun f -> if cond f then then_ f else else_ f
   | Construct { con; args } ->
       let args = Array.of_list (List.map compile args) in
       let tag = con.tag and name = con.con_name in
@@ -180,9 +214,14 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       let args = Array.of_list (List.map compile args) in
       fun f -> raise (V.Jump (label, Array.map (fun a -> a f) args))
   | For { var; collection; body } -> loop ev sc var collection body
-  | Break -> fun _ -> raise V.Break
-  | Continue -> fun _ -> raise V.Continue
+  | Break ->
+      sc.breaks <- true;
+      fun _ -> raise V.Break
+  | Continue ->
+      sc.continues <- true;
+      fun _ -> raise V.Continue
   | Return value ->
+      sc.returns <- true;
       let value = compile value in
       fun f -> raise (V.Return (value f))
   | Panic message ->
@@ -197,44 +236,87 @@ and lambda ev sc lam ~params ~body ~name =
   let inner = new_scope () in
   List.iter (fun v -> ignore (local inner v)) params;
   List.iteri (fun j (v : Ir.var) -> Hashtbl.replace inner.slots v.id (Free j)) free;
-  let code = compile ev inner body in
-  let run = if returns body then fun f -> try code f with V.Return v -> v else code in
-  let arity = List.length params and frame_size = inner.size in
+  let code = compile ev inner (untail body) in
+  let run = if inner.returns then fun f -> try code f with V.Return v -> v else code in
+  let arity = List.length params and frame_size = Int.max inner.size 1 in
+  let callee = Rt.callee ev.rt.st name in
   let code = { V.run } in
   match free with
   | [] ->
-      let v = V.Closure { arity; frame_size; captured = [||]; code; name } in
+      let v = V.Closure { arity; frame_size; captured = [||]; code; name; callee } in
       fun _ -> v
   | _ ->
       let captures = Array.of_list (List.map (read sc) free) in
       fun f ->
-        V.Closure { arity; frame_size; captured = Array.map (fun c -> c f) captures; code; name }
+        V.Closure
+          { arity; frame_size; captured = Array.map (fun c -> c f) captures; code; name; callee }
 
-(* A call fills the callee's new frame with the arguments directly, and is noted while it
-   runs, after its arguments are evaluated, since they belong to the caller. *)
+(* A call makes the callee's frame with the arguments already in it (Locals), and is noted
+   while it runs, after its arguments are evaluated, since they belong to the caller. *)
 and call ev sc site fn args =
   let fn = compile ev sc fn in
   let args = Array.of_list (List.map (compile ev sc) args) in
-  let n = Array.length args in
   let st = ev.rt.st in
-  fun f ->
-    match fn f with
-    | Closure c ->
-        let locals = Array.make (max c.frame_size 1) V.Unit in
-        for i = 0 to n - 1 do
-          locals.(i) <- args.(i) f
-        done;
-        Rt.enter st site c.name false;
-        let v = c.code.run { locals; free = c.captured } in
-        Rt.leave st;
-        v
-    | Native nat ->
-        let args = Array.map (fun a -> a f) args in
-        Rt.enter st site nat.name true;
-        let v = nat.fn args in
-        Rt.leave st;
-        v
+  let site = Rt.site st site in
+  let other f callee =
+    match callee with
+    | V.Native nat -> run_native st site nat.name nat.fn (Array.map (fun a -> a f) args)
     | v -> V.wrong "a function" v
+  in
+  match args with
+  | [| a |] -> (
+      fun f ->
+        match fn f with
+        | Closure c ->
+            let x = a f in
+            run_closure st site c (Locals.with1 c.frame_size x)
+        | callee -> other f callee)
+  | [| a; b |] -> (
+      fun f ->
+        match fn f with
+        | Closure c ->
+            let x = a f in
+            let y = b f in
+            run_closure st site c (Locals.with2 c.frame_size x y)
+        | callee -> other f callee)
+  | [| a; b; d |] -> (
+      fun f ->
+        match fn f with
+        | Closure c ->
+            let x = a f in
+            let y = b f in
+            let z = d f in
+            run_closure st site c (Locals.with3 c.frame_size x y z)
+        | callee -> other f callee)
+  | args -> (
+      fun f ->
+        match fn f with
+        | Closure c ->
+            let locals = Locals.make c.frame_size in
+            Array.iteri (fun i a -> locals.(i) <- a f) args;
+            run_closure st site c locals
+        | callee -> other f callee)
+
+(* A condition, as an OCaml [bool]: `&&` and `||` are [If]s, and a comparison tests its
+   operands directly, so no [Bool] is made on the way. *)
+and test ev sc (e : Ir.expr) : V.frame -> bool =
+  let any () =
+    let code = compile ev sc e in
+    fun f -> match code f with V.Bool b -> b | v -> V.wrong "a Bool" v
+  in
+  match e.e with
+  | Lit (Bool b) -> fun _ -> b
+  | If { cond; then_; else_ } ->
+      let cond = test ev sc cond and then_ = test ev sc then_ and else_ = test ev sc else_ in
+      fun f -> if cond f then then_ f else else_ f
+  | Prim { prim; args } -> (
+      match Prims.test ~value:(compile ev sc) ~test:(test ev sc) prim args with
+      | Some code -> code
+      | None -> any ())
+  | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _ | Seq _
+  | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _ | Join _ | Jump _
+  | For _ | Break | Continue | Return _ | Panic _ ->
+      any ()
 
 (* Recursive functions: each is made, then each one's captured copy of the others is set,
    since none existed when it was made. *)
@@ -308,24 +390,48 @@ and switch ev sc scrutinee cases default =
 and loop ev sc var collection body =
   let collection = compile ev sc collection in
   let i = local sc var in
+  (* A [break] or [continue] in the body is this loop's; the enclosing loop's flags wait. *)
+  let breaks = sc.breaks and continues = sc.continues in
+  sc.breaks <- false;
+  sc.continues <- false;
   let body = compile ev sc body in
-  let step f v =
-    f.V.locals.(i) <- v;
-    try ignore (body f) with V.Continue -> ()
+  let body_breaks = sc.breaks and body_continues = sc.continues in
+  sc.breaks <- breaks;
+  sc.continues <- continues;
+  let step =
+    if body_continues then (fun f v ->
+      f.V.locals.(i) <- v;
+      try ignore (body f) with V.Continue -> ())
+    else fun f v ->
+      f.V.locals.(i) <- v;
+      ignore (body f)
   in
-  fun f ->
-    (try
-       match collection f with
-       | List xs -> Pvec.iter (step f) xs
-       | Range { start; stop } ->
-           let n = ref start in
-           while !n < stop do
-             step f (V.Int !n);
-             n := Int64.succ !n
-           done
-       | Map m -> Vmap.iter (fun key value -> step f (V.Tuple [| key; value |])) m
-       | v -> V.wrong "a list, a range or a map" v
-     with V.Break -> ());
+  let run f =
+    match collection f with
+    | V.List xs -> Pvec.iter (step f) xs
+    | Range { start; stop } -> (
+        (* In OCaml's ints when both ends fit them, as nearly every range's do. *)
+        match (V.int64 start, V.int64 stop) with
+        | Int start, Int stop ->
+            let n = ref start in
+            while !n < stop do
+              step f (V.Int !n);
+              incr n
+            done
+        | _ ->
+            let n = ref start in
+            while !n < stop do
+              step f (V.int64 !n);
+              n := Int64.succ !n
+            done)
+    | Map m -> Vmap.iter (fun key value -> step f (V.Tuple [| key; value |])) m
+    | v -> V.wrong "a list, a range or a map" v
+  in
+  if body_breaks then (fun f ->
+    (try run f with V.Break -> ());
+    V.Unit)
+  else fun f ->
+    run f;
     V.Unit
 
 (** {1 Running} *)
@@ -335,27 +441,18 @@ and loop ev sc var collection body =
 
 (** Compiles [program] and runs it. *)
 let load (rt : Rt.t) (program : Ir.program) =
-  let ev = { rt; index = Hashtbl.create 256; globals = [||] } in
+  let ev = { rt; index = Hashtbl.create 256; cells = [||] } in
   rt.st.apply <- apply rt.st;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
-  let codes =
-    List.map
-      (fun (_, e) ->
-        let sc = new_scope () in
-        let code = compile ev sc e in
-        (code, sc.size))
-      program.defs
-  in
-  ev.globals <-
-    Array.of_list
-      (List.map
-         (fun (code, size) ->
-           lazy (code { V.locals = Array.make (max size 1) V.Unit; free = [||] }))
-         codes);
-  fun e ->
+  (* The cells exist before any code is compiled, so a read holds its global's cell. *)
+  ev.cells <- Array.of_list (List.map (fun _ -> { state = Computing }) program.defs);
+  let top e =
     let sc = new_scope () in
     let code = compile ev sc e in
-    code { V.locals = Array.make (max sc.size 1) V.Unit; free = [||] }
+    fun () -> code { V.locals = Locals.make (Int.max sc.size 1); free = [||] }
+  in
+  List.iteri (fun i (_, e) -> ev.cells.(i).state <- Waiting (top e)) program.defs;
+  fun e -> top e ()
 
 (** Runs the program's [main]. *)
 let run rt (program : Ir.program) = ignore (load rt program program.main)

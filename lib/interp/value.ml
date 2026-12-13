@@ -1,13 +1,16 @@
 (* The interpreter's values. A value is immutable, except a closure's code, which is
    filled in once its function has been compiled. Numbers keep their kind, so arithmetic
-   checks overflow at the right width and a value shows as its type does. Lists and maps
+   checks overflow at the right width and a value shows as its type does. An [Int] has 64
+   bits and OCaml's [int] 63, so one that fits 63, as nearly all do, is an [int], which
+   needs no box of its own, and only one that does not is an [int64]. Lists and maps
    are persistent: changing one makes a new one that shares most of the old (Pvec,
    Ptree). *)
 
 type t =
   | Unit
   | Bool of bool
-  | Int of int64  (** an [Int] or an [Int64] *)
+  | Int of int  (** an [Int] or an [Int64] that fits in 63 bits *)
+  | Wide of int64  (** an [Int] or an [Int64] that does not; made only by [int64] *)
   | Sized of Mori_core.Ir.sized * int64
   | Float of float
   | Decimal of Decimal.t  (** D0072 *)
@@ -40,7 +43,15 @@ and map = { entries : (t * t) option Pvec.t; index : (t, int) Ptree.t; size : in
     position through [index], ordered by Compare.key (Vmap). A removed entry leaves [None] behind
     until the map is compacted. *)
 
-and closure = { arity : int; frame_size : int; captured : t array; code : code; name : string }
+and closure = {
+  arity : int;
+  frame_size : int;  (** at least 1, and at least [arity] *)
+  captured : t array;
+  code : code;
+  name : string;
+  callee : int;  (** its number in the run's table of callees (Rt) *)
+}
+
 and code = { mutable run : frame -> t }
 and frame = { locals : t array; free : t array }
 
@@ -75,7 +86,7 @@ let wrong what (v : t) =
     match v with
     | Unit -> "()"
     | Bool _ -> "a Bool"
-    | Int _ -> "an Int"
+    | Int _ | Wide _ -> "an Int"
     | Sized _ -> "a sized integer"
     | Float _ -> "a Float"
     | Str _ -> "a String"
@@ -97,8 +108,21 @@ let wrong what (v : t) =
   in
   Mori_diag.Ice.fail "the interpreter expected %s, found %s" what kind
 
+(* The two Bools, made once, so a comparison allocates nothing. *)
+let vtrue = Bool true
+let vfalse = Bool false
+let bool b = if b then vtrue else vfalse
 let to_bool = function Bool b -> b | v -> wrong "a Bool" v
-let to_int = function Int n -> n | v -> wrong "an Int" v
+
+(** An [Int] of any 64-bit value. *)
+let int64 n =
+  if Int64.compare n (Int64.of_int min_int) >= 0 && Int64.compare n (Int64.of_int max_int) <= 0 then
+    Int (Int64.to_int n)
+  else Wide n
+
+(** An [Int]'s value, whichever way it is held. *)
+let to_int = function Int n -> Int64.of_int n | Wide n -> n | v -> wrong "an Int" v
+
 let to_string = function Str s -> s | v -> wrong "a String" v
 
 (* A list's elements, copied out: for work that visits each of them anyway. *)

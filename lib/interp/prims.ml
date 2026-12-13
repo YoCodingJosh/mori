@@ -124,7 +124,8 @@ let show (v : V.t) =
   match v with
   | Unit -> "()"
   | Bool b -> string_of_bool b
-  | Int n -> Int64.to_string n
+  | Int n -> Int.to_string n
+  | Wide n -> Int64.to_string n
   | Sized (s, n) -> Num.sized_text s n
   | Float f -> Num.float_text f
   | Decimal d -> Decimal.to_string d
@@ -157,8 +158,9 @@ let show_map rt kdict vdict (m : V.map) =
 
 let arith at op (a : V.t) (b : V.t) : V.t =
   match (a, b) with
-  | Int x, Int y ->
-      Int
+  | (Int _ | Wide _), (Int _ | Wide _) ->
+      let x = V.to_int a and y = V.to_int b in
+      V.int64
         (match op with
         | `Add -> Num.add at x y
         | `Sub -> Num.sub at x y
@@ -194,9 +196,10 @@ let arith at op (a : V.t) (b : V.t) : V.t =
       match op with
       | `Add -> Duration (Num.add at x y)
       | `Sub -> Duration (Num.sub at x y)
-      | `Div -> Int (Num.div at x y)
+      | `Div -> V.int64 (Num.div at x y)
       | `Mul | `Rem -> V.wrong "a Duration operator" a)
-  | Duration x, Int y -> (
+  | Duration x, (Int _ | Wide _) -> (
+      let y = V.to_int b in
       match op with
       | `Mul -> Duration (Num.mul at x y)
       | `Div -> Duration (Num.div at x y)
@@ -212,9 +215,55 @@ let arith at op (a : V.t) (b : V.t) : V.t =
       | `Add | `Mul | `Div | `Rem -> V.wrong "an Instant operator" a)
   | a, _ -> V.wrong "a number" a
 
+(* The commonest operators, with a path for two [Int]s that fit in 63 bits. A sum or a
+   difference of two such fits in 64, so when it leaves 63 bits it is made again as a
+   [Wide] one; a product of two under 2^30 fits in 63, and any other goes through [arith],
+   which checks 64. *)
+
+let add at a b =
+  match (a, b) with
+  | V.Int x, V.Int y ->
+      let r = x + y in
+      (* Overflow when both operands have one sign and the result the other. *)
+      if x lxor r land (y lxor r) < 0 then V.int64 (Int64.add (Int64.of_int x) (Int64.of_int y))
+      else V.Int r
+  | a, b -> arith at `Add a b
+
+let sub at a b =
+  match (a, b) with
+  | V.Int x, V.Int y ->
+      let r = x - y in
+      if x lxor y land (x lxor r) < 0 then V.int64 (Int64.sub (Int64.of_int x) (Int64.of_int y))
+      else V.Int r
+  | a, b -> arith at `Sub a b
+
+let small n = n >= -0x4000_0000 && n <= 0x4000_0000
+
+let mul at a b =
+  match (a, b) with
+  | V.Int x, V.Int y when small x && small y -> V.Int (x * y)
+  | a, b -> arith at `Mul a b
+
+(* Dividing by 0 crashes and by -1 can overflow, so both take the checked path. OCaml's
+   [/] and [mod] truncate toward zero, as Mori's do. *)
+let div at a b =
+  match (a, b) with
+  | V.Int x, V.Int y when y <> 0 && y <> -1 -> V.Int (x / y)
+  | a, b -> arith at `Div a b
+
+let rem at a b =
+  match (a, b) with
+  | V.Int x, V.Int y when y <> 0 && y <> -1 -> V.Int (x mod y)
+  | a, b -> arith at `Rem a b
+
+let less a b = match (a, b) with V.Int x, V.Int y -> x < y | a, b -> Compare.compare a b < 0
+
+let less_equal a b =
+  match (a, b) with V.Int x, V.Int y -> x <= y | a, b -> Compare.compare a b <= 0
+
 let neg at (v : V.t) : V.t =
   match v with
-  | Int n -> Int (Num.neg at n)
+  | Int _ | Wide _ -> V.int64 (Num.neg at (V.to_int v))
   | Sized (s, n) -> Sized (s, Num.check at s (Int64.neg n))
   | Float f -> Float (Float.neg f)
   | Decimal d -> Decimal (Decimal.neg d)
@@ -224,25 +273,39 @@ let neg at (v : V.t) : V.t =
 
 let pow at (a : V.t) (b : V.t) : V.t =
   match (a, b) with
-  | Int x, Int n -> Int (Num.pow at x n)
-  | Float x, Int n -> Float (Float.pow x (Int64.to_float n))
-  | Big x, Int n when n >= 0L && n <= 1_000_000L -> Big (Z.pow x (Int64.to_int n))
-  | Big _, Int n -> V.crash at "BigInt power %Ld is out of range" n
+  | (Int _ | Wide _), (Int _ | Wide _) -> V.int64 (Num.pow at (V.to_int a) (V.to_int b))
+  | Float x, (Int _ | Wide _) -> Float (Float.pow x (Int64.to_float (V.to_int b)))
+  | Big x, Int n when n >= 0 && n <= 1_000_000 -> Big (Z.pow x n)
+  | Big _, (Int _ | Wide _) -> V.crash at "BigInt power %Ld is out of range" (V.to_int b)
   | a, _ -> V.wrong "a number" a
 
 (** {1 Lists and maps} *)
 
-let index_crash at i n = V.crash at "index %Ld is out of bounds for a list of length %d" i n
+let index_crash at i n =
+  V.crash at "index %Ld is out of bounds for a list of length %d" (V.to_int i) n
 
 (* Reading, replacing and appending touch a list's path, not all of it (Pvec), so these
    take the vector itself rather than its elements copied out. *)
-let in_bounds xs (i : int64) = i >= 0L && i < Int64.of_int (Pvec.length xs)
 
-let list_index at xs (i : int64) =
-  if in_bounds xs i then Pvec.get xs (Int64.to_int i) else index_crash at i (Pvec.length xs)
+(* The position index [i] names in [xs], or -1 if it names none: a [Wide] index never
+   does. *)
+let position xs (i : V.t) =
+  match i with
+  | Int i when i >= 0 && i < Pvec.length xs -> i
+  | Int _ | Wide _ -> -1
+  | i -> V.wrong "an Int" i
 
-let list_get xs (i : int64) =
-  if in_bounds xs i then V.some (Pvec.get xs (Int64.to_int i)) else V.none
+let list_index at xs i =
+  let k = position xs i in
+  if k >= 0 then Pvec.get xs k else index_crash at i (Pvec.length xs)
+
+let list_set at xs i v =
+  let k = position xs i in
+  if k >= 0 then V.List (Pvec.set xs k v) else index_crash at i (Pvec.length xs)
+
+let list_get xs i =
+  let k = position xs i in
+  if k >= 0 then V.some (Pvec.get xs k) else V.none
 
 let clamp n (count : int64) =
   if count < 0L then 0 else if count > Int64.of_int n then n else Int64.to_int count
@@ -256,7 +319,7 @@ let range_list (v : V.t) =
   match v with
   | Range { start; stop } ->
       let n = max 0 (Int64.to_int (Int64.sub stop start)) in
-      Array.init n (fun i -> V.Int (Int64.add start (Int64.of_int i)))
+      Array.init n (fun i -> V.int64 (Int64.add start (Int64.of_int i)))
   | List xs -> Pvec.to_array xs
   | v -> V.wrong "a range or a list" v
 
@@ -414,7 +477,7 @@ let entries : entry list =
         (A2 (fun s sep -> V.of_list (List.map str (split (V.to_string s) (V.to_string sep)))));
       pure "String.lines()" (A1 (fun s -> V.of_list (List.map str (Rt.lines (V.to_string s)))));
       pure "String.to_int()"
-        (A1 (fun s -> V.of_option (Option.map (fun n -> V.Int n) (parse_int (V.to_string s)))));
+        (A1 (fun s -> V.of_option (Option.map V.int64 (parse_int (V.to_string s)))));
       pure "String.to_float()"
         (A1 (fun s -> V.of_option (Option.map (fun f -> V.Float f) (parse_float (V.to_string s)))));
       (* Numbers. *)
@@ -457,15 +520,14 @@ let entries : entry list =
       at "max(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a > 0 then b else a));
       (* Lists. *)
       pure "List.of" (An (fun xs -> V.list xs));
-      at "List.index" (fun at -> A2 (fun xs i -> list_index at (V.to_vec xs) (V.to_int i)));
+      at "List.index" (fun at -> A2 (fun xs i -> list_index at (V.to_vec xs) i));
       at "List.set" (fun at ->
           A3
             (fun xs i v ->
-              let xs = V.to_vec xs and i = V.to_int i in
-              if in_bounds xs i then V.List (Pvec.set xs (Int64.to_int i) v)
-              else index_crash at i (Pvec.length xs)));
+              let xs = V.to_vec xs in
+              list_set at xs i v));
       pure "List.length()" (A1 (fun xs -> int (Pvec.length (V.to_vec xs))));
-      pure "List.get(_:)" (A2 (fun xs i -> list_get (V.to_vec xs) (V.to_int i)));
+      pure "List.get(_:)" (A2 (fun xs i -> list_get (V.to_vec xs) i));
       pure "List.last()" (A1 (fun xs -> V.of_option (Pvec.last (V.to_vec xs))));
       pure "List.take(_:)"
         (A2
@@ -496,7 +558,7 @@ let entries : entry list =
       at "List.remove(at:)" (fun at ->
           A2
             (fun xs i ->
-              let removed = list_index at (V.to_vec xs) (V.to_int i) in
+              let removed = list_index at (V.to_vec xs) i in
               let xs = V.to_list xs in
               let k = Int64.to_int (V.to_int i) in
               let rest =
@@ -603,7 +665,7 @@ let entries : entry list =
                (String.concat (V.to_string sep)
                   (List.map V.to_string (Array.to_list (V.to_list xs))))));
       at "List[Int].sum()" (fun at ->
-          A1 (fun xs -> Array.fold_left (arith at `Add) (V.Int 0L) (V.to_list xs)));
+          A1 (fun xs -> Array.fold_left (add at) (V.Int 0) (V.to_list xs)));
       at "List[Float].sum()" (fun at ->
           A1 (fun xs -> Array.fold_left (arith at `Add) (V.Float 0.) (V.to_list xs)));
       (* Ranges. *)
@@ -668,11 +730,154 @@ let table =
     (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries
    @ Prims_sigils.entries @ Prims_numbers.entries)
 
+(** {1 Direct code}
+
+    The operators and the hottest list operations are compiled to call their code directly. Through
+    the table, each call would go through a closure made for the call's site, and an operator would
+    then dispatch on which operator it is. An [Int] with an [Int] is tried first, being the
+    commonest. *)
+
+(* Each case calls its code by name: passed through a helper as a closure, it would be
+   called through the closure, which is what these avoid. *)
+let operator at name (args : (V.frame -> V.t) list) : (V.frame -> V.t) option =
+  match (name, args) with
+  | "+", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          add at x (b fr))
+  | "-", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          sub at x (b fr))
+  | "*", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          mul at x (b fr))
+  | "/", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          div at x (b fr))
+  | "%", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          rem at x (b fr))
+  | "==", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          V.bool (Compare.equal x (b fr)))
+  | "!=", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          V.bool (not (Compare.equal x (b fr))))
+  | "<", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          V.bool (less x (b fr)))
+  | "<=", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          V.bool (less_equal x (b fr)))
+  | ">", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          V.bool (less (b fr) x))
+  | ">=", [ a; b ] ->
+      Some
+        (fun fr ->
+          let x = a fr in
+          V.bool (less_equal (b fr) x))
+  | "min(_:_:)", [ dict; a; b ] ->
+      Some
+        (fun fr ->
+          ignore (dict fr);
+          let x = a fr in
+          let y = b fr in
+          if less y x then y else x)
+  | "max(_:_:)", [ dict; a; b ] ->
+      Some
+        (fun fr ->
+          ignore (dict fr);
+          let x = a fr in
+          let y = b fr in
+          if less x y then y else x)
+  | "List.index", [ xs; i ] ->
+      Some
+        (fun fr ->
+          match xs fr with
+          | V.List v -> (
+              match i fr with
+              | V.Int k when k >= 0 && k < Pvec.length v -> Pvec.get v k
+              | i -> index_crash at i (Pvec.length v))
+          | xs -> V.wrong "a List" xs)
+  | "List.set", [ xs; i; v ] ->
+      Some
+        (fun fr ->
+          let xs = V.to_vec (xs fr) in
+          let i = i fr in
+          list_set at xs i (v fr))
+  | _ -> None
+
+(** The code of a comparison, or `not`, that a condition tests: an OCaml [bool], so no [Bool] is
+    made. [None] for any other primitive. [value] and [test] compile its arguments. *)
+let test ~value ~test name (args : Mori_core.Ir.expr list) : (V.frame -> bool) option =
+  match (name, args) with
+  | "not", [ a ] ->
+      let a = test a in
+      Some (fun fr -> not (a fr))
+  | "==", [ a; b ] ->
+      let a = value a and b = value b in
+      Some
+        (fun fr ->
+          let x = a fr in
+          Compare.equal x (b fr))
+  | "!=", [ a; b ] ->
+      let a = value a and b = value b in
+      Some
+        (fun fr ->
+          let x = a fr in
+          not (Compare.equal x (b fr)))
+  | "<", [ a; b ] ->
+      let a = value a and b = value b in
+      Some
+        (fun fr ->
+          let x = a fr in
+          less x (b fr))
+  | "<=", [ a; b ] ->
+      let a = value a and b = value b in
+      Some
+        (fun fr ->
+          let x = a fr in
+          less_equal x (b fr))
+  | ">", [ a; b ] ->
+      let a = value a and b = value b in
+      Some
+        (fun fr ->
+          let x = a fr in
+          less (b fr) x)
+  | ">=", [ a; b ] ->
+      let a = value a and b = value b in
+      Some
+        (fun fr ->
+          let x = a fr in
+          less_equal (b fr) x)
+  | _ -> None
+
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
-  match Smap.find_opt name table with
-  | None -> Ice.fail "primitive `%s` is not implemented" name
-  | Some make -> (
+  match (operator at name args, Smap.find_opt name table) with
+  | Some code, _ -> code
+  | None, None -> Ice.fail "primitive `%s` is not implemented" name
+  | None, Some make -> (
       match (make (Rt.at_site rt at) at, args) with
       | A0 f, [] -> fun _ -> f ()
       | A1 f, [ a ] -> fun fr -> f (a fr)

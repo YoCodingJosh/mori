@@ -25,7 +25,7 @@ let date text =
             (V.Record
                {
                  type_name = "Date";
-                 fields = Array.map (fun s -> V.Int (Int64.of_string s)) [| y; m; d |];
+                 fields = Array.map (fun s -> V.Int (int_of_string s)) [| y; m; d |];
                })
       | _ -> Mori_diag.Ice.fail "Prims_sigils.date: an accepted date has three parts")
   | Error m -> Error m
@@ -33,7 +33,7 @@ let date text =
 let identifier s =
   if s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s then
     match Int64.of_string_opt s with
-    | Some n -> V.Con { tag = 0; name = "Number"; args = [| V.Int n |] }
+    | Some n -> V.Con { tag = 0; name = "Number"; args = [| V.int64 n |] }
     | None -> V.Con { tag = 1; name = "Word"; args = [| V.Str s |] }
   else V.Con { tag = 1; name = "Word"; args = [| V.Str s |] }
 
@@ -70,7 +70,7 @@ let version text =
             (V.Record
                {
                  type_name = "Version";
-                 fields = [| V.Int major; V.Int minor; V.Int patch; pre; V.Str text |];
+                 fields = [| V.int64 major; V.int64 minor; V.int64 patch; pre; V.Str text |];
                })
       | _ -> Error (Printf.sprintf "`%s` has a number too large for an `Int`" text))
 
@@ -80,7 +80,7 @@ let text_of = function
       s
   | V.Record { type_name = "Version"; fields = [| _; _; _; _; Str s |] } -> s
   | V.Record { type_name = "Date"; fields = [| Int y; Int m; Int d |] } ->
-      Printf.sprintf "%04Ld-%02Ld-%02Ld" y m d
+      Printf.sprintf "%04d-%02d-%02d" y m d
   | v -> V.wrong "a Url, Version or Date" v
 
 let parse type_name make =

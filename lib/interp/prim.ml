@@ -20,5 +20,5 @@ let rt_at name f : entry = (name, fun rt at -> f rt at)
 let call1 (rt : Rt.t) f x = Rt.call rt f [| x |]
 let call2 (rt : Rt.t) f x y = Rt.call rt f [| x; y |]
 let str s = V.Str s
-let int n = V.Int (Int64.of_int n)
-let bool b = V.Bool b
+let int n = V.Int n
+let bool = V.bool

@@ -100,7 +100,7 @@ let pieces = [| "a"; "b"; "c"; " "; "Z"; "0"; "é"; "森" |]
 
 let rec draw r size (g : gen) : V.t =
   match g with
-  | Int -> V.Int (Int64.of_int (between r (-size) size))
+  | Int -> V.Int (between r (-size) size)
   | Float -> V.Float (float_of_int (between r (-100 * size) (100 * size)) /. 100.0)
   | String ->
       V.Str
@@ -111,7 +111,7 @@ let rec draw r size (g : gen) : V.t =
   | Option g -> if below r 4 = 0 then V.none else V.some (draw r size g)
   | Tuple gs -> V.Tuple (Array.of_list (List.map (draw r size) gs))
   | From_range (start, stop) ->
-      V.Int (Int64.add start (Int64.unsigned_rem (next r) (Int64.sub stop start)))
+      V.int64 (Int64.add start (Int64.unsigned_rem (next r) (Int64.sub stop start)))
   | From_list vs -> vs.(below r (Array.length vs))
 
 (** {1 Shrinking} *)
@@ -132,12 +132,14 @@ let scalars s =
 let rec smaller (g : gen) (v : V.t) : V.t list =
   let distinct vs = List.filter (fun c -> Compare.compare c v <> 0) vs in
   match (g, v) with
-  | Int, Int n when n = 0L -> []
-  | Int, Int n ->
-      distinct
-        ([ V.Int 0L ]
-        @ (if n < 0L then [ V.Int (Int64.neg n) ] else [])
-        @ [ V.Int (Int64.div n 2L); V.Int (Int64.sub n (if n > 0L then 1L else -1L)) ])
+  | Int, (Int _ | Wide _) ->
+      let n = V.to_int v in
+      if n = 0L then []
+      else
+        distinct
+          ([ V.Int 0 ]
+          @ (if n < 0L then [ V.int64 (Int64.neg n) ] else [])
+          @ [ V.int64 (Int64.div n 2L); V.int64 (Int64.sub n (if n > 0L then 1L else -1L)) ])
   | Float, Float x -> distinct [ V.Float 0.0; V.Float (Float.trunc x); V.Float (x /. 2.0) ]
   | String, Str s ->
       let parts = scalars s in
@@ -181,11 +183,14 @@ let rec smaller (g : gen) (v : V.t) : V.t list =
                  V.Tuple ys)
                (smaller g xs.(i)))
            gs)
-  | From_range (start, _), Int n ->
+  | From_range (start, _), (Int _ | Wide _) ->
+      let n = V.to_int v in
       distinct
         (List.filter
-           (fun c -> match c with V.Int m -> m >= start && m < n | _ -> false)
-           [ V.Int start; V.Int (Int64.div (Int64.add start n) 2L); V.Int (Int64.sub n 1L) ])
+           (fun c ->
+             let m = V.to_int c in
+             m >= start && m < n)
+           [ V.int64 start; V.int64 (Int64.div (Int64.add start n) 2L); V.int64 (Int64.sub n 1L) ])
   | From_list vs, v -> (
       match Array.find_index (fun x -> Compare.equal x v) vs with
       | Some i when i > 0 -> distinct [ vs.(0); vs.(i / 2); vs.(i - 1) ]

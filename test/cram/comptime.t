@@ -100,3 +100,23 @@ and its `Err` fails the build at the literal (E0088).
     = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
   
   [1]
+
+A constant that reads itself, through a function it calls, has no value yet: reading it
+crashes, which fails the build like any crash while compiling.
+
+  $ cat > circular.mori <<'MORI'
+  > const width = measure()
+  > fn measure() -> Int { width + 1 }
+  > print("#{width}")
+  > MORI
+  $ mori check circular.mori
+  error[E0095]: constant `width` failed while compiling: `width` is read while its value is being computed
+   --> circular.mori:1:15
+    |
+  1 | const width = measure()
+    |               ^^^^^^^^^ this runs while compiling
+    = note: a constant is computed while compiling, so its failure fails the build (D0052)
+    = note: it failed at circular.mori:2:23 in measure()
+    = note: called at circular.mori:1:15 in measure()
+  
+  [1]

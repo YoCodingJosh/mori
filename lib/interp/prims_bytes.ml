@@ -38,7 +38,11 @@ let sized_value k n : V.t =
   | false, 16 -> Sized (U16, n)
   | false, 32 -> Sized (U32, n)
   | false, _ -> Sized (U64, n)
-  | true, _ -> Int n
+  | true, _ -> V.int64 n
+
+(* An integer's 64 bits, whatever its type. *)
+let raw (v : V.t) =
+  match v with Int _ | Wide _ -> V.to_int v | Sized (_, n) -> n | v -> V.wrong "an integer" v
 
 (** {1 Building} *)
 
@@ -46,7 +50,8 @@ let sized_value k n : V.t =
 let fits k (v : V.t) =
   match v with
   | Sized (U64, n) when n < 0L -> (not k.signed) && k.bits = 64
-  | Int n | Sized (_, n) ->
+  | Int _ | Wide _ | Sized _ ->
+      let n = raw v in
       if k.bits = 64 then k.signed || n >= 0L
       else if k.signed then
         let half = Int64.shift_left 1L (k.bits - 1) in
@@ -56,7 +61,8 @@ let fits k (v : V.t) =
 
 let int_text (v : V.t) =
   match v with
-  | Int n -> Int64.to_string n
+  | Int n -> Int.to_string n
+  | Wide n -> Int64.to_string n
   | Sized (s, n) -> Num.sized_text s n
   | v -> V.wrong "an integer" v
 
@@ -76,7 +82,7 @@ let build at spec values =
       match kind text with
       | Integer k ->
           if not (fits k v) then V.crash at "%s does not fit in a %s segment" (int_text v) text;
-          add_int b k (match v with Int n | Sized (_, n) -> n | v -> V.wrong "an integer" v)
+          add_int b k (raw v)
       | Rest | Count _ | Count_of _ -> (
           match v with V.Bytes s -> Buffer.add_string b s | v -> V.wrong "Bytes" v))
     (String.split_on_char ',' spec);
@@ -96,8 +102,7 @@ let read_int s pos k =
     if Int64.logand !n sign <> 0L then Int64.sub !n (Int64.shift_left 1L k.bits) else !n
   else !n
 
-let size_of (v : V.t) =
-  match v with Int n | Sized (_, n) -> Int64.to_int n | v -> V.wrong "an integer" v
+let size_of (v : V.t) = Int64.to_int (raw v)
 
 (* [Some] of what the segments bind, if [s] holds exactly what [spec] lays out. *)
 let match_ s spec =
@@ -134,7 +139,7 @@ let match_ s spec =
           match action with
           | `Equal text ->
               let want = Int64.of_string text in
-              let got = match v with Int n | Sized (_, n) -> n | v -> V.wrong "an integer" v in
+              let got = raw v in
               if want = got then go (i + 1) (pos + width) bound else None
           | `Bind -> go (i + 1) (pos + width) (v :: bound)
           | `Skip -> go (i + 1) (pos + width) bound)
@@ -180,7 +185,6 @@ let to_hex s =
 (* Each sized integer type's conversions. An [Int64] is an [Int] at run time; a [UInt64]
    past [Int.max] cannot become an [Int], and converting one crashes, as overflow does. *)
 let sized_methods =
-  let raw (v : V.t) = match v with Int n | Sized (_, n) -> n | v -> V.wrong "an integer" v in
   let unsigned_float n =
     if n >= 0L then Int64.to_float n else Int64.to_float (Int64.shift_right_logical n 1) *. 2.0
   in
@@ -190,7 +194,9 @@ let sized_methods =
         at (name ^ ".to_int()") (fun at ->
             A1
               (fun v ->
-                match (s, raw v) with Some U64, n when n < 0L -> Num.overflow at | _, n -> V.Int n));
+                match (s, raw v) with
+                | Some U64, n when n < 0L -> Num.overflow at
+                | _, n -> V.int64 n));
         pure (name ^ ".to_float()")
           (A1
              (fun v ->
@@ -199,7 +205,7 @@ let sized_methods =
           (A2
              (fun a b ->
                let n = Int64.add (raw a) (raw b) in
-               match s with Some s -> V.Sized (s, Num.wrap s n) | None -> V.Int n));
+               match s with Some s -> V.Sized (s, Num.wrap s n) | None -> V.int64 n));
       ])
     [
       ("Int8", Some I8);

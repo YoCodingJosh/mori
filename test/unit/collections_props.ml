@@ -88,7 +88,7 @@ let tree_agrees ops =
 (** {1 Ordered maps} *)
 
 let map_agrees ops =
-  let key k = Value.Int (Int64.of_int k) and value v = Value.Int (Int64.of_int v) in
+  let key k = Value.Int k and value v = Value.Int v in
   let step (m, model) = function
     | Add (k, v) ->
         let model =

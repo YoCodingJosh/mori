@@ -25,30 +25,40 @@ dune build --profile release
 
 ## Results
 
-Wall-clock seconds on one Linux machine, against CPython 3.14 running the repository's
-Python versions, with `loops.py` changed to take the same sizes. Compare the ratios rather
-than the numbers. The M7 column is from the gate, when a list was an array that every
-update copied; the next is after lists and maps became persistent (Pvec, Ptree, Vmap).
+Wall-clock seconds on one Linux machine, the best of three, against CPython 3.14 running
+the repository's Python versions, with `loops.py` changed to take the same sizes. Compare
+the ratios rather than the numbers, which vary by about 5% from run to run. The first
+column is from the M7 gate; the second is after lists and maps became persistent; the
+third is after the evaluator was tuned, as described below. Python was timed again with
+the third, so its column is from then.
 
-| Benchmark   | Input                             | Mori at M7          | Mori now | Python 3.14 |
-| ----------- | --------------------------------- | ------------------- | -------- | ----------- |
-| fibonacci   | 37                                | 7.97                | 7.65     | 2.58        |
-| loops       | 40, 100 × 100,000                 | 0.41                | 0.50     | 0.30        |
-| loops       | 40, 1,000 × 10,000                | 20.48               | 0.53     | 0.29        |
-| loops       | 40, 10,000 × 1,000                | not run             | 0.64     | not run     |
-| levenshtein | the first 60 words of `input.txt` | 0.92                | 1.05     | 0.50        |
-| levenshtein | all 88 words of `input.txt`       | stopped after 100 s | 73.96    | 44.63       |
+| Benchmark   | Input                             | Mori at M7          | Persistent | Tuned | Python 3.14 |
+| ----------- | --------------------------------- | ------------------- | ---------- | ----- | ----------- |
+| fibonacci   | 37                                | 7.97                | 7.65       | 1.97  | 2.64        |
+| loops       | 40, 100 × 100,000                 | 0.41                | 0.50       | 0.39  | 0.29        |
+| loops       | 40, 1,000 × 10,000                | 20.48               | 0.53       | 0.41  | 0.29        |
+| loops       | 40, 10,000 × 1,000                | not run             | 0.64       | 0.52  | 0.27        |
+| levenshtein | the first 60 words of `input.txt` | 0.92                | 1.05       | 0.59  | 0.49        |
+| levenshtein | all 88 words of `input.txt`       | stopped after 100 s | 73.96      | 42.38 | 47.25       |
 
 ## What they show
 
-- **Updates no longer copy.** A list is a persistent vector: reading or replacing an
-  element walks about log32(n) nodes and copies only that path, and appending usually
+- **Updates no longer copy the list.** A list is a persistent vector: reading or replacing
+  an element walks about log32(n) nodes and copies only that path, and appending usually
   copies only a tail of at most 32 elements. A map keeps its entries in insertion order in
   such a vector and finds a key's position through a balanced tree, so a lookup or an
-  update is O(log n). `loops` now takes the same time whatever the list's length, and
-  levenshtein's full input, whose rows are 750 elements long, finishes. Small lists pay a
-  little for the tree: the 100-element `loops` run is slower than when every update
-  copied 100 elements.
-- **Calls and arithmetic are about 3 times slower than CPython's.** Likely causes: every
-  `Int` is a boxed `int64` inside a boxed constructor, `return` raises an OCaml
-  exception, and each call allocates a fresh array for its locals.
+  update is O(log n). `loops` takes about the same time whatever the list's length, and
+  levenshtein's full input, whose rows are 750 elements long, finishes.
+- **Calls and arithmetic now match CPython's.** The evaluator was profiled with callgrind
+  and tuned where the time went: a call builds its frame as an array literal with the
+  arguments in it rather than through `Array.make`, reads a top-level function from a
+  cell rather than a `Lazy.t`, and notes itself in the call stack as two ints rather than
+  through the write barrier. A `return` in tail position is only its value, so it raises
+  nothing. Operators call their code directly, with a path for two `Int`s first, and a
+  condition is tested as an OCaml `bool`, so comparing makes no `Bool`. An `Int` that fits
+  in 63 bits, as nearly all do, is an OCaml `int` rather than a boxed `int64`; the rest
+  keep their 64 bits, so overflow is unchanged.
+- **Updating a list in a loop is about 1.5 to 2 times slower than CPython's**, which
+  changes its list in place. A third of `loops`' time is copying the path of each update.
+  Updating in place when nothing else can see the list would close the gap, but needs to
+  know that nothing does.

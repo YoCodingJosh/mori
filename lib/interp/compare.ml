@@ -21,7 +21,8 @@ let rec order ~keys (a : V.t) (b : V.t) =
   match (a, b) with
   | Unit, Unit -> 0
   | Bool x, Bool y -> Bool.compare x y
-  | Int x, Int y -> Int64.compare x y
+  | Int x, Int y -> Int.compare x y
+  | (Int _ | Wide _), (Int _ | Wide _) -> Int64.compare (V.to_int a) (V.to_int b)
   | Sized (U64, x), Sized (_, y) -> Int64.unsigned_compare x y
   | Sized (_, x), Sized (_, y) -> Int64.compare x y
   | Float x, Float y -> if keys && x = y then 0 else total_float x y
@@ -49,9 +50,9 @@ let rec order ~keys (a : V.t) (b : V.t) =
       in
       arrays ~keys (sorted x) (sorted y)
   | Handle x, Handle y -> Stdlib.compare x y
-  | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _ | Duration _
-      | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _
-      | Native _ | Regex _ | Match _ ),
+  | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
+      | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
+      | Closure _ | Native _ | Regex _ | Match _ ),
       _ ) ->
       Mori_diag.Ice.fail "Compare.compare: values of different kinds, or functions"
 
@@ -66,13 +67,17 @@ and arrays ~keys x y =
   in
   go 0
 
-let compare = order ~keys:false
+let compare (a : V.t) (b : V.t) =
+  match (a, b) with Int x, Int y -> Int.compare x y | a, b -> order ~keys:false a b
 
 (** The order of a map's keys. *)
 let key = order ~keys:true
 
 let rec equal (a : V.t) (b : V.t) =
   match (a, b) with
+  | Int x, Int y -> Int.equal x y
+  | Bool x, Bool y -> Bool.equal x y
+  | Str x, Str y -> String.equal x y
   | Float x, Float y -> x = y
   | Con x, Con y -> x.tag = y.tag && all_equal x.args y.args
   | Record x, Record y -> all_equal x.fields y.fields
@@ -88,9 +93,9 @@ let rec equal (a : V.t) (b : V.t) =
              | Some (k, v) -> ( match find y k with Some w -> equal v w | None -> false)
              | None -> true)
            true x.entries
-  | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _ | Duration _
-      | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _
-      | Native _ | Regex _ | Match _ ),
+  | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
+      | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
+      | Closure _ | Native _ | Regex _ | Match _ ),
       _ ) ->
       compare a b = 0
 

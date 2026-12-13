@@ -4,23 +4,29 @@
 
    Each primitive in the program holds its own view of the run, sharing the state, whose
    [site] is where the program calls it. So a function the primitive calls back is known
-   to have been called from there, and a crash's trace can say so. *)
+   to have been called from there, and a crash's trace can say so.
+
+   Call sites and callees are numbered as the program is compiled, so noting a call
+   stores two ints: storing a pointer into an array goes through the write barrier, and
+   every call is noted. *)
 
 open Mori_diag
 module V = Value
 
 type state = {
   mutable input : string option;  (** standard input, read the first time it is asked for *)
-  mutable apply : Span.t -> V.t -> V.t array -> V.t;
-      (** calls a function value from a site; set by [Eval] *)
+  mutable apply : int -> V.t -> V.t array -> V.t;
+      (** calls a function value from a numbered site; set by [Eval] *)
   mutable test_name : string;  (** the test running, whose name seeds its `forall`s (D0039) *)
   mutable cases : int;  (** how many cases the running test's `forall`s have run *)
-  (* The calls the program is inside, outermost first: three arrays rather than one of
-     records, so a call allocates nothing. *)
-  mutable sites : Span.t array;  (** where each was called, or [no_site] *)
-  mutable callees : string array;
-  mutable natives : bool array;  (** whether the callee is built in *)
+  (* The calls the program is inside, outermost first: two arrays of numbers rather than
+     one of records, so a call allocates nothing. *)
+  mutable sites : int array;  (** where each was called, by its number in [spans] *)
+  mutable callees : int array;  (** what each called, by its number in [names] *)
   mutable depth : int;
+  spans : Span.t Dynarray.t;  (** each call site, by number; [no_site] is none *)
+  names : (string * bool) Dynarray.t;  (** each callee's name, and whether it is built in *)
+  natives : (string, int) Hashtbl.t;  (** the number of each built-in callee met so far *)
   random : Random.State.t Lazy.t;  (** seeded from the system the first time it is used *)
   started : float;  (** when the run began, in seconds; an `Instant` counts from here *)
 }
@@ -28,13 +34,15 @@ type state = {
 type t = {
   args : string list;  (** the command-line arguments after the program's path (D0035) *)
   st : state;
-  site : Span.t;  (** where the program calls the primitive holding this view *)
+  site : int;  (** where the program calls the primitive holding this view, by number *)
 }
 
-(** The site of a call made by the runtime rather than the program. *)
-let no_site = { Span.file = -1; start = 0; stop = 0 }
+(** The number of the site of a call made by the runtime rather than the program. *)
+let no_site = 0
 
 let create ~args =
+  let spans = Dynarray.create () in
+  Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
   {
     args;
     site = no_site;
@@ -45,28 +53,43 @@ let create ~args =
         test_name = "";
         cases = 0;
         sites = Array.make 64 no_site;
-        callees = Array.make 64 "";
-        natives = Array.make 64 false;
+        callees = Array.make 64 0;
         depth = 0;
+        spans;
+        names = Dynarray.create ();
+        natives = Hashtbl.create 16;
         random = lazy (Random.State.make_self_init ());
         started = Unix.gettimeofday ();
       };
   }
 
-(** The view of the run for a primitive called at [site]. *)
-let at_site rt site = { rt with site }
+(** A number for the call site at [span]. *)
+let site st span =
+  Dynarray.add_last st.spans span;
+  Dynarray.length st.spans - 1
+
+(** A number for a function the program defines, named [name] in traces. *)
+let callee st name =
+  Dynarray.add_last st.names (name, false);
+  Dynarray.length st.names - 1
+
+(* A number for the built-in function [name], the same each time it is asked for. *)
+let native st name =
+  match Hashtbl.find_opt st.natives name with
+  | Some n -> n
+  | None ->
+      Dynarray.add_last st.names (name, true);
+      let n = Dynarray.length st.names - 1 in
+      Hashtbl.replace st.natives name n;
+      n
+
+(** The view of the run for a primitive called at [span]. *)
+let at_site rt span = { rt with site = site rt.st span }
 
 (** Calls function value [f] from the primitive holding [rt]. *)
 let call rt f args = rt.st.apply rt.site f args
 
 (** {1 The calls the program is inside} *)
-
-let grow st =
-  let n = 2 * Array.length st.sites in
-  let extend a fill = Array.append a (Array.make (n - Array.length a) fill) in
-  st.sites <- extend st.sites no_site;
-  st.callees <- extend st.callees "";
-  st.natives <- extend st.natives false
 
 (** How many calls a program can be inside at once (D0073). *)
 let max_depth = 1_000_000
@@ -75,22 +98,32 @@ let max_depth = 1_000_000
 let innermost_site st =
   let rec find j =
     if j < 0 then Ice.fail "Rt.innermost_site: no call came from the program"
-    else if st.sites.(j) == no_site then find (j - 1)
-    else st.sites.(j)
+    else if st.sites.(j) = no_site then find (j - 1)
+    else Dynarray.get st.spans st.sites.(j)
   in
   find (st.depth - 1)
 
-(** Notes a call of [callee] from [site]; the caller calls [leave] when it returns. *)
-let enter st site callee native =
-  let d = st.depth in
-  if d >= max_depth then
+(* Makes room for one more call, or crashes when the program is [max_depth] calls deep. The
+   arrays never grow past [max_depth], so [enter] checks both limits with one test. *)
+let make_room st site =
+  let n = Array.length st.sites in
+  if n >= max_depth then
     V.crash
-      (if site == no_site then innermost_site st else site)
-      "the stack overflowed: more than %d calls inside one another" max_depth;
-  if d = Array.length st.sites then grow st;
+      (if site = no_site then innermost_site st else Dynarray.get st.spans site)
+      "the stack overflowed: more than %d calls inside one another" max_depth
+  else
+    let m = Int.min (2 * n) max_depth in
+    let extend a = Array.append a (Array.make (m - n) 0) in
+    st.sites <- extend st.sites;
+    st.callees <- extend st.callees
+
+(** Notes a call of [callee] from [site], both numbered; the caller calls [leave] when it returns.
+*)
+let enter st site callee =
+  let d = st.depth in
+  if d = Array.length st.sites then make_room st site;
   st.sites.(d) <- site;
   st.callees.(d) <- callee;
-  st.natives.(d) <- native;
   st.depth <- d + 1
 
 let leave st = st.depth <- st.depth - 1
@@ -100,10 +133,11 @@ let calls_above st depth =
   List.init (st.depth - depth) (fun i ->
       let j = st.depth - 1 - i in
       let site = st.sites.(j) in
+      let callee, native = Dynarray.get st.names st.callees.(j) in
       {
-        V.site = (if site == no_site then None else Some site);
-        callee = st.callees.(j);
-        native = st.natives.(j);
+        V.site = (if site = no_site then None else Some (Dynarray.get st.spans site));
+        callee;
+        native;
       })
 
 type crashed = { message : string; at : Span.t; calls : V.call list  (** innermost first *) }
