@@ -228,7 +228,6 @@ let entries : entry list =
         (A1 (fun t -> V.of_option (Option.map (fun s -> V.Bytes s) (from_hex (V.to_string t)))));
       pure "Bytes.to_hex()" (A1 (fun b -> str (to_hex (bytes b))));
       pure "Bytes.length()" (A1 (fun b -> int (String.length (bytes b))));
-      pure "Bytes.is_empty()" (A1 (fun b -> bool (bytes b = "")));
       pure "Bytes.take(_:)"
         (A2
            (fun b n ->

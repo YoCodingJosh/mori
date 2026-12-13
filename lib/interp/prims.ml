@@ -388,7 +388,6 @@ let entries : entry list =
              exit 1));
       (* Strings. *)
       pure "String.length()" (A1 (fun s -> int (scalar_count (V.to_string s))));
-      pure "String.is_empty()" (A1 (fun s -> bool (V.to_string s = "")));
       pure "String.lower()" (A1 (fun s -> str (String.lowercase_ascii (V.to_string s))));
       pure "String.upper()" (A1 (fun s -> str (String.uppercase_ascii (V.to_string s))));
       pure "String.trim()" (A1 (fun s -> str (String.trim (V.to_string s))));
@@ -402,25 +401,12 @@ let entries : entry list =
         (A2 (fun s p -> bool (String.starts_with ~prefix:(V.to_string p) (V.to_string s))));
       pure "String.ends_with(_:)"
         (A2 (fun s p -> bool (String.ends_with ~suffix:(V.to_string p) (V.to_string s))));
-      pure "String.strip_suffix(_:)"
-        (A2
-           (fun s p ->
-             let s = V.to_string s and p = V.to_string p in
-             if String.ends_with ~suffix:p s then
-               V.some (str (String.sub s 0 (String.length s - String.length p)))
-             else V.none));
       pure "String.repeat(_:)"
         (A2
            (fun s n ->
              str
                (String.concat ""
                   (List.init (max 0 (Int64.to_int (V.to_int n))) (fun _ -> V.to_string s)))));
-      pure "String.pad_right(_:)"
-        (A2
-           (fun s w ->
-             let s = V.to_string s in
-             let pad = Int64.to_int (V.to_int w) - scalar_count s in
-             str (if pad > 0 then s ^ String.make pad ' ' else s)));
       pure "String.replace(_:with:)"
         (A3 (fun s t r -> str (replace_all (V.to_string s) (V.to_string t) (V.to_string r))));
       pure "String.chars()" (A1 (fun s -> V.of_list (List.map str (scalars (V.to_string s)))));
@@ -479,7 +465,6 @@ let entries : entry list =
               if in_bounds xs i then V.List (Pvec.set xs (Int64.to_int i) v)
               else index_crash at i (Pvec.length xs)));
       pure "List.length()" (A1 (fun xs -> int (Pvec.length (V.to_vec xs))));
-      pure "List.is_empty()" (A1 (fun xs -> bool (Pvec.is_empty (V.to_vec xs))));
       pure "List.get(_:)" (A2 (fun xs i -> list_get (V.to_vec xs) (V.to_int i)));
       pure "List.last()" (A1 (fun xs -> V.of_option (Pvec.last (V.to_vec xs))));
       pure "List.take(_:)"
@@ -662,10 +647,7 @@ let entries : entry list =
                      (function V.Tuple [| k; v |] -> (k, v) | v -> V.wrong "a pair" v)
                      (Array.to_list (V.to_list pairs))))));
       pure "Map.length()" (A1 (fun m -> int (to_map m).size));
-      pure "Map.is_empty()" (A1 (fun m -> bool ((to_map m).size = 0)));
       pure "Map.get(_:)" (A2 (fun m k -> V.of_option (map_find (to_map m) k)));
-      pure "Map.get(_:default:)" (A3 (fun m k d -> Option.value (map_find (to_map m) k) ~default:d));
-      pure "Map.contains_key(_:)" (A2 (fun m k -> bool (Option.is_some (map_find (to_map m) k))));
       pure "Map.keys()" (A1 (fun m -> V.list (Vmap.keys (to_map m))));
       pure "Map.values()" (A1 (fun m -> V.list (Vmap.values (to_map m))));
       pure "Map.entries()"
@@ -677,31 +659,6 @@ let entries : entry list =
            (fun m k ->
              let m = to_map m in
              V.Tuple [| V.Map (Vmap.remove m k); V.of_option (map_find m k) |]));
-      (* Options and results. *)
-      with_rt "Option.map(_:)" (fun rt ->
-          A2
-            (fun o f ->
-              match o with V.Con { tag = 0; args = [| v |]; _ } -> V.some (call1 rt f v) | o -> o));
-      pure "Option.ok_or(_:)"
-        (A2
-           (fun o e -> match o with V.Con { tag = 0; args = [| v |]; _ } -> V.ok v | _ -> V.err e));
-      with_rt "Result.map(_:)" (fun rt ->
-          A2
-            (fun r f ->
-              match r with V.Con { tag = 0; args = [| v |]; _ } -> V.ok (call1 rt f v) | r -> r));
-      with_rt "Result.map_err(_:)" (fun rt ->
-          A2
-            (fun r f ->
-              match r with V.Con { tag = 1; args = [| e |]; _ } -> V.err (call1 rt f e) | r -> r));
-      pure "Result.all(_:)"
-        (A1
-           (fun rs ->
-             let rec go acc = function
-               | [] -> V.ok (V.of_list (List.rev acc))
-               | V.Con { tag = 0; args = [| v |]; _ } :: rest -> go (v :: acc) rest
-               | e :: _ -> e
-             in
-             go [] (Array.to_list (V.to_list rs))));
     ]
 
 let table =

@@ -95,7 +95,9 @@ pub fn String.from_utf8(_ bytes: Bytes) -> String?
 
 /// How many Unicode scalar values the text has.
 pub fn String.length(self) -> Int
-pub fn String.is_empty(self) -> Bool
+pub fn String.is_empty(self) -> Bool {
+  self == ""
+}
 pub fn String.lower(self) -> String
 pub fn String.upper(self) -> String
 
@@ -118,13 +120,18 @@ pub fn String.starts_with(self, _ prefix: String) -> Bool
 pub fn String.ends_with(self, _ suffix: String) -> Bool
 
 /// The text without `suffix`, or `None` if it does not end with it.
-pub fn String.strip_suffix(self, _ suffix: String) -> String?
+pub fn String.strip_suffix(self, _ suffix: String) -> String? {
+  return None if !self.ends_with(suffix)
+  Some(self.drop_last(suffix.length()))
+}
 
 /// The text `times` times over.
 pub fn String.repeat(self, _ times: Int) -> String
 
 /// The text with spaces added up to `width` scalar values.
-pub fn String.pad_right(self, _ width: Int) -> String
+pub fn String.pad_right(self, _ width: Int) -> String {
+  "#{self}#{" ".repeat(width - self.length())}"
+}
 
 /// The text with every occurrence of `target` replaced.
 pub fn String.replace(self, _ target: String, with replacement: String) -> String
@@ -159,7 +166,9 @@ pub fn String.to_utf8(self) -> Bytes
 pub fn Bytes.from_hex(_ text: String) -> Bytes?
 
 pub fn Bytes.length(self) -> Int
-pub fn Bytes.is_empty(self) -> Bool
+pub fn Bytes.is_empty(self) -> Bool {
+  self.length() == 0
+}
 
 /// The first `count` bytes.
 pub fn Bytes.take(self, _ count: Int) -> Bytes
@@ -196,7 +205,9 @@ pub type Range
 pub fn Map.from_list[K, V](_ pairs: List[(K, V)]) -> Map[K, V]
 
 pub fn List.length(self) -> Int
-pub fn List.is_empty(self) -> Bool
+pub fn List.is_empty(self) -> Bool {
+  self.length() == 0
+}
 
 /// The element at `index`, or `None` for any index out of range, negative ones included.
 pub fn List.get(self, _ index: Int) -> T?
@@ -276,10 +287,20 @@ extend List[Decimal] {
 }
 
 pub fn Map.length(self) -> Int
-pub fn Map.is_empty(self) -> Bool
+pub fn Map.is_empty(self) -> Bool {
+  self.length() == 0
+}
 pub fn Map.get(self, _ key: K) -> V?
-pub fn Map.get(self, _ key: K, default: V) -> V
-pub fn Map.contains_key(self, _ key: K) -> Bool
+pub fn Map.get(self, _ key: K, default: V) -> V {
+  self.get(key) ?? default
+}
+
+pub fn Map.contains_key(self, _ key: K) -> Bool {
+  match self.get(key) {
+    Some(_) -> true
+    None    -> false
+  }
+}
 
 /// The keys, in insertion order.
 pub fn Map.keys(self) -> List[K]
@@ -310,16 +331,50 @@ pub type Result[T, E] =
   | Err(E)
   derive(Eq, Show, Json)
 
-/// Every value, or the first error.
-pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E]
+// These are written in Mori: each is a match or two, which the interpreter runs about as
+// fast as a primitive, and a later backend compiles like any other code. Primitives remain
+// for what loops over a collection, and for `min` and `max`, which inner loops call.
 
-pub fn Option.map[U](self, _ transform: (T) -> U) -> U?
+/// Every value, or the first error.
+pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E] {
+  var values: List[T] = []
+  for result in results {
+    match result {
+      Ok(value)  -> values.append(value)
+      Err(error) -> return Err(error)
+    }
+  }
+  Ok(values)
+}
+
+pub fn Option.map[U](self, _ transform: (T) -> U) -> U? {
+  match self {
+    Some(value) -> Some(transform(value))
+    None        -> None
+  }
+}
 
 /// The value, or `Err(error)` when there is none.
-pub fn Option.ok_or[E](self, _ error: E) -> Result[T, E]
+pub fn Option.ok_or[E](self, _ error: E) -> Result[T, E] {
+  match self {
+    Some(value) -> Ok(value)
+    None        -> Err(error)
+  }
+}
 
-pub fn Result.map[U](self, _ transform: (T) -> U) -> Result[U, E]
-pub fn Result.map_err[F](self, _ transform: (E) -> F) -> Result[T, F]
+pub fn Result.map[U](self, _ transform: (T) -> U) -> Result[U, E] {
+  match self {
+    Ok(value)  -> Ok(transform(value))
+    Err(error) -> Err(error)
+  }
+}
+
+pub fn Result.map_err[F](self, _ transform: (E) -> F) -> Result[T, F] {
+  match self {
+    Ok(value)  -> Ok(value)
+    Err(error) -> Err(transform(error))
+  }
+}
 
 // Protocols. Operators call the protocols in D0045; `==` and the orderings come from `Eq`
 // and `Ord`. The members that no record fixes yet arrive with the checker in M6.
