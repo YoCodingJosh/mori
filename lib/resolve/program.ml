@@ -12,7 +12,7 @@ type binding = One of Def.t | Overloads of Def.t list
 type module_ = {
   path : string;  (** [std/json], [lib/inflect], or the checked file's name without [.mori] *)
   src : Source.t;
-  file : Ast.file;
+  mutable file : Ast.file;  (** gains the impls that derives expand into (D0034) *)
   std : bool;
   types : (string, Def.t) Hashtbl.t;  (** its own items in the type namespace *)
   values : (string, Def.t list) Hashtbl.t;  (** its own items in the value namespace *)
@@ -21,6 +21,16 @@ type module_ = {
   mutable items : Scope.frame;  (** its items with what its imports bring in *)
   mutable imports : module_ list;  (** the modules it imports, in any form *)
 }
+
+type copy = {
+  copy_src : Source.t;
+  origin : Source.t;  (** the file the derive is written in *)
+  asked_by : Span.t;  (** the protocol's name in the [derive(...)] that asked for it *)
+  for_type : string;
+  field : string option;  (** the field a [comptime for] copy is for *)
+}
+(** A derive's functions copied for one type that asks for it (D0034), into a file of its own whose
+    text is the derive's file's, so its offsets point into the derive. *)
 
 type t = {
   read : string -> string option;  (** reads a project module's text, by path *)
@@ -49,6 +59,12 @@ type t = {
       (** the [it] each block without parameters binds, by the block's file and start (D0009) *)
   holes : (int * int, Def.t list) Hashtbl.t;
       (** the local bindings visible at each [todo], nearest first, by its file and node id *)
+  pinned : (int * int, Def.t) Hashtbl.t;
+      (** type names in derive copies that stand for a known definition rather than whatever their
+          scope binds, by file and start: the type that asked, and the protocol (D0034) *)
+  copies : (int, copy) Hashtbl.t;  (** each derive copy's file, by its id *)
+  user_derives : (int, unit) Hashtbl.t;
+      (** the protocols a program derives with its own [derive P for T], by id *)
   mutable diagnostics : Diagnostic.t list;
 }
 
@@ -70,6 +86,9 @@ let create ~read ~root ~first_file =
     self_aliases = Hashtbl.create 8;
     holes = Hashtbl.create 8;
     block_its = Hashtbl.create 64;
+    pinned = Hashtbl.create 8;
+    copies = Hashtbl.create 8;
+    user_derives = Hashtbl.create 4;
     diagnostics = [];
   }
 

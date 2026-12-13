@@ -37,11 +37,14 @@ let check_one ?(examples = false) ~first_file path =
             Some (Mori_interp.Comptime.run t.env resolved.program resolved.main)
         | Some _ | None -> None
       in
+      (* A diagnostic inside a derive's copy moves to the `derive(P)` that asked (D0034). *)
       let diagnostics =
         Diagnostic.sort
-          (resolved.diagnostics
-          @ (match typed with Some t -> t.diagnostics | None -> [])
-          @ match comptime with Some c -> c.diagnostics | None -> [])
+          (List.map
+             (Mori_resolve.Derive_expand.relocate resolved.program)
+             (resolved.diagnostics
+             @ (match typed with Some t -> t.diagnostics | None -> [])
+             @ match comptime with Some c -> c.diagnostics | None -> []))
       in
       let constants = match comptime with Some c -> c.constants | None -> Hashtbl.create 1 in
       Some { resolved; typed; constants; diagnostics }

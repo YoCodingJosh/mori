@@ -2,8 +2,9 @@
    `IntoResponse` shows a variant's fields in its answer (D0050). So a type derives one only
    when each field has it, given that the type's parameters do. M7 generates the methods;
    the checker makes sure each field has what they call. A user's derive, written with
-   `comptime for` (D0034), runs in M7. *)
+   `comptime for` (D0034), becomes an ordinary impl (Mori_resolve.Derive_expand). *)
 
+open Mori_diag
 open Mori_syntax
 module Def = Mori_resolve.Def
 module P = Mori_resolve.Program
@@ -64,13 +65,26 @@ let with_bounds (env : Env.t) (params : Ty.param list) (protocol : Def.t) f =
           | None -> Hashtbl.remove env.bounds p.pid)
         saved)
 
+(* A protocol that is neither built in nor derived by a `derive P for T` item. *)
+let no_derive (env : Env.t) (n : name) (protocol : Def.t) =
+  Env.report env
+    (Diagnostic.error Codes.no_derive n.span
+       (Printf.sprintf "nothing derives `%s`" protocol.name)
+       ~label:"asks for a derive that does not exist"
+       ~notes:
+         [
+           "only `Eq`, `Ord`, `Show`, `Json` and `IntoResponse` derive without help; another \
+            protocol needs a `derive P for T` item in its package (D0034), or an `impl`";
+         ])
+
 let check_type (ctx : Ctx.t) ~into_response (decl : Decl.t) fields (derived : name list) =
   List.iter
     (fun (n : name) ->
       match Env.def_at ctx.env n.span with
       | Some ({ kind = Protocol; _ } as protocol) -> (
           match field_need (Ctx.known ctx) ~into_response protocol with
-          | None -> ()
+          | None when Hashtbl.mem ctx.env.prog.user_derives protocol.id -> ()
+          | None -> no_derive ctx.env n protocol
           | Some (needed, because) ->
               with_bounds ctx.env decl.params needed (fun () ->
                   Infer.within_item ctx (fun () ->

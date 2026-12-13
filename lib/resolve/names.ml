@@ -53,14 +53,15 @@ let type_name (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
     P.use ctx.prog q.name.span (One d);
     Some d
   in
-  match q.qualifier with
-  | None -> (
+  match (Hashtbl.find_opt ctx.prog.pinned (q.name.span.file, q.name.span.start), q.qualifier) with
+  | Some d, _ -> found d
+  | None, None -> (
       match Scope.find_type ctx.scope q.name.text with
       | Some (_, d) -> found d
       | None ->
           Hints.unknown_type ctx q.name.text q.name.span;
           None)
-  | Some qualifier -> (
+  | None, Some qualifier -> (
       match module_named ctx qualifier with
       | None -> None
       | Some target -> (

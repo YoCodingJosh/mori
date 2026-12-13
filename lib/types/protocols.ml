@@ -320,6 +320,9 @@ let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name lis
           List.iter
             (fun (n : name) ->
               match Env.def_at env n.span with
+              | Some { kind = Protocol; id; _ } when Hashtbl.mem env.prog.user_derives id ->
+                  (* The impl the derive expanded into registers itself (D0034). *)
+                  ()
               | Some ({ kind = Protocol; _ } as p) ->
                   let impl : Proto.impl =
                     {

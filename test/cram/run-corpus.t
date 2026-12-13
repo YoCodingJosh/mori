@@ -33,6 +33,7 @@ status other than 0 shows it.
   $ run calc
   $ run bank-transfer
   $ run config-loader
+  $ run inventory
   $ run json-pretty
   $ run shapes
   $ run csv-to-json

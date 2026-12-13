@@ -89,12 +89,16 @@ let resolve ?(examples = false) ~read ~root ?(first_file = 0) ~path text =
   let modules = List.rev prog.order in
   List.iter (fun (m : P.module_) -> m.items <- Imports.frame prog m) modules;
   check_headers prog;
+  Derive_expand.run prog;
   let prelude = public_frame Prelude prelude and script = public_frame Script script in
   List.iter (walk prog ~prelude ~script) modules;
+  let copies = Hashtbl.fold (fun _ (c : P.copy) acc -> c.copy_src :: acc) prog.copies [] in
   {
     program = prog;
     main;
-    sources = List.map (fun (m : P.module_) -> m.src) modules;
+    sources =
+      List.map (fun (m : P.module_) -> m.src) modules
+      @ List.sort (fun (a : Source.t) b -> compare a.id b.id) copies;
     diagnostics = Diagnostic.sort prog.diagnostics;
   }
 

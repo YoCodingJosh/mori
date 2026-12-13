@@ -133,6 +133,11 @@ let comptime_argument =
 
 let comptime_failed = { id = "E0095"; title = "code that fails while compiling" }
 
+let derive_fields =
+  { id = "E0096"; title = "derive that reads the fields of a type that is not a record" }
+
+let no_derive = { id = "E0097"; title = "derive of a protocol that nothing derives" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -239,6 +244,8 @@ let all =
     forall_type;
     comptime_argument;
     comptime_failed;
+    derive_fields;
+    no_derive;
     plain_string_braces;
     unreachable_arm;
     catch_all;
