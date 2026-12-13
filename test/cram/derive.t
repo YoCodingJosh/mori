@@ -73,3 +73,27 @@ A protocol that is not built in derives only through a `derive` item.
     = note: only `Eq`, `Ord`, `Show`, `Json` and `IntoResponse` derive without help; another protocol needs a `derive P for T` item in its package (D0034), or an `impl`
   
   [1]
+
+`comptime for` loops only over `T.fields`, in a derive; anywhere else, removing
+`comptime` makes it a loop that runs.
+
+  $ cat > loop.mori <<'MORI'
+  > fn total() -> Int {
+  >   var sum = 0
+  >   comptime for x in [1, 2, 3] {
+  >     sum += x
+  >   }
+  >   sum
+  > }
+  > print("#{total()}")
+  > MORI
+  $ mori check loop.mori
+  error[E0098]: `comptime for` runs only over `T.fields`, in a derive
+   --> loop.mori:3:3
+    |
+  3 |   comptime for x in [1, 2, 3] {
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a derive's loop over its type's fields
+    = note: `comptime for field in T.fields { ... }` copies its body once per field of the type that asks for a `derive P for T` (D0034)
+    = help: make it a loop that runs: remove `comptime`
+  
+  [1]

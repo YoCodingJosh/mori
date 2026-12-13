@@ -28,6 +28,18 @@ let all_ok convert items ~path =
   in
   go [] 0 items
 
+let tuple = function V.Tuple xs -> xs | v -> V.wrong "a tuple" v
+
+let object_of (pairs : (V.t * V.t) list) =
+  J.con 6 "Object"
+    (V.Map
+       { keys = Array.of_list (List.map fst pairs); values = Array.of_list (List.map snd pairs) })
+
+(* A decoding error from inside constructor or field [name]. *)
+let inside name = function
+  | V.Con { tag = 1; args = [| e |]; _ } -> V.err (J.within name e)
+  | r -> r
+
 let entries : entry list =
   [
     pure "json.parse(_:)" (A1 (fun text -> J.parse (V.to_string text)));
@@ -100,6 +112,73 @@ let entries : entry list =
                   keys = Array.init n (fun i -> kvs.(2 * i));
                   values = Array.init n (fun i -> kvs.((2 * i) + 1));
                 })));
+    (* A variant type's constructor (D0074), from its name and its fields' JSON. *)
+    pure "json.variant"
+      (A2
+         (fun name parts ->
+           match tuple parts with
+           | [||] -> J.con 4 "String" name
+           | [| part |] -> object_of [ (name, part) ]
+           | parts -> object_of [ (name, J.con 5 "Array" (V.List parts)) ]));
+    (* Reads a constructor back from any form "json.variant" writes. Each of [specs] holds
+       a constructor's name, field converters and a function that builds it. *)
+    with_rt "json.variant_of" (fun rt ->
+        A2
+          (fun v specs ->
+            let specs =
+              Array.to_list
+                (Array.map
+                   (fun s ->
+                     match tuple s with
+                     | [| name; converters; make |] -> (V.to_string name, tuple converters, make)
+                     | _ -> V.wrong "a constructor's spec" s)
+                   (tuple specs))
+            in
+            let find name = List.find_opt (fun (n, _, _) -> n = name) specs in
+            let names = String.concat ", " (List.map (fun (n, _, _) -> n) specs) in
+            let unknown name =
+              V.err (J.error (Printf.sprintf "`%s` is not one of %s" name names))
+            in
+            (* Converts each part, building the constructor if all succeed. *)
+            let build name converters make (parts : (string * V.t) list) =
+              let rec go acc i = function
+                | [] -> V.ok (Rt.call rt make (Array.of_list (List.rev acc)))
+                | (where, part) :: rest -> (
+                    match Rt.call rt converters.(i) [| part |] with
+                    | V.Con { tag = 0; args = [| x |]; _ } -> go (x :: acc) (i + 1) rest
+                    | V.Con { tag = 1; args = [| e |]; _ } ->
+                        V.err (J.within name (if where = "" then e else J.within where e))
+                    | r -> V.wrong "a Result" r)
+              in
+              go [] 0 parts
+            in
+            match v with
+            | V.Con { tag = 4; args = [| Str name |]; _ } -> (
+                match find name with
+                | Some (_, [||], make) -> build name [||] make []
+                | Some _ -> V.err (J.error ~path:name "its fields are missing")
+                | None -> unknown name)
+            | V.Con { tag = 6; args = [| Map { keys = [| Str name |]; values = [| body |] } |]; _ }
+              -> (
+                match find name with
+                | None -> unknown name
+                | Some (_, [||], _) ->
+                    V.err (J.error ~path:name "takes no fields, so it is written as a string")
+                | Some (_, ([| _ |] as converters), make) ->
+                    build name converters make [ ("", body) ]
+                | Some (_, converters, make) -> (
+                    match body with
+                    | V.Con { tag = 5; args = [| List parts |]; _ }
+                      when Array.length parts = Array.length converters ->
+                        build name converters make
+                          (Array.to_list (Array.mapi (fun i p -> (string_of_int i, p)) parts))
+                    | V.Con { tag = 5; args = [| List parts |]; _ } ->
+                        V.err
+                          (J.error ~path:name
+                             (Printf.sprintf "expected %d fields, found %d"
+                                (Array.length converters) (Array.length parts)))
+                    | body -> inside name (J.expected "an array of fields" body)))
+            | v -> J.expected "a string or an object with one key" v));
     (* Decodes a record: [fields] holds each field's name and [from_json], in declaration
        order, and [make] builds the record from their values. *)
     with_rt "json.record" (fun rt ->

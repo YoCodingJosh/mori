@@ -300,6 +300,7 @@ let%expect_test "fixes leave code that resolves" =
       \  fn norm(self) -> Int { 0 }\n\
       \  fn zero() -> P { P { x: 0 } }\n\
        }\n";
+      "var sum = 0\ncomptime for x in [1, 2] {\n  sum += x\n}\n";
     ];
   [%expect
     {|
@@ -355,6 +356,11 @@ let%expect_test "fixes leave code that resolves" =
 
       fn P.norm(self) -> Int { 0 }
       fn P.zero() -> P { P { x: 0 } }
+    E0098 ->
+    var sum = 0
+    for x in [1, 2] {
+      sum += x
+    }
     |}]
 
 let%expect_test "a header that does not match its file is fixed in that file" =

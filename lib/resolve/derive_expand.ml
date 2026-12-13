@@ -188,8 +188,79 @@ let impl_for (prog : P.t) (d : derive_item) ~(protocol : Def.t) ~(target : Def.t
     pub = None;
   }
 
+(** {1 Where `comptime for` may go} *)
+
+let misplaced_loop (prog : P.t) (m : P.module_) (s : stmt) =
+  let keyword = "comptime " in
+  let n = String.length keyword in
+  let fixes =
+    if
+      s.span.start + n <= String.length m.src.text && String.sub m.src.text s.span.start n = keyword
+    then
+      [
+        Diagnostic.fix "make it a loop that runs: remove `comptime`"
+          [ Diagnostic.replace { s.span with stop = s.span.start + n } "" ];
+      ]
+    else []
+  in
+  P.report prog
+    (Diagnostic.error Codes.comptime_loop s.span
+       "`comptime for` runs only over `T.fields`, in a derive"
+       ~label:"not a derive's loop over its type's fields"
+       ~notes:
+         [
+           "`comptime for field in T.fields { ... }` copies its body once per field of the type \
+            that asks for a `derive P for T` (D0034)";
+         ]
+       ~fixes)
+
+(* Reports each `comptime for` in [m] that is not a derive function's loop over `T.fields`,
+   outside any other such loop: expansion copies only those. *)
+let check_loops (prog : P.t) (m : P.module_) =
+  let inspect ~derive_param =
+    let rec on_stmts allowed (map : Ast_map.t) (stmts : stmt list) =
+      List.iter
+        (fun (s : stmt) ->
+          match (s.stmt, derive_param) with
+          | S_for { comptime = true; body; _ }, Some type_param
+            when allowed && Option.is_some (fields_loop ~type_param s) ->
+              ignore (Ast_map.body (walker false) body)
+          | S_for { comptime = true; _ }, (Some _ | None) -> misplaced_loop prog m s
+          | ( ( S_for _ | S_let _ | S_var _ | S_assign _ | S_jump _ | S_assert _ | S_forall _
+              | S_expr _ | S_error ),
+              (Some _ | None) ) ->
+              ())
+        stmts;
+      Ast_map.stmts map stmts
+    and walker allowed = { (Ast_map.respan Fun.id) with on_stmts = on_stmts allowed } in
+    walker true
+  in
+  let members ~derive_param ms =
+    List.iter (fun mem -> ignore (Ast_map.member (inspect ~derive_param) mem)) ms
+  in
+  List.iter
+    (function
+      | Top_stmt s ->
+          ignore ((inspect ~derive_param:None).on_stmts (inspect ~derive_param:None) [ s ])
+      | Top_item { item; _ } -> (
+          match item with
+          | I_fn f -> ignore (Ast_map.fn_def (inspect ~derive_param:None) f)
+          | I_derive { target; members = ms; _ } -> members ~derive_param:(Some target.text) ms
+          | I_protocol { members = ms; _ }
+          | I_impl { members = ms; _ }
+          | I_extend { members = ms; _ }
+          | I_actor { members = ms; _ }
+          | I_extern { functions = ms; _ } ->
+              members ~derive_param:None ms
+          | I_test { test_body; _ } -> ignore (Ast_map.body (inspect ~derive_param:None) test_body)
+          | I_const { value; _ } ->
+              Option.iter (fun v -> ignore (Ast_map.expr (inspect ~derive_param:None) v)) value
+          | I_type _ | I_error -> ()))
+    m.file.top
+
 (** Expands every user-defined derive in [prog], adding each impl to its derive's module. *)
 let run (prog : P.t) =
+  List.iter (check_loops prog) prog.order;
   let derives = derive_items prog in
   let deriving (protocol : Def.t) =
     List.find_opt

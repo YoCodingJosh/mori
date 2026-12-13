@@ -82,7 +82,7 @@ let show_body (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
 
 (* `Json` for a record: an object of its fields, and back, checking them in declaration
    order (coverage.md, std/json). An option is its value or `null`. *)
-let json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
+let rec json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
   let k = L.known ctx in
   let subst t = Ty.subst (List.map2 (fun (p : Ty.param) a -> (p.pid, a)) decl.params args) t in
   let convert name ty value =
@@ -132,8 +132,48 @@ let json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
             L.prim span "json.record" [ List.hd xs; mk span (Ir.Tuple converters); make ])
       in
       mk span (Ir.Tuple [ to_json; from_json ])
-  | Variants _ | Opaque _ | Built_in | Other ->
-      Lbasic.unsupported span ("deriving `Json` for " ^ decl.def.name)
+  | Variants vs -> variants_json ctx span vs ~subst ~convert
+  | Opaque inner -> Dicts.for_type ctx span k.json (subst inner)
+  | Built_in | Other -> Ice.fail "Derive.json_dict: `%s` cannot derive `Json`" decl.def.name
+
+(* `Json` for a variant type (D0074): a constructor is its name, or an object from its name
+   to its field or its fields' array. One primitive builds each form, and one reads them
+   back, given each constructor's name, field converters and a function that builds it. *)
+and variants_json (ctx : L.t) span vs ~subst ~convert =
+  let to_json =
+    Lexpr.eta ctx span "to_json" [ Ty.Error ] (fun xs ->
+        let x = List.hd xs in
+        let case ((c : Def.t), tys) =
+          let parts =
+            List.mapi
+              (fun i ty ->
+                convert "to_json" (subst ty) (mk span (Ir.Proj { target = x; index = i })))
+              tys
+          in
+          ( Ir.Tag (L.con_info ctx.st c).con,
+            L.prim span "json.variant" [ L.string span c.name; mk span (Ir.Tuple parts) ] )
+        in
+        mk span (Ir.Switch { scrutinee = x; cases = List.map case vs; default = None }))
+  in
+  let spec ((c : Def.t), tys) =
+    let converters =
+      List.mapi
+        (fun i ty ->
+          Lexpr.eta ctx span (Printf.sprintf "field%d" i) [ Ty.Error ] (fun ws ->
+              convert "from_json" (subst ty) (List.hd ws)))
+        tys
+    in
+    let make =
+      Lexpr.eta ctx span "make" (List.map subst tys) (fun values ->
+          mk span (Ir.Construct { con = (L.con_info ctx.st c).con; args = values }))
+    in
+    mk span (Ir.Tuple [ L.string span c.name; mk span (Ir.Tuple converters); make ])
+  in
+  let from_json =
+    Lexpr.eta ctx span "from_json" [ Ty.Error ] (fun xs ->
+        L.prim span "json.variant_of" [ List.hd xs; mk span (Ir.Tuple (List.map spec vs)) ])
+  in
+  mk span (Ir.Tuple [ to_json; from_json ])
 
 (** The dictionary of the derived impl [i]. *)
 let dict (ctx : L.t) span (i : Proto.impl) =

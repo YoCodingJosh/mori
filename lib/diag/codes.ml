@@ -138,6 +138,9 @@ let derive_fields =
 
 let no_derive = { id = "E0097"; title = "derive of a protocol that nothing derives" }
 
+let comptime_loop =
+  { id = "E0098"; title = "`comptime for` outside a derive's loop over its fields" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -246,6 +249,7 @@ let all =
     comptime_failed;
     derive_fields;
     no_derive;
+    comptime_loop;
     plain_string_braces;
     unreachable_arm;
     catch_all;

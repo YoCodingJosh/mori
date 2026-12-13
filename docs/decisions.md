@@ -1435,3 +1435,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   million calls deep, such as a non-tail-recursive walk over a list that long, crashes
   and should loop instead. A compiled backend may change the limit; it is a property of
   the runtime, not of the language.
+
+## D0074 · The JSON form of a variant type
+
+- **Status:** proposed; Josh to confirm at the M7 gate
+- **Context:** `derive(Json)` is built in (D0057) and the prelude's `Result` derives it,
+  but only records and `Option` have a JSON form (coverage.md, std/json). A program that
+  encoded a `Result`, or derived `Json` for a variant type of its own, reached an internal
+  error. An opaque type had no form either.
+- **Decision:**
+  - A constructor without fields is its name as a string: `Dot` is `"Dot"`.
+  - A constructor with fields is an object with one key, its name. The value is the field
+    when there is one, and an array of the fields in order when there are several, since a
+    constructor's fields are positional (D0007): `Line(2)` is `{"Line": 2}` and
+    `Span(1, 4)` is `{"Span": [1, 4]}`. So `Ok(3)` is `{"Ok": 3}`.
+  - Decoding reads the same forms back, and fails naming the constructor and field.
+  - An opaque type's form is its value's (D0023): `Code("x7")` is `"x7"`.
+- **Consequences:** This is the "externally tagged" form that Rust's serde writes by
+  default, so other tools read it. A variant type's form changes if a constructor gains its
+  first field or a second one; a program with a stable format to keep should write its own
+  `impl Json`.

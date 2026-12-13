@@ -91,3 +91,40 @@ declaration order and says which one failed.
   {"title":"Dune","year":1965,"rating":4.4,"tags":["sf"]}
   {"title":"Draft","year":2026,"rating":null,"tags":[]}
   year: expected an integer, found a string
+
+A variant type's JSON is its constructor's name, or an object from the name to its field
+or its fields' array, and an opaque type's is its value's (D0074).
+
+  $ cat > variants.mori <<'MORI'
+  > import std/json
+  > 
+  > type Shape =
+  >   | Dot
+  >   | Line(Int)
+  >   | Span(Int, Int)
+  >   derive(Eq, Show, Json)
+  > 
+  > opaque type Code = String derive(Eq, Show, Json)
+  > 
+  > for shape in [Dot, Line(2), Span(1, 4)] {
+  >   let text = json.encode(shape)
+  >   let back: Result[Shape, json.Error] = json.decode(text)
+  >   print("#{text} #{back}")
+  > }
+  > let r: Result[Int, String] = Ok(3)
+  > print("#{json.encode(r)} #{json.encode(Code("x7"))}")
+  > for text in ["\"Nope\"", "{\"Line\": \"2\"}", "{\"Span\": [1]}", "\"Line\"", "{\"Dot\": 1}"] {
+  >   let back: Result[Shape, json.Error] = json.decode(text)
+  >   print("#{text} -> #{back}")
+  > }
+  > MORI
+  $ mori run variants.mori
+  "Dot" Ok(Dot)
+  {"Line":2} Ok(Line(2))
+  {"Span":[1,4]} Ok(Span(1, 4))
+  {"Ok":3} "x7"
+  "Nope" -> Err(`Nope` is not one of Dot, Line, Span)
+  {"Line": "2"} -> Err(Line: expected an integer, found a string)
+  {"Span": [1]} -> Err(Span: expected 2 fields, found 1)
+  "Line" -> Err(Line: its fields are missing)
+  {"Dot": 1} -> Err(Dot: takes no fields, so it is written as a string)
