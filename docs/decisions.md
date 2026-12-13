@@ -1438,7 +1438,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0074 · The JSON form of a variant type
 
-- **Status:** proposed; Josh to confirm at the M7 gate
+- **Status:** accepted; Josh approved it at the M7 gate
 - **Context:** `derive(Json)` is built in (D0057) and the prelude's `Result` derives it,
   but only records and `Option` have a JSON form (coverage.md, std/json). A program that
   encoded a `Result`, or derived `Json` for a variant type of its own, reached an internal
