@@ -3,7 +3,7 @@
    dictionary (D0071): constructors by their order in the declaration, then their fields;
    records, tuples and lists field by field. A Float orders by IEEE 754's total order, so
    sorting by one never fails, and equals by IEEE 754's `==`. A map equals another with the
-   same entries in any order. *)
+   same entries in any order, and orders by its entries in key order. *)
 
 module V = Value
 
@@ -15,27 +15,39 @@ let total_float (x : float) (y : float) =
   in
   Int64.compare (key x) (key y)
 
-let rec compare (a : V.t) (b : V.t) =
+(* [compare], except that with [keys] two floats equal by `==` are the same, so a map's
+   index agrees with equality on `0.0` and `-0.0`. *)
+let rec order ~keys (a : V.t) (b : V.t) =
   match (a, b) with
   | Unit, Unit -> 0
   | Bool x, Bool y -> Bool.compare x y
   | Int x, Int y -> Int64.compare x y
   | Sized (U64, x), Sized (_, y) -> Int64.unsigned_compare x y
   | Sized (_, x), Sized (_, y) -> Int64.compare x y
-  | Float x, Float y -> total_float x y
+  | Float x, Float y -> if keys && x = y then 0 else total_float x y
   | Str x, Str y | Bytes x, Bytes y -> String.compare x y
   | Decimal x, Decimal y -> Decimal.compare x y
   | Big x, Big y -> Z.compare x y
   | Duration x, Duration y | Instant x, Instant y -> Int64.compare x y
-  | Con x, Con y -> if x.tag <> y.tag then Int.compare x.tag y.tag else arrays x.args y.args
-  | Record x, Record y -> arrays x.fields y.fields
-  | Tuple x, Tuple y | List x, List y -> arrays x y
+  | Con x, Con y -> if x.tag <> y.tag then Int.compare x.tag y.tag else arrays ~keys x.args y.args
+  | Record x, Record y -> arrays ~keys x.fields y.fields
+  | Tuple x, Tuple y -> arrays ~keys x y
+  | List x, List y -> arrays ~keys (Pvec.to_array x) (Pvec.to_array y)
   | Range x, Range y ->
       let c = Int64.compare x.start y.start in
       if c <> 0 then c else Int64.compare x.stop y.stop
   | Map x, Map y ->
-      let c = arrays x.keys y.keys in
-      if c <> 0 then c else arrays x.values y.values
+      (* By entries in key order, so two maps with the same entries order as equal. *)
+      let sorted (m : V.map) =
+        Array.of_list
+          (List.map
+             (fun (k, pos) ->
+               match Pvec.get m.entries pos with
+               | Some (_, v) -> V.Tuple [| k; v |]
+               | None -> Mori_diag.Ice.fail "Compare.order: a map's index names a removed entry")
+             (Ptree.to_list m.index))
+      in
+      arrays ~keys (sorted x) (sorted y)
   | Handle x, Handle y -> Stdlib.compare x y
   | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _ | Duration _
       | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _
@@ -44,27 +56,38 @@ let rec compare (a : V.t) (b : V.t) =
       Mori_diag.Ice.fail "Compare.compare: values of different kinds, or functions"
 
 (* Lexicographic, a shorter prefix first. *)
-and arrays x y =
+and arrays ~keys x y =
   let n = Array.length x and m = Array.length y in
   let rec go i =
     if i = n || i = m then Int.compare n m
     else
-      let c = compare x.(i) y.(i) in
+      let c = order ~keys x.(i) y.(i) in
       if c <> 0 then c else go (i + 1)
   in
   go 0
+
+let compare = order ~keys:false
+
+(** The order of a map's keys. *)
+let key = order ~keys:true
 
 let rec equal (a : V.t) (b : V.t) =
   match (a, b) with
   | Float x, Float y -> x = y
   | Con x, Con y -> x.tag = y.tag && all_equal x.args y.args
   | Record x, Record y -> all_equal x.fields y.fields
-  | Tuple x, Tuple y | List x, List y -> all_equal x y
+  | Tuple x, Tuple y -> all_equal x y
+  | List x, List y -> Pvec.length x = Pvec.length y && all_equal (Pvec.to_array x) (Pvec.to_array y)
   | Map x, Map y ->
-      Array.length x.keys = Array.length y.keys
-      && Array.for_all2
-           (fun k v -> match find y k with Some w -> equal v w | None -> false)
-           x.keys x.values
+      x.size = y.size
+      && Pvec.fold_left
+           (fun same entry ->
+             same
+             &&
+             match entry with
+             | Some (k, v) -> ( match find y k with Some w -> equal v w | None -> false)
+             | None -> true)
+           true x.entries
   | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _ | Duration _
       | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _
       | Native _ | Regex _ | Match _ ),
@@ -74,9 +97,7 @@ let rec equal (a : V.t) (b : V.t) =
 and all_equal x y = Array.length x = Array.length y && Array.for_all2 equal x y
 
 (** The value under [key] in [m]. *)
-and find (m : V.map) key =
-  let n = Array.length m.keys in
-  let rec go i =
-    if i = n then None else if equal m.keys.(i) key then Some m.values.(i) else go (i + 1)
-  in
-  go 0
+and find (m : V.map) k =
+  match Ptree.find key k m.index with
+  | Some pos -> ( match Pvec.get m.entries pos with Some (_, v) -> Some v | None -> None)
+  | None -> None

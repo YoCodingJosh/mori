@@ -238,7 +238,7 @@ let entries : entry list =
       pure "Bytes.to_list()"
         (A1
            (fun b ->
-             V.List
+             V.list
                (Array.init
                   (String.length (bytes b))
                   (fun i -> V.Sized (U8, Int64.of_int (Char.code (bytes b).[i]))))));

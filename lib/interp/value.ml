@@ -1,7 +1,8 @@
 (* The interpreter's values. A value is immutable, except a closure's code, which is
    filled in once its function has been compiled. Numbers keep their kind, so arithmetic
-   checks overflow at the right width and a value shows as its type does. A list is an
-   array that no one changes after it is made; adding to one copies it. *)
+   checks overflow at the right width and a value shows as its type does. Lists and maps
+   are persistent: changing one makes a new one that shares most of the old (Pvec,
+   Ptree). *)
 
 type t =
   | Unit
@@ -18,7 +19,7 @@ type t =
   | Con of { tag : int; name : string; args : t array }
   | Record of { type_name : string; fields : t array }
   | Tuple of t array
-  | List of t array
+  | List of t Pvec.t
   | Map of map
   | Range of { start : int64; stop : int64 }  (** [stop] excluded *)
   | Closure of closure
@@ -34,8 +35,10 @@ and regex = {
   names : (string * int) list;  (** each capture's group number *)
 }
 
-and map = { keys : t array; values : t array }
-(** Entries in insertion order. *)
+and map = { entries : (t * t) option Pvec.t; index : (t, int) Ptree.t; size : int }
+(** A map keeps its entries in insertion order, each at a position in [entries], and finds a key's
+    position through [index], ordered by Compare.key (Vmap). A removed entry leaves [None] behind
+    until the map is compacted. *)
 
 and closure = { arity : int; frame_size : int; captured : t array; code : code; name : string }
 and code = { mutable run : frame -> t }
@@ -97,8 +100,12 @@ let wrong what (v : t) =
 let to_bool = function Bool b -> b | v -> wrong "a Bool" v
 let to_int = function Int n -> n | v -> wrong "an Int" v
 let to_string = function Str s -> s | v -> wrong "a String" v
-let to_list = function List xs -> xs | v -> wrong "a List" v
-let of_list xs = List (Array.of_list xs)
+
+(* A list's elements, copied out: for work that visits each of them anyway. *)
+let to_list = function List xs -> Pvec.to_array xs | v -> wrong "a List" v
+let to_vec = function List xs -> xs | v -> wrong "a List" v
+let list items = List (Pvec.of_array items)
+let of_list xs = List (Pvec.of_list xs)
 let some v = Con { tag = 0; name = "Some"; args = [| v |] }
 let none = Con { tag = 1; name = "None"; args = [||] }
 let of_option = function Some v -> some v | None -> none

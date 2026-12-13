@@ -1,0 +1,149 @@
+(* Persistent vectors: the radix-balanced tries of Clojure's PersistentVector. A vector is a
+   tree of 32-wide nodes holding every element but the last few, which sit in a separate
+   tail. Reading or replacing an element walks log32(n) nodes, about four for a million
+   elements, and copies only that path; appending usually copies just the tail. So a
+   program that updates a list in a loop pays per update for the path, not for the list.
+
+   Nodes hold as many children as they have, rather than 32 with gaps, so a node is never
+   wider than it needs to be. *)
+
+let bits = 5
+let width = 1 lsl bits
+let mask = width - 1
+
+type 'a node = Leaf of 'a array | Branch of 'a node array
+
+type 'a t = {
+  size : int;
+  shift : int;  (** how far the root's index digit is shifted: 5 for a root over leaves *)
+  root : 'a node;  (** every element before the tail *)
+  tail : 'a array;  (** the last 1 to 32 elements, or none when the vector is empty *)
+}
+
+let empty = { size = 0; shift = bits; root = Branch [||]; tail = [||] }
+let length v = v.size
+let is_empty v = v.size = 0
+
+(* The index of the tail's first element: the tree holds whole leaves only. *)
+let tail_offset size = if size < width then 0 else ((size - 1) lsr bits) lsl bits
+
+let get v i =
+  if i < 0 || i >= v.size then invalid_arg "Pvec.get"
+  else if i >= tail_offset v.size then v.tail.(i - tail_offset v.size)
+  else
+    let rec down node level =
+      match node with
+      | Branch children -> down children.((i lsr level) land mask) (level - bits)
+      | Leaf items -> items.(i land mask)
+    in
+    down v.root v.shift
+
+let set v i x =
+  if i < 0 || i >= v.size then invalid_arg "Pvec.set"
+  else if i >= tail_offset v.size then begin
+    let tail = Array.copy v.tail in
+    tail.(i - tail_offset v.size) <- x;
+    { v with tail }
+  end
+  else
+    let rec down node level =
+      match node with
+      | Branch children ->
+          let j = (i lsr level) land mask in
+          let children = Array.copy children in
+          children.(j) <- down children.(j) (level - bits);
+          Branch children
+      | Leaf items ->
+          let items = Array.copy items in
+          items.(i land mask) <- x;
+          Leaf items
+    in
+    { v with root = down v.root v.shift }
+
+(* A chain of single-child branches from [level] down to [leaf]. *)
+let rec path level leaf = if level = 0 then leaf else Branch [| path (level - bits) leaf |]
+
+let snoc a x =
+  let n = Array.length a in
+  let b = Array.make (n + 1) x in
+  Array.blit a 0 b 0 n;
+  b
+
+(* Puts a full tail into the tree, whose last element will be at index [last]. *)
+let rec push_tail last level node leaf =
+  match node with
+  | Branch children ->
+      let j = (last lsr level) land mask in
+      if level = bits then Branch (snoc children leaf)
+      else if j < Array.length children then begin
+        let children = Array.copy children in
+        children.(j) <- push_tail last (level - bits) children.(j) leaf;
+        Branch children
+      end
+      else Branch (snoc children (path (level - bits) leaf))
+  | Leaf _ -> invalid_arg "Pvec.push_tail: a leaf above the bottom"
+
+let push v x =
+  if Array.length v.tail < width then { v with size = v.size + 1; tail = snoc v.tail x }
+  else
+    let leaf = Leaf v.tail in
+    let leaves_after = v.size lsr bits in
+    let root, shift =
+      if leaves_after > 1 lsl v.shift then (Branch [| v.root; path v.shift leaf |], v.shift + bits)
+      else (push_tail (v.size - 1) v.shift v.root leaf, v.shift)
+    in
+    { size = v.size + 1; shift; root; tail = [| x |] }
+
+(* Groups [nodes] into branches of up to 32. *)
+let group nodes =
+  let n = Array.length nodes in
+  Array.init
+    ((n + width - 1) / width)
+    (fun g -> Branch (Array.sub nodes (g * width) (min width (n - (g * width)))))
+
+let of_array a =
+  let size = Array.length a in
+  if size = 0 then empty
+  else
+    let off = tail_offset size in
+    let tail = Array.sub a off (size - off) in
+    let leaves = Array.init (off / width) (fun l -> Leaf (Array.sub a (l * width) width)) in
+    let rec build nodes shift =
+      if Array.length nodes <= width then (Branch nodes, shift)
+      else build (group nodes) (shift + bits)
+    in
+    let root, shift = build leaves bits in
+    { size; shift; root; tail }
+
+let to_array v =
+  if v.size = 0 then [||]
+  else
+    let out = Array.make v.size v.tail.(0) in
+    let pos = ref 0 in
+    let rec walk = function
+      | Leaf items ->
+          Array.blit items 0 out !pos (Array.length items);
+          pos := !pos + Array.length items
+      | Branch children -> Array.iter walk children
+    in
+    walk v.root;
+    Array.blit v.tail 0 out !pos (Array.length v.tail);
+    out
+
+let of_list l = of_array (Array.of_list l)
+let to_list v = Array.to_list (to_array v)
+
+let iter f v =
+  let rec walk = function
+    | Leaf items -> Array.iter f items
+    | Branch children -> Array.iter walk children
+  in
+  walk v.root;
+  Array.iter f v.tail
+
+let fold_left f init v =
+  let acc = ref init in
+  iter (fun x -> acc := f !acc x) v;
+  !acc
+
+let last v = if v.size = 0 then None else Some v.tail.(Array.length v.tail - 1)

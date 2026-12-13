@@ -316,14 +316,14 @@ and loop ev sc var collection body =
   fun f ->
     (try
        match collection f with
-       | List xs -> Array.iter (step f) xs
+       | List xs -> Pvec.iter (step f) xs
        | Range { start; stop } ->
            let n = ref start in
            while !n < stop do
              step f (V.Int !n);
              n := Int64.succ !n
            done
-       | Map m -> Array.iteri (fun k key -> step f (V.Tuple [| key; m.values.(k) |])) m.keys
+       | Map m -> Vmap.iter (fun key value -> step f (V.Tuple [| key; value |])) m
        | v -> V.wrong "a list, a range or a map" v
      with V.Break -> ());
     V.Unit

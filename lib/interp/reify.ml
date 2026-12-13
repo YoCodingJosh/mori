@@ -27,13 +27,9 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
       mk (Construct { con = { con_name = name; tag; type_name = "" }; args = all args })
   | Record { type_name; fields } -> mk (Record { type_name; fields = all fields })
   | Tuple vs -> mk (Tuple (all vs))
-  | List vs -> prim "List.of" (all vs)
-  | Map { keys; values } ->
-      prim "Map.of"
-        (List.concat
-           (List.map2
-              (fun k v -> [ expr span k; expr span v ])
-              (Array.to_list keys) (Array.to_list values)))
+  | List vs -> prim "List.of" (all (Pvec.to_array vs))
+  | Map m ->
+      prim "Map.of" (List.concat_map (fun (k, v) -> [ expr span k; expr span v ]) (Vmap.to_list m))
   | Range { start; stop } -> prim "Range.exclusive" [ lit (Int start); lit (Int stop) ]
   | Regex r ->
       let slash = String.rindex r.source '/' in

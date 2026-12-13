@@ -29,11 +29,7 @@ let all_ok convert items ~path =
   go [] 0 items
 
 let tuple = function V.Tuple xs -> xs | v -> V.wrong "a tuple" v
-
-let object_of (pairs : (V.t * V.t) list) =
-  J.con 6 "Object"
-    (V.Map
-       { keys = Array.of_list (List.map fst pairs); values = Array.of_list (List.map snd pairs) })
+let object_of (pairs : (V.t * V.t) list) = J.con 6 "Object" (V.Map (Vmap.of_list pairs))
 
 (* A decoding error from inside constructor or field [name]. *)
 let inside name = function
@@ -62,29 +58,35 @@ let entries : entry list =
     pure "String.to_json" (A1 (fun s -> J.con 4 "String" s));
     pure "String.from_json" (A1 J.string_of);
     with_rt "List.to_json" (fun rt ->
-        A2 (fun d xs -> J.con 5 "Array" (V.List (Array.map (to_json rt d) (V.to_list xs)))));
+        A2 (fun d xs -> J.con 5 "Array" (V.list (Array.map (to_json rt d) (V.to_list xs)))));
     with_rt "List.from_json" (fun rt ->
         A2
           (fun d v ->
             match v with
             | V.Con { tag = 5; args = [| List items |]; _ } ->
-                all_ok (from_json rt d) (Array.to_list items) ~path:(Printf.sprintf "[%d]")
+                all_ok (from_json rt d) (Pvec.to_list items) ~path:(Printf.sprintf "[%d]")
             | v -> J.expected "an array" v));
     with_rt "Map.to_json" (fun rt ->
         A3
           (fun _ d m ->
             match m with
             | V.Map m ->
-                J.con 6 "Object" (V.Map { m with values = Array.map (to_json rt d) m.values })
+                J.con 6 "Object"
+                  (V.Map
+                     (Vmap.of_list (List.map (fun (k, v) -> (k, to_json rt d v)) (Vmap.to_list m))))
             | v -> V.wrong "a Map" v));
     with_rt "Map.from_json" (fun rt ->
         A3
           (fun _ d v ->
             match v with
             | V.Con { tag = 6; args = [| Map m |]; _ } -> (
-                let keys = Array.to_list (Array.map V.to_string m.keys) in
-                match all_ok (from_json rt d) (Array.to_list m.values) ~path:(List.nth keys) with
-                | V.Con { tag = 0; args = [| List values |]; _ } -> V.ok (V.Map { m with values })
+                let entries = Vmap.to_list m in
+                let keys = List.map (fun (k, _) -> V.to_string k) entries in
+                match all_ok (from_json rt d) (List.map snd entries) ~path:(List.nth keys) with
+                | V.Con { tag = 0; args = [| List values |]; _ } ->
+                    V.ok
+                      (V.Map
+                         (Vmap.of_list (List.combine (List.map fst entries) (Pvec.to_list values))))
                 | e -> e)
             | v -> J.expected "an object" v));
     (* An option is its value, or null. *)
@@ -106,12 +108,7 @@ let entries : entry list =
       (An
          (fun kvs ->
            let n = Array.length kvs / 2 in
-           J.con 6 "Object"
-             (V.Map
-                {
-                  keys = Array.init n (fun i -> kvs.(2 * i));
-                  values = Array.init n (fun i -> kvs.((2 * i) + 1));
-                })));
+           object_of (List.init n (fun i -> (kvs.(2 * i), kvs.((2 * i) + 1))))));
     (* A variant type's constructor (D0074), from its name and its fields' JSON. *)
     pure "json.variant"
       (A2
@@ -119,7 +116,7 @@ let entries : entry list =
            match tuple parts with
            | [||] -> J.con 4 "String" name
            | [| part |] -> object_of [ (name, part) ]
-           | parts -> object_of [ (name, J.con 5 "Array" (V.List parts)) ]));
+           | parts -> object_of [ (name, J.con 5 "Array" (V.list parts)) ]));
     (* Reads a constructor back from any form "json.variant" writes. Each of [specs] holds
        a constructor's name, field converters and a function that builds it. *)
     with_rt "json.variant_of" (fun rt ->
@@ -158,8 +155,12 @@ let entries : entry list =
                 | Some (_, [||], make) -> build name [||] make []
                 | Some _ -> V.err (J.error ~path:name "its fields are missing")
                 | None -> unknown name)
-            | V.Con { tag = 6; args = [| Map { keys = [| Str name |]; values = [| body |] } |]; _ }
-              -> (
+            | V.Con { tag = 6; args = [| Map ({ size = 1; _ } as m) |]; _ } -> (
+                let name, body =
+                  match Vmap.to_list m with
+                  | [ (k, body) ] -> (V.to_string k, body)
+                  | _ -> Mori_diag.Ice.fail "json.variant_of: a map of one entry has another count"
+                in
                 match find name with
                 | None -> unknown name
                 | Some (_, [||], _) ->
@@ -169,14 +170,14 @@ let entries : entry list =
                 | Some (_, converters, make) -> (
                     match body with
                     | V.Con { tag = 5; args = [| List parts |]; _ }
-                      when Array.length parts = Array.length converters ->
+                      when Pvec.length parts = Array.length converters ->
                         build name converters make
-                          (Array.to_list (Array.mapi (fun i p -> (string_of_int i, p)) parts))
+                          (List.mapi (fun i p -> (string_of_int i, p)) (Pvec.to_list parts))
                     | V.Con { tag = 5; args = [| List parts |]; _ } ->
                         V.err
                           (J.error ~path:name
                              (Printf.sprintf "expected %d fields, found %d"
-                                (Array.length converters) (Array.length parts)))
+                                (Array.length converters) (Pvec.length parts)))
                     | body -> inside name (J.expected "an array of fields" body)))
             | v -> J.expected "a string or an object with one key" v));
     (* Decodes a record: [fields] holds each field's name and [from_json], in declaration

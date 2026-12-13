@@ -36,14 +36,9 @@ let rec of_yojson (j : Yojson.Safe.t) : V.t =
       | None -> con 3 "Float" (V.Float (float_of_string s)))
   | `Float f -> con 3 "Float" (V.Float f)
   | `String s -> con 4 "String" (V.Str s)
-  | `List items -> con 5 "Array" (V.List (Array.of_list (List.map of_yojson items)))
+  | `List items -> con 5 "Array" (V.of_list (List.map of_yojson items))
   | `Assoc fields ->
-      con 6 "Object"
-        (V.Map
-           {
-             keys = Array.of_list (List.map (fun (k, _) -> V.Str k) fields);
-             values = Array.of_list (List.map (fun (_, v) -> of_yojson v) fields);
-           })
+      con 6 "Object" (V.Map (Vmap.of_list (List.map (fun (k, v) -> (V.Str k, of_yojson v)) fields)))
 
 (** [text] as a `json.Value`, or the error. *)
 let parse text =
@@ -87,17 +82,17 @@ let rec encode (b : Buffer.t) (v : V.t) =
         (fun i item ->
           if i > 0 then Buffer.add_char b ',';
           encode b item)
-        items;
+        (Pvec.to_array items);
       Buffer.add_char b ']'
   | Con { tag = 6; args = [| Map m |]; _ } ->
       Buffer.add_char b '{';
-      Array.iteri
-        (fun i k ->
+      List.iteri
+        (fun i (k, v) ->
           if i > 0 then Buffer.add_char b ',';
           Buffer.add_string b (quote (V.to_string k));
           Buffer.add_char b ':';
-          encode b m.values.(i))
-        m.keys;
+          encode b v)
+        (Vmap.to_list m);
       Buffer.add_char b '}'
   | v -> V.wrong "a json.Value" v
 

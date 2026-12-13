@@ -44,11 +44,10 @@ let rec value (v : V.t) =
   | Con { name; args; _ } -> name ^ "(" ^ list (Array.to_list args) ^ ")"
   | Record { type_name; fields } -> type_name ^ "(" ^ list (Array.to_list fields) ^ ")"
   | Tuple vs -> "(" ^ list (Array.to_list vs) ^ ")"
-  | List vs -> "[" ^ list (Array.to_list vs) ^ "]"
-  | Map { keys; values } ->
+  | List vs -> "[" ^ list (Pvec.to_list vs) ^ "]"
+  | Map m ->
       "%{"
-      ^ String.concat ", "
-          (Array.to_list (Array.map2 (fun k v -> value k ^ ": " ^ value v) keys values))
+      ^ String.concat ", " (List.map (fun (k, v) -> value k ^ ": " ^ value v) (Vmap.to_list m))
       ^ "}"
   | Range { start; stop } -> Printf.sprintf "%Ld..<%Ld" start stop
   | Closure { name; _ } | Native { name; _ } -> "<fn " ^ name ^ ">"

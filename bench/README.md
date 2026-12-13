@@ -25,27 +25,30 @@ dune build --profile release
 
 ## Results
 
-Taken on 2026-12-13 at M7, against CPython 3.14 running the repository's Python versions,
-with `loops.py` changed to take the same sizes. Times are wall-clock seconds on one
-Linux machine, so compare the ratios rather than the numbers.
+Wall-clock seconds on one Linux machine, against CPython 3.14 running the repository's
+Python versions, with `loops.py` changed to take the same sizes. Compare the ratios rather
+than the numbers. The M7 column is from the gate, when a list was an array that every
+update copied; the next is after lists and maps became persistent (Pvec, Ptree, Vmap).
 
-| Benchmark   | Input                             | Mori                | Python 3.14 |
-| ----------- | --------------------------------- | ------------------- | ----------- |
-| fibonacci   | 37                                | 7.97                | 2.58        |
-| loops       | 40, 100 × 100,000                 | 0.41                | 0.30        |
-| loops       | 40, 1,000 × 10,000                | 20.48               | 0.29        |
-| levenshtein | the first 60 words of `input.txt` | 0.92                | 0.50        |
-| levenshtein | all 88 words of `input.txt`       | stopped after 100 s | 44.63       |
+| Benchmark   | Input                             | Mori at M7          | Mori now | Python 3.14 |
+| ----------- | --------------------------------- | ------------------- | -------- | ----------- |
+| fibonacci   | 37                                | 7.97                | 7.65     | 2.58        |
+| loops       | 40, 100 × 100,000                 | 0.41                | 0.50     | 0.30        |
+| loops       | 40, 1,000 × 10,000                | 20.48               | 0.53     | 0.29        |
+| loops       | 40, 10,000 × 1,000                | not run             | 0.64     | not run     |
+| levenshtein | the first 60 words of `input.txt` | 0.92                | 1.05     | 0.50        |
+| levenshtein | all 88 words of `input.txt`       | stopped after 100 s | 73.96    | 44.63       |
 
 ## What they show
 
-- **Updating a list element copies the list.** Both `loops` runs make 10⁷ updates, but
-  the run over a 1,000-element list is 50 times slower than the one over 100 elements:
-  `xs[i] = v` lowers to `List.set`, which copies the array. levenshtein's words in
-  `input.txt` run to 750 characters, so each row update copies 750 elements and the full
-  input does not finish. `xs.append(v)` and `Map.set` copy too, and a `Map` finds a key
-  by a linear scan, so building a list or a map in a loop is quadratic. The corpus's
-  inputs are small enough not to notice.
+- **Updates no longer copy.** A list is a persistent vector: reading or replacing an
+  element walks about log32(n) nodes and copies only that path, and appending usually
+  copies only a tail of at most 32 elements. A map keeps its entries in insertion order in
+  such a vector and finds a key's position through a balanced tree, so a lookup or an
+  update is O(log n). `loops` now takes the same time whatever the list's length, and
+  levenshtein's full input, whose rows are 750 elements long, finishes. Small lists pay a
+  little for the tree: the 100-element `loops` run is slower than when every update
+  copied 100 elements.
 - **Calls and arithmetic are about 3 times slower than CPython's.** Likely causes: every
   `Int` is a boxed `int64` inside a boxed constructor, `return` raises an OCaml
   exception, and each call allocates a fresh array for its locals.

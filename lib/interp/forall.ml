@@ -107,7 +107,7 @@ let rec draw r size (g : gen) : V.t =
         (String.concat ""
            (List.init (below r (1 + (size / 8))) (fun _ -> pieces.(below r (Array.length pieces)))))
   | Bool -> V.Bool (below r 2 = 1)
-  | List g -> V.List (Array.init (below r (1 + (size / 4))) (fun _ -> draw r size g))
+  | List g -> V.list (Array.init (below r (1 + (size / 4))) (fun _ -> draw r size g))
   | Option g -> if below r 4 = 0 then V.none else V.some (draw r size g)
   | Tuple gs -> V.Tuple (Array.of_list (List.map (draw r size) gs))
   | From_range (start, stop) ->
@@ -148,24 +148,25 @@ let rec smaller (g : gen) (v : V.t) : V.t list =
         :: List.init n (fun i -> V.Str (String.concat "" (List.filteri (fun j _ -> j <> i) parts)))
         )
   | Bool, Bool true -> [ V.Bool false ]
-  | List g, List xs ->
+  | List g, List vec ->
+      let xs = Pvec.to_array vec in
       let n = Array.length xs in
       if n = 0 then []
       else
         distinct
           ([
-             V.List [||];
-             V.List (Array.sub xs 0 (n / 2));
-             V.List (Array.sub xs (n / 2) (n - (n / 2)));
+             V.list [||];
+             V.list (Array.sub xs 0 (n / 2));
+             V.list (Array.sub xs (n / 2) (n - (n / 2)));
            ]
-          @ List.init n (fun i -> V.List (without i xs))
+          @ List.init n (fun i -> V.list (without i xs))
           @ List.concat
               (List.init n (fun i ->
                    List.map
                      (fun c ->
                        let ys = Array.copy xs in
                        ys.(i) <- c;
-                       V.List ys)
+                       V.list ys)
                      (smaller g xs.(i)))))
   | Option _, Con { tag = 1; _ } -> []
   | Option g, Con { args = [| x |]; _ } -> V.none :: List.map V.some (smaller g x)
@@ -197,7 +198,7 @@ let gen_of (source : V.t) : gen =
   match source with
   | Tuple [| Str "type"; Str text |] -> parse_type text
   | Tuple [| Str "in"; Range { start; stop } |] -> From_range (start, stop)
-  | Tuple [| Str "in"; List vs |] -> From_list vs
+  | Tuple [| Str "in"; List vs |] -> From_list (Pvec.to_array vs)
   | v -> V.wrong "a forall source" v
 
 type failure = { values : V.t array; crashed : Rt.crashed }

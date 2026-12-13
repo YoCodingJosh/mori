@@ -54,7 +54,7 @@ let version text =
                   name = "Pre";
                   args =
                     [|
-                      V.List
+                      V.list
                         (Array.of_list
                            (List.map identifier
                               (String.split_on_char '.'

@@ -144,14 +144,13 @@ let show_list rt dict xs =
   "[" ^ String.concat ", " (Array.to_list (Array.map (debug_with rt dict) xs)) ^ "]"
 
 let show_map rt kdict vdict (m : V.map) =
-  if Array.length m.keys = 0 then "{}"
+  if m.size = 0 then "{}"
   else
     "{"
     ^ String.concat ", "
-        (Array.to_list
-           (Array.mapi
-              (fun i k -> debug_with rt kdict k ^ ": " ^ debug_with rt vdict m.values.(i))
-              m.keys))
+        (List.map
+           (fun (k, v) -> debug_with rt kdict k ^ ": " ^ debug_with rt vdict v)
+           (Vmap.to_list m))
     ^ "}"
 
 (** {1 Numbers} *)
@@ -235,35 +234,22 @@ let pow at (a : V.t) (b : V.t) : V.t =
 
 let index_crash at i n = V.crash at "index %Ld is out of bounds for a list of length %d" i n
 
+(* Reading, replacing and appending touch a list's path, not all of it (Pvec), so these
+   take the vector itself rather than its elements copied out. *)
+let in_bounds xs (i : int64) = i >= 0L && i < Int64.of_int (Pvec.length xs)
+
 let list_index at xs (i : int64) =
-  let n = Array.length xs in
-  if i < 0L || i >= Int64.of_int n then index_crash at i n else xs.(Int64.to_int i)
+  if in_bounds xs i then Pvec.get xs (Int64.to_int i) else index_crash at i (Pvec.length xs)
 
 let list_get xs (i : int64) =
-  if i < 0L || i >= Int64.of_int (Array.length xs) then V.none else V.some xs.(Int64.to_int i)
+  if in_bounds xs i then V.some (Pvec.get xs (Int64.to_int i)) else V.none
 
 let clamp n (count : int64) =
   if count < 0L then 0 else if count > Int64.of_int n then n else Int64.to_int count
 
-let map_find (m : V.map) key = Compare.find m key
-
-let map_set (m : V.map) key value : V.map =
-  let n = Array.length m.keys in
-  let rec go i =
-    if i = n then
-      { V.keys = Array.append m.keys [| key |]; values = Array.append m.values [| value |] }
-    else if Compare.equal m.keys.(i) key then begin
-      let values = Array.copy m.values in
-      values.(i) <- value;
-      { m with values }
-    end
-    else go (i + 1)
-  in
-  go 0
-
-let map_of_pairs pairs =
-  List.fold_left (fun m (k, v) -> map_set m k v) { V.keys = [||]; values = [||] } pairs
-
+let map_find = Vmap.find
+let map_set = Vmap.set
+let map_of_pairs = Vmap.of_list
 let to_map = function V.Map m -> m | v -> V.wrong "a Map" v
 
 let range_list (v : V.t) =
@@ -271,7 +257,7 @@ let range_list (v : V.t) =
   | Range { start; stop } ->
       let n = max 0 (Int64.to_int (Int64.sub stop start)) in
       Array.init n (fun i -> V.Int (Int64.add start (Int64.of_int i)))
-  | List xs -> xs
+  | List xs -> Pvec.to_array xs
   | v -> V.wrong "a range or a list" v
 
 (* A stable sort by [key], which a [Ord] compares. *)
@@ -484,63 +470,56 @@ let entries : entry list =
       at "min(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a < 0 then b else a));
       at "max(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a > 0 then b else a));
       (* Lists. *)
-      pure "List.of" (An (fun xs -> V.List xs));
-      at "List.index" (fun at -> A2 (fun xs i -> list_index at (V.to_list xs) (V.to_int i)));
+      pure "List.of" (An (fun xs -> V.list xs));
+      at "List.index" (fun at -> A2 (fun xs i -> list_index at (V.to_vec xs) (V.to_int i)));
       at "List.set" (fun at ->
           A3
             (fun xs i v ->
-              let xs = V.to_list xs in
-              ignore (list_index at xs (V.to_int i));
-              let copy = Array.copy xs in
-              copy.(Int64.to_int (V.to_int i)) <- v;
-              V.List copy));
-      pure "List.length()" (A1 (fun xs -> int (Array.length (V.to_list xs))));
-      pure "List.is_empty()" (A1 (fun xs -> bool (Array.length (V.to_list xs) = 0)));
-      pure "List.get(_:)" (A2 (fun xs i -> list_get (V.to_list xs) (V.to_int i)));
-      pure "List.last()"
-        (A1
-           (fun xs ->
-             let xs = V.to_list xs in
-             let n = Array.length xs in
-             if n = 0 then V.none else V.some xs.(n - 1)));
+              let xs = V.to_vec xs and i = V.to_int i in
+              if in_bounds xs i then V.List (Pvec.set xs (Int64.to_int i) v)
+              else index_crash at i (Pvec.length xs)));
+      pure "List.length()" (A1 (fun xs -> int (Pvec.length (V.to_vec xs))));
+      pure "List.is_empty()" (A1 (fun xs -> bool (Pvec.is_empty (V.to_vec xs))));
+      pure "List.get(_:)" (A2 (fun xs i -> list_get (V.to_vec xs) (V.to_int i)));
+      pure "List.last()" (A1 (fun xs -> V.of_option (Pvec.last (V.to_vec xs))));
       pure "List.take(_:)"
         (A2
            (fun xs c ->
              let xs = V.to_list xs in
-             V.List (Array.sub xs 0 (clamp (Array.length xs) (V.to_int c)))));
+             V.list (Array.sub xs 0 (clamp (Array.length xs) (V.to_int c)))));
       pure "List.drop(_:)"
         (A2
            (fun xs c ->
              let xs = V.to_list xs in
              let k = clamp (Array.length xs) (V.to_int c) in
-             V.List (Array.sub xs k (Array.length xs - k))));
+             V.list (Array.sub xs k (Array.length xs - k))));
       pure "List.drop_last(_:)"
         (A2
            (fun xs c ->
              let xs = V.to_list xs in
              let k = clamp (Array.length xs) (V.to_int c) in
-             V.List (Array.sub xs 0 (Array.length xs - k))));
+             V.list (Array.sub xs 0 (Array.length xs - k))));
       pure "List.reversed()"
         (A1
            (fun xs ->
              let xs = V.to_list xs in
              let n = Array.length xs in
-             V.List (Array.init n (fun i -> xs.(n - 1 - i)))));
+             V.list (Array.init n (fun i -> xs.(n - 1 - i)))));
       pure "List.append(_:)"
-        (A2 (fun xs x -> V.Tuple [| V.List (Array.append (V.to_list xs) [| x |]); V.Unit |]));
-      pure "List.appended(_:)" (A2 (fun xs x -> V.List (Array.append (V.to_list xs) [| x |])));
+        (A2 (fun xs x -> V.Tuple [| V.List (Pvec.push (V.to_vec xs) x); V.Unit |]));
+      pure "List.appended(_:)" (A2 (fun xs x -> V.List (Pvec.push (V.to_vec xs) x)));
       at "List.remove(at:)" (fun at ->
           A2
             (fun xs i ->
+              let removed = list_index at (V.to_vec xs) (V.to_int i) in
               let xs = V.to_list xs in
-              let removed = list_index at xs (V.to_int i) in
               let k = Int64.to_int (V.to_int i) in
               let rest =
                 Array.append (Array.sub xs 0 k) (Array.sub xs (k + 1) (Array.length xs - k - 1))
               in
-              V.Tuple [| V.List rest; removed |]));
+              V.Tuple [| V.list rest; removed |]));
       with_rt "List.map(_:)" (fun rt ->
-          A2 (fun xs f -> V.List (Array.map (call1 rt f) (V.to_list xs))));
+          A2 (fun xs f -> V.list (Array.map (call1 rt f) (V.to_list xs))));
       with_rt "List.filter(_:)" (fun rt ->
           A2
             (fun xs f ->
@@ -574,12 +553,12 @@ let entries : entry list =
       with_rt "List.fold(_:_:)" (fun rt ->
           A3 (fun xs init f -> Array.fold_left (call2 rt f) init (V.to_list xs)));
       pure "List.enumerate()"
-        (A1 (fun xs -> V.List (Array.mapi (fun i x -> V.Tuple [| int i; x |]) (V.to_list xs))));
+        (A1 (fun xs -> V.list (Array.mapi (fun i x -> V.Tuple [| int i; x |]) (V.to_list xs))));
       pure "List.zip(_:)"
         (A2
            (fun xs ys ->
              let xs = V.to_list xs and ys = V.to_list ys in
-             V.List
+             V.list
                (Array.init
                   (min (Array.length xs) (Array.length ys))
                   (fun i -> V.Tuple [| xs.(i); ys.(i) |]))));
@@ -591,9 +570,11 @@ let entries : entry list =
                 Array.fold_left
                   (fun m x ->
                     let k = call1 rt key x in
-                    let existing = match map_find m k with Some (V.List l) -> l | _ -> [||] in
-                    map_set m k (V.List (Array.append existing [| x |])))
-                  { V.keys = [||]; values = [||] } (V.to_list xs)
+                    let existing =
+                      match map_find m k with Some (V.List l) -> l | _ -> Pvec.empty
+                    in
+                    map_set m k (V.List (Pvec.push existing x)))
+                  Vmap.empty (V.to_list xs)
               in
               V.Map groups));
       pure "List.contains(_:)"
@@ -629,7 +610,7 @@ let entries : entry list =
                     | Some _ | None -> Some x)
                   None (V.to_list xs))));
       pure "List[List[T]].flatten()"
-        (A1 (fun xss -> V.List (Array.concat (List.map V.to_list (Array.to_list (V.to_list xss))))));
+        (A1 (fun xss -> V.list (Array.concat (List.map V.to_list (Array.to_list (V.to_list xss))))));
       pure "List[String].join(_:)"
         (A2
            (fun xs sep ->
@@ -650,13 +631,13 @@ let entries : entry list =
                  bool (n >= start && n < stop)
              | v -> V.wrong "a Range" v));
       with_rt "Range.map(_:)" (fun rt ->
-          A2 (fun r f -> V.List (Array.map (call1 rt f) (range_list r))));
+          A2 (fun r f -> V.list (Array.map (call1 rt f) (range_list r))));
       with_rt "Range.filter(_:)" (fun rt ->
           A2
             (fun r f ->
               V.of_list
                 (List.filter (fun x -> V.to_bool (call1 rt f x)) (Array.to_list (range_list r)))));
-      pure "Range.to_list()" (A1 (fun r -> V.List (range_list r)));
+      pure "Range.to_list()" (A1 (fun r -> V.list (range_list r)));
       (* Maps. *)
       pure "Map.of"
         (An
@@ -680,38 +661,22 @@ let entries : entry list =
                   (List.map
                      (function V.Tuple [| k; v |] -> (k, v) | v -> V.wrong "a pair" v)
                      (Array.to_list (V.to_list pairs))))));
-      pure "Map.length()" (A1 (fun m -> int (Array.length (to_map m).keys)));
-      pure "Map.is_empty()" (A1 (fun m -> bool (Array.length (to_map m).keys = 0)));
+      pure "Map.length()" (A1 (fun m -> int (to_map m).size));
+      pure "Map.is_empty()" (A1 (fun m -> bool ((to_map m).size = 0)));
       pure "Map.get(_:)" (A2 (fun m k -> V.of_option (map_find (to_map m) k)));
       pure "Map.get(_:default:)" (A3 (fun m k d -> Option.value (map_find (to_map m) k) ~default:d));
       pure "Map.contains_key(_:)" (A2 (fun m k -> bool (Option.is_some (map_find (to_map m) k))));
-      pure "Map.keys()" (A1 (fun m -> V.List (Array.copy (to_map m).keys)));
-      pure "Map.values()" (A1 (fun m -> V.List (Array.copy (to_map m).values)));
+      pure "Map.keys()" (A1 (fun m -> V.list (Vmap.keys (to_map m))));
+      pure "Map.values()" (A1 (fun m -> V.list (Vmap.values (to_map m))));
       pure "Map.entries()"
         (A1
            (fun m ->
-             let m = to_map m in
-             V.List (Array.mapi (fun i k -> V.Tuple [| k; m.values.(i) |]) m.keys)));
+             V.of_list (List.map (fun (k, v) -> V.Tuple [| k; v |]) (Vmap.to_list (to_map m)))));
       pure "Map.remove(_:)"
         (A2
            (fun m k ->
              let m = to_map m in
-             let keep = ref [] and removed = ref None in
-             Array.iteri
-               (fun i key ->
-                 if Compare.equal key k then removed := Some m.values.(i)
-                 else keep := (key, m.values.(i)) :: !keep)
-               m.keys;
-             let rest = List.rev !keep in
-             V.Tuple
-               [|
-                 V.Map
-                   {
-                     keys = Array.of_list (List.map fst rest);
-                     values = Array.of_list (List.map snd rest);
-                   };
-                 V.of_option !removed;
-               |]));
+             V.Tuple [| V.Map (Vmap.remove m k); V.of_option (map_find m k) |]));
       (* Options and results. *)
       with_rt "Option.map(_:)" (fun rt ->
           A2
