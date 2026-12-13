@@ -53,10 +53,16 @@ exception Jump of int * t array
 
 (** {1 Crashes} *)
 
-exception Crash of { message : string; at : Mori_diag.Span.t }
+type call = { site : Mori_diag.Span.t option; callee : string; native : bool }
+(** A call a crash happened inside: where it was called from, or [None] when the runtime or a
+    built-in called it, and what it called. *)
+
+(** [inner] holds the calls a crash had unwound before something caught it and raised it again,
+    innermost first, as a failing `forall` case does. *)
+exception Crash of { message : string; at : Mori_diag.Span.t; inner : call list }
 (** A panic, an overflow or a bad index: the program stops with a trace (design: Errors). *)
 
-let crash at fmt = Printf.ksprintf (fun message -> raise (Crash { message; at })) fmt
+let crash at fmt = Printf.ksprintf (fun message -> raise (Crash { message; at; inner = [] })) fmt
 
 (** {1 Views} *)
 

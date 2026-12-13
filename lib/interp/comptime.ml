@@ -47,16 +47,17 @@ let why (kind : Env.comptime_kind) =
   | Comptime_const _ ->
       "a constant is computed while compiling, so its failure fails the build (D0052)"
 
-(* Where it failed is worth a note only when that is outside the site itself, such as
-   inside the function it calls. *)
-let failed prog (site : Env.comptime_site) message ~at =
+(* The crash's trace, as notes, when it failed inside a function the site calls rather
+   than in the site itself. *)
+let failed prog (site : Env.comptime_site) message ~(crashed : Rt.crashed option) =
   let span = site.site.span in
   let where =
-    match at with
-    | Some (at : Span.t)
-      when not (at.file = span.file && at.start >= span.start && at.stop <= span.stop) ->
-        [ "it failed at " ^ position prog at ]
-    | Some _ | None -> []
+    match crashed with
+    | Some c -> (
+        match Trace.lines ~position:(position prog) ~bottom:Main c with
+        | first :: rest -> ("it failed " ^ first) :: List.map (fun l -> "called " ^ l) rest
+        | [] -> [])
+    | None -> []
   in
   Diagnostic.error Codes.comptime_failed span
     (Printf.sprintf "%s failed while compiling: %s" (what site.kind) message)
@@ -76,7 +77,7 @@ let run (env : Env.t) (prog : P.t) (m : P.module_) =
       let program, lowered = Mori_core.Litems.comptime env prog m sites in
       let rt = Rt.create ~args:[] in
       (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
-      rt.input <- Some "";
+      rt.st.input <- Some "";
       let eval = Eval.load rt program in
       let keep (site : Env.comptime_site) v =
         let span = site.site.span in
@@ -88,14 +89,14 @@ let run (env : Env.t) (prog : P.t) (m : P.module_) =
             Some
               (failed prog site
                  (Printf.sprintf "its value holds %s, which a program cannot store" held)
-                 ~at:None)
+                 ~crashed:None)
       in
       let diagnostics =
         List.filter_map
           (fun ((site : Env.comptime_site), code) ->
-            match eval code with
-            | exception V.Crash { message; at } -> Some (failed prog site message ~at:(Some at))
-            | v -> (
+            match Rt.catching rt (fun () -> eval code) with
+            | Error c -> Some (failed prog site c.message ~crashed:(Some c))
+            | Ok v -> (
                 match (site.kind, v) with
                 | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
                 | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->

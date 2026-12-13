@@ -14,15 +14,16 @@ let indent text = String.concat "\n" (List.map (fun l -> "  " ^ l) (String.split
 
 (* Runs one test, printing its line. *)
 let run_one (rt : Rt.t) eval ~position (t : Mori_core.Ir.test_case) =
-  rt.test_name <- t.test_name;
-  rt.cases <- 0;
-  match eval t.test_body with
-  | _ ->
-      let cases = if rt.cases > 0 then Printf.sprintf " (%d cases)" rt.cases else "" in
+  rt.st.test_name <- t.test_name;
+  rt.st.cases <- 0;
+  match Rt.catching rt (fun () -> eval t.test_body) with
+  | Ok _ ->
+      let cases = if rt.st.cases > 0 then Printf.sprintf " (%d cases)" rt.st.cases else "" in
       Printf.printf "%s ... ok%s\n%!" (title t) cases;
       Passed
-  | exception V.Crash { message; at } ->
-      Printf.printf "%s ... FAILED\n%s\n  at %s\n%!" (title t) (indent message) (position at);
+  | Error c ->
+      let report = String.concat "\n" (c.message :: Trace.lines ~position ~bottom:Test c) in
+      Printf.printf "%s ... FAILED\n%s\n%!" (title t) (indent report);
       Failed
 
 (** Runs every test in [program], and says whether all passed. *)

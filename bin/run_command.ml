@@ -32,9 +32,6 @@ let position (sources : Source.t list) (at : Span.t) =
       Printf.sprintf "%s:%d:%d" src.path p.line p.column
   | None -> "an unknown place"
 
-(* A message's later lines, indented under its first. *)
-let continued message = String.concat "\n  " (String.split_on_char '\n' message)
-
 let run = function
   | [] ->
       prerr_endline "mori run: give the program to run";
@@ -44,13 +41,15 @@ let run = function
       | Error code -> code
       | Ok (program, sources) -> (
           let rt = Mori_interp.Rt.create ~args in
-          match Mori_interp.Eval.run rt program with
-          | () ->
+          match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
+          | Ok () ->
               flush stdout;
               0
-          | exception Mori_interp.Value.Crash { message; at } ->
+          | Error c ->
               flush stdout;
-              Printf.eprintf "crash: %s\n  at %s\n%!" (continued message) (position sources at);
+              let bottom : Mori_interp.Trace.bottom = if program.runs_main then Main else Script in
+              Printf.eprintf "crash: %s\n%!"
+                (Mori_interp.Trace.report ~position:(position sources) ~bottom c);
               exit_crash))
 
 (** Runs each file's tests, and exits with 1 if any fail or a file has errors. *)

@@ -86,6 +86,9 @@ type test_case = { test_name : string; example : bool; test_span : Span.t; test_
 type program = {
   defs : (global * expr) list;  (** in the order they were made; any may refer to any other *)
   main : expr;  (** what running the program does *)
+  runs_main : bool;
+      (** whether [main] calls a module's `main`, rather than running a script's statements, so a
+          crash trace leaves out the runtime's own call *)
   tests : test_case list;  (** in file order; empty unless lowered for `mori test` *)
 }
 

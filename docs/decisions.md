@@ -1419,3 +1419,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Money keeps its cents through `+`, `-` and `*`, and division ends
   rather than crashing. Half to even avoids the upward drift that rounding half up gives a
   long sum of rounded values. A program that wants another rounding writes it with `%`.
+
+## D0073 · How deep calls can go
+
+- **Status:** accepted
+- **Context:** A crash prints the calls it was inside (PLAN.md, M7), and recursion that
+  never ends must crash like any other bug rather than exhaust the machine. The design says
+  nothing about how deep calls can go. In the interpreter, a very deep stack also slows
+  every garbage collection, which scans the stack: endless recursion took minutes to fail.
+- **Decision:** A process can be inside at most 1,000,000 calls at once. The call that
+  would go deeper crashes with "the stack overflowed", and its trace shows where. A trace
+  writes a line that recursion repeats once, with a count, and keeps only the two ends of
+  a trace longer than 24 lines.
+- **Consequences:** Endless recursion fails in about a second. A program recursing a
+  million calls deep, such as a non-tail-recursive walk over a list that long, crashes
+  and should loop instead. A compiled backend may change the limit; it is a property of
+  the runtime, not of the language.

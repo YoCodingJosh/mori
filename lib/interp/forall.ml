@@ -200,13 +200,13 @@ let gen_of (source : V.t) : gen =
   | Tuple [| Str "in"; List vs |] -> From_list vs
   | v -> V.wrong "a forall source" v
 
-type failure = { values : V.t array; message : string; at : Mori_diag.Span.t }
+type failure = { values : V.t array; crashed : Rt.crashed }
 
 (* The failure the body gives for [values], if any. *)
 let attempt (rt : Rt.t) body values =
-  match rt.apply body values with
-  | _ -> None
-  | exception V.Crash { message; at } -> Some { values; message; at }
+  match Rt.catching rt (fun () -> Rt.call rt body values) with
+  | Ok _ -> None
+  | Error crashed -> Some { values; crashed }
 
 (* Tries smaller values one binding at a time, keeping any that still fail, until none do. *)
 let shrink rt body gens (first : failure) =
@@ -244,16 +244,16 @@ let run (rt : Rt.t) ~at ~names ~sources body =
   Array.iteri
     (fun i g -> if is_empty g then V.crash at "`%s` has nothing to draw from" names.(i))
     gens;
-  let seed = seed_of rt.test_name in
+  let seed = seed_of rt.st.test_name in
   let r = { state = seed } in
   let rec go i =
-    if i = cases then rt.cases <- rt.cases + cases
+    if i = cases then rt.st.cases <- rt.st.cases + cases
     else
       let values = Array.map (draw r i) gens in
       match attempt rt body values with
       | None -> go (i + 1)
       | Some f ->
-          rt.cases <- rt.cases + i + 1;
+          rt.st.cases <- rt.st.cases + i + 1;
           let f = shrink rt body gens f in
           let case =
             String.concat ", "
@@ -264,8 +264,10 @@ let run (rt : Rt.t) ~at ~names ~sources body =
             (V.Crash
                {
                  message =
-                   Printf.sprintf "%s\nwith %s (seed %016Lx, case %d)" f.message case seed (i + 1);
-                 at = f.at;
+                   Printf.sprintf "%s\nwith %s (seed %016Lx, case %d)" f.crashed.message case seed
+                     (i + 1);
+                 at = f.crashed.at;
+                 inner = f.crashed.calls;
                })
   in
   go 0

@@ -71,7 +71,7 @@ that overflows.
   6 | print("#{catalog([])} #{huge}")
     |          ^^^^^^^^^^^ this runs while compiling
     = note: a `comptime` call runs in the compiler, so its failure fails the build (D0033)
-    = note: it failed at catalog.mori:2:3
+    = note: it failed at catalog.mori:2:3 in catalog(_:)
   
   [1]
 

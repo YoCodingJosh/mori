@@ -8,12 +8,12 @@ module J = Json_rt
 
 let to_json rt dict v =
   match dict with
-  | V.Tuple [| to_json; _ |] -> rt.Rt.apply to_json [| v |]
+  | V.Tuple [| to_json; _ |] -> Rt.call rt to_json [| v |]
   | d -> V.wrong "a Json dictionary" d
 
 let from_json rt dict v =
   match dict with
-  | V.Tuple [| _; from_json |] -> rt.Rt.apply from_json [| v |]
+  | V.Tuple [| _; from_json |] -> Rt.call rt from_json [| v |]
   | d -> V.wrong "a Json dictionary" d
 
 (* The values [convert] gives for each element, or the first error, at its position. *)
@@ -116,12 +116,12 @@ let entries : entry list =
                   | v -> V.wrong "a tuple of fields" v
                 in
                 let rec go acc = function
-                  | [] -> V.ok (rt.Rt.apply make (Array.of_list (List.rev acc)))
+                  | [] -> V.ok (Rt.call rt make (Array.of_list (List.rev acc)))
                   | (name, convert) :: rest -> (
                       match Compare.find m (V.Str name) with
                       | None -> V.err (J.error ~path:name "missing")
                       | Some field -> (
-                          match rt.Rt.apply convert [| field |] with
+                          match Rt.call rt convert [| field |] with
                           | V.Con { tag = 0; args = [| x |]; _ } -> go (x :: acc) rest
                           | V.Con { tag = 1; args = [| e |]; _ } -> V.err (J.within name e)
                           | v -> V.wrong "a Result" v))

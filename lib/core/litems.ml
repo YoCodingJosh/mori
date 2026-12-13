@@ -225,7 +225,9 @@ let written_dict (ctx : L.t) span (g : Ir.global) (protocol : Def.t) (i : Proto.
     let name = if Known.is protocol (L.known ctx).show && name = "debug" then "show" else name in
     match own name with
     | Some f ->
-        let label = Printf.sprintf "%s for %s.%s" protocol.name (Dicts.type_head i.target) name in
+        let label =
+          Printf.sprintf "%s.%s (impl %s)" (Dicts.type_head i.target) name protocol.name
+        in
         fn_lambda (L.context ctx.st m) ~name:label ~dicts:[] f
     | None -> (
         match Hashtbl.find_opt ctx.st.defaults (protocol.id, name) with
@@ -362,7 +364,7 @@ let comptime env (prog : P.t) (m : P.module_) (sites : Env.comptime_site list) =
       sites
   in
   drain st;
-  ({ Ir.defs = List.rev st.defs; main = L.unit m.file.span; tests = [] }, lowered)
+  ({ Ir.defs = List.rev st.defs; main = L.unit m.file.span; runs_main = false; tests = [] }, lowered)
 
 (** The program [m] makes: running it, or with [~tests], running its tests instead. [constants]
     holds what the comptime phase computed. *)
@@ -373,12 +375,12 @@ let program ?(tests = false) ?constants env (prog : P.t) (m : P.module_) : Ir.pr
   let statements =
     List.filter_map (function Top_stmt s -> Some s | Top_item _ -> None) m.file.top
   in
-  let main, tests =
-    if tests then (L.unit m.file.span, tests_of ctx m)
+  let main, runs_main, tests =
+    if tests then (L.unit m.file.span, false, tests_of ctx m)
     else
       match (statements, P.values_of m.values "main") with
-      | [], [ d ] -> (run_main ctx d, [])
-      | stmts, _ -> (Lexpr.stmts ctx ~span:m.file.span stmts, [])
+      | [], [ d ] -> (run_main ctx d, true, [])
+      | stmts, _ -> (Lexpr.stmts ctx ~span:m.file.span stmts, false, [])
   in
   drain st;
-  { defs = List.rev st.defs; main; tests }
+  { defs = List.rev st.defs; main; runs_main; tests }

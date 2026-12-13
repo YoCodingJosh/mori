@@ -137,7 +137,7 @@ let show (v : V.t) =
 (* A dictionary's [debug] method: a [Show] dictionary is [(show, debug)] (D0071). *)
 let debug_with rt dict v =
   match dict with
-  | V.Tuple [| _; debug |] -> V.to_string (rt.Rt.apply debug [| v |])
+  | V.Tuple [| _; debug |] -> V.to_string (Rt.call rt debug [| v |])
   | d -> V.wrong "a Show dictionary" d
 
 let show_list rt dict xs =
@@ -276,7 +276,7 @@ let range_list (v : V.t) =
 
 (* A stable sort by [key], which a [Ord] compares. *)
 let sorted_by rt xs key =
-  let keyed = Array.map (fun x -> (rt.Rt.apply key [| x |], x)) xs in
+  let keyed = Array.map (fun x -> (Rt.call rt key [| x |], x)) xs in
   let l = List.stable_sort (fun (a, _) (b, _) -> Compare.compare a b) (Array.to_list keyed) in
   V.of_list (List.map snd l)
 
@@ -751,7 +751,7 @@ let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
   match Smap.find_opt name table with
   | None -> Ice.fail "primitive `%s` is not implemented" name
   | Some make -> (
-      match (make rt at, args) with
+      match (make (Rt.at_site rt at) at, args) with
       | A0 f, [] -> fun _ -> f ()
       | A1 f, [ a ] -> fun fr -> f (a fr)
       | A2 f, [ a; b ] ->

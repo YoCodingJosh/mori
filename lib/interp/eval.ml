@@ -77,14 +77,22 @@ let rec returns (e : Ir.expr) =
   | Jump { args; _ } -> List.exists returns args
   | For { collection; body; _ } -> returns collection || returns body
 
-(** Calls a function value. *)
-let apply (callee : V.t) (args : V.t array) =
+(** Calls a function value from [site], for a primitive or the runtime. Each call is noted in the
+    run's state while it runs, so a crash can say what it was inside (Rt). *)
+let apply (st : Rt.state) site (callee : V.t) (args : V.t array) =
   match callee with
   | Closure c ->
       let locals = Array.make (max c.frame_size 1) V.Unit in
       Array.blit args 0 locals 0 (Array.length args);
-      c.code.run { locals; free = c.captured }
-  | Native n -> n.fn args
+      Rt.enter st site c.name false;
+      let v = c.code.run { locals; free = c.captured } in
+      Rt.leave st;
+      v
+  | Native n ->
+      Rt.enter st site n.name true;
+      let v = n.fn args in
+      Rt.leave st;
+      v
   | v -> V.wrong "a function" v
 
 let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
@@ -99,7 +107,7 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       | Some i -> fun _ -> Lazy.force ev.globals.(i)
       | None -> Mori_diag.Ice.fail "Eval.compile: global `%s` was never defined" g.gname)
   | Lam { params; body; name } -> lambda ev sc e ~params ~body ~name
-  | App { fn; args } -> call ev sc fn args
+  | App { fn; args } -> call ev sc e.span fn args
   | Prim { prim; args } -> Prims.compile ev.rt prim e.span (List.map compile args)
   | Let { var; value; body } | Let_mut { var; value; body } ->
       let value = compile value in
@@ -202,11 +210,13 @@ and lambda ev sc lam ~params ~body ~name =
       fun f ->
         V.Closure { arity; frame_size; captured = Array.map (fun c -> c f) captures; code; name }
 
-(* A call fills the callee's new frame with the arguments directly. *)
-and call ev sc fn args =
+(* A call fills the callee's new frame with the arguments directly, and is noted while it
+   runs, after its arguments are evaluated, since they belong to the caller. *)
+and call ev sc site fn args =
   let fn = compile ev sc fn in
   let args = Array.of_list (List.map (compile ev sc) args) in
   let n = Array.length args in
+  let st = ev.rt.st in
   fun f ->
     match fn f with
     | Closure c ->
@@ -214,8 +224,16 @@ and call ev sc fn args =
         for i = 0 to n - 1 do
           locals.(i) <- args.(i) f
         done;
-        c.code.run { locals; free = c.captured }
-    | Native nat -> nat.fn (Array.map (fun a -> a f) args)
+        Rt.enter st site c.name false;
+        let v = c.code.run { locals; free = c.captured } in
+        Rt.leave st;
+        v
+    | Native nat ->
+        let args = Array.map (fun a -> a f) args in
+        Rt.enter st site nat.name true;
+        let v = nat.fn args in
+        Rt.leave st;
+        v
     | v -> V.wrong "a function" v
 
 (* Recursive functions: each is made, then each one's captured copy of the others is set,
@@ -318,7 +336,7 @@ and loop ev sc var collection body =
 (** Compiles [program] and runs it. *)
 let load (rt : Rt.t) (program : Ir.program) =
   let ev = { rt; index = Hashtbl.create 256; globals = [||] } in
-  rt.apply <- apply;
+  rt.st.apply <- apply rt.st;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
   let codes =
     List.map

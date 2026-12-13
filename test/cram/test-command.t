@@ -67,7 +67,8 @@ expected.
     left:  [1, 0]
     right: [0, 1]
     with xs = [0, 1] (seed 00411e15cafd951b, case 13)
-    at broken.mori:13:12
+    at broken.mori:13:12 in a forall
+    at broken.mori:12:3
   test "crashes" ... FAILED
     index 3 is out of bounds for a list of length 1
     at broken.mori:19:10
