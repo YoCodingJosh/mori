@@ -1,8 +1,9 @@
-(* `mori check`: resolves each file's names (M5), checks its types (M6) and reports the
-   diagnostics, in the human form or with --json as one JSON array. Types are checked only
-   when every name resolved, since a name bound to nothing would only make the type errors
-   about it longer. Each file is its own program, whose imports are read relative to the
-   file's directory (D0037). *)
+(* `mori check`: resolves each file's names (M5), checks its types (M6), runs the code that
+   runs while compiling (M7, D0033) and reports the diagnostics, in the human form or with
+   --json as one JSON array. Each stage runs only when the one before found no errors,
+   since a name bound to nothing would only make the type errors about it longer. Each
+   file is its own program, whose imports are read relative to the file's directory
+   (D0037). *)
 
 open Mori_diag
 open Mori_resolve
@@ -14,7 +15,9 @@ let read path =
 type checked = {
   resolved : Resolver.result;
   typed : Checker.result option;  (** [None] when resolution found errors *)
-  diagnostics : Diagnostic.t list;  (** both stages', in file order *)
+  constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;
+      (** what the comptime phase computed; empty when an earlier stage found errors *)
+  diagnostics : Diagnostic.t list;  (** every stage's, in file order *)
 }
 
 let check_one ?(examples = false) ~first_file path =
@@ -28,11 +31,20 @@ let check_one ?(examples = false) ~first_file path =
         if List.exists Diagnostic.is_error resolved.diagnostics then None
         else Some (Checker.check resolved)
       in
+      let comptime =
+        match typed with
+        | Some t when not (List.exists Diagnostic.is_error t.diagnostics) ->
+            Some (Mori_interp.Comptime.run t.env resolved.program resolved.main)
+        | Some _ | None -> None
+      in
       let diagnostics =
         Diagnostic.sort
-          (resolved.diagnostics @ match typed with Some t -> t.diagnostics | None -> [])
+          (resolved.diagnostics
+          @ (match typed with Some t -> t.diagnostics | None -> [])
+          @ match comptime with Some c -> c.diagnostics | None -> [])
       in
-      Some { resolved; typed; diagnostics }
+      let constants = match comptime with Some c -> c.constants | None -> Hashtbl.create 1 in
+      Some { resolved; typed; constants; diagnostics }
 
 let run ~json paths =
   if paths = [] then begin

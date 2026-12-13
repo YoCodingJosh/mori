@@ -29,6 +29,14 @@ type method_choice =
       (** a protocol's method, by the protocol and the method's name; the evidence recorded at the
           call says which impl gives it *)
 
+(** Code that runs while compiling (D0033, D0024, D0052). *)
+type comptime_kind =
+  | Comptime_call of Def.t  (** a call to a [comptime fn] from ordinary code *)
+  | Comptime_sigil of Def.t  (** a literal of a program's own sigil *)
+  | Comptime_const of Def.t  (** a constant's value *)
+
+type comptime_site = { site : Ast.expr; site_module : string; kind : comptime_kind }
+
 type t = {
   prog : P.t;
   known : Known.t;
@@ -63,6 +71,8 @@ type t = {
           a function with several bounds has several, told apart by [need] *)
   mutable later : (unit -> unit) list;
       (** checks that wait until the item is done, newest first, such as a [match]'s coverage *)
+  mutable comptime : comptime_site list;
+      (** what the comptime phase runs once the program checks, newest first *)
   mutable diagnostics : Diagnostic.t list;
 }
 
@@ -91,6 +101,7 @@ let create prog =
     wanted = [];
     evidence = Hashtbl.create 256;
     later = [];
+    comptime = [];
     diagnostics = [];
   }
 

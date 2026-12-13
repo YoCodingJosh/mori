@@ -66,6 +66,26 @@ let regex (ctx : L.t) span pattern flags =
     L.define ctx.st g (L.prim span "Regex.compile" [ L.string span pattern; L.string span flags ]);
   mk span (Ir.Global g)
 
+(* A call of a program's own sigil, which gives a [Result] (D0024). *)
+let sigil_call (ctx : L.t) span (d : Def.t) text =
+  mk span (Ir.App { fn = mk span (Ir.Global (L.global ctx.st d)); args = [ L.string span text ] })
+
+(* A sigil literal. The prelude's sigils make their values at run time, from text the
+   checker has already accepted. A program's own sigil ran in the comptime phase, and its
+   literal is the value it made; while that phase lowers the code it runs, the literal
+   calls the sigil and takes the value out of its [Ok]. *)
+let sigil_literal (ctx : L.t) span ~sigil ~text =
+  match L.def_at ctx span with
+  | Some d when d.module_path = "std/prelude" -> L.prim span ("~" ^ sigil) [ L.string span text ]
+  | Some d -> (
+      match (L.constant ctx.st span, ctx.st.constants) with
+      | Some c, _ -> c
+      | None, None -> L.prim span "comptime.unwrap" [ sigil_call ctx span d text ]
+      | None, Some _ ->
+          Mori_diag.Ice.fail "Lbasic.sigil_literal: `~%s` has no value from the comptime phase"
+            sigil)
+  | None -> Mori_diag.Ice.fail "Lbasic.sigil_literal: `~%s` names no sigil" sigil
+
 let literal (ctx : L.t) span ty (lit : literal) : Ir.expr =
   let plain (l : Ir.lit) = mk span (Ir.Lit l) in
   match lit with
@@ -75,7 +95,7 @@ let literal (ctx : L.t) span ty (lit : literal) : Ir.expr =
   | L_duration { amount; unit } -> plain (Duration (nanoseconds amount unit))
   | L_bool b -> plain (Bool b)
   | L_string { text; _ } | L_raw_string text -> plain (String text)
-  | L_sigil _ -> unsupported span "a sigil literal"
+  | L_sigil { sigil; text } -> sigil_literal ctx span ~sigil ~text
   | L_regex { pattern; flags } -> regex ctx span pattern flags
 
 (** {1 Options and results} *)

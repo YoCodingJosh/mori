@@ -1394,3 +1394,28 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Nothing a program can write changes: the hidden methods have no names in
   Mori. If a later decision lets a program implement `Eq` or `Ord` itself, their
   dictionaries gain the method it writes and comparison stops being purely structural.
+
+## D0072 · Decimal arithmetic
+
+- **Status:** accepted
+- **Context:** coverage.md gives `Decimal` exact `+`, `-` and `*`, comparison, `places()`
+  and `to_fixed`, and has it show with its places as written, and the prelude's table
+  (D0064) gives it `/` and `%` as well. bank-transfer needs `0` to equal `0.00d`. Nothing
+  says how many places a result has, how `/` ends a quotient that never terminates, or how
+  `to_fixed` breaks a tie.
+- **Decision:** A `Decimal` is an exact number with a count of places: the digits after the
+  point as written (`12.50d` has 2), or as arithmetic gives them.
+  - Equality and order compare values, so `0d == 0.00d`; a map sees them as one key.
+  - It shows with its places: `12.50d` shows as `12.50`, `2d` as `2`.
+  - `a + b` and `a - b` have the larger of the two counts; `a * b` has their sum.
+  - `a / b` has the larger count, and more if the exact quotient needs them, up to 20
+    places in all; a quotient that needs more is rounded there, half to even. `a % b` is
+    `a - b * q`, with `q` the quotient truncated toward zero, as for `Int`; it has the
+    larger count. Dividing by zero crashes.
+  - `to_fixed(n)` rounds to `n` places, half to even, as `Float`'s does, and pads with
+    zeros: `12.5d.to_fixed(2)` is `"12.50"`.
+  - `Int.to_decimal()` has no places; `String.to_decimal()` reads `-12.50` with the places
+    written.
+- **Consequences:** Money keeps its cents through `+`, `-` and `*`, and division ends
+  rather than crashing. Half to even avoids the upward drift that rounding half up gives a
+  long sum of rounded values. A program that wants another rounding writes it with `%`.

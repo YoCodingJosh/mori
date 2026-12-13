@@ -293,6 +293,7 @@ let check_body (ctx : Ctx.t) (b : body) ~result =
 
 (** Checks a function's body against the type its signature gave it. *)
 let fn_body (ctx : Ctx.t) (f : fn_def) (fn_type : Ty.t) =
+  let ctx = { ctx with comptime = f.comptime } in
   match (f.fn_body, Ty.repr fn_type) with
   | Some b, Fn (params, result) ->
       bind_params ctx f.params params;

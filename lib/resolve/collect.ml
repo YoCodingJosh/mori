@@ -62,7 +62,14 @@ let fn_kind (f : fn_def) ~owner : Def.kind =
       (fun (p : param) -> match p.param with Self_param _ -> true | Param _ -> false)
       f.params
   in
-  Fn { labels = Def.param_labels f.params; owner; method_; generic = f.type_params <> [] }
+  Fn
+    {
+      labels = Def.param_labels f.params;
+      owner;
+      method_;
+      generic = f.type_params <> [];
+      comptime = f.comptime;
+    }
 
 (* A variant's fields at construction follow D0007: the first is unlabeled, and each later
    one takes its label, if it has one. *)

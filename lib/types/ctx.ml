@@ -21,6 +21,8 @@ type t = {
   result : Ty.t option;  (** what `return` gives back: the function's or block's result *)
   in_loop : bool;  (** inside a `for` in the same function or block body (D0036) *)
   depth : int;  (** how many blocks enclose this position (D0043) *)
+  comptime : bool;
+      (** inside a [comptime fn], whose calls run as part of it rather than on their own (D0033) *)
   walk : walk;
 }
 
@@ -31,7 +33,9 @@ and walk = {
   name : t -> Mori_diag.Span.t -> Ty.t;  (** the type of the value the name at a span binds *)
 }
 
-let make env m ~walk = { env; m; level = 0; result = None; in_loop = false; depth = 0; walk }
+let make env m ~walk =
+  { env; m; level = 0; result = None; in_loop = false; depth = 0; comptime = false; walk }
+
 let infer ctx e = ctx.walk.infer ctx e
 let check ctx e t = ctx.walk.check ctx e t
 let block ctx b ~expected = ctx.walk.block ctx b ~expected

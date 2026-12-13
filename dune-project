@@ -37,6 +37,8 @@
    (>= 3.0.0))
   (re
    (>= 1.14.0))
+  (zarith
+   (>= 1.14))
   (ocamlformat
    (and
     :with-dev-setup

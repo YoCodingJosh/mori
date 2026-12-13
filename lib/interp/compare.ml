@@ -24,6 +24,8 @@ let rec compare (a : V.t) (b : V.t) =
   | Sized (_, x), Sized (_, y) -> Int64.compare x y
   | Float x, Float y -> total_float x y
   | Str x, Str y | Bytes x, Bytes y -> String.compare x y
+  | Decimal x, Decimal y -> Decimal.compare x y
+  | Big x, Big y -> Z.compare x y
   | Duration x, Duration y | Instant x, Instant y -> Int64.compare x y
   | Con x, Con y -> if x.tag <> y.tag then Int.compare x.tag y.tag else arrays x.args y.args
   | Record x, Record y -> arrays x.fields y.fields
@@ -35,9 +37,9 @@ let rec compare (a : V.t) (b : V.t) =
       let c = arrays x.keys y.keys in
       if c <> 0 then c else arrays x.values y.values
   | Handle x, Handle y -> Stdlib.compare x y
-  | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Str _ | Bytes _ | Duration _ | Instant _ | Con _
-      | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _ | Native _ | Regex _
-      | Match _ ),
+  | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _ | Duration _
+      | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _
+      | Native _ | Regex _ | Match _ ),
       _ ) ->
       Mori_diag.Ice.fail "Compare.compare: values of different kinds, or functions"
 
@@ -63,9 +65,9 @@ let rec equal (a : V.t) (b : V.t) =
       && Array.for_all2
            (fun k v -> match find y k with Some w -> equal v w | None -> false)
            x.keys x.values
-  | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Str _ | Bytes _ | Duration _ | Instant _ | Con _
-      | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _ | Native _ | Regex _
-      | Match _ ),
+  | ( ( Unit | Bool _ | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _ | Duration _
+      | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _ | Closure _
+      | Native _ | Regex _ | Match _ ),
       _ ) ->
       compare a b = 0
 

@@ -128,6 +128,11 @@ let unhandled_message =
 let no_down_handler = { id = "E0092"; title = "actor that monitors without a `down` handler" }
 let forall_type = { id = "E0093"; title = "`forall` over a type it cannot draw values of" }
 
+let comptime_argument =
+  { id = "E0094"; title = "`comptime` call with an argument that is not a constant" }
+
+let comptime_failed = { id = "E0095"; title = "code that fails while compiling" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -232,6 +237,8 @@ let all =
     unhandled_message;
     no_down_handler;
     forall_type;
+    comptime_argument;
+    comptime_failed;
     plain_string_braces;
     unreachable_arm;
     catch_all;

@@ -31,6 +31,8 @@ let rec value (v : V.t) =
   | Int n -> Int64.to_string n
   | Sized (s, n) -> Num.sized_text s n
   | Float f -> Num.float_text f
+  | Decimal d -> Decimal.to_string d ^ "d"
+  | Big n -> Z.to_string n
   | Str s -> quoted s
   | Bytes s ->
       "<<"

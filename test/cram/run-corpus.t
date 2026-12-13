@@ -31,6 +31,8 @@ status other than 0 shows it.
   $ run grep-lite
   $ run word-count
   $ run calc
+  $ run bank-transfer
+  $ run config-loader
   $ run json-pretty
   $ run shapes
   $ run csv-to-json

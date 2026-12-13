@@ -48,7 +48,11 @@ let literal : Ir.lit -> V.t = function
   | String s -> Str s
   | Duration n -> Duration n
   | Unit -> Unit
-  | Big _ | Decimal _ -> Mori_diag.Ice.fail "Eval.literal: BigInt and Decimal arrive in step 4"
+  | Big digits -> Big (Z.of_string digits)
+  | Decimal text -> (
+      match Decimal.of_string text with
+      | Some d -> Decimal d
+      | None -> Mori_diag.Ice.fail "Eval.literal: `%s` is not a decimal" text)
 
 (* Whether [e] returns from its own function: a [Return] outside any nested lambda. *)
 let rec returns (e : Ir.expr) =

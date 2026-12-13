@@ -17,6 +17,8 @@ depends: [
   "camlp-streams" {= "5.0.1" & with-dev-setup}
   "cmdliner" {= "2.1.2"}
   "compiler-cloning" {= "enabled"}
+  "conf-gmp" {= "5"}
+  "conf-pkg-config" {= "5"}
   "csexp" {= "1.5.2" & (with-test | with-dev-setup)}
   "dune" {= "3.25.0"}
   "dune-build-info" {= "3.25.0" & with-dev-setup}
@@ -68,6 +70,7 @@ depends: [
   "uuseg" {= "18.0.0" & with-dev-setup}
   "uutf" {= "1.0.4" & with-dev-setup}
   "yojson" {= "3.0.0"}
+  "zarith" {= "1.14"}
 ]
 build: [
   ["dune" "subst"] {dev}

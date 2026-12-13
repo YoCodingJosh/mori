@@ -142,6 +142,7 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   | E_unit -> L.unit span
   | E_paren inner -> expr ctx inner
   | E_tuple es -> mk span (Ir.Tuple (List.map (expr ctx) es))
+  | E_call _ when Option.is_some (L.constant ctx.st span) -> Option.get (L.constant ctx.st span)
   | E_list es -> L.prim span "List.of" (List.map (expr ctx) es)
   | E_map entries ->
       L.prim span "Map.of"

@@ -17,7 +17,10 @@ let checked ?(tests = false) ~command path =
       Report.print Human ~sources c.diagnostics;
       match c.typed with
       | Some typed when not (List.exists Diagnostic.is_error c.diagnostics) ->
-          Ok (Mori_core.Litems.program ~tests typed.env c.resolved.program c.resolved.main, sources)
+          Ok
+            ( Mori_core.Litems.program ~tests ~constants:c.constants typed.env c.resolved.program
+                c.resolved.main,
+              sources )
       | Some _ | None ->
           ignore command;
           Error 1)

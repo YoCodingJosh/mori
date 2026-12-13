@@ -44,9 +44,9 @@ and check_kind ctx (e : expr) expected =
   | E_unsafe b -> Stmts.body ctx b (Ctx.Check expected)
   | E_todo -> expected
   | E_call { callee; args; trailing } ->
-      let t =
-        Calls.call ctx ~expected ~piped:None callee (Option.value args ~default:[]) trailing
-      in
+      let args = Option.value args ~default:[] in
+      let t = Calls.call ctx ~expected ~piped:None callee args trailing in
+      Comptime.call ctx e callee args trailing;
       Errors.expect ctx e.span ~expected ~found:t;
       t
   | E_list es -> (
@@ -74,7 +74,9 @@ and infer_kind ctx (e : expr) : Ty.t =
   let k = Ctx.known ctx in
   match e.expr with
   | E_literal (L_int text) -> Lit.integer ctx e.span text
-  | E_literal (L_sigil { sigil; text }) -> Lit.sigil ctx e.span ~sigil ~text
+  | E_literal (L_sigil { sigil; text }) ->
+      Comptime.sigil ctx e;
+      Lit.sigil ctx e.span ~sigil ~text
   | E_literal (L_regex { pattern; _ }) -> Captures.literal ctx e.span pattern
   | E_literal lit -> Lit.simple ctx lit
   | E_string { parts; _ } ->
@@ -124,7 +126,10 @@ and infer_kind ctx (e : expr) : Ty.t =
           Ty.Error)
   | E_unsafe b -> Stmts.body ctx b Ctx.Infer
   | E_call { callee; args; trailing } ->
-      Calls.call ctx ~piped:None callee (Option.value args ~default:[]) trailing
+      let args = Option.value args ~default:[] in
+      let t = Calls.call ctx ~piped:None callee args trailing in
+      Comptime.call ctx e callee args trailing;
+      t
   | E_index { target; args } -> Calls.index ctx e target args
   | E_field { target; field; optional = false } -> field_of ctx target field
   | E_field { target; field; optional = true } -> Options.chain ctx target field
@@ -218,6 +223,8 @@ and const_item (env : Env.t) (d : Def.t) (item : Env.const_item) =
         | None, Some v -> infer ctx v
         | None, None -> Ty.Error)
   in
+  Option.iter (Comptime.const ctx d) item.value;
+  let t = t in
   Hashtbl.remove env.consts d.id;
   if not (Hashtbl.mem env.values d.id) then Hashtbl.replace env.values d.id (Ty.mono t);
   if item.pub && Option.is_none item.annot then

@@ -127,6 +127,8 @@ let show (v : V.t) =
   | Int n -> Int64.to_string n
   | Sized (s, n) -> Num.sized_text s n
   | Float f -> Num.float_text f
+  | Decimal d -> Decimal.to_string d
+  | Big n -> Z.to_string n
   | Str s -> s
   | Duration ns -> duration_text ns
   | Range { start; stop } -> Printf.sprintf "%Ld..<%Ld" start stop
@@ -165,6 +167,22 @@ let arith at op (a : V.t) (b : V.t) : V.t =
         | `Div -> Num.div at x y
         | `Rem -> Num.rem at x y)
   | Sized (s, x), Sized (_, y) -> Sized (s, Num.sized at s op x y)
+  | Decimal x, Decimal y -> (
+      let zero () = V.crash at "division by zero" in
+      match op with
+      | `Add -> Decimal (Decimal.add x y)
+      | `Sub -> Decimal (Decimal.sub x y)
+      | `Mul -> Decimal (Decimal.mul x y)
+      | `Div -> ( match Decimal.div x y with Some q -> Decimal q | None -> zero ())
+      | `Rem -> ( match Decimal.rem x y with Some r -> Decimal r | None -> zero ()))
+  | Big x, Big y -> (
+      match op with
+      | `Add -> Big (Z.add x y)
+      | `Sub -> Big (Z.sub x y)
+      | `Mul -> Big (Z.mul x y)
+      | (`Div | `Rem) when Z.equal y Z.zero -> V.crash at "division by zero"
+      | `Div -> Big (Z.div x y)
+      | `Rem -> Big (Z.rem x y))
   | Float x, Float y ->
       Float
         (match op with
@@ -200,6 +218,8 @@ let neg at (v : V.t) : V.t =
   | Int n -> Int (Num.neg at n)
   | Sized (s, n) -> Sized (s, Num.check at s (Int64.neg n))
   | Float f -> Float (Float.neg f)
+  | Decimal d -> Decimal (Decimal.neg d)
+  | Big n -> Big (Z.neg n)
   | Duration n -> Duration (Num.neg at n)
   | v -> V.wrong "a number" v
 
@@ -207,6 +227,8 @@ let pow at (a : V.t) (b : V.t) : V.t =
   match (a, b) with
   | Int x, Int n -> Int (Num.pow at x n)
   | Float x, Int n -> Float (Float.pow x (Int64.to_float n))
+  | Big x, Int n when n >= 0L && n <= 1_000_000L -> Big (Z.pow x (Int64.to_int n))
+  | Big _, Int n -> V.crash at "BigInt power %Ld is out of range" n
   | a, _ -> V.wrong "a number" a
 
 (** {1 Lists and maps} *)
@@ -279,6 +301,8 @@ let entries : entry list =
         "UInt32";
         "UInt64";
         "Float";
+        "Decimal";
+        "BigInt";
         "Bool";
         "Duration";
         "Range";
@@ -719,7 +743,8 @@ let table =
   List.fold_left
     (fun m (name, make) -> Smap.add name make m)
     Smap.empty
-    (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries)
+    (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries
+   @ Prims_sigils.entries @ Prims_numbers.entries)
 
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =

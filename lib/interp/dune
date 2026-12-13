@@ -1,3 +1,11 @@
 (library
  (name mori_interp)
- (libraries mori_core mori_syntax mori_diag re yojson))
+ (libraries
+  mori_core
+  mori_types
+  mori_resolve
+  mori_syntax
+  mori_diag
+  re
+  yojson
+  zarith))

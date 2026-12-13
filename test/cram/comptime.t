@@ -1,0 +1,102 @@
+Code that runs while compiling (D0033): a call to a `comptime fn` from ordinary code runs
+in the compiler, and the program holds its value as data, which `mori dump core` shows.
+
+  $ cat > squares.mori <<'MORI'
+  > comptime fn squares(upto: Int) -> List[Int] {
+  >   (1..=upto).map { it * it }
+  > }
+  > const greeting = "hello, forest".capitalized()
+  > print("#{squares(4)} #{greeting}")
+  > MORI
+  $ mori run squares.mori
+  [1, 4, 9, 16] Hello, forest
+  $ mori dump core squares.mori
+  (def @greeting "Hello, forest")
+  (def @Show[Int]
+    (tuple (fn ((show0/0 _)) (%Int.show show0/0)) (fn ((debug0/1 _)) (%Int.debug debug0/1))))
+  (def @Show[List]
+    (fn
+      ((show/2 _))
+      (tuple
+        (fn ((show0/3 _)) (%List.show show/2 show0/3))
+        (fn ((debug0/4 _)) (%List.debug show/2 debug0/4)))))
+  (main
+    (%script.print(_:)
+      (%String.concat ((.0 (@Show[List] @Show[Int])) (%List.of 1 4 9 16)) " " @greeting)))
+
+Its arguments must be constants (E0094).
+
+  $ cat > runtime.mori <<'MORI'
+  > comptime fn checked(_ n: Int) -> Int {
+  >   panic("too big") if n > 9
+  >   n
+  > }
+  > fn twice(_ input: Int) -> Int {
+  >   checked(input) * 2
+  > }
+  > print("#{twice(3)}")
+  > MORI
+  $ mori check runtime.mori
+  error[E0094]: `checked` runs while compiling, so its arguments must be constants
+   --> runtime.mori:6:11
+    |
+  6 |   checked(input) * 2
+    |           ^^^^^ not known until the program runs
+    = note: a `comptime` call takes literals, sigils, named constants, and constructors and list, map, tuple and record literals made of them (D0033)
+  
+  [1]
+
+A panic or crash while compiling fails the build at the call (E0095), as does a constant
+that overflows.
+
+  $ cat > catalog.mori <<'MORI'
+  > comptime fn catalog(skus: List[String]) -> List[String] {
+  >   panic("no products") if skus.is_empty()
+  >   skus
+  > }
+  > const huge = 9223372036854775807 + 1
+  > print("#{catalog([])} #{huge}")
+  > MORI
+  $ mori check catalog.mori
+  error[E0095]: constant `huge` failed while compiling: integer overflow
+   --> catalog.mori:5:14
+    |
+  5 | const huge = 9223372036854775807 + 1
+    |              ^^^^^^^^^^^^^^^^^^^^^^^ this runs while compiling
+    = note: a constant is computed while compiling, so its failure fails the build (D0052)
+  
+  error[E0095]: `catalog` failed while compiling: no products
+   --> catalog.mori:6:10
+    |
+  6 | print("#{catalog([])} #{huge}")
+    |          ^^^^^^^^^^^ this runs while compiling
+    = note: a `comptime` call runs in the compiler, so its failure fails the build (D0033)
+    = note: it failed at catalog.mori:2:3
+  
+  [1]
+
+A program's own sigil is a `comptime fn ~name` (D0024): its `Ok` is the literal's value,
+and its `Err` fails the build at the literal (E0088).
+
+  $ cat > ports.mori <<'MORI'
+  > comptime fn ~port(text: String) -> Result[Int, String] {
+  >   let Some(n) = text.to_int() else { return Err("`#{text}` is not a number") }
+  >   return Err("port #{n} is outside 1-65535") if n < 1 || n > 65535
+  >   Ok(n)
+  > }
+  > print("#{~port"8080"}")
+  > MORI
+  $ mori run ports.mori
+  8080
+  $ cat >> ports.mori <<'MORI'
+  > print("#{~port"99999"}")
+  > MORI
+  $ mori check ports.mori
+  error[E0088]: port 99999 is outside 1-65535
+   --> ports.mori:7:10
+    |
+  7 | print("#{~port"99999"}")
+    |          ^^^^^^^^^^^^ `~port` rejects this text
+    = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
+  
+  [1]

@@ -57,6 +57,9 @@ type state = {
       (** each protocol's default methods, by the protocol's id and the method's name *)
   mutable extra : (Ir.global * (unit -> Ir.expr)) list;
       (** globals that no definition names, to lower, such as default methods *)
+  constants : (int * int, Ir.expr) Hashtbl.t option;
+      (** what each comptime site computed, by its file and start (D0033): [None] while the comptime
+          phase lowers the sites themselves, which then run as written *)
 }
 
 type t = {
@@ -70,8 +73,9 @@ type t = {
   var_self : bool;  (** whether the function returns its changed [self] with its result *)
 }
 
-let create env prog ~main =
+let create ?constants env prog ~main =
   {
+    constants;
     env;
     prog;
     main;
@@ -88,6 +92,14 @@ let create env prog ~main =
     defaults = Hashtbl.create 16;
     extra = [];
   }
+
+(** The value the comptime phase computed for the site at [span], when lowering the program that
+    holds it. A comptime call inside a [comptime fn] is no site: it runs as part of its caller, and
+    lowers as an ordinary call. *)
+let constant st (span : Span.t) =
+  match st.constants with
+  | None -> None
+  | Some table -> Hashtbl.find_opt table (span.file, span.start)
 
 let context st m =
   {

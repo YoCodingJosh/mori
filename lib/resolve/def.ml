@@ -42,6 +42,7 @@ and fn_info = {
   owner : string option;  (** [Some "Money"] for [fn Money.parse] (D0013) *)
   method_ : bool;  (** whether [self] comes first *)
   generic : bool;  (** whether it takes type parameters, so [f[T]] applies them (D0005) *)
+  comptime : bool;  (** runs only while compiling (D0033) *)
 }
 
 (** What the kind is called in messages: "function", "type", ... *)

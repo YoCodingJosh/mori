@@ -9,6 +9,8 @@ type t =
   | Int of int64  (** an [Int] or an [Int64] *)
   | Sized of Mori_core.Ir.sized * int64
   | Float of float
+  | Decimal of Decimal.t  (** D0072 *)
+  | Big of Z.t  (** a [BigInt] *)
   | Str of string
   | Bytes of string  (** immutable, so a slice may share its bytes *)
   | Duration of int64  (** nanoseconds *)
@@ -68,6 +70,8 @@ let wrong what (v : t) =
     | Sized _ -> "a sized integer"
     | Float _ -> "a Float"
     | Str _ -> "a String"
+    | Decimal _ -> "a Decimal"
+    | Big _ -> "a BigInt"
     | Duration _ -> "a Duration"
     | Instant _ -> "an Instant"
     | Con { name; _ } -> name

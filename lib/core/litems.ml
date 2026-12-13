@@ -135,7 +135,8 @@ let definition (st : L.state) (d : Def.t) =
       let s = Lexpr.scheme ctx d in
       let ctx, dicts = with_dicts ctx (Dicts.bounds ctx s) in
       fn_lambda ctx ~name:(Def.signature d) ~dicts f
-  | Some (Const_src (m, Some value)) -> Lexpr.expr (L.context st m) value
+  | Some (Const_src (m, Some value)) -> (
+      match L.constant st value.span with Some c -> c | None -> Lexpr.expr (L.context st m) value)
   | Some (Const_src (_, None)) ->
       let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
       L.prim span (L.prim_key st d) []
@@ -335,9 +336,38 @@ let tests_of ctx (m : P.module_) =
          | Top_item _ | Top_stmt _ -> None)
        m.file.top
 
-(** The program [m] makes: running it, or with [~tests], running its tests instead. *)
-let program ?(tests = false) env (prog : P.t) (m : P.module_) : Ir.program =
+(** The code the comptime phase runs (D0033): each site, lowered where it is written, as it is
+    written. A sigil's site gives the sigil's [Result], so the phase can report an [Err] at the
+    literal. *)
+let comptime env (prog : P.t) (m : P.module_) (sites : Env.comptime_site list) =
   let st = L.create env prog ~main:m.path in
+  index st;
+  let lowered =
+    List.map
+      (fun (site : Env.comptime_site) ->
+        let in_module =
+          match P.find_module prog site.site_module with
+          | Some m -> m
+          | None -> Ice.fail "Litems.comptime: no module `%s`" site.site_module
+        in
+        let ctx = L.context st in_module in
+        let e = site.site in
+        let code =
+          match (site.kind, e.expr) with
+          | Comptime_sigil d, E_literal (L_sigil { text; _ }) -> Lbasic.sigil_call ctx e.span d text
+          | Comptime_sigil _, _ -> Ice.fail "Litems.comptime: a sigil site is not a sigil literal"
+          | (Comptime_call _ | Comptime_const _), _ -> Lexpr.expr ctx e
+        in
+        (site, code))
+      sites
+  in
+  drain st;
+  ({ Ir.defs = List.rev st.defs; main = L.unit m.file.span; tests = [] }, lowered)
+
+(** The program [m] makes: running it, or with [~tests], running its tests instead. [constants]
+    holds what the comptime phase computed. *)
+let program ?(tests = false) ?constants env (prog : P.t) (m : P.module_) : Ir.program =
+  let st = L.create ?constants env prog ~main:m.path in
   index st;
   let ctx = L.context st m in
   let statements =
