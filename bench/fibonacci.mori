@@ -1,0 +1,20 @@
+// The fibonacci benchmark from github.com/bddicken/languages: the sum of fibonacci(i)
+// for i below the argument, each by naive recursion.
+
+module Fibonacci
+
+fn fibonacci(_ n: Int) -> Int {
+  return 0 if n == 0
+  return 1 if n == 1
+  fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(u) = env.args.get(0)?.to_int() else { return Err("give a number") }
+  var r = 0
+  for i in 1..<u {
+    r += fibonacci(i)
+  }
+  env.stdio.print("#{r}")
+  Ok(())
+}

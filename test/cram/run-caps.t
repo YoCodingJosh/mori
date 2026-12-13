@@ -28,3 +28,21 @@ with `Outside` before anything is read. `create` makes the missing parents.
   refused: ../../secret.txt is outside notes/2026
   $ cat notes/2026/today.txt
   water the ferns
+
+`env.random` draws strings from an alphabet. Each run differs, so this checks their
+length and characters.
+
+  $ cat > token.mori <<'MORI'
+  > module Token
+  > 
+  > import std/random.{UrlSafe}
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let a = env.random.string(length: 12, from: UrlSafe)
+  >   let b = env.random.string(length: 12, from: UrlSafe)
+  >   env.stdio.print("#{a.length()} #{a =~ /^[A-Za-z0-9_-]+$/} #{a != b}")
+  >   Ok(())
+  > }
+  > MORI
+  $ mori run token.mori
+  12 true true

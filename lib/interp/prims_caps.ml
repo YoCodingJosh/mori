@@ -35,8 +35,19 @@ let rec make_dirs path =
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
+(* `UrlSafe`: the characters a URL carries without escaping (RFC 4648's base64url). *)
+let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
 let entries : entry list =
   [
+    with_rt "random.Random.string(length:from:)" (fun rt ->
+        A3
+          (fun _ length _ ->
+            let rng = Lazy.force rt.st.random in
+            str
+              (String.init
+                 (max 0 (Int64.to_int (V.to_int length)))
+                 (fun _ -> url_safe.[Random.State.int rng (String.length url_safe)]))));
     pure "Fs.dir(_:)"
       (A2 (fun _ path -> V.Handle (Dir { path = V.to_string path; writable = true })));
     pure "fs.Dir.create()"

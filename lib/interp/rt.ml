@@ -21,6 +21,7 @@ type state = {
   mutable callees : string array;
   mutable natives : bool array;  (** whether the callee is built in *)
   mutable depth : int;
+  random : Random.State.t Lazy.t;  (** seeded from the system the first time it is used *)
 }
 
 type t = {
@@ -46,6 +47,7 @@ let create ~args =
         callees = Array.make 64 "";
         natives = Array.make 64 false;
         depth = 0;
+        random = lazy (Random.State.make_self_init ());
       };
   }
 

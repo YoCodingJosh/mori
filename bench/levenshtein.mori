@@ -1,0 +1,39 @@
+// The levenshtein benchmark from github.com/bddicken/languages: the smallest edit
+// distance between any two of the arguments, and how many pairs were compared.
+
+module Levenshtein
+
+fn distance(_ a: List[String], _ b: List[String]) -> Int {
+  return distance(b, a) if b.length() < a.length()
+  let m = a.length()
+  let n = b.length()
+  var prev = (0..=m).map { j -> j }
+  var curr = (0..=m).map { 0 }
+  for i in 1..=n {
+    curr[0] = i
+    for j in 1..=m {
+      let cost = if a[j - 1] == b[i - 1] { 0 } else { 1 }
+      curr[j] = min(prev[j] + 1, min(curr[j - 1] + 1, prev[j - 1] + cost))
+    }
+    prev = curr
+  }
+  prev[m]
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let words = env.args.map { word -> word.chars() }
+  var least = -1
+  var times = 0
+  for (i, a) in words.enumerate() {
+    for (j, b) in words.enumerate() {
+      if i != j {
+        let d = distance(a, b)
+        if least == -1 || d < least { least = d }
+        times += 1
+      }
+    }
+  }
+  env.stdio.print("times: #{times}")
+  env.stdio.print("min_distance: #{least}")
+  Ok(())
+}

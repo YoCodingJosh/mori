@@ -1,0 +1,24 @@
+// The loops benchmark from github.com/bddicken/languages: ten thousand times, a hundred
+// thousand updates of one element of a list. The random offset keeps the result from
+// being known in advance; `Random` draws strings, so it is made from one's bytes.
+
+module Loops
+
+import std/random.{UrlSafe}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(u) = env.args.get(0)?.to_int() else { return Err("give a number") }
+  let outer = env.args.get(1)?.to_int() ?? 10_000
+  let inner = env.args.get(2)?.to_int() ?? 100_000
+  let bytes = env.random.string(length: 8, from: UrlSafe).to_utf8().to_list()
+  let r = bytes.fold(0) { acc, b -> (acc * 64 + b.to_int()) % outer }
+  var a = (0..<outer).map { 0 }
+  for i in 0..<outer {
+    for j in 0..<inner {
+      a[i] += j % u
+    }
+    a[i] += r
+  }
+  env.stdio.print("#{a[r]}")
+  Ok(())
+}
