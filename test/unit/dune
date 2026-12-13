@@ -20,4 +20,6 @@
   mori_fmt
   mori_resolve
   mori_types
+  mori_core
+  mori_interp
   qcheck-core))

@@ -38,8 +38,41 @@ let read_file path = In_channel.with_open_bin path In_channel.input_all
 (* `UrlSafe`: the characters a URL carries without escaping (RFC 4648's base64url). *)
 let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
+(* A duration as a literal writes it: digits, maybe a fraction, then a unit. *)
+let duration_text = Re.compile (Re.Perl.re "^([0-9][0-9_]*(?:\\.[0-9][0-9_]*)?)(ns|us|ms|s|m|h)$")
+
+let read_duration text =
+  match Re.exec_opt duration_text text with
+  | None -> None
+  | Some g ->
+      let amount = String.concat "" (String.split_on_char '_' (Re.Group.get g 1)) in
+      let unit : Mori_syntax.Token.time_unit =
+        match Re.Group.get g 2 with
+        | "ns" -> Ns
+        | "us" -> Us
+        | "ms" -> Ms
+        | "s" -> S
+        | "m" -> M
+        | _ -> H
+      in
+      Some (Mori_core.Lbasic.nanoseconds amount unit)
+
 let entries : entry list =
   [
+    with_rt "Clock.now()" (fun rt ->
+        A1 (fun _ -> V.Instant (Int64.of_float ((Unix.gettimeofday () -. rt.st.started) *. 1e9))));
+    pure "Clock.sleep(for:)"
+      (A2
+         (fun _ d ->
+           (match d with
+           | V.Duration ns when ns > 0L -> Unix.sleepf (Int64.to_float ns /. 1e9)
+           | V.Duration _ -> ()
+           | v -> V.wrong "a Duration" v);
+           V.Unit));
+    pure "String.to_duration()"
+      (A1
+         (fun s ->
+           V.of_option (Option.map (fun ns -> V.Duration ns) (read_duration (V.to_string s)))));
     with_rt "random.Random.string(length:from:)" (fun rt ->
         A3
           (fun _ length _ ->

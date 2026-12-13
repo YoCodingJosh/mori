@@ -22,6 +22,7 @@ type state = {
   mutable natives : bool array;  (** whether the callee is built in *)
   mutable depth : int;
   random : Random.State.t Lazy.t;  (** seeded from the system the first time it is used *)
+  started : float;  (** when the run began, in seconds; an `Instant` counts from here *)
 }
 
 type t = {
@@ -48,6 +49,7 @@ let create ~args =
         natives = Array.make 64 false;
         depth = 0;
         random = lazy (Random.State.make_self_init ());
+        started = Unix.gettimeofday ();
       };
   }
 

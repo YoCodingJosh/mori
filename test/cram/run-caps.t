@@ -46,3 +46,21 @@ length and characters.
   > MORI
   $ mori run token.mori
   12 true true
+
+`env.clock` reads the time and sleeps, and `env.vars` reads environment variables.
+
+  $ cat > clock.mori <<'MORI'
+  > module Clock
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let start = env.clock.now()
+  >   env.clock.sleep(for: 20ms)
+  >   let waited = env.clock.now() - start
+  >   env.stdio.print("#{waited >= 20ms} #{env.vars.get("GREETING") ?? "none"} #{env.vars.get("MISSING") ?? "none"}")
+  >   env.stdio.print("#{"2500ms".to_duration()} #{"1.5s".to_duration()} #{"soon".to_duration()}")
+  >   Ok(())
+  > }
+  > MORI
+  $ GREETING=hello mori run clock.mori
+  true hello none
+  Some(2500ms) Some(1500ms) None

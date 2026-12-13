@@ -769,3 +769,6 @@ let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
       | (A0 _ | A1 _ | A2 _ | A3 _), _ ->
           Ice.fail "primitive `%s` takes another number of arguments than %d" name
             (List.length args))
+
+(** Whether the interpreter provides primitive [name]. *)
+let mem name = Smap.mem name table
