@@ -142,6 +142,7 @@ let comptime_loop =
   { id = "E0098"; title = "`comptime for` outside a derive's loop over its fields" }
 
 let optional_receiver = { id = "E0099"; title = "`var self` method called through `?.`" }
+let written_builtin = { id = "E0100"; title = "`impl` of a protocol only the compiler writes" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -253,6 +254,7 @@ let all =
     no_derive;
     comptime_loop;
     optional_receiver;
+    written_builtin;
     plain_string_braces;
     unreachable_arm;
     catch_all;

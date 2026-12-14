@@ -195,3 +195,44 @@ copies the declaration, `var self` included.
   "replacement": ""
   "replacement": "var "
   "replacement": "  fn value(self) -> Int {\n    todo\n  }\n\n  fn bump(var self, by step: Int) {\n    todo\n  }\n"
+
+The compiler writes `Json`'s and `IntoResponse`'s methods for each type, so a type gets
+them by `derive`; an `impl` of either is an error whose fix derives it instead. Uses of
+the protocol then report nothing more.
+
+  $ cat > hand.mori <<'MORI'
+  > import std/json
+  > 
+  > type Point = { x: Int, y: Int } derive(Eq)
+  > 
+  > impl Json for Point {}
+  > 
+  > type Plain = { a: Int }
+  > 
+  > impl IntoResponse for Plain {}
+  > 
+  > print(json.encode(Point { x: 1, y: 2 }))
+  > MORI
+  $ mori check hand.mori
+  error[E0100]: `Json` is not implemented by hand
+   --> hand.mori:5:6
+    |
+  5 | impl Json for Point {}
+    |      ^^^^ the compiler writes `Json`'s methods
+    = note: `derive(Json)` on a type's declaration writes them from its fields or cases (D0057)
+    = help: derive `Json` instead
+  
+  error[E0100]: `IntoResponse` is not implemented by hand
+   --> hand.mori:9:6
+    |
+  9 | impl IntoResponse for Plain {}
+    |      ^^^^^^^^^^^^ the compiler writes `IntoResponse`'s methods
+    = note: `derive(IntoResponse)` on a type's declaration writes them from its fields or cases (D0057)
+    = help: derive `IntoResponse` instead
+  
+  [1]
+  $ mori check --json hand.mori | grep -o '"replacement": "[^"]*"'
+  "replacement": ", Json"
+  "replacement": ""
+  "replacement": " derive(IntoResponse)"
+  "replacement": ""

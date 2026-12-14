@@ -97,9 +97,9 @@ let rec solve (env : Env.t) ~level (protocol : Def.t) args ty =
 let derivable (k : Known.t) (protocol : Def.t) =
   List.exists (fun d -> Known.is d protocol) [ k.eq; k.ord; k.show; k.json ]
 
-(* `derive(P)` on the declaration of [d], when this module declares it as a variant or
-   record type. *)
-let derive_fix (ctx : Ctx.t) (protocol : Def.t) (d : Def.t) =
+(* The edit that adds `derive(P)` to the declaration of [d], when module [m] declares it as
+   a variant or record type: none when it derives [P] already. *)
+let derive_edit (m : Mori_resolve.Program.module_) (protocol : Def.t) (d : Def.t) =
   let open Mori_syntax.Ast in
   let declared =
     List.find_map
@@ -109,26 +109,23 @@ let derive_fix (ctx : Ctx.t) (protocol : Def.t) (d : Def.t) =
           when Some type_name.span = d.site ->
             Some (i, derives)
         | Top_item _ | Top_stmt _ -> None)
-      ctx.m.file.top
+      m.file.top
   in
   match declared with
-  | Some (_, derives) when List.exists (fun (n : name) -> n.text = protocol.name) derives -> []
+  | Some (_, derives) when List.exists (fun (n : name) -> n.text = protocol.name) derives -> Some []
   | Some (_, (_ :: _ as derives)) ->
       let last = List.nth derives (List.length derives - 1) in
       let at = Span.make ~file:last.span.file ~start:last.span.stop ~stop:last.span.stop in
-      [
-        Diagnostic.fix
-          (Printf.sprintf "derive `%s`" protocol.name)
-          [ Diagnostic.replace at (", " ^ protocol.name) ];
-      ]
+      Some [ Diagnostic.replace at (", " ^ protocol.name) ]
   | Some (i, []) ->
       let at = Span.make ~file:i.span.file ~start:i.span.stop ~stop:i.span.stop in
-      [
-        Diagnostic.fix
-          (Printf.sprintf "derive `%s`" protocol.name)
-          [ Diagnostic.replace at (Printf.sprintf " derive(%s)" protocol.name) ];
-      ]
-  | None -> []
+      Some [ Diagnostic.replace at (Printf.sprintf " derive(%s)" protocol.name) ]
+  | None -> None
+
+let derive_fix (ctx : Ctx.t) (protocol : Def.t) (d : Def.t) =
+  match derive_edit ctx.m protocol d with
+  | Some (_ :: _ as edits) -> [ Diagnostic.fix (Printf.sprintf "derive `%s`" protocol.name) edits ]
+  | Some [] | None -> []
 
 let missing (ctx : Ctx.t) (w : Proto.wanted) lacking =
   let k = Ctx.known ctx in

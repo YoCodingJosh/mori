@@ -326,6 +326,34 @@ let closing_line (text : string) (span : Span.t) =
   | Some i when i >= span.start -> i + 1
   | Some _ | None -> span.stop - 1
 
+(* A protocol whose methods have no Mori declaration, since the compiler writes them for
+   each type: a type gets one by `derive`, never by an `impl`. *)
+let compiler_written (env : Env.t) (p : Def.t) =
+  Known.is p env.known.json || (p.name = "IntoResponse" && p.module_path = "std/prelude")
+
+let written_builtin (env : Env.t) (m : P.module_) (i : item) (p : Def.t) target ~at =
+  let fixes =
+    match head target with
+    | Some d -> (
+        match Solve.derive_edit m p d with
+        | Some edits ->
+            let impl = Diagnostic.replace (Coverage.lines_of m.src.text i.span) "" in
+            [ Diagnostic.fix (Printf.sprintf "derive `%s` instead" p.name) (edits @ [ impl ]) ]
+        | None -> [])
+    | None -> []
+  in
+  Env.report env
+    (Diagnostic.error Codes.written_builtin at
+       (Printf.sprintf "`%s` is not implemented by hand" p.name)
+       ~label:(Printf.sprintf "the compiler writes `%s`'s methods" p.name)
+       ~notes:
+         [
+           Printf.sprintf
+             "`derive(%s)` on a type's declaration writes them from its fields or cases (D0057)"
+             p.name;
+         ]
+       ~fixes)
+
 let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~members =
   let protocol_def, args, protocol_span =
     match protocol with
@@ -334,6 +362,22 @@ let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~member
   in
   match protocol_def with
   | None -> ()
+  | Some ({ kind = Protocol; _ } as p) when compiler_written env p ->
+      let target_ty = Annot.type_expr env target in
+      written_builtin env m i p target_ty ~at:protocol_span;
+      (* As the derive it should be, so uses of the protocol report nothing more. *)
+      let impl : Proto.impl =
+        {
+          protocol = p;
+          params = [];
+          target = target_ty;
+          args = [];
+          requires = [];
+          source = Derived protocol_span;
+          package_std = m.std;
+        }
+      in
+      if not (duplicate env m impl target.span) then add_impl env impl
   | Some ({ kind = Protocol; _ } as p) -> (
       let args = List.map (Annot.type_expr env) args in
       let target_ty = Annot.type_expr env target in
