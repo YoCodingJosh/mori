@@ -57,6 +57,53 @@ name, and a `var self` method changes a place (D0029).
   
   [1]
 
+`?.` reaches a copy of the value inside an option, which is stored nowhere, so it cannot
+call a `var self` method, and neither can a call on a value reached through `?.`.
+
+  $ cat > optional.mori <<'MORI'
+  > extend Option[Int] {
+  >   fn clear(var self) {
+  >     self = None
+  >   }
+  > }
+  > type Draft = { lines: List[String]?, mark: Int? }
+  > var lines: List[String]? = Some(["intro"])
+  > lines?.append("body")
+  > var draft: Draft? = None
+  > let first = draft?.lines?.remove(at: 0)
+  > draft?.mark.clear()
+  > lines = lines?.appended("body")
+  > MORI
+  $ mori check optional.mori
+  error[E0099]: `append` changes its receiver, so it cannot be called through `?.`
+   --> optional.mori:8:6
+    |
+  8 | lines?.append("body")
+    |      ^^ this reaches a copy of the value inside the option
+    |        ------ `append` takes `var self`
+    = note: a `var self` method changes a place (D0029), and the value inside an option is not stored in one, so the change would be lost
+    = note: call a method that returns a changed copy and store the option back, as `xs = xs?.appended(x)` does for a list, or take the value out with `if let`, change it and store it back
+  
+  error[E0099]: `remove` changes its receiver, so it cannot be called through `?.`
+    --> optional.mori:10:25
+     |
+  10 | let first = draft?.lines?.remove(at: 0)
+     |                         ^^ this reaches a copy of the value inside the option
+     |                           ------ `remove` takes `var self`
+     = note: a `var self` method changes a place (D0029), and the value inside an option is not stored in one, so the change would be lost
+     = note: call a method that returns a changed copy and store the option back, as `xs = xs?.appended(x)` does for a list, or take the value out with `if let`, change it and store it back
+  
+  error[E0099]: `clear` changes its receiver, so it cannot be called through `?.`
+    --> optional.mori:11:6
+     |
+  11 | draft?.mark.clear()
+     |      ^^ this reaches a copy of the value inside the option
+     |             ----- `clear` takes `var self`
+     = note: a `var self` method changes a place (D0029), and the value inside an option is not stored in one, so the change would be lost
+     = note: call a method that returns a changed copy and store the option back, as `xs = xs?.appended(x)` does for a list, or take the value out with `if let`, change it and store it back
+  
+  [1]
+
 A regex literal's named captures are its matches' fields (D0067), and a binary pattern's
 segments name kinds from D0030.
 

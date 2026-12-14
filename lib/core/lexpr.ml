@@ -394,7 +394,10 @@ and method_call ctx span ~piped ~callee ~target ~(field : name) ~optional args t
             List.exists (fun (m : Proto.method_) -> m.name = name && m.var_self) proto.methods
         | None -> false)
   in
-  if optional then
+  if optional && var_self then
+    Ice.fail "Lexpr.method_call: the checker let `?.` call a `var self` method at %s"
+      (Lbasic.span_text span)
+  else if optional then
     let t = L.expr_type ctx target in
     L.share ctx span "opt" t (expr ctx target) (fun scrutinee ->
         on_option ctx span scrutinee ~on_none:(none ctx span) ~on_some:(fun receiver ->

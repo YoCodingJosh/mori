@@ -293,8 +293,8 @@ let instantiate (ctx : Ctx.t) (field : Ast.name) receiver (c : candidate) =
 
 (** The type of the method [field] names for [receiver], as a function whose first parameter is
     [self], or [None] once the reason is reported. [target] is the receiver's expression, which a
-    [var self] method changes. *)
-let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) receiver supplied =
+    [var self] method changes, and [optional] says whether the call is [target?.field(...)]. *)
+let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) ~optional receiver supplied =
   let receiver =
     match Ty.repr receiver with
     | Var { contents = Unbound { literal = true; _ } } ->
@@ -314,7 +314,8 @@ let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) receiver supplie
       match choose ~name:field.text found supplied with
       | Chosen c ->
           record ctx.env field c;
-          if takes_var_self ctx.env c then Place.changeable ctx target ~by:c.name;
+          if takes_var_self ctx.env c then
+            Place.changeable ctx target ~by:c.name ~at:field.span ~optional;
           Some (instantiate ctx field receiver c)
       | No_method ->
           unknown ctx receiver field found;

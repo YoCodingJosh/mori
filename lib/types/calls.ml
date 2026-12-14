@@ -57,7 +57,7 @@ and method_call (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional supplie
 
 and method_on (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional ~wrap receiver supplied
     labelled =
-  match Methods.find ctx ~target ~field receiver labelled with
+  match Methods.find ctx ~target ~field ~optional receiver labelled with
   | None ->
       List.iter (supply ctx Ty.Error) supplied;
       Ty.Error

@@ -266,7 +266,8 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   `p.f = v` binds `p` to `{ ..p, f: v }`. A place starts at a `var` binding, an actor's
   `state` field, or `self` inside a `var self` method.
 - A call to a `var self` method needs a place as its receiver, and stores the changed
-  receiver back into that place (D0029).
+  receiver back into that place (D0029). What `?.` reaches is a copy inside an option, not a
+  place, so `xs?.append(x)` is an error.
 - An assignment or a `var self` call computes the indexes in its place, then its value or
   arguments, and only then reads the place and stores into it (D0075).
 - `return` takes a value only if one starts on the same line. A postfix `if` turns a jump

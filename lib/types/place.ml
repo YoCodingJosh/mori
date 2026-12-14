@@ -99,12 +99,44 @@ let assignable (ctx : Ctx.t) ?(change = Assigned) (place : expr) =
           | Sigil | Field ->
               not_var ctx ~change d r.span))
 
-(** Checks that a call of the [var self] method [by] can change its receiver [target]: a place that
-    starts at a [var] (D0029). *)
-let changeable (ctx : Ctx.t) (target : expr) ~by =
-  match root target with
-  | Some _ -> assignable ctx ~change:(Changed_by by) target
-  | None ->
+(* The name after the innermost `?.` inside [e], as in [r.q?.items], if [e] has one. *)
+let rec after_optional (e : expr) =
+  match e.expr with
+  | E_field { optional = true; field; _ } -> Some field.span
+  | E_field { target; optional = false; _ } | E_index { target; _ } | E_paren target ->
+      after_optional target
+  | E_name _ | E_self | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _
+  | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
+  | E_spawn _ | E_unsafe _ | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+      None
+
+(* `?.` gives what it calls a copy of the value inside the option, which is stored nowhere,
+   so a change to it would be lost. [after] is the name the `?.` comes before. *)
+let through_optional (ctx : Ctx.t) ~by ~(after : Span.t) ~(at : Span.t) =
+  let op = Options.operator_before ctx.m.src.text ~before:after "?." in
+  Ctx.report ctx
+    (Diagnostic.error Codes.optional_receiver (Option.value op ~default:after)
+       (Printf.sprintf "`%s` changes its receiver, so it cannot be called through `?.`" by)
+       ~label:"this reaches a copy of the value inside the option"
+       ~labels:[ Diagnostic.label at (Printf.sprintf "`%s` takes `var self`" by) ]
+       ~notes:
+         [
+           "a `var self` method changes a place (D0029), and the value inside an option is not \
+            stored in one, so the change would be lost";
+           "call a method that returns a changed copy and store the option back, as `xs = \
+            xs?.appended(x)` does for a list, or take the value out with `if let`, change it and \
+            store it back";
+         ])
+
+(** Checks that a call of the [var self] method [by], written at [at], can change its receiver
+    [target]: a place that starts at a [var] (D0029), reached without `?.`. [optional] says whether
+    the call itself is [target?.by(...)]. *)
+let changeable (ctx : Ctx.t) (target : expr) ~by ~(at : Span.t) ~optional =
+  let after = if optional then Some at else after_optional target in
+  match (after, root target) with
+  | Some after, _ -> through_optional ctx ~by ~after ~at
+  | None, Some _ -> assignable ctx ~change:(Changed_by by) target
+  | None, None ->
       Ctx.report ctx
         (Diagnostic.error Codes.not_place target.span
            (Printf.sprintf "`%s` changes its receiver, but this value is not stored anywhere" by)
