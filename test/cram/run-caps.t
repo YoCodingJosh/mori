@@ -29,6 +29,34 @@ with `Outside` before anything is read. `create` makes the missing parents.
   $ cat notes/2026/today.txt
   water the ferns
 
+A `Dir[Read]` can read but not change the disk: `create` and `write` belong to `Dir`, which
+is `Dir[ReadWrite]` (D0063).
+
+  $ cat > narrow.mori <<'MORI'
+  > import std/fs.{Dir, Read, FsError}
+  > fn load(dir: Dir[Read]) -> Result[String, FsError] {
+  >   dir.create()?
+  >   dir.write("today.txt", text: "")?
+  >   dir.read("today.txt")
+  > }
+  > MORI
+  $ mori check narrow.mori
+  error[E0083]: `fs.Dir[fs.Read]` has no method `create`
+   --> narrow.mori:3:7
+    |
+  3 |   dir.create()?
+    |       ^^^^^^
+    = note: `create` is a method of `fs.Dir[fs.ReadWrite]` only
+  
+  error[E0083]: `fs.Dir[fs.Read]` has no method `write`
+   --> narrow.mori:4:7
+    |
+  4 |   dir.write("today.txt", text: "")?
+    |       ^^^^^
+    = note: `write` is a method of `fs.Dir[fs.ReadWrite]` only
+  
+  [1]
+
 `env.random` draws strings from an alphabet. Each run differs, so this checks their
 length and characters.
 

@@ -14,6 +14,13 @@ let dir_of = function
   | V.Handle (Dir { path; writable }) -> (path, writable)
   | v -> V.wrong "a directory handle" v
 
+(* The path of a handle that [op] changes the disk through. Only a [Dir[ReadWrite]] has
+   those methods (D0063), so the checker keeps a read-only handle from reaching here. *)
+let writable_dir op d =
+  match dir_of d with
+  | path, true -> path
+  | path, false -> Mori_diag.Ice.fail "%s reached the read-only handle for %s" op path
+
 (* Whether [name] stays inside the directory it is relative to. *)
 let inside name =
   Filename.is_relative name
@@ -83,10 +90,10 @@ let entries : entry list =
                  (fun _ -> url_safe.[Random.State.int rng (String.length url_safe)]))));
     pure "Fs.dir(_:)"
       (A2 (fun _ path -> V.Handle (Dir { path = V.to_string path; writable = true })));
-    pure "fs.Dir.create()"
+    pure "fs.Dir[ReadWrite].create()"
       (A1
          (fun d ->
-           let path, _ = dir_of d in
+           let path = writable_dir "create" d in
            match make_dirs path with
            | () -> V.ok V.Unit
            | exception Sys_error _ -> V.err (not_found path)));
@@ -107,7 +114,7 @@ let entries : entry list =
     pure "fs.Dir[ReadWrite].write(_:text:)"
       (A3
          (fun d name text ->
-           let path, _ = dir_of d and name = V.to_string name in
+           let path = writable_dir "write" d and name = V.to_string name in
            if not (inside name) then V.err (outside name path)
            else
              match

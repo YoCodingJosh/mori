@@ -204,12 +204,13 @@ to provide. Each entry names its first user.
 
 - `env.fs.dir(_ path: String) -> Dir` returns a handle that reaches only that directory and
   what is under it. Nothing is touched until it is used. (todo-cli)
-- `Dir.create() -> Result[(), FsError]` creates the directory and any missing parents.
 - `Dir.read_only() -> Dir[Read]` returns a handle that can read but not write. A `Dir`, short
   for `Dir[ReadWrite]`, can do both, and neither converts to the other (D0063).
-- `read(_ name: String) -> Result[String, FsError]` on both, and
-  `write(_ name: String, text: String) -> Result[(), FsError]` on `Dir` only. A name that
-  leads outside the directory, through `..` or an absolute path, fails with `Outside`.
+- `read(_ name: String) -> Result[String, FsError]` on both, and on `Dir` only
+  `write(_ name: String, text: String) -> Result[(), FsError]` and
+  `create() -> Result[(), FsError]`, which creates the directory and any missing parents. A
+  name that leads outside the directory, through `..` or an absolute path, fails with
+  `Outside`.
 - `FsError` has `NotFound(String)` and `Outside(String, dir: String)`, among others, and
   shows `Outside` as `../secrets.txt is outside todo-data`.
 - `std/fs` exports `Dir`, `Read`, `ReadWrite`, `FsError` and its constructors.

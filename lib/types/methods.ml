@@ -183,6 +183,19 @@ let unimported (ctx : Ctx.t) receiver name =
     ctx.env.prog.modules []
   |> List.sort_uniq compare
 
+(* The types that [name] is a method of when the receiver's type has other arguments, as
+   [create] is [Dir[ReadWrite]]'s and not [Dir[Read]]'s (D0063, D0066). *)
+let other_instantiations (ctx : Ctx.t) receiver name =
+  match Ty.repr receiver with
+  | Con (d, _ :: _) ->
+      own_methods ctx.env d @ extensions ctx.env ctx.m receiver
+      |> List.filter_map (fun c ->
+          match self_of c.scheme with
+          | Some (Con (e, _) as self) when c.name = name && e.id = d.id -> Some (type_name ctx self)
+          | Some _ | None -> None)
+      |> List.sort_uniq compare
+  | Con (_, []) | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
+
 let unknown (ctx : Ctx.t) receiver (field : Ast.name) (direct, protocol) =
   let names = List.sort_uniq compare (List.map (fun c -> c.name) (direct @ protocol)) in
   let suggestion = Mori_resolve.Suggest.closest field.text names in
@@ -200,10 +213,16 @@ let unknown (ctx : Ctx.t) receiver (field : Ast.name) (direct, protocol) =
           field.text)
       (unimported ctx receiver field.text)
   in
+  let instantiation_notes =
+    match other_instantiations ctx receiver field.text with
+    | [] -> []
+    | types -> [ Printf.sprintf "`%s` is a method of %s only" field.text (Coverage.listed types) ]
+  in
   Ctx.report ctx
     (Diagnostic.error Codes.unknown_method field.span
        (Printf.sprintf "%s has no method `%s`" (type_name ctx receiver) field.text)
-       ?label ~fixes ~notes:(field_note @ import_notes))
+       ?label ~fixes
+       ~notes:(field_note @ import_notes @ instantiation_notes))
 
 let no_labels (ctx : Ctx.t) ~(span : Span.t) receiver (cs : candidate list) supplied =
   let quoted = List.map (fun c -> "`" ^ signature c ^ "`") cs in

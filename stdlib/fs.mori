@@ -28,16 +28,17 @@ impl Show for FsError {
   }
 }
 
-/// Creates the directory and any missing parents.
-pub fn Dir.create(self) -> Result[(), FsError]
-
 /// A handle to the same directory that can read but not write.
 pub fn Dir.read_only(self) -> Dir[Read]
 
 /// The text of the file `name`, which must not lead outside the directory.
 pub fn Dir.read(self, _ name: String) -> Result[String, FsError]
 
+// Only a handle that can write can change what is on disk (D0063).
 extend Dir[ReadWrite] {
+  /// Creates the directory and any missing parents.
+  pub fn create(self) -> Result[(), FsError]
+
   /// Replaces the file `name` with `text`.
   pub fn write(self, _ name: String, text: String) -> Result[(), FsError]
 }
