@@ -1546,3 +1546,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Every corpus program checks without the warning. An `Option` and
   other values may still be dropped silently. Mori has no attribute for marking a
   type's results as needing use, so the rule names `Result` itself.
+
+## D0079 · url-shortener's `put` replies with the code it stored
+
+- **Status:** accepted; Josh approved it after the M7 review
+- **Context:** In the design's url-shortener, which the corpus runs as written (D0050),
+  `Store.put` returned nothing, so `store.put(code, url)` was a cast (D0041) and returned at
+  once. A review of M7 pointed out that `create` then answered `201 Created` before the
+  store had saved the link, and would still answer it if the store crashed first. Ordering
+  holds only per sender, and each HTTP request runs in its own process.
+- **Decision:** `put` returns the code it stored, so sending it is a call that waits for the
+  store's reply, and `create` answers with that reply. design.md's example and
+  examples/url-shortener.mori change together. `store.put(code, url)` is still written as
+  D0046 shows.
+- **Consequences:** A `201` means the link is saved. The example no longer shows a cast
+  inline; the table of sends in the design still does, with `limiter.reset()`. M8 should
+  test a slow store with a call that times out, and decide whether a write whose call
+  timed out may still happen and what a retry can assume.

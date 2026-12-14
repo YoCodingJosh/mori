@@ -31,9 +31,10 @@ actor Store {
   state links: Map[Code, Url] = %{}
   state hits: Map[Code, Int] = %{}
 
-  // Returns nothing, so sending it is a cast.
-  on put(code: Code, url: Url) {
+  // Returns the code it stored, so sending it is a call: the reply says the link is saved.
+  on put(code: Code, url: Url) -> Code {
     links[code] = url
+    code
   }
 
   // Returns a value, so sending it is a call.
@@ -47,8 +48,8 @@ fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiE
   let body = json.decode[NewLink](req.body).map_err(BadJson)?
   let url = Url.parse(body.url).map_err(BadUrl)?
   let code = Code.generate(rng)
-  store.put(code, url)
-  Ok(Response.created(json: %{ "code" => code }))
+  let stored = store.put(code, url)
+  Ok(Response.created(json: %{ "code" => stored }))
 }
 
 fn route(req: Request, store: Ref[Store], rng: Random) -> Response {
