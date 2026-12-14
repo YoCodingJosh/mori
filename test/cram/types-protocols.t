@@ -143,3 +143,55 @@ a protocol once.
      = note: a type parameter's bounds name protocols: `[T: Ord]`
   
   [1]
+
+An `impl`'s method takes `var self` exactly when its protocol's does, since a call through
+the protocol stores the changed receiver back only then (D0029). A missing method's stub
+copies the declaration, `var self` included.
+
+  $ cat > receivers.mori <<'MORI'
+  > protocol Counter {
+  >   fn value(self) -> Int
+  >   fn bump(var self, by step: Int)
+  > }
+  > type Tally = { n: Int }
+  > impl Counter for Tally {
+  >   fn value(var self) -> Int {
+  >     self.n
+  >   }
+  >   fn bump(self, by step: Int) {}
+  > }
+  > type Empty = { n: Int }
+  > impl Counter for Empty {}
+  > MORI
+  $ mori check receivers.mori
+  error[E0079]: `value` does not match its declaration in `Counter`
+   --> receivers.mori:7:12
+    |
+  7 |   fn value(var self) -> Int {
+    |            ^^^^^^^^ `var self` changes the receiver
+    = note: `Counter` declares `fn value(self) -> Int`
+    = note: a call through `Counter` does not store a changed receiver back (D0029), so `value` cannot change it
+    = help: take `self`
+  
+  error[E0079]: `bump` does not match its declaration in `Counter`
+    --> receivers.mori:10:11
+     |
+  10 |   fn bump(self, by step: Int) {}
+     |           ^^^^ `self` cannot change the receiver
+     = note: `Counter` declares `fn bump(var self, by step: Int)`
+     = note: a call through `Counter` stores the receiver `bump` gives back (D0029), so it takes `var self` even if it leaves the receiver unchanged
+     = help: take `var self`
+  
+  error[E0077]: this `impl` of `Counter` is missing `value`, `bump`
+    --> receivers.mori:13:6
+     |
+  13 | impl Counter for Empty {}
+     |      ^^^^^^^
+     = note: an `impl` writes each method its protocol declares without a body
+     = help: add the missing methods
+  
+  [1]
+  $ mori check --json receivers.mori | grep -o '"replacement": "[^"]*"'
+  "replacement": ""
+  "replacement": "var "
+  "replacement": "  fn value(self) -> Int {\n    todo\n  }\n\n  fn bump(var self, by step: Int) {\n    todo\n  }\n"

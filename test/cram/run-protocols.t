@@ -128,3 +128,33 @@ or its fields' array, and an opaque type's is its value's (D0074).
   {"Span": [1]} -> Err(Span: expected 2 fields, found 1)
   "Line" -> Err(Line: its fields are missing)
   {"Dot": 1} -> Err(Dot: takes no fields, so it is written as a string)
+
+A protocol's `var self` method changes the place it is called on, whether the call names
+the type or goes through a bound (D0029).
+
+  $ cat > counter.mori <<'MORI'
+  > protocol Counter {
+  >   fn value(self) -> Int
+  >   fn bump(var self, by step: Int)
+  > }
+  > type Tally = { n: Int }
+  > impl Counter for Tally {
+  >   fn value(self) -> Int {
+  >     self.n
+  >   }
+  >   fn bump(var self, by step: Int) {
+  >     self.n += step
+  >   }
+  > }
+  > fn bumped[T: Counter](c: T) -> Int {
+  >   var d = c
+  >   d.bump(by: 2)
+  >   d.bump(by: 3)
+  >   d.value()
+  > }
+  > var t = Tally { n: 1 }
+  > t.bump(by: 10)
+  > print("#{t.value()} #{bumped(t)} #{t.value()}")
+  > MORI
+  $ mori run counter.mori
+  11 16 11

@@ -198,9 +198,56 @@ let written ~here (m : Proto.method_) ty =
       in
       let params = List.mapi param params in
       Printf.sprintf "fn %s(%s)%s" m.name
-        (String.concat ", " ("self" :: params))
+        (String.concat ", " ((if m.var_self then "var self" else "self") :: params))
         (if Ty.is_unit result then "" else " -> " ^ Ty_print.to_string ~here result)
   | Fn ([], _) | Con _ | Tuple _ | Var _ | Param _ | Error -> "fn " ^ m.name
+
+(* An impl's method that takes [var self] where its protocol declares [self], or the other
+   way. A call through the protocol stores the receiver the method gives back exactly when
+   the protocol declares [var self] (D0029), so the two must agree. [declared] is the note
+   that gives the protocol's declaration. *)
+let receiver_mismatch (env : Env.t) (proto : Proto.protocol) (pm : Proto.method_) (f : fn_def)
+    ~declared =
+  let name = Items.fn_name f in
+  let self =
+    List.find_map
+      (fun (p : param) -> match p.param with Self_param _ -> Some p.span | Param _ -> None)
+      f.params
+  in
+  let label, explanation, fix =
+    if pm.var_self then
+      ( "`self` cannot change the receiver",
+        Printf.sprintf
+          "a call through `%s` stores the receiver `%s` gives back (D0029), so it takes `var self` \
+           even if it leaves the receiver unchanged"
+          proto.def.name name.text,
+        Option.map
+          (fun (at : Span.t) ->
+            Diagnostic.fix "take `var self`"
+              [ Diagnostic.replace (Span.point ~file:at.file at.start) "var " ])
+          self )
+    else
+      ( "`var self` changes the receiver",
+        Printf.sprintf
+          "a call through `%s` does not store a changed receiver back (D0029), so `%s` cannot \
+           change it"
+          proto.def.name name.text,
+        (* [var self]'s span ends with [self]: the fix removes what comes before it. *)
+        Option.map
+          (fun (at : Span.t) ->
+            Diagnostic.fix "take `self`"
+              [
+                Diagnostic.replace
+                  (Span.make ~file:at.file ~start:at.start ~stop:(at.stop - String.length "self"))
+                  "";
+              ])
+          self )
+  in
+  Env.report env
+    (Diagnostic.error Codes.impl_signature
+       (Option.value self ~default:name.span)
+       (Printf.sprintf "`%s` does not match its declaration in `%s`" name.text proto.def.name)
+       ~label ~notes:[ declared; explanation ] ~fixes:(Option.to_list fix))
 
 let check_members (env : Env.t) (m : P.module_) (proto : Proto.protocol) ~target ~args
     ~(span : Span.t) ~(close : int) (members : member list) =
@@ -230,15 +277,17 @@ let check_members (env : Env.t) (m : P.module_) (proto : Proto.protocol) ~target
           let expected = promised proto pm ~target ~args ~own in
           let found = Items.fn_type env ~self:target f in
           let labels = Def.param_labels f.params in
+          let declared =
+            Printf.sprintf "`%s` declares `%s`" proto.def.name (written ~here pm expected)
+          in
           if not (same_type expected found && labels = pm.labels) then
             Env.report env
               (Diagnostic.error Codes.impl_signature name.span
                  (Printf.sprintf "`%s` does not match its declaration in `%s`" name.text
                     proto.def.name)
-                 ~notes:
-                   [
-                     Printf.sprintf "`%s` declares `%s`" proto.def.name (written ~here pm expected);
-                   ]))
+                 ~notes:[ declared ])
+          else if Items.takes_var_self f <> pm.var_self then
+            receiver_mismatch env proto pm f ~declared)
     given;
   let missing =
     List.filter
