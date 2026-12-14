@@ -50,7 +50,8 @@ let rec value (v : V.t) =
       "%{"
       ^ String.concat ", " (List.map (fun (k, v) -> value k ^ ": " ^ value v) (Vmap.to_list m))
       ^ "}"
-  | Range { start; stop } -> Printf.sprintf "%Ld..<%Ld" start stop
+  | Range { start; stop; inclusive } ->
+      Printf.sprintf "%Ld%s%Ld" start (if inclusive then "..=" else "..<") stop
   | Closure { name; _ } | Native { name; _ } -> "<fn " ^ name ^ ">"
   | Handle _ -> "<capability>"
   | Regex r -> r.source

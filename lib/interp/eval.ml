@@ -409,21 +409,24 @@ and loop ev sc var collection body =
   let run f =
     match collection f with
     | V.List xs -> Pvec.iter (step f) xs
-    | Range { start; stop } -> (
-        (* In OCaml's ints when both ends fit them, as nearly every range's do. *)
-        match (V.int64 start, V.int64 stop) with
-        | Int start, Int stop ->
-            let n = ref start in
-            while !n < stop do
-              step f (V.Int !n);
-              incr n
-            done
-        | _ ->
-            let n = ref start in
-            while !n < stop do
-              step f (V.int64 !n);
-              n := Int64.succ !n
-            done)
+    | Range _ as r -> (
+        (* Through the last element, never past it, which may be [Int]'s largest. In OCaml's
+           ints when both ends fit them, as nearly every range's do; OCaml's [for] stops at its
+           end without stepping past it. *)
+        match V.range_ends r with
+        | None -> ()
+        | Some (first, last) -> (
+            match (V.int64 first, V.int64 last) with
+            | Int first, Int last ->
+                for n = first to last do
+                  step f (V.Int n)
+                done
+            | _ ->
+                let rec from n =
+                  step f (V.int64 n);
+                  if n <> last then from (Int64.succ n)
+                in
+                from first))
     | Map m -> Vmap.iter (fun key value -> step f (V.Tuple [| key; value |])) m
     | v -> V.wrong "a list, a range or a map" v
   in

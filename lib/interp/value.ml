@@ -24,7 +24,8 @@ type t =
   | Tuple of t array
   | List of t Pvec.t
   | Map of map
-  | Range of { start : int64; stop : int64 }  (** [stop] excluded *)
+  | Range of { start : int64; stop : int64; inclusive : bool }
+      (** [start..<stop], or [start..=stop] when [inclusive] (D0032) *)
   | Closure of closure
   | Native of { name : string; arity : int; fn : t array -> t }
       (** a function the runtime provides, such as a capability's method *)
@@ -129,6 +130,14 @@ let to_string = function Str s -> s | v -> wrong "a String" v
 let to_list = function List xs -> Pvec.to_array xs | v -> wrong "a List" v
 let to_vec = function List xs -> xs | v -> wrong "a List" v
 let list items = List (Pvec.of_array items)
+
+(** A range's first and last elements, or [None] when it is empty. Every use of a range reads its
+    ends here, so none adds one to an end that may be [Int]'s largest. *)
+let range_ends = function
+  | Range { start; stop; inclusive = false } ->
+      if start < stop then Some (start, Int64.pred stop) else None
+  | Range { start; stop; inclusive = true } -> if start <= stop then Some (start, stop) else None
+  | v -> wrong "a Range" v
 
 (** The [n] elements of a tuple value; [()] is the tuple of none. *)
 let elements n = function

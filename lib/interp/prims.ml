@@ -132,7 +132,8 @@ let show (v : V.t) =
   | Big n -> Z.to_string n
   | Str s -> s
   | Duration ns -> duration_text ns
-  | Range { start; stop } -> Printf.sprintf "%Ld..<%Ld" start stop
+  | Range { start; stop; inclusive } ->
+      Printf.sprintf "%Ld%s%Ld" start (if inclusive then "..=" else "..<") stop
   | v -> V.wrong "a value with a built-in Show" v
 
 (* A dictionary's [debug] method: a [Show] dictionary is [(show, debug)] (D0071). *)
@@ -324,9 +325,13 @@ let to_map = function V.Map m -> m | v -> V.wrong "a Map" v
 
 let range_list (v : V.t) =
   match v with
-  | Range { start; stop } ->
-      let n = max 0 (Int64.to_int (Int64.sub stop start)) in
-      Array.init n (fun i -> V.int64 (Int64.add start (Int64.of_int i)))
+  | Range _ -> (
+      match V.range_ends v with
+      | None -> [||]
+      | Some (first, last) ->
+          Array.init
+            (Int64.to_int (Int64.sub last first) + 1)
+            (fun i -> V.int64 (Int64.add first (Int64.of_int i))))
   | List xs -> Pvec.to_array xs
   | v -> V.wrong "a range or a list" v
 
@@ -381,9 +386,10 @@ let entries : entry list =
       pure "<=" (A2 (fun a b -> bool (Compare.compare a b <= 0)));
       pure ">" (A2 (fun a b -> bool (Compare.compare a b > 0)));
       pure ">=" (A2 (fun a b -> bool (Compare.compare a b >= 0)));
-      pure "Range.exclusive" (A2 (fun a b -> V.Range { start = V.to_int a; stop = V.to_int b }));
+      pure "Range.exclusive"
+        (A2 (fun a b -> V.Range { start = V.to_int a; stop = V.to_int b; inclusive = false }));
       pure "Range.inclusive"
-        (A2 (fun a b -> V.Range { start = V.to_int a; stop = Int64.succ (V.to_int b) }));
+        (A2 (fun a b -> V.Range { start = V.to_int a; stop = V.to_int b; inclusive = true }));
       pure "Option.is_some" (A1 (function V.Con { tag = 0; _ } -> bool true | _ -> bool false));
       (* Showing. *)
       pure "String.show" (A1 Fun.id);
@@ -659,11 +665,10 @@ let entries : entry list =
       pure "Range.contains(_:)"
         (A2
            (fun r n ->
-             match r with
-             | V.Range { start; stop } ->
-                 let n = V.to_int n in
-                 bool (n >= start && n < stop)
-             | v -> V.wrong "a Range" v));
+             let n = V.to_int n in
+             match V.range_ends r with
+             | Some (first, last) -> bool (n >= first && n <= last)
+             | None -> bool false));
       with_rt "Range.map(_:)" (fun rt ->
           A2 (fun r f -> V.list (Array.map (call1 rt f) (range_list r))));
       with_rt "Range.filter(_:)" (fun rt ->

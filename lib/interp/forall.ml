@@ -17,7 +17,7 @@ type gen =
   | List of gen
   | Option of gen
   | Tuple of gen list
-  | From_range of int64 * int64  (** [stop] excluded *)
+  | From_range of int64 * int64  (** a range's first and last elements, both included *)
   | From_list of V.t array
 
 (** {1 Types} *)
@@ -110,8 +110,12 @@ let rec draw r size (g : gen) : V.t =
   | List g -> V.list (Array.init (below r (1 + (size / 4))) (fun _ -> draw r size g))
   | Option g -> if below r 4 = 0 then V.none else V.some (draw r size g)
   | Tuple gs -> V.Tuple (Array.of_list (List.map (draw r size) gs))
-  | From_range (start, stop) ->
-      V.int64 (Int64.add start (Int64.unsigned_rem (next r) (Int64.sub stop start)))
+  | From_range (first, last) -> (
+      (* How many numbers the range holds, as an unsigned count; [Int]'s whole range holds
+         2^64, which wraps to 0, and any number is in it. *)
+      match Int64.succ (Int64.sub last first) with
+      | 0L -> V.int64 (next r)
+      | count -> V.int64 (Int64.add first (Int64.unsigned_rem (next r) count)))
   | From_list vs -> vs.(below r (Array.length vs))
 
 (** {1 Shrinking} *)
@@ -202,7 +206,10 @@ let rec smaller (g : gen) (v : V.t) : V.t list =
 let gen_of (source : V.t) : gen =
   match source with
   | Tuple [| Str "type"; Str text |] -> parse_type text
-  | Tuple [| Str "in"; Range { start; stop } |] -> From_range (start, stop)
+  | Tuple [| Str "in"; Range _ as range |] -> (
+      match V.range_ends range with
+      | Some (first, last) -> From_range (first, last)
+      | None -> From_list [||])
   | Tuple [| Str "in"; List vs |] -> From_list (Pvec.to_array vs)
   | v -> V.wrong "a forall source" v
 
@@ -241,7 +248,7 @@ let shrink rt body gens (first : failure) =
 
 let is_empty = function
   | From_list [||] -> true
-  | From_range (start, stop) -> stop <= start
+  | From_range _ -> false
   | Int | Float | String | Bool | List _ | Option _ | Tuple _ | From_list _ -> false
 
 (** Runs [body] on [cases] drawn cases; a failing one crashes with its smallest case. *)

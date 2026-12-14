@@ -26,6 +26,27 @@ Dividing by zero crashes.
     at zero.mori:2:10
   [101]
 
+A range says whether it includes its end (D0032), and shows the way it was written. One
+that ends at `Int`'s largest value stops there instead of wrapping, and two ranges are
+equal when they hold the same numbers.
+
+  $ cat > ranges.mori <<'MORI'
+  > let max = 9223372036854775807
+  > for i in (max - 1)..=max {
+  >   print("#{i}")
+  > }
+  > for i in 3..=2 {
+  >   print("never")
+  > }
+  > print("#{1..=3} #{1..<4} #{(1..=3) == (1..<4)} #{(5..<3) == (0..<0)}")
+  > print("#{((max - 1)..=max).contains(max)} #{((max - 2)..=max).map { it - max }}")
+  > MORI
+  $ mori run ranges.mori
+  9223372036854775806
+  9223372036854775807
+  1..=3 1..<4 true true
+  true [-2, -1, 0]
+
 A `BigInt` has the arithmetic operators and no overflow; an integer literal becomes one
 when the context asks (D0031).
 

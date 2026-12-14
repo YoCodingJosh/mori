@@ -31,7 +31,10 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
   | List vs -> prim "List.of" (all (Pvec.to_array vs))
   | Map m ->
       prim "Map.of" (List.concat_map (fun (k, v) -> [ expr span k; expr span v ]) (Vmap.to_list m))
-  | Range { start; stop } -> prim "Range.exclusive" [ lit (Int start); lit (Int stop) ]
+  | Range { start; stop; inclusive } ->
+      prim
+        (if inclusive then "Range.inclusive" else "Range.exclusive")
+        [ lit (Int start); lit (Int stop) ]
   | Regex r ->
       let slash = String.rindex r.source '/' in
       let pattern = String.sub r.source 1 (slash - 1) in

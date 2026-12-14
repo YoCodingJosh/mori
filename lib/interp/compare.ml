@@ -34,9 +34,15 @@ let rec order ~keys (a : V.t) (b : V.t) =
   | Record x, Record y -> arrays ~keys x.fields y.fields
   | Tuple x, Tuple y -> arrays ~keys x y
   | List x, List y -> arrays ~keys (Pvec.to_array x) (Pvec.to_array y)
-  | Range x, Range y ->
-      let c = Int64.compare x.start y.start in
-      if c <> 0 then c else Int64.compare x.stop y.stop
+  | (Range _ as x), (Range _ as y) -> (
+      (* By the numbers they hold, so [1..=3] equals [1..<4] and every empty range is equal. *)
+      match (V.range_ends x, V.range_ends y) with
+      | None, None -> 0
+      | None, Some _ -> -1
+      | Some _, None -> 1
+      | Some (a, b), Some (c, d) ->
+          let first = Int64.compare a c in
+          if first <> 0 then first else Int64.compare b d)
   | Map x, Map y ->
       (* By entries in key order, so two maps with the same entries order as equal. *)
       let sorted (m : V.map) =
