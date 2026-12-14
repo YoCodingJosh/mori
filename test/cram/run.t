@@ -197,3 +197,43 @@ changed receiver (D0029).
   > MORI
   $ mori run places.mori
   tea: [1, 20, 8, 4]
+
+An assignment or a `var self` call computes the place's indexes, then its value or
+arguments, and only then reads the place and stores into it, so a change the value makes
+to the same variable is kept (D0075). A `return` in a `var self` method computes its value
+before it returns `self`.
+
+  $ cat > place-order.mori <<'MORI'
+  > type Queues = { pending: List[Int], done: List[Int] }
+  > var q = Queues { pending: [1, 2, 3], done: [] }
+  > q.done.append(q.pending.remove(at: 0))
+  > q.done = [q.pending.remove(at: 0)]
+  > print("#{q.pending} #{q.done}")
+  > 
+  > type Tally = { total: Int, left: List[Int] }
+  > fn Tally.add_ten(var self) -> Int {
+  >   self.total += 10
+  >   1
+  > }
+  > var t = Tally { total: 0, left: [5, 6] }
+  > t.total += t.left.remove(at: 0)
+  > t.total += t.add_ten()
+  > print("#{t.total} #{t.left}")
+  > 
+  > type Board = { order: List[Int], rows: List[List[Int]] }
+  > var b = Board { order: [1, 0], rows: [[], []] }
+  > b.rows[b.order.remove(at: 0)].append(7)
+  > print("#{b.order} #{b.rows}")
+  > 
+  > type Stack = { items: List[Int] }
+  > fn Stack.pop(var self) -> Int {
+  >   return self.items.remove(at: 0)
+  > }
+  > var s = Stack { items: [1, 2] }
+  > print("#{s.pop()} #{s.items}")
+  > MORI
+  $ mori run place-order.mori
+  [3] [2]
+  16 [6]
+  [0] [[], [7]]
+  1 [2]

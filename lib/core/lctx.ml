@@ -265,6 +265,14 @@ let share ctx span name ty (value : Ir.expr) (k : Ir.expr -> Ir.expr) =
       let v = fresh ctx name ty in
       let_ span v value (k (var span v))
 
+(** [share] for each of [values], in order, so they are computed now and in that order. *)
+let share_all ctx span name (values : Ir.expr list) (k : Ir.expr list -> Ir.expr) =
+  let rec go done_ = function
+    | [] -> k (List.rev done_)
+    | value :: rest -> share ctx span name Ty.Error value (fun v -> go (v :: done_) rest)
+  in
+  go [] values
+
 (** {1 Built-ins} *)
 
 (** The name of the primitive a built-in function or constant is (D0057): its name as written, with

@@ -4,7 +4,8 @@
    dictionary. What is sugar in Mori becomes plain Core here: pipes and trailing blocks are
    arguments, `?`, `?.` and `??` are matches on options and results, interpolation shows
    and concatenates, a `var self` method returns its changed receiver beside its result
-   (D0029), and assigning to a place rebuilds the values it is inside. *)
+   (D0029), and assigning to a place rebuilds the values it is inside, after the value
+   assigned has been computed (D0075). *)
 
 open Mori_diag
 open Mori_syntax
@@ -121,10 +122,24 @@ let is_number_type (ctx : L.t) t =
   | Con (d, []) -> Known.is_number k d || Known.is d k.duration || Known.is d k.instant
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
 
+(* A place whose indexes are computed but which has not been read: the variable it starts
+   from, and each field or index on the way in. [a.b[i]] is [a] with the field [b], then the
+   index [i]. *)
+type path = { root : Ir.var; at : Span.t; steps : step list }
+
+(* One step into a place, from a [holder] of the given type. *)
+and step = { span : Span.t; holder : Ty.t; part : part }
+and part = At_field of { index : int; name : string } | At_key of Ir.expr
+
+let deeper path step = { path with steps = path.steps @ [ step ] }
+
+(* A [var self] method returns its changed [self] with the value. The value is computed
+   first, since computing it can change [self] (D0075). *)
 let return_ (ctx : L.t) span value =
   match ctx.self with
   | Some self when ctx.var_self ->
-      mk span (Ir.Return (mk span (Ir.Tuple [ L.var span self; value ])))
+      L.share ctx span "returned" Ty.Error value (fun value ->
+          mk span (Ir.Return (mk span (Ir.Tuple [ L.var span self; value ]))))
   | Some _ | None -> mk span (Ir.Return value)
 
 let rec expr (ctx : L.t) (e : expr) : Ir.expr =
@@ -386,13 +401,16 @@ and method_call ctx span ~piped ~callee ~target ~(field : name) ~optional args t
             let result = invoke receiver (supplied ctx ~piped args trailing) in
             if returns_option ctx callee then result else some ctx span result))
   else if var_self && is_place target then
-    place ctx target (fun ~read ~write ->
-        let args = supplied ctx ~piped args trailing in
-        let pair = L.fresh ctx "changed" Ty.Error in
-        L.let_ span pair (invoke read args)
-          (L.seq span
-             (write (mk span (Ir.Proj { target = L.var span pair; index = 0 })))
-             (mk span (Ir.Proj { target = L.var span pair; index = 1 }))))
+    (* The arguments are computed before the receiver is read, since one can change it:
+       [q.done.append(q.pending.remove(at: 0))] (D0075). *)
+    place ctx target (fun path ->
+        L.share_all ctx span "arg" (supplied ctx ~piped args trailing) (fun args ->
+            access ctx path (fun ~read ~write ->
+                let pair = L.fresh ctx "changed" Ty.Error in
+                L.let_ span pair (invoke read args)
+                  (L.seq span
+                     (write (mk span (Ir.Proj { target = L.var span pair; index = 0 })))
+                     (mk span (Ir.Proj { target = L.var span pair; index = 1 }))))))
   else if var_self then
     let receiver = expr ctx target in
     mk span (Ir.Proj { target = invoke receiver (supplied ctx ~piped args trailing); index = 1 })
@@ -672,17 +690,19 @@ and stmt ctx (s : stmt) rest =
         [ (pat, continue_ ()) ]
         ~fail:(mk span (Ir.Panic (L.string span "a pattern did not match")))
   | S_assign { place = p; op; value } ->
+      (* The value is computed before the place is read, since computing it can change the
+         place: [q.done = [q.pending.remove(at: 0)]] (D0075). *)
       let assignment =
-        place ctx p (fun ~read ~write ->
-            let v =
-              match op with
-              | Assign -> expr ctx value
-              | Add_assign -> compound ctx span p read value Add
-              | Sub_assign -> compound ctx span p read value Sub
-              | Mul_assign -> compound ctx span p read value Mul
-              | Div_assign -> compound ctx span p read value Div
-            in
-            write v)
+        place ctx p (fun path ->
+            L.share ctx span "value" (L.expr_type ctx value) (expr ctx value) (fun operand ->
+                access ctx path (fun ~read ~write ->
+                    write
+                      (match op with
+                      | Assign -> operand
+                      | Add_assign -> compound ctx span p read value operand Add
+                      | Sub_assign -> compound ctx span p read value operand Sub
+                      | Mul_assign -> compound ctx span p read value operand Mul
+                      | Div_assign -> compound ctx span p read value operand Div))))
       in
       L.seq span assignment (continue_ ())
   | S_for { comptime = true; _ } -> unsupported span "`comptime for`"
@@ -763,11 +783,11 @@ and stmt ctx (s : stmt) rest =
 
 and source_text ctx (span : Span.t) = String.sub ctx.m.src.text span.start (span.stop - span.start)
 
-(* [place op= value]: the operator applied to what the place holds. *)
-and compound ctx span (p : expr) read value op =
+(* [place op= value]: the operator applied to what the place holds, [read], and to [r], the
+   value already computed. *)
+and compound ctx span (p : expr) read value r op =
   let t = L.expr_type ctx p in
   let k = known ctx in
-  let r = expr ctx value in
   let prim, protocol, name =
     match op with
     | Add -> ("+", k.add, "plus")
@@ -799,45 +819,60 @@ and is_place (e : expr) =
   | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
       false
 
-(* A place, as what it holds now and how to store a new value there, passed to [k]. A
-   field or an index is stored by storing a changed copy of what holds it, so
-   [a.b[i] = v] sets [a] to a copy with [b] changed at [i]. Each part is computed once. *)
-and place ctx (p : expr) (k : read:Ir.expr -> write:(Ir.expr -> Ir.expr) -> Ir.expr) : Ir.expr =
+(* The place [p] with its indexes computed, in order, passed to [k]. Nothing is read from
+   it yet: [access] does that, after the caller has computed whatever else the statement
+   needs (D0075). *)
+and place ctx (p : expr) (k : path -> Ir.expr) : Ir.expr =
   let span = p.span in
   match p.expr with
   | E_name _ -> (
       let d = def_of ctx span in
       match d.kind with
-      | Local _ ->
-          let v = L.local ctx d in
-          k ~read:(L.var span v) ~write:(fun value -> mk span (Ir.Assign { var = v; value }))
+      | Local _ -> k { root = L.local ctx d; at = span; steps = [] }
       | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil
       | Field ->
           Ice.fail "Lexpr.place: `%s` is not a variable" d.name)
   | E_self -> (
       match ctx.self with
-      | Some v ->
-          k ~read:(L.var span v) ~write:(fun value -> mk span (Ir.Assign { var = v; value }))
+      | Some v -> k { root = v; at = span; steps = [] }
       | None -> Ice.fail "Lexpr.place: `self` outside a method")
   | E_paren inner -> place ctx inner k
   | E_field { target; field; optional = false } ->
       let t = L.expr_type ctx target in
-      let d = record_def t in
-      let index = L.field_index ctx.st d field.text in
-      place ctx target (fun ~read ~write ->
-          L.share ctx span "holder" t read (fun holder ->
-              k
-                ~read:(mk span (Ir.Field { target = holder; index; name = field.text }))
-                ~write:(fun value ->
-                  write (mk span (Ir.Update { target = holder; index; name = field.text; value })))))
+      let index = L.field_index ctx.st (record_def t) field.text in
+      place ctx target (fun path ->
+          k (deeper path { span; holder = t; part = At_field { index; name = field.text } }))
   | E_index { target; args = [ a ] } ->
       let t = L.expr_type ctx target in
-      place ctx target (fun ~read ~write ->
-          L.share ctx span "holder" t read (fun holder ->
-              L.share ctx span "key" (L.expr_type ctx a.value) (expr ctx a.value) (fun key ->
-                  k ~read:(index_read ctx span t holder key) ~write:(fun value ->
-                      write (index_write ctx span t holder key value)))))
+      place ctx target (fun path ->
+          L.share ctx span "key" (L.expr_type ctx a.value) (expr ctx a.value) (fun key ->
+              k (deeper path { span; holder = t; part = At_key key })))
   | E_index _ | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _
   | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _
   | E_unsafe _ | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
       Ice.fail "Lexpr.place: the checker let a non-place be assigned at %s" (Lbasic.span_text span)
+
+(* What [path] holds now and how to store a new value there, passed to [k]. A field or an
+   index is stored by storing a changed copy of what holds it, so [a.b[i] = v] sets [a] to a
+   copy with [b] changed at [i]. The variable is read here, so the copy is of what it holds
+   now. *)
+and access ctx (path : path) (k : read:Ir.expr -> write:(Ir.expr -> Ir.expr) -> Ir.expr) =
+  let rec go read write = function
+    | [] -> k ~read ~write
+    | { span; holder = t; part } :: rest ->
+        L.share ctx span "holder" t read (fun holder ->
+            match part with
+            | At_field { index; name } ->
+                go
+                  (mk span (Ir.Field { target = holder; index; name }))
+                  (fun value -> write (mk span (Ir.Update { target = holder; index; name; value })))
+                  rest
+            | At_key key ->
+                go
+                  (index_read ctx span t holder key)
+                  (fun value -> write (index_write ctx span t holder key value))
+                  rest)
+  in
+  go (L.var path.at path.root)
+    (fun value -> mk path.at (Ir.Assign { var = path.root; value }))
+    path.steps

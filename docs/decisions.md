@@ -1455,3 +1455,31 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   default, so other tools read it. A variant type's form changes if a constructor gains its
   first field or a second one; a program with a stable format to keep should write its own
   `impl Json`.
+
+## D0075 · When an assignment reads its place
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** A review of M7 found that `q.done.append(q.pending.remove(at: 0))` printed
+  `[1, 2] [1]`: the item left `pending` and came back. Lowering read `q` before it computed
+  the argument, then stored `done` into that old copy of `q`, which undid the `remove`.
+  `q.done = [q.pending.remove(at: 0)]`, `t.total += t.left.remove(at: 0)` and
+  `return self.items.remove(at: 0)` in a `var self` method lost changes the same way.
+  D0029 says what these forms mean but not in what order their parts run.
+- **Decision:**
+  - An assignment `p = v`, a compound assignment `p op= v` and a `var self` call
+    `p.m(args)` run in three steps. First the indexes inside `p` are computed, in the order
+    written; then `v`, or the arguments in the order written; then `p`'s variable is read,
+    the part that `p` names is changed, and the result is stored back. Nothing but the
+    method or the operator runs during the third step, so nothing can change the variable
+    between the read and the store.
+  - Each index is computed once: `xs[next()] += 1` calls `next` once.
+  - So `p op= v` reads `p` after computing `v`. It is `p = p op v` (D0029) except when
+    computing `v` changes `p` itself. If `t.add_ten()` adds 10 to `t.total` and returns 1,
+    then `t.total += t.add_ten()` leaves `total` at 11, keeping both changes, rather than 1.
+  - `return v` in a `var self` method computes `v` before it reads `self`.
+- **Consequences:** No change made while computing a value is lost to a stale copy, and
+  splitting a statement into a `let` and an assignment never changes what it does. Swift
+  orders a mutating call the same way: its access to the receiver begins after the
+  arguments are computed. A value that is not a literal or a name is kept in a variable
+  until the place is read, which costs a little in tight loops: the loops benchmark, whose
+  inner statement is `a[i] += j % u`, runs about 4% slower.

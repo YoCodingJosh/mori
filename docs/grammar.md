@@ -267,6 +267,8 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   `state` field, or `self` inside a `var self` method.
 - A call to a `var self` method needs a place as its receiver, and stores the changed
   receiver back into that place (D0029).
+- An assignment or a `var self` call computes the indexes in its place, then its value or
+  arguments, and only then reads the place and stores into it (D0075).
 - `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
   into a guard (D0008). A jump is not an expression, except as a whole match arm (D0015).
 - Inside a block, `return` ends that call of the block. `break` and `continue` belong to the
