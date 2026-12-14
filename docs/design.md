@@ -130,7 +130,7 @@ What to notice:
 - `store.resolve(...)` reads like a method call but sends a message to another process. There is no `async` or `await`; only this request's process waits.
 - `links[code] = url` looks like mutation but rebinds the actor's map. The update happens in place because the map has one owner.
 - A crash inside `route` ends one request's process and nothing else. That is PHP's shared-nothing model with Erlang's recovery.
-- `Code` is opaque, so code outside this module cannot build one from an arbitrary string.
+- `Code` is opaque, so code outside this module cannot build one from an arbitrary string with its constructor. Its derived `Json` is a second way in: `json.decode` makes a `Code` from any JSON string, because a derived decoder converts the type it wraps (D0074). An opaque type that must check its values derives `Json` on a plain record instead and builds itself through its own parser.
 
 ## Values and types
 
@@ -158,7 +158,7 @@ let renamed = { ..user, name: "Ada" }
 - Variants and records are nominal. Types and constructors start with a capital letter, and the parser relies on that.
 - `match` must be exhaustive. Add a `Triangle` variant and `area` stops compiling until it handles one.
 - A catch-all `_` arm over your own types draws a lint warning, so new variants never hide.
-- `opaque type` hides a type's representation outside its module, which makes "parse, don't validate" the default style.
+- `opaque type` hides a type's representation outside its module, which makes "parse, don't validate" the default style. A derived `Json` is a public way to make one, though: it decodes any value of the wrapped type, without the module's checks.
 - A protocol can have a derive written in Mori, which reads a record's fields while compiling, as Zig's `inline for` does. `derive(...)` then works for that protocol like the built-in ones.
 
 ### No null, no exceptions
@@ -371,6 +371,8 @@ pub fn main(env: Env) -> Result[(), AppError] {
 // no files outside these two directories, one remote host.
 fn run_pipeline(src: Dir[Read], dst: Dir, api: Net, clock: Clock) -> Result[Report, PipelineError]
 ```
+
+A signature lists the capabilities a function holds directly. A function can also be handed a callback, a record or an actor's `Ref` that carries a capability of its own: a `() -> ()` block that captured `env.stdio` prints when called, though the signature names no `Stdio`. That authority was still handed over, by whoever made the callback. So a signature proves what a function can reach on its own, not what the callbacks it is given can do; Mori has no effect system to list that in a function type.
 
 ### What needs no capability
 
