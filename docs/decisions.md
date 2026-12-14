@@ -396,7 +396,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0029 · Methods that change a `var` (Swift's `mutating`)
 
-- **Status:** accepted
+- **Status:** accepted; D0075 orders the steps of an assignment and a `var self` call
 - **Context:** csv-to-json collected its rows with `books = books.append(book)`, and the
   design promises that appends to a list with one owner happen in place. Josh chose Swift's
   mutating methods over rebinding and over `+=` on lists.
@@ -1458,7 +1458,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0075 · When an assignment reads its place
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the M7 review
 - **Context:** A review of M7 found that `q.done.append(q.pending.remove(at: 0))` printed
   `[1, 2] [1]`: the item left `pending` and came back. Lowering read `q` before it computed
   the argument, then stored `done` into that old copy of `q`, which undid the `remove`.
