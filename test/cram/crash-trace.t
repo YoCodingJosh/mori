@@ -81,6 +81,66 @@ ends crashes once a million calls are open (D0073).
     at forever.mori:5:10
   [101]
 
+A function's call to itself in tail position starts it again in the same frame (D0020),
+so each of these runs past the limit: a generic function's dictionary, a function that
+gives `()`, a call at the end of `||`, a method, and `return` from inside a loop. Every
+argument is computed before any replaces a parameter, as `fib` needs. A crash inside one
+shows the function once.
+
+  $ cat > tail.mori <<'MORI'
+  > fn fib(_ n: Int, _ a: Int, _ b: Int) -> Int {
+  >   if n == 0 { a } else { fib(n - 1, b, a + b) }
+  > }
+  > 
+  > fn last[T: Show](_ xs: List[T], at i: Int, shown: String) -> String {
+  >   return shown if i >= xs.length()
+  >   last(xs, at: i + 1, shown: "#{xs[i]}")
+  > }
+  > 
+  > fn tick(_ n: Int) {
+  >   if n > 0 {
+  >     tick(n - 1)
+  >   }
+  > }
+  > 
+  > fn odd(_ n: Int) -> Bool {
+  >   n == 1 || (n > 1 && odd(n - 2))
+  > }
+  > 
+  > type Counter = { start: Int }
+  > 
+  > fn Counter.down(self, _ n: Int) -> Int {
+  >   match n {
+  >     0 -> self.start
+  >     _ -> self.down(n - 1)
+  >   }
+  > }
+  > 
+  > fn spin(_ n: Int) -> Int {
+  >   for _ in 0..<2 {
+  >     return spin(n - 1) if n > 0
+  >   }
+  >   n
+  > }
+  > 
+  > fn down(_ n: Int) -> Int {
+  >   if n == 0 { [1][2] } else { down(n - 1) }
+  > }
+  > 
+  > let deep = 1000001
+  > tick(deep)
+  > print("#{fib(90, 0, 1)} #{last((0..<deep).map { it }, at: 0, shown: "")}")
+  > print("#{odd(2 * deep + 1)} #{Counter { start: 5 }.down(deep)} #{spin(deep)}")
+  > print("#{down(deep)}")
+  > MORI
+  $ mori run tail.mori
+  2880067194370816120 1000000
+  true 5 0
+  crash: index 2 is out of bounds for a list of length 1
+    at tail.mori:37:15 in down(_:)
+    at tail.mori:44:10
+  [101]
+
 A crash in a derived function points into the derive, at the field's copy (D0034).
 
   $ cat > ratio.mori <<'MORI'

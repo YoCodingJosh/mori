@@ -7,8 +7,10 @@
    made (D0043). A global is computed the first time it is read. Leaving early is an OCaml
    exception: [return] to the innermost function, [break] and [continue] to the innermost
    loop, and a jump to its join point. A [return] in tail position is only its value, and
-   a function or loop with nothing to catch sets up no handler. Actor operations arrive
-   with the scheduler in M8. *)
+   a function or loop with nothing to catch sets up no handler. A global function's call
+   to itself in tail position starts its body again in the same frame, so recursion, the
+   language's loop of unknown length, runs in constant stack (D0020). Actor operations
+   arrive with the scheduler in M8. *)
 
 open Mori_core
 module V = Value
@@ -17,11 +19,17 @@ type slot = Local of int | Free of int
 
 type scope = {
   slots : (int, slot) Hashtbl.t;  (** each variable's slot, by its id *)
+  itself : itself option;  (** the global function this is the body of, if any *)
   mutable size : int;  (** how many locals the frame needs so far *)
   mutable returns : bool;  (** whether the code so far returns other than in tail position *)
   mutable breaks : bool;  (** whether the innermost loop's body so far has a [break] *)
   mutable continues : bool;  (** ... or a [continue] *)
+  mutable restarts : bool;  (** whether the code so far calls [itself] in tail position *)
 }
+
+(* A global function, which its own body may call in tail position. Its parameters are its
+   frame's first [arity] slots. *)
+and itself = { gid : int; arity : int }
 
 (* A global's value, computed the first time it is read. A [Lazy.t] would do, but forcing
    one is a C call, and a global is read at every call of a top-level function. *)
@@ -34,8 +42,19 @@ type t = {
   mutable cells : cell array;
 }
 
-let new_scope () =
-  { slots = Hashtbl.create 16; size = 0; returns = false; breaks = false; continues = false }
+let new_scope ?itself () =
+  {
+    slots = Hashtbl.create 16;
+    itself;
+    size = 0;
+    returns = false;
+    breaks = false;
+    continues = false;
+    restarts = false;
+  }
+
+(* Whether [g] is the function whose body [sc] is. *)
+let calls_itself sc (g : Ir.global) = match sc.itself with Some f -> f.gid = g.gid | None -> false
 
 (* A constant whose value reads itself, through a function it calls, has none; the design
    computes constants while compiling, where this will be an error. *)
@@ -82,11 +101,15 @@ let literal : Ir.lit -> V.t = function
       | None -> Mori_diag.Ice.fail "Eval.literal: `%s` is not a decimal" text)
 
 (* [e], with each [Return] in tail position replaced by the value it returns: leaving
-   from there is the same as finishing, so it needs no exception. *)
-let rec untail (e : Ir.expr) : Ir.expr =
+   from there is the same as finishing, so it needs no exception. A call to the function
+   itself there becomes a [Return] instead, which [compile] turns into starting the body
+   again, as it does for one anywhere else. *)
+let rec untail sc (e : Ir.expr) : Ir.expr =
+  let untail = untail sc in
   let k e' = { e with e = e' } in
   match e.e with
   | Return value -> untail value
+  | App { fn = { e = Global g; _ }; _ } when calls_itself sc g -> k (Return e)
   | If r -> k (If { r with then_ = untail r.then_; else_ = untail r.else_ })
   | Let r -> k (Let { r with body = untail r.body })
   | Let_mut r -> k (Let_mut { r with body = untail r.body })
@@ -220,6 +243,8 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
   | Continue ->
       sc.continues <- true;
       fun _ -> raise V.Continue
+  | Return { e = App { fn = { e = Global g; _ }; args }; _ } when calls_itself sc g ->
+      restart ev sc args
   | Return value ->
       sc.returns <- true;
       let value = compile value in
@@ -229,15 +254,47 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       let at = e.span in
       fun f -> V.crash at "%s" (V.to_string (message f))
 
+(* [return f(...)] inside [f], wherever it is: every argument is computed first, since
+   each may read the parameters, then they become the parameters, and the body starts
+   again. Nothing after the call is waiting for its value, so its frame is not needed. *)
+and restart ev sc args =
+  let arity =
+    match sc.itself with
+    | Some f when f.arity = List.length args -> f.arity
+    | Some _ | None -> Mori_diag.Ice.fail "Eval.restart: a call to itself with another arity"
+  in
+  sc.restarts <- true;
+  let args = Array.of_list (List.map (compile ev sc) args) in
+  fun f ->
+    let values = Array.map (fun a -> a f) args in
+    Array.blit values 0 f.locals 0 arity;
+    raise_notrace V.Restart
+
 (* A function value: its captured variables are copied from the frame it is made in. One
-   that captures nothing is made once. *)
-and lambda ev sc lam ~params ~body ~name =
+   that captures nothing is made once. [itself] names the global it is the value of. *)
+and lambda ?itself ev sc lam ~params ~body ~name =
   let free = Ir.free_vars lam in
-  let inner = new_scope () in
+  let inner =
+    new_scope ?itself:(Option.map (fun gid -> { gid; arity = List.length params }) itself) ()
+  in
   List.iter (fun v -> ignore (local inner v)) params;
   List.iteri (fun j (v : Ir.var) -> Hashtbl.replace inner.slots v.id (Free j)) free;
-  let code = compile ev inner (untail body) in
-  let run = if inner.returns then fun f -> try code f with V.Return v -> v else code in
+  let code = compile ev inner (untail inner body) in
+  (* A handler only for what the body raises: OCaml's handler calls [again] in tail
+     position, so a restart grows no stack. *)
+  let run =
+    match (inner.returns, inner.restarts) with
+    | false, false -> code
+    | true, false -> ( fun f -> try code f with V.Return v -> v)
+    | false, true ->
+        let rec again f = match code f with v -> v | exception V.Restart -> again f in
+        again
+    | true, true ->
+        let rec again f =
+          match code f with v -> v | exception V.Return v -> v | exception V.Restart -> again f
+        in
+        again
+  in
   let arity = List.length params and frame_size = Int.max inner.size 1 in
   let callee = Rt.callee ev.rt.st name in
   let code = { V.run } in
@@ -449,12 +506,22 @@ let load (rt : Rt.t) (program : Ir.program) =
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
   (* The cells exist before any code is compiled, so a read holds its global's cell. *)
   ev.cells <- Array.of_list (List.map (fun _ -> { state = Computing }) program.defs);
-  let top e =
+  let top ?(defines : Ir.global option) (e : Ir.expr) =
     let sc = new_scope () in
-    let code = compile ev sc e in
+    let code =
+      match (e.e, defines) with
+      (* Only a function that is the global's value: its body's call to the global is a
+         call to itself. *)
+      | Lam { params; body; name }, Some g -> lambda ~itself:g.gid ev sc e ~params ~body ~name
+      | ( ( Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Let _ | Let_rec _ | Let_mut _
+          | Assign _ | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _
+          | Switch _ | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ ),
+          _ ) ->
+          compile ev sc e
+    in
     fun () -> code { V.locals = Locals.make (Int.max sc.size 1); free = [||] }
   in
-  List.iteri (fun i (_, e) -> ev.cells.(i).state <- Waiting (top e)) program.defs;
+  List.iteri (fun i (g, e) -> ev.cells.(i).state <- Waiting (top ~defines:g e)) program.defs;
   fun e -> top e ()
 
 (** Runs the program's [main]. *)

@@ -66,6 +66,10 @@ exception Break
 exception Continue
 exception Jump of int * t array
 
+exception Restart
+(** A function's call to itself as the last thing it does: the arguments are already in its
+    parameters' slots, and its body starts again in the same frame (D0020). *)
+
 (** {1 Crashes} *)
 
 type call = { site : Mori_diag.Span.t option; callee : string; native : bool }
