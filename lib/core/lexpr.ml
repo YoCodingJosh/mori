@@ -133,13 +133,67 @@ and part = At_field of { index : int; name : string } | At_key of Ir.expr
 
 let deeper path step = { path with steps = path.steps @ [ step ] }
 
-(* A [var self] method returns its changed [self] with the value. The value is computed
-   first, since computing it can change [self] (D0075). *)
+(* What a [var self] method gives back when it finishes with [value]: its changed [self]
+   beside the value (D0029), built at each place [value] finishes, and only after the value
+   is computed, since computing it can change [self] (D0075). One that finishes with a call
+   of a [var self] method on [self] gives that call's pair as it is, so a method's call to
+   itself as the last thing it does is in tail position (D0020). *)
+let rec paired (ctx : L.t) self ~name (value : Ir.expr) : Ir.expr =
+  let paired = paired ctx self ~name in
+  let k e = { value with e } in
+  let same (a : Ir.var) (b : Ir.var) = a.id = b.id in
+  match value.e with
+  (* [method_call]'s form for [self.m(...)]: the call's pair, whose [self] it stores and
+     whose value it gives. *)
+  | Let
+      {
+        var = changed;
+        value = { e = App { args = { e = Var receiver; _ } :: _; _ }; _ } as call;
+        body =
+          {
+            e =
+              Seq
+                ( {
+                    e =
+                      Assign
+                        {
+                          var = stored;
+                          value = { e = Proj { target = { e = Var first; _ }; index = 0 }; _ };
+                        };
+                    _;
+                  },
+                  { e = Proj { target = { e = Var second; _ }; index = 1 }; _ } );
+            _;
+          };
+      }
+    when same receiver self && same stored self && same first changed && same second changed ->
+      call
+  | Let r -> k (Let { r with body = paired r.body })
+  | Let_mut r -> k (Let_mut { r with body = paired r.body })
+  | Let_rec r -> k (Let_rec { r with body = paired r.body })
+  | Seq (a, b) -> k (Seq (a, paired b))
+  | If r -> k (If { r with then_ = paired r.then_; else_ = paired r.else_ })
+  | Switch r ->
+      k
+        (Switch
+           {
+             r with
+             cases = List.map (fun (t, body) -> (t, paired body)) r.cases;
+             default = Option.map paired r.default;
+           })
+  | Join r -> k (Join { r with handler = paired r.handler; body = paired r.body })
+  (* These leave without finishing here; a [Return] is already paired. *)
+  | Return _ | Jump _ | Break | Continue | Panic _ -> value
+  | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Assign _ | Construct _ | Record _ | Tuple _
+  | Field _ | Update _ | Proj _ | For _ ->
+      let span = value.span in
+      L.share ctx span name Ty.Error value (fun value ->
+          mk span (Ir.Tuple [ L.var span self; value ]))
+
+(* A [var self] method returns its changed [self] with the value. *)
 let return_ (ctx : L.t) span value =
   match ctx.self with
-  | Some self when ctx.var_self ->
-      L.share ctx span "returned" Ty.Error value (fun value ->
-          mk span (Ir.Return (mk span (Ir.Tuple [ L.var span self; value ]))))
+  | Some self when ctx.var_self -> mk span (Ir.Return (paired ctx self ~name:"returned" value))
   | Some _ | None -> mk span (Ir.Return value)
 
 let rec expr (ctx : L.t) (e : expr) : Ir.expr =

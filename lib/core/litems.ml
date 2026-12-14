@@ -105,15 +105,12 @@ let fn_lambda (ctx : L.t) ~name ~dicts (f : fn_def) =
         let self = L.fresh ctx "self" param.ty in
         L.mutable_ ctx self;
         let ctx = { ctx with self = Some self; var_self = true } in
-        let result = L.fresh ctx "result" Ty.Error in
         mk span
           (Ir.Let_mut
              {
                var = self;
                value = L.var span param;
-               body =
-                 L.let_ span result (Lexpr.body ~discard ctx body)
-                   (mk span (Ir.Tuple [ L.var span self; L.var span result ]));
+               body = Lexpr.paired ctx self ~name:"result" (Lexpr.body ~discard ctx body);
              })
     | Some (param, false) -> Lexpr.body ~discard { ctx with self = Some param } body
     | None -> Lexpr.body ~discard ctx body

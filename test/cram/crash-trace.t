@@ -141,6 +141,56 @@ shows the function once.
     at tail.mori:44:10
   [101]
 
+A `var self` method's call to itself on `self` is in tail position too: it gives back the
+call's changed `self` and value as they are. One that ends with another method, a call
+through a field of `self`, or a call on another variable still keeps what each changed.
+
+  $ cat > tally.mori <<'MORI'
+  > type Tally = { count: Int, log: List[Int] }
+  > 
+  > fn Tally.add(var self, _ n: Int) {
+  >   if n > 0 {
+  >     self.count += 1
+  >     self.add(n - 1)
+  >   }
+  > }
+  > 
+  > fn Tally.drain(var self, _ n: Int) -> Int {
+  >   for _ in 0..<2 {
+  >     return self.drain(n - 1) if n > 0
+  >   }
+  >   self.count
+  > }
+  > 
+  > fn Tally.note(var self, _ n: Int) -> Int {
+  >   self.log.append(n)
+  >   self.count += n
+  >   self.count
+  > }
+  > 
+  > fn Tally.twice(var self, _ n: Int) -> Int {
+  >   self.note(n)
+  >   self.note(n)
+  > }
+  > 
+  > fn Tally.first(var self) -> Int {
+  >   self.log.remove(at: 0)
+  > }
+  > 
+  > fn Tally.other(var self, _ n: Int) -> Int {
+  >   var other = Tally { count: 100, log: [] }
+  >   other.note(n)
+  > }
+  > 
+  > var t = Tally { count: 0, log: [] }
+  > t.add(1000001)
+  > print("#{t.count} #{t.drain(1000001)}")
+  > print("#{t.twice(5)} #{t.log} #{t.first()} #{t.log} #{t.other(7)} #{t.count} #{t.log}")
+  > MORI
+  $ mori run tally.mori
+  1000001 1000001
+  1000011 [5, 5] 5 [5] 107 1000011 [5]
+
 A crash in a derived function points into the derive, at the field's copy (D0034).
 
   $ cat > ratio.mori <<'MORI'

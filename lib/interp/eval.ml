@@ -243,16 +243,40 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
   | Continue ->
       sc.continues <- true;
       fun _ -> raise V.Continue
-  | Return { e = App { fn = { e = Global g; _ }; args }; _ } when calls_itself sc g ->
-      restart ev sc args
-  | Return value ->
-      sc.returns <- true;
-      let value = compile value in
-      fun f -> raise (V.Return (value f))
+  | Return value -> return_ ev sc value
   | Panic message ->
       let message = compile message in
       let at = e.span in
       fun f -> V.crash at "%s" (V.to_string (message f))
+
+(* [return value] where it is not the body's last step. A value computed in steps returns
+   from each place it finishes, so one that finishes with a call to the function itself
+   starts it again, as [return f(let x = ...; g(x))] does in [f]; any other value leaves
+   by exception. *)
+and return_ ev sc (value : Ir.expr) =
+  let k e = compile ev sc { value with e } in
+  let ret (e : Ir.expr) = { e with e = Ir.Return e } in
+  match value.e with
+  | App { fn = { e = Global g; _ }; args } when calls_itself sc g -> restart ev sc args
+  | Let r -> k (Let { r with body = ret r.body })
+  | Let_mut r -> k (Let_mut { r with body = ret r.body })
+  | Let_rec r -> k (Let_rec { r with body = ret r.body })
+  | Seq (a, b) -> k (Seq (a, ret b))
+  | If r -> k (If { r with then_ = ret r.then_; else_ = ret r.else_ })
+  | Switch r ->
+      k
+        (Switch
+           {
+             r with
+             cases = List.map (fun (t, body) -> (t, ret body)) r.cases;
+             default = Option.map ret r.default;
+           })
+  | Join r -> k (Join { r with handler = ret r.handler; body = ret r.body })
+  | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Assign _ | Construct _ | Record _ | Tuple _
+  | Field _ | Update _ | Proj _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ ->
+      sc.returns <- true;
+      let value = compile ev sc value in
+      fun f -> raise (V.Return (value f))
 
 (* [return f(...)] inside [f], wherever it is: every argument is computed first, since
    each may read the parameters, then they become the parameters, and the body starts
