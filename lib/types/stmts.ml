@@ -32,7 +32,7 @@ and no_value ctx span expect =
 and last_stmt ctx (s : stmt) expect =
   match (s.stmt, expect) with
   | S_expr e, Discard ->
-      discard ctx e;
+      discard ctx e ~statement:true;
       Ty.unit
   | S_expr e, Check t ->
       Ctx.check ctx e t;
@@ -47,8 +47,9 @@ and last_stmt ctx (s : stmt) expect =
       no_value ctx s.span expect
 
 (* An expression whose value nothing uses. An `if` or `match` here may have branches of
-   different types. *)
-and discard ctx (e : expr) =
+   different types, each of whose values goes unused in turn. [statement] says whether [e]
+   is a statement of its own, rather than a `match` arm's expression. *)
+and discard ?(statement = false) ctx (e : expr) =
   match e.expr with
   | E_if i -> Env.record ctx.env e.span e.id (if_ ctx e.span i Discard)
   | E_match { scrutinee; arms } ->
@@ -57,7 +58,48 @@ and discard ctx (e : expr) =
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_binary_literal _ | E_spawn _
   | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _
   | E_error ->
-      ignore (Ctx.infer ctx e)
+      let t = Ctx.infer ctx e in
+      let result = ctx.result in
+      Env.later ctx.env (fun () -> unused_result ctx e t ~result ~statement)
+
+(* A [Result] that nothing uses hides its [Err] (D0078). The fixes propagate the error with
+   `?` when the function returns the same kind of error, and drop it on purpose with
+   `let _ =`, which only a statement can take. *)
+and unused_result ctx (e : expr) t ~result ~statement =
+  let k = Ctx.known ctx in
+  let error_of t =
+    match Ty.repr t with
+    | Con (d, [ _; error ]) when Known.is d k.result -> Some error
+    | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
+  in
+  match error_of t with
+  | None -> ()
+  | Some error ->
+      let at offset = Span.make ~file:e.span.file ~start:offset ~stop:offset in
+      let propagate =
+        match Option.bind result error_of with
+        | Some outer when Solve.compatible outer error ->
+            [
+              Diagnostic.fix "propagate the error with `?`"
+                [ Diagnostic.replace (at e.span.stop) "?" ];
+            ]
+        | Some _ | None -> []
+      in
+      let drop =
+        if statement then
+          [
+            Diagnostic.fix "drop it on purpose" [ Diagnostic.replace (at e.span.start) "let _ = " ];
+          ]
+        else []
+      in
+      Ctx.report ctx
+        (Diagnostic.warning Codes.unused_result e.span
+           (Printf.sprintf "this %s is never used, so an `Err` would go unnoticed"
+              (Ctx.quoted ctx t))
+           ~label:"its value is dropped"
+           ~notes:
+             [ "handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)" ]
+           ~fixes:(propagate @ drop))
 
 and stmt ctx (s : stmt) =
   match s.stmt with
@@ -80,7 +122,7 @@ and stmt ctx (s : stmt) =
   | S_forall { bindings; body = b } ->
       List.iter (forall_binding ctx) bindings;
       ignore (body ctx b Discard)
-  | S_expr e -> discard ctx e
+  | S_expr e -> discard ctx e ~statement:true
   | S_error -> ()
 
 and annotated ctx annot value =

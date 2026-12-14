@@ -1529,3 +1529,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   promises. A handler that maps over a list with a private function uses a `for` loop. M8
   may allow a block that provably stays inside the handler, such as one passed to
   `List.map` and not kept, to call one.
+
+## D0078 · A `Result` that nothing uses is a warning
+
+- **Status:** accepted; Josh approved it after the M7 review
+- **Context:** A review of M7 ran `save()` followed by `print("saved")`, where `save`
+  returned `Err`. The program printed `saved` and the checker said nothing. A `Result` is
+  Mori's only way to report a failure (design: No null, no exceptions), so dropping one
+  hides the failure. Rust warns on an unused `Result` in the same way, through its
+  `must_use` attribute.
+- **Decision:** An expression whose value nothing uses, and whose type is a `Result`, is
+  warning W0004. That covers a statement of its own, the last value of a body that returns
+  `()` (D0062), and a `match` arm or `if` branch whose value is dropped. `let _ = e` uses
+  the value and so silences the warning. `try ref.m(...)` gives a `Result`, so dropping
+  one warns; `send` is the form for a message whose reply nothing reads (D0041).
+- **Consequences:** Every corpus program checks without the warning. An `Option` and
+  other values may still be dropped silently. Mori has no attribute for marking a
+  type's results as needing use, so the rule names `Result` itself.

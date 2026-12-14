@@ -249,3 +249,64 @@ own types, and shares the namespace with the type's functions.
   (Int, String)
   $ mori query type query.mori:1:51
   Int
+
+A `Result` that nothing uses is a warning, since its `Err` would go unnoticed (D0078). The
+fixes propagate the error with `?`, where the function returns the same kind of error, and
+drop the value on purpose with `let _ =`, where it is a statement. The program still runs.
+
+  $ cat > unused.mori <<'MORI'
+  > fn save(_ n: Int) -> Result[(), String] {
+  >   if n < 0 { Err("negative") } else { Ok(()) }
+  > }
+  > 
+  > fn both() -> Result[Int, String] {
+  >   save(1)
+  >   save(2)?
+  >   let _ = save(3)
+  >   Ok(1)
+  > }
+  > 
+  > fn each(_ ns: List[Int]) -> Int? {
+  >   for n in ns {
+  >     match n {
+  >       0 -> save(n)
+  >       _ -> ()
+  >     }
+  >   }
+  >   ns.get(0)
+  > }
+  > 
+  > save(-1)
+  > each([0, 1])
+  > print("saved")
+  > MORI
+  $ mori run unused.mori
+  warning[W0004]: this `Result[(), String]` is never used, so an `Err` would go unnoticed
+   --> unused.mori:6:3
+    |
+  6 |   save(1)
+    |   ^^^^^^^ its value is dropped
+    = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)
+    = help: propagate the error with `?`
+    = help: drop it on purpose
+  
+  warning[W0004]: this `Result[(), String]` is never used, so an `Err` would go unnoticed
+    --> unused.mori:15:12
+     |
+  15 |       0 -> save(n)
+     |            ^^^^^^^ its value is dropped
+     = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)
+  
+  warning[W0004]: this `Result[(), String]` is never used, so an `Err` would go unnoticed
+    --> unused.mori:22:1
+     |
+  22 | save(-1)
+     | ^^^^^^^^ its value is dropped
+     = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)
+     = help: drop it on purpose
+  
+  saved
+  $ mori check --json unused.mori | grep -o '"replacement": "[^"]*"'
+  "replacement": "?"
+  "replacement": "let _ = "
+  "replacement": "let _ = "
