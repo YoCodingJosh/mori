@@ -394,7 +394,11 @@ to provide. Each entry names its first user.
   ignored. (csv-to-json)
 - `json.Error` implements `Show`. (json-pretty)
 - `json.decode[T: Json](_ text: String) -> Result[T, Error]` parses, then converts as
-  `from_value` does. (url-shortener)
+  `from_value` does. (url-shortener) It keeps each number's digits until it knows the type,
+  so a `Decimal` keeps its places, a `BigInt` every digit, and a `UInt64` its whole range;
+  `from_value` gets the `Int` or `Float` that `parse` made. A `Decimal` written with an
+  exponent, as `1.5e2`, is read through a `Float`. A sized integer that does not fit fails
+  with `expected UInt8, found a number outside it`.
 
 ### Other capabilities
 

@@ -6,15 +6,44 @@ open Prim
 module V = Value
 
 let decimal = function V.Decimal d -> d | v -> V.wrong "a Decimal" v
-
-(* A JSON number written out as the text it holds. *)
-let raw_number text = Json_rt.con 3 "Float" (V.Str text)
+let raw_number = Json_rt.raw_number
 
 let number_text = function
   | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } -> Some (Int64.to_string (V.to_int n))
   | V.Con { tag = 3; args = [| Float f |]; _ } -> Some (Num.float_text f)
   | V.Con { tag = 3; args = [| Str raw |]; _ } -> Some raw
   | _ -> None
+
+(* A JSON integer as the sized integer [s], called [name] in errors. The range is checked on
+   the number as written: [Num.fits] takes any bit pattern for a [UInt64], whose values
+   above [Int]'s range are negative [int64]s, so [-1] must not reach it. A [UInt64] above
+   that range arrives as a raw number (Json_rt.of_raw). *)
+(* A JSON number's text as a [Decimal], every digit kept. One written with an exponent, as
+   [1.5e2], goes through a [Float], since an exponent such as [1e999999999] would ask for a
+   billion digits. *)
+let decimal_of_json text =
+  match Decimal.of_string text with
+  | Some d -> Some d
+  | None -> (
+      match float_of_string_opt text with
+      | Some f when Float.is_finite f -> Decimal.of_string (Num.float_text f)
+      | Some _ | None -> None)
+
+let sized_of_json name (s : Mori_core.Ir.sized) j =
+  let outside () = Json_rt.outside name in
+  match (s, j) with
+  | U64, V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } when V.to_int n < 0L -> outside ()
+  | _, V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } when Num.fits s (V.to_int n) ->
+      V.ok (V.Sized (s, V.to_int n))
+  | _, V.Con { tag = 2; _ } -> outside ()
+  | U64, V.Con { tag = 3; args = [| Str raw |]; _ }
+    when Json_rt.is_integer_text raw && not (String.starts_with ~prefix:"-" raw) -> (
+      (* OCaml reads [0u] digits as an unsigned 64-bit number. *)
+      match Int64.of_string_opt ("0u" ^ raw) with
+      | Some n -> V.ok (V.Sized (U64, n))
+      | None -> outside ())
+  | _, V.Con { tag = 3; args = [| Str raw |]; _ } when Json_rt.is_integer_text raw -> outside ()
+  | _, j -> Json_rt.expected "an integer" j
 
 let sized_json (name, (s : Mori_core.Ir.sized)) =
   [
@@ -24,16 +53,7 @@ let sized_json (name, (s : Mori_core.Ir.sized)) =
          | V.Sized (U64, n) when n < 0L -> raw_number (Printf.sprintf "%Lu" n)
          | V.Sized (_, n) -> Json_rt.con 2 "Int" (V.int64 n)
          | v -> V.wrong "a sized integer" v));
-    pure (name ^ ".from_json")
-      (A1
-         (fun j ->
-           match j with
-           | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } when Num.fits s (V.to_int n)
-             ->
-               V.ok (V.Sized (s, V.to_int n))
-           | V.Con { tag = 2; _ } ->
-               V.err (Json_rt.error (Printf.sprintf "expected %s, found a number outside it" name))
-           | j -> Json_rt.expected "an integer" j));
+    pure (name ^ ".from_json") (A1 (sized_of_json name s));
   ]
 
 let entries : entry list =
@@ -51,7 +71,7 @@ let entries : entry list =
       pure "Int.to_decimal()" (A1 (fun n -> V.Decimal (Decimal.of_int (V.to_int n))));
       pure "Int.to_big_int()" (A1 (fun n -> V.Big (Z.of_int64 (V.to_int n))));
       pure "Int64.to_json" (A1 (fun n -> Json_rt.con 2 "Int" n));
-      pure "Int64.from_json" (A1 Json_rt.int_of);
+      pure "Int64.from_json" (A1 (Json_rt.int_of "Int64"));
       pure "String.to_decimal()"
         (A1
            (fun s ->
@@ -73,7 +93,7 @@ let entries : entry list =
       pure "Decimal.from_json"
         (A1
            (fun j ->
-             match Option.bind (number_text j) Decimal.of_string with
+             match Option.bind (number_text j) decimal_of_json with
              | Some d -> V.ok (V.Decimal d)
              | None -> Json_rt.expected "a number" j));
       pure "BigInt.to_json"

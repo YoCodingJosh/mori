@@ -10,6 +10,17 @@ module V = Value
 let null = V.Con { tag = 0; name = "Null"; args = [||] }
 let con tag name v = V.Con { tag; name; args = [| v |] }
 
+(* A number kept as the text it was written as: a [Float] holding a [String]. Only the
+   conversions make one and read one, so a program never sees it in a `json.Value`. *)
+let raw_number text = con 3 "Float" (V.Str text)
+
+(* Whether a raw number's text is a whole number, as [-12]. *)
+let is_integer_text text =
+  let digits =
+    if String.starts_with ~prefix:"-" text then String.sub text 1 (String.length text - 1) else text
+  in
+  digits <> "" && String.for_all (fun c -> c >= '0' && c <= '9') digits
+
 let error ?(path = "") message =
   V.Con { tag = 0; name = "json.Error"; args = [| V.Str path; V.Str message |] }
 
@@ -45,6 +56,38 @@ let parse text =
   match Yojson.Safe.from_string text with
   | j -> V.ok (of_yojson j)
   | exception Yojson.Json_error message -> V.err (error message)
+
+(* A string literal's text, without its quotes and with its escapes read. *)
+let unquote literal =
+  if String.contains literal '\\' then
+    match Yojson.Safe.from_string literal with
+    | `String s -> s
+    | _ -> Mori_diag.Ice.fail "Json_rt.unquote: %s is not a string literal" literal
+  else String.sub literal 1 (String.length literal - 2)
+
+(* For [json.decode], which knows the type it converts to: a number that an [Int] or a
+   [Float] would change is kept as a raw number, so a [Decimal], a [BigInt] or a [UInt64]
+   gets every digit it was written with (coverage.md, std/json). *)
+let rec of_raw (j : Yojson.Raw.t) : V.t =
+  match j with
+  | `Null -> null
+  | `Bool b -> con 1 "Bool" (V.Bool b)
+  | `Intlit s -> (
+      match Int64.of_string_opt s with Some n -> con 2 "Int" (V.int64 n) | None -> raw_number s)
+  | `Floatlit s -> raw_number s
+  | `Stringlit s -> con 4 "String" (V.Str (unquote s))
+  | `List items -> con 5 "Array" (V.of_list (List.map of_raw items))
+  | `Assoc fields ->
+      con 6 "Object" (V.Map (Vmap.of_list (List.map (fun (k, v) -> (V.Str k, of_raw v)) fields)))
+
+(** [text] parsed for conversion to a type, keeping each number's digits, or the error. A document
+    the raw parser rejects gets the message [parse] gives, which names a bad escape where the raw
+    parser names only the string. *)
+let parse_exact text =
+  match of_raw (Yojson.Raw.from_string text) with
+  | v -> V.ok v
+  | exception Yojson.Json_error message -> (
+      match parse text with V.Con { tag = 1; _ } as failed -> failed | _ -> V.err (error message))
 
 (** A string as JSON writes it, as UTF-8 with the escapes JSON needs. *)
 let quote s =
@@ -116,12 +159,18 @@ let kind = function
 
 let expected what v = V.err (error (Printf.sprintf "expected %s, found %s" what (kind v)))
 
-let int_of = function
+(* An integer too large for the type [name], which an [Int] could not hold either. *)
+let outside name = V.err (error (Printf.sprintf "expected %s, found a number outside it" name))
+
+(** An [Int] or an [Int64], called [name] in errors. *)
+let int_of name = function
   | V.Con { tag = 2; args = [| n |]; _ } -> V.ok n
+  | V.Con { tag = 3; args = [| Str raw |]; _ } when is_integer_text raw -> outside name
   | v -> expected "an integer" v
 
 let float_of = function
   | V.Con { tag = 3; args = [| Float _ as f |]; _ } -> V.ok f
+  | V.Con { tag = 3; args = [| Str raw |]; _ } -> V.ok (V.Float (float_of_string raw))
   | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } ->
       V.ok (V.Float (Int64.to_float (V.to_int n)))
   | v -> expected "a number" v

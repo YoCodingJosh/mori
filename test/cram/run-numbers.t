@@ -36,3 +36,32 @@ when the context asks (D0031).
   > MORI
   $ mori run big.mori
   85070591730234615847396907784232501250 9223372036854775807 1 true
+
+`json.decode` keeps each number's digits until it knows the type: a `Decimal` keeps its
+places, a `BigInt` every digit, and a `UInt64` its whole range. A sized integer that does
+not fit is an error, never a wrapped value.
+
+  $ cat > exact.mori <<'MORI'
+  > import std/json
+  > let amount = 1000000000000000.01d
+  > print("#{json.decode[Decimal](json.encode(amount))} #{json.decode[Decimal]("0.10")}")
+  > print("#{json.decode[Decimal]("1.5e2")}")
+  > print("#{json.decode[BigInt]("123456789012345678901234567890")}")
+  > let max: UInt64 = 18446744073709551615
+  > print("#{json.decode[UInt64](json.encode(max))}")
+  > for text in ["-1", "18446744073709551616", "1.5"] {
+  >   print("#{text} -> #{json.decode[UInt64](text)}")
+  > }
+  > print("#{json.decode[UInt8]("-1")} #{json.decode[Int]("99999999999999999999")}")
+  > print("#{json.decode[Float]("0.1")} #{json.parse("[0.1, 99999999999999999999]")}")
+  > MORI
+  $ mori run exact.mori
+  Ok(1000000000000000.01) Ok(0.10)
+  Ok(150.0)
+  Ok(123456789012345678901234567890)
+  Ok(18446744073709551615)
+  -1 -> Err(expected UInt64, found a number outside it)
+  18446744073709551616 -> Err(expected UInt64, found a number outside it)
+  1.5 -> Err(expected an integer, found a number)
+  Err(expected UInt8, found a number outside it) Err(expected Int, found a number outside it)
+  Ok(0.1) Ok(Array([Float(0.1), Float(1e+20)]))

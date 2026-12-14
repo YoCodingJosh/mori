@@ -44,13 +44,13 @@ let entries : entry list =
     with_rt "json.decode(_:)" (fun rt ->
         A2
           (fun d text ->
-            match J.parse (V.to_string text) with
+            match J.parse_exact (V.to_string text) with
             | V.Con { tag = 0; args = [| v |]; _ } -> from_json rt d v
             | e -> e));
     pure "json.Error.show" (A1 (fun e -> str (J.error_text e)));
     pure "json.Error.debug" (A1 (fun e -> str (J.error_text e)));
     pure "Int.to_json" (A1 (fun n -> J.con 2 "Int" n));
-    pure "Int.from_json" (A1 J.int_of);
+    pure "Int.from_json" (A1 (J.int_of "Int"));
     pure "Float.to_json" (A1 (fun f -> J.con 3 "Float" f));
     pure "Float.from_json" (A1 J.float_of);
     pure "Bool.to_json" (A1 (fun b -> J.con 1 "Bool" b));
