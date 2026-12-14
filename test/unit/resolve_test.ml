@@ -150,6 +150,14 @@ fn f(value: String) {
 |};
   [%expect
     {|
+    error[E0102]: write `value:` here, since the label chooses which function is called
+     --> /p/main.mori:5:12
+      |
+    5 |   put("k", value)
+      |            ^^^^^ the name `value` stands for the label `value:`
+      = note: `put(_:at:)` takes as many arguments, so renaming `value` would call it instead (D0080)
+      = help: write `value:`
+
     1:15 String -> type std/prelude
     1:30 String -> type std/prelude
     2:15 String -> type std/prelude

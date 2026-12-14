@@ -761,7 +761,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0046 · An argument named like its label may drop the label
 
-- **Status:** accepted
+- **Status:** accepted; D0080 requires the label where it chooses between overloads
 - **Context:** The design's url-shortener calls `store.put(code, url)` where D0007 asks for
   `url: url`, and the corpus repeats labels such as `file: file` and `size: size`. Record
   literals already allow `{ name }` for `{ name: name }`. Josh chose to allow the same in
@@ -1563,3 +1563,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   inline; the table of sends in the design still does, with `limiter.reset()`. M8 should
   test a slow store with a call that times out, and decide whether a write whose call
   timed out may still happen and what a retry can assume.
+
+## D0080 · A label that chooses an overload is written
+
+- **Status:** accepted; Josh approved it after the M7 review
+- **Context:** D0046 lets an argument that is a variable named like its label leave the
+  label out, and noted that renaming the variable can change which label a call uses. A
+  review of M7 showed the silent case: with `insert(_:at:)` and `insert(_:after:)`,
+  renaming a local from `at` to `after` made `insert(0, at)` call the other function, and
+  both programs checked. The missing-label error D0046 anticipated only helps when no other
+  function fits.
+- **Decision:** An argument may stand for its label as D0046 says, except where another
+  function, method or handler of the same name, taking as many arguments, has a different
+  label in that position. There the label must be written, or the call is E0102, whose fix
+  writes it. The call still means the function the label names.
+- **Consequences:** Renaming a variable never silently changes which function a call
+  means: either the label was written, or no twin could take the renamed variable. Calls
+  to a function without such a twin keep the short form; the corpus has none of the other
+  kind.

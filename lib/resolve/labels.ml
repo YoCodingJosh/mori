@@ -45,6 +45,46 @@ let choose candidates supplied =
   | [] -> No_match
   | ds -> Ambiguous ds
 
+(** The errors for the punned arguments of a call to [chosen] whose label is all that tells it from
+    another of [others], taking as many arguments, which [signature] names: renaming the variable
+    would call that one instead (D0080). *)
+let deciding_puns ~(chosen : Def.label list) ~(others : ('a * Def.label list) list) ~signature
+    supplied =
+  let n = List.length supplied in
+  let rivals = List.filter (fun (_, labels) -> List.length labels = n && labels <> chosen) others in
+  let report i (a : Ast.arg) label =
+    match List.find_opt (fun (_, labels) -> List.nth labels i <> Some label) rivals with
+    | None -> []
+    | Some (other, _) ->
+        [
+          Diagnostic.error Codes.deciding_pun a.span
+            (Printf.sprintf "write `%s:` here, since the label chooses which function is called"
+               label)
+            ~label:(Printf.sprintf "the name `%s` stands for the label `%s:`" label label)
+            ~notes:
+              [
+                Printf.sprintf
+                  "`%s` takes as many arguments, so renaming `%s` would call it instead (D0080)"
+                  (signature other) label;
+              ]
+            ~fixes:
+              [
+                Diagnostic.fix
+                  (Printf.sprintf "write `%s:`" label)
+                  [ Diagnostic.replace (Span.point ~file:a.span.file a.span.start) (label ^ ": ") ];
+              ];
+        ]
+  in
+  if rivals = [] || List.length chosen <> n then []
+  else
+    List.concat
+      (List.mapi
+         (fun i (expected, s) ->
+           match (expected, s) with
+           | Some label, Arg ({ label = None; _ } as a) when pun a = Some label -> report i a label
+           | (Some _ | None), (Arg _ | Piped | Trailing) -> [])
+         (List.combine chosen supplied))
+
 (** How a call's arguments read, as D0007 writes identities: [(_:form:to:)]. *)
 let shape supplied =
   let one = function

@@ -128,3 +128,48 @@ A record literal sets its type's fields, and an actor's `State` has one per `sta
     = help: use `color`
   
   [1]
+
+An argument named like its label stands for it (D0046), but not where the label is all
+that tells one function from another taking as many arguments: renaming the variable
+would call the other one (D0080). The same holds for methods.
+
+  $ cat > deciding.mori <<'MORI'
+  > fn insert(_ x: Int, at index: Int) -> String { "at" }
+  > fn insert(_ x: Int, after index: Int) -> String { "after" }
+  > fn only(_ x: Int, at index: Int) -> Int { x * index }
+  > 
+  > let at = 1
+  > print("#{insert(0, at)} #{insert(0, at: at)} #{only(2, at)}")
+  > MORI
+  $ mori check deciding.mori
+  error[E0102]: write `at:` here, since the label chooses which function is called
+   --> deciding.mori:6:20
+    |
+  6 | print("#{insert(0, at)} #{insert(0, at: at)} #{only(2, at)}")
+    |                    ^^ the name `at` stands for the label `at:`
+    = note: `insert(_:after:)` takes as many arguments, so renaming `at` would call it instead (D0080)
+    = help: write `at:`
+  
+  [1]
+  $ mori check --json deciding.mori | grep -o '"replacement": "[^"]*"'
+  "replacement": "at: "
+
+  $ cat > rows.mori <<'MORI'
+  > type Row = { cells: List[Int] }
+  > 
+  > fn Row.put(self, _ x: Int, at index: Int) -> Row { self }
+  > fn Row.put(self, _ x: Int, after index: Int) -> Row { self }
+  > 
+  > let at = 1
+  > print("#{Row { cells: [] }.put(0, at).cells}")
+  > MORI
+  $ mori check rows.mori
+  error[E0102]: write `at:` here, since the label chooses which function is called
+   --> rows.mori:7:35
+    |
+  7 | print("#{Row { cells: [] }.put(0, at).cells}")
+    |                                   ^^ the name `at` stands for the label `at:`
+    = note: `put(_:after:)` takes as many arguments, so renaming `at` would call it instead (D0080)
+    = help: write `at:`
+  
+  [1]

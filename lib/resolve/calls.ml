@@ -89,6 +89,18 @@ let ambiguous (ctx : Ctx.t) ~(span : Span.t) (defs : Def.t list) supplied =
 (** Binds a call of [defs] to the one its arguments fit, or reports why none or two do. *)
 let choose (ctx : Ctx.t) ~(span : Span.t) defs supplied =
   match Labels.choose defs supplied with
-  | Found d -> P.use ctx.prog span (One d)
+  | Found d ->
+      P.use ctx.prog span (One d);
+      let others =
+        List.filter_map
+          (fun (o : Def.t) ->
+            if o.id = d.id then None else Option.map (fun l -> (o, l)) (Labels.labels_of o))
+          defs
+      in
+      Option.iter
+        (fun chosen ->
+          List.iter (Ctx.report ctx)
+            (Labels.deciding_puns ~chosen ~others ~signature:Def.signature supplied))
+        (Labels.labels_of d)
   | No_match -> no_match ctx ~span defs supplied
   | Ambiguous ds -> ambiguous ctx ~span ds supplied

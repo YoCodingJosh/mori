@@ -88,7 +88,20 @@ let no_labels (ctx : Ctx.t) (d : Def.t) (field : Ast.name) (hs : Proto.handler l
 let find (ctx : Ctx.t) (d : Def.t) (field : Ast.name) supplied =
   let hs = handlers ctx.env d in
   match List.filter (fun (h : Proto.handler) -> h.name = field.text && fits h supplied) hs with
-  | h :: _ -> Some h
+  | h :: _ ->
+      let others =
+        List.filter_map
+          (fun (o : Proto.handler) ->
+            if o == h || o.name <> h.name then None else Some (o, o.labels))
+          hs
+      in
+      let signature (o : Proto.handler) =
+        o.name ^ "("
+        ^ String.concat "" (List.map (function Some l -> l ^ ":" | None -> "_:") o.labels)
+        ^ ")"
+      in
+      List.iter (Ctx.report ctx) (Labels.deciding_puns ~chosen:h.labels ~others ~signature supplied);
+      Some h
   | [] ->
       if List.exists (fun (h : Proto.handler) -> h.name = field.text) hs then
         no_labels ctx d field hs supplied

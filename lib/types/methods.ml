@@ -333,6 +333,14 @@ let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) ~optional receiv
       match choose ~name:field.text found supplied with
       | Chosen c ->
           record ctx.env field c;
+          let direct, protocol = found in
+          let others =
+            List.filter_map
+              (fun o -> if o == c || o.name <> c.name then None else Some (o, o.labels))
+              (direct @ protocol)
+          in
+          List.iter (Ctx.report ctx)
+            (Labels.deciding_puns ~chosen:c.labels ~others ~signature supplied);
           if takes_var_self ctx.env c then
             Place.changeable ctx target ~by:c.name ~at:field.span ~optional;
           Some (instantiate ctx field receiver c)
