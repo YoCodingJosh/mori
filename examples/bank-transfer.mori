@@ -85,7 +85,12 @@ fn parse_request(line: String) -> Result[Request, String] {
   let Some(m) = request.find(line) else {
     return Err("expected `[N x] AMOUNT from ACCOUNT to ACCOUNT`")
   }
-  let amount = Money.parse(m.amount)? * (m.times?.to_int() ?? 1)
+  // A missing count is one payment; a count too large for an `Int` is an error, not one.
+  let count = match m.times {
+    None        -> 1
+    Some(times) -> times.to_int().ok_or("`#{times}` is too many payments")?
+  }
+  let amount = Money.parse(m.amount)? * count
   Ok(Request { amount, source: m.source, target: m.target })
 }
 

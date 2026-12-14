@@ -44,3 +44,12 @@ status other than 0 shows it.
   $ run game-of-life
   $ run string-ext
   $ run list-props test
+
+bank-transfer defaults the count of payments only when the request has none. A count too
+large for an `Int` stops the run with an error rather than sending one payment.
+
+  $ printf '2 x 10.00 from chk-1 to sav-1\n9223372036854775808 x 1.00 from chk-1 to sav-1\n' |
+  >   "$mori" run "$ex/bank-transfer.mori"
+  sent $20.00 from chk-1 to sav-1
+  error: line 2: `9223372036854775808` is too many payments
+  [1]
