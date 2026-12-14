@@ -144,6 +144,9 @@ let comptime_loop =
 let optional_receiver = { id = "E0099"; title = "`var self` method called through `?.`" }
 let written_builtin = { id = "E0100"; title = "`impl` of a protocol only the compiler writes" }
 
+let actor_fn_escapes =
+  { id = "E0101"; title = "actor's private function used other than by a call in the actor" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -255,6 +258,7 @@ let all =
     comptime_loop;
     optional_receiver;
     written_builtin;
+    actor_fn_escapes;
     plain_string_braces;
     unreachable_arm;
     catch_all;

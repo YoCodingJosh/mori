@@ -228,6 +228,9 @@ let actor_signature (env : Env.t) (a : Def.t) ~header (members : member list) =
             Option.map (fun d -> (d, t)) (Env.def_at env state_name.span)
         | M_fn f ->
             sign env ~self:Ty.Error f;
+            Option.iter
+              (fun (d : Def.t) -> Hashtbl.replace env.actor_fns d.id a)
+              (Env.def_at env (fn_name f).span);
             None
         | M_handler _ | M_error -> None)
       members

@@ -88,7 +88,10 @@ and infer_kind ctx (e : expr) : Ty.t =
                 ~because:"`#{...}` shows its value with `Show` (D0017)")
         parts;
       Ctx.string ctx
-  | E_name _ | E_self -> name ctx e.span
+  | E_name _ ->
+      Actor_fns.as_value ctx e.span;
+      name ctx e.span
+  | E_self -> name ctx e.span
   | E_constructor q -> name ctx q.name.span
   | E_todo -> Ctx.fresh ctx
   | E_unit -> Ty.unit

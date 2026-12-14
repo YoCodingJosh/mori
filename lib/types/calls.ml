@@ -39,7 +39,22 @@ let rec call (ctx : Ctx.t) ?expected ~piped callee (args : arg list) trailing =
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
   | E_unary _ | E_message _ | E_binary _ | E_error ->
-      apply ctx ?expected ~callee (Ctx.infer ctx callee) supplied
+      apply ctx ?expected ~callee (callee_type ctx callee) supplied
+
+(* The type of what a call calls. An actor's private function may be called, though not
+   used as a value, so its name is typed here rather than by [infer] (D0077). *)
+and callee_type (ctx : Ctx.t) (callee : expr) =
+  match callee.expr with
+  | E_name _ when Actor_fns.is_one ctx callee.span ->
+      Actor_fns.called ctx callee.span;
+      let t = Ctx.name ctx callee.span in
+      Env.record ctx.env callee.span callee.id t;
+      t
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_binary _ | E_error ->
+      Ctx.infer ctx callee
 
 (* [x.name(args)] passes [x] as the method's [self]; [x?.name(args)] does when [x] holds a
    value, and gives [None] when it does not. The receiver's type is unified first, so a
@@ -242,4 +257,4 @@ and pipe (ctx : Ctx.t) left right =
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_if _ | E_match _ | E_binary_literal _
   | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _
   | E_error ->
-      apply ctx ~callee:right (Ctx.infer ctx right) [ Piped (piped, left.span) ]
+      apply ctx ~callee:right (callee_type ctx right) [ Piped (piped, left.span) ]

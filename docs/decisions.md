@@ -1510,3 +1510,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   of pairs, which is `Json` when the pairs are. An opaque type over `String`, such as
   url-shortener's `Code`, cannot be a JSON key yet; a later decision could let such a type
   derive `JsonKey` from the type it wraps.
+
+## D0077 · An actor's private functions are only called
+
+- **Status:** accepted; Josh approved it after the M7 review
+- **Context:** D0041 makes a plain `fn` inside an actor private: it runs in the actor and can
+  change its fields. A review of M7 found that a handler could return such a function as a
+  `() -> Int`, and its caller could then call it. A block inside a handler could also call
+  one, though E0062 stops a block from assigning a field directly. D0043 gives a block
+  copies of the values it uses, but a call reaches the actor's state as it is when the
+  call runs. A function value or a block can leave the actor as a handler's result or in a
+  message, and calling it there would change the actor's state from outside, during
+  another message. M8 brings the scheduler, which decides how such code would run.
+- **Decision:** An actor's private function is only called, by the actor's own handlers,
+  functions and field initializers, and not from inside a block. Using its name as a value
+  is E0101, as is calling it inside a block. `x |> f` calls `f` (D0025), so it is allowed.
+- **Consequences:** Only the actor's own code touches its state, as the actor model
+  promises. A handler that maps over a list with a private function uses a `for` loop. M8
+  may allow a block that provably stays inside the handler, such as one passed to
+  `List.map` and not kept, to call one.

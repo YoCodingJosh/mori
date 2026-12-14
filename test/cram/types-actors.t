@@ -56,3 +56,51 @@ message of the protocols it declares, and `down` when it monitors (D0047).
      = help: remove `try`
   
   [1]
+
+An actor's private function runs inside the actor, so its own code only calls it, and not
+from inside a block (D0077): a function value or a block can leave the actor, and calling
+it there would reach the actor's state from outside.
+
+  $ cat > helpers.mori <<'MORI'
+  > actor Counter {
+  >   state count: Int = 0
+  > 
+  >   fn add(_ n: Int) -> Int {
+  >     count += n
+  >     count
+  >   }
+  > 
+  >   on callback() -> (Int) -> Int {
+  >     add
+  >   }
+  > 
+  >   on each(_ xs: List[Int]) -> List[Int] {
+  >     xs.map { add(it) }
+  >   }
+  > 
+  >   on total(_ xs: List[Int]) -> Int {
+  >     for x in xs {
+  >       add(x)
+  >     }
+  >     5 |> add
+  >   }
+  > }
+  > MORI
+  $ mori check helpers.mori
+  error[E0101]: `add` runs inside `Counter`, so it can only be called
+    --> helpers.mori:10:5
+     |
+  10 |     add
+     |     ^^^ used as a value
+     = note: a function value can leave the actor, and calling it there would change `Counter`'s state from outside (D0077)
+     = note: code outside the actor sends it a message instead, whose handler calls `add`
+  
+  error[E0101]: a block cannot call `add`, which runs inside `Counter`
+    --> helpers.mori:14:14
+     |
+  14 |     xs.map { add(it) }
+     |              ^^^ called inside a block
+     = note: a block can leave the actor, as a value or in a message, so it cannot reach `Counter`'s state (D0043, D0077)
+     = note: use a `for` loop, or call `add` outside the block
+  
+  [1]
