@@ -391,6 +391,10 @@ pub protocol Ord {}
 /// Values that std/json can encode and decode.
 pub protocol Json {}
 
+/// Values that can name a member of a JSON object, so that a `Map` with them as keys is
+/// `Json`: `String`, and the integer types, written as their digits (D0076).
+pub protocol JsonKey {}
+
 /// Values a handler can answer with; `derive(IntoResponse)` is built in (D0050).
 pub protocol IntoResponse {}
 

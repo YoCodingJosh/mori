@@ -45,16 +45,33 @@ let sized_of_json name (s : Mori_core.Ir.sized) j =
   | _, V.Con { tag = 3; args = [| Str raw |]; _ } when Json_rt.is_integer_text raw -> outside ()
   | _, j -> Json_rt.expected "an integer" j
 
+(* An integer type's `JsonKey`: a member name is its JSON number's digits, read back as
+   that number is, so a key out of the type's range fails as a value would (D0076). *)
+let integer_key name to_json from_json =
+  [
+    pure (name ^ ".to_json_key") (A1 (fun n -> Json_rt.member_of_number (to_json n)));
+    pure (name ^ ".from_json_key") (A1 (Json_rt.number_of_member from_json));
+  ]
+
+let sized_to_json = function
+  | V.Sized (U64, n) when n < 0L -> raw_number (Printf.sprintf "%Lu" n)
+  | V.Sized (_, n) -> Json_rt.con 2 "Int" (V.int64 n)
+  | v -> V.wrong "a sized integer" v
+
 let sized_json (name, (s : Mori_core.Ir.sized)) =
   [
-    pure (name ^ ".to_json")
-      (A1
-         (function
-         | V.Sized (U64, n) when n < 0L -> raw_number (Printf.sprintf "%Lu" n)
-         | V.Sized (_, n) -> Json_rt.con 2 "Int" (V.int64 n)
-         | v -> V.wrong "a sized integer" v));
+    pure (name ^ ".to_json") (A1 sized_to_json);
     pure (name ^ ".from_json") (A1 (sized_of_json name s));
   ]
+  @ integer_key name sized_to_json (sized_of_json name s)
+
+let big_int_to_json = function V.Big n -> raw_number (Z.to_string n) | v -> V.wrong "a BigInt" v
+
+let big_int_of_json j =
+  match number_text j with
+  | Some text when String.for_all (fun c -> (c >= '0' && c <= '9') || c = '-') text ->
+      V.ok (V.Big (Z.of_string text))
+  | Some _ | None -> Json_rt.expected "an integer" j
 
 let entries : entry list =
   List.concat_map sized_json
@@ -96,13 +113,8 @@ let entries : entry list =
              match Option.bind (number_text j) decimal_of_json with
              | Some d -> V.ok (V.Decimal d)
              | None -> Json_rt.expected "a number" j));
-      pure "BigInt.to_json"
-        (A1 (function V.Big n -> raw_number (Z.to_string n) | v -> V.wrong "a BigInt" v));
-      pure "BigInt.from_json"
-        (A1
-           (fun j ->
-             match number_text j with
-             | Some text when String.for_all (fun c -> (c >= '0' && c <= '9') || c = '-') text ->
-                 V.ok (V.Big (Z.of_string text))
-             | Some _ | None -> Json_rt.expected "an integer" j));
+      pure "BigInt.to_json" (A1 big_int_to_json);
+      pure "BigInt.from_json" (A1 big_int_of_json);
     ]
+  @ integer_key "Int64" (fun n -> Json_rt.con 2 "Int" n) (Json_rt.int_of "Int64")
+  @ integer_key "BigInt" big_int_to_json big_int_of_json

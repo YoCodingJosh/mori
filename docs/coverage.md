@@ -388,7 +388,9 @@ to provide. Each entry names its first user.
 - `json.encode[T: Json](_ value: T) -> String`, compact, with record fields in declaration
   order and strings written as UTF-8. A `Decimal` is a JSON number with its places as
   written. (csv-to-json, inventory) A tuple is an array of its elements, in order, and `()`
-  is `[]`; decoding one checks the array's length first.
+  is `[]`; decoding one checks the array's length first. A map is an object whose members
+  its keys name, in the map's order; its keys must be `JsonKey`, which `String` and the
+  integer types are, an integer key named by its digits (D0076).
 - `json.from_value[T: Json](_ value: Value) -> Result[T, Error]`. It checks record fields in
   declaration order and reports the first problem as `year: expected an integer, found a
   string` or `year: missing`. A `Float` field accepts an integer; unknown fields are

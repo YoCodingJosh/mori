@@ -9,7 +9,9 @@ module Def = Mori_resolve.Def
 
 type outcome =
   | Found of Proto.evidence
-  | Missing of Ty.t  (** the type, maybe one inside the type asked about, that lacks it *)
+  | Missing of Ty.t * Def.t
+      (** the type, maybe one inside the type asked about, and the protocol it lacks: a [Map]'s key
+          lacks [JsonKey] when the map lacks [Json] *)
   | Unknown  (** the type is not known well enough yet *)
 
 (* Whether two types could unify, without binding anything: a variable fits anything. *)
@@ -26,10 +28,10 @@ and all_compatible xs ys = List.length xs = List.length ys && List.for_all2 comp
 
 let combine outcomes make =
   let missing =
-    List.find_map (function Missing t -> Some t | Found _ | Unknown -> None) outcomes
+    List.find_map (function Missing (t, p) -> Some (t, p) | Found _ | Unknown -> None) outcomes
   in
   match missing with
-  | Some t -> Missing t
+  | Some (t, p) -> Missing (t, p)
   | None ->
       if List.exists (function Unknown -> true | Found _ | Missing _ -> false) outcomes then Unknown
       else
@@ -63,7 +65,7 @@ let rec solve (env : Env.t) ~level (protocol : Def.t) args ty =
   | Param p ->
       let bounds = Option.value (Hashtbl.find_opt env.bounds p.pid) ~default:[] in
       if List.exists (fun (b : Def.t) -> b.id = protocol.id) bounds then Found (By_bound p)
-      else Missing ty
+      else Missing (ty, protocol)
   | Tuple ts when args = [] && tuple_protocol env.known protocol ->
       combine
         (List.map (solve env ~level protocol []) ts)
@@ -78,7 +80,7 @@ let rec solve (env : Env.t) ~level (protocol : Def.t) args ty =
       match
         List.filter_map fits (Option.value (Hashtbl.find_opt env.impls protocol.id) ~default:[])
       with
-      | [] -> Missing ty
+      | [] -> Missing (ty, protocol)
       | [ (i, pairs, target, args') ] ->
           (* The one impl that fits decides the rest, as the `Int` in `Multiply[Int]` decides
              the right side of `price * 3`. *)
@@ -127,19 +129,24 @@ let derive_fix (ctx : Ctx.t) (protocol : Def.t) (d : Def.t) =
   | Some (_ :: _ as edits) -> [ Diagnostic.fix (Printf.sprintf "derive `%s`" protocol.name) edits ]
   | Some [] | None -> []
 
-let missing (ctx : Ctx.t) (w : Proto.wanted) lacking =
+let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
   let k = Ctx.known ctx in
   let inner =
     if Ty.repr lacking == Ty.repr w.ty then []
-    else
+    else if protocol.id = w.protocol.id then
       [
         Printf.sprintf "%s implements `%s` only when %s does" (Ctx.quoted ctx w.ty) w.protocol.name
           (Ctx.quoted ctx lacking);
       ]
+    else
+      [
+        Printf.sprintf "%s implements `%s` only when %s implements `%s`" (Ctx.quoted ctx w.ty)
+          w.protocol.name (Ctx.quoted ctx lacking) protocol.name;
+      ]
   in
   let fixes =
     match Ty.repr lacking with
-    | Con (d, _) when derivable k w.protocol -> derive_fix ctx w.protocol d
+    | Con (d, _) when derivable k protocol -> derive_fix ctx protocol d
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
   in
   let param_note =
@@ -147,14 +154,24 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking =
     | Param p ->
         [
           Printf.sprintf "a type parameter has only the protocols its bounds name: `[%s: %s]`"
-            p.name w.protocol.name;
+            p.name protocol.name;
         ]
     | Con _ | Tuple _ | Fn _ | Var _ | Error -> []
   in
+  let key_note =
+    if Known.is protocol k.json_key then
+      [
+        "a JSON object's members are named by strings, so a map's keys must be `String` or an \
+         integer type (D0076)";
+      ]
+    else []
+  in
   Ctx.report ctx
     (Diagnostic.error Codes.missing_impl w.span
-       (Printf.sprintf "%s does not implement `%s`" (Ctx.quoted ctx lacking) w.protocol.name)
-       ~label:w.because ~notes:(inner @ param_note) ~fixes)
+       (Printf.sprintf "%s does not implement `%s`" (Ctx.quoted ctx lacking) protocol.name)
+       ~label:w.because
+       ~notes:(inner @ key_note @ param_note)
+       ~fixes)
 
 let unknown (ctx : Ctx.t) (w : Proto.wanted) =
   Ctx.report ctx
@@ -169,7 +186,7 @@ let record (env : Env.t) (w : Proto.wanted) ev =
 let attempt (ctx : Ctx.t) (w : Proto.wanted) ~final =
   match solve ctx.env ~level:w.level w.protocol w.args w.ty with
   | Found ev -> record ctx.env w ev
-  | Missing t -> missing ctx w t
+  | Missing (t, p) -> missing ctx w t p
   | Unknown -> if final then unknown ctx w else ctx.env.wanted <- w :: ctx.env.wanted
 
 (** Needs [protocol], with [args], of [ty] for the code at [span]. A need no impl can meet is

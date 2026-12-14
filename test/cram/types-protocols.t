@@ -236,3 +236,56 @@ the protocol then report nothing more.
   "replacement": ""
   "replacement": " derive(IntoResponse)"
   "replacement": ""
+
+A map is `Json` only when its keys are `JsonKey`, which `String` and the integer types are
+(D0076). Nothing else implements it, by `impl` or by `derive`.
+
+  $ cat > keys.mori <<'MORI'
+  > import std/json
+  > 
+  > type Spot = { x: Int } derive(Json)
+  > 
+  > impl JsonKey for Spot {}
+  > 
+  > type Other = { y: Int } derive(JsonKey)
+  > 
+  > fn save[K: Json, V: Json](_ m: Map[K, V]) -> String {
+  >   json.encode(m)
+  > }
+  > 
+  > let weights: Map[Float, Int] = %{ 1.5 => 2 }
+  > print(json.encode(weights))
+  > MORI
+  $ mori check keys.mori
+  error[E0100]: `JsonKey` is not implemented by hand
+   --> keys.mori:5:6
+    |
+  5 | impl JsonKey for Spot {}
+    |      ^^^^^^^ the compiler writes `JsonKey`'s methods
+    = note: only `String` and the integer types implement `JsonKey` (D0076)
+  
+  error[E0097]: nothing derives `JsonKey`
+   --> keys.mori:7:32
+    |
+  7 | type Other = { y: Int } derive(JsonKey)
+    |                                ^^^^^^^ asks for a derive that does not exist
+    = note: only `String` and the integer types implement `JsonKey` (D0076)
+  
+  error[E0075]: `K` does not implement `JsonKey`
+    --> keys.mori:10:8
+     |
+  10 |   json.encode(m)
+     |        ^^^^^^ `encode` needs `T: Json`
+     = note: `Map[K, V]` implements `Json` only when `K` implements `JsonKey`
+     = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type (D0076)
+     = note: a type parameter has only the protocols its bounds name: `[K: JsonKey]`
+  
+  error[E0075]: `Float` does not implement `JsonKey`
+    --> keys.mori:14:12
+     |
+  14 | print(json.encode(weights))
+     |            ^^^^^^ `encode` needs `T: Json`
+     = note: `Map[Float, Int]` implements `Json` only when `Float` implements `JsonKey`
+     = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type (D0076)
+  
+  [1]

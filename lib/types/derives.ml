@@ -73,8 +73,11 @@ let no_derive (env : Env.t) (n : name) (protocol : Def.t) =
        ~label:"asks for a derive that does not exist"
        ~notes:
          [
-           "only `Eq`, `Ord`, `Show`, `Json` and `IntoResponse` derive without help; another \
-            protocol needs a `derive P for T` item in its package (D0034), or an `impl`";
+           (if Known.is protocol env.known.json_key then
+              "only `String` and the integer types implement `JsonKey` (D0076)"
+            else
+              "only `Eq`, `Ord`, `Show`, `Json` and `IntoResponse` derive without help; another \
+               protocol needs a `derive P for T` item in its package (D0034), or an `impl`");
          ])
 
 let check_type (ctx : Ctx.t) ~into_response (decl : Decl.t) fields (derived : name list) =

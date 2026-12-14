@@ -1,6 +1,7 @@
 (* The primitives of std/json, and the conversions the built-in types and derives use. A
    `Json` dictionary is [(to_json, from_json)] (D0071): [from_json] gives a [Result] whose
-   error says which field failed. *)
+   error says which field failed. A `JsonKey` dictionary is [(to_json_key, from_json_key)],
+   between a map's key and the name of its JSON object's member (D0076). *)
 
 open Prim
 module V = Value
@@ -15,6 +16,16 @@ let from_json rt dict v =
   match dict with
   | V.Tuple [| _; from_json |] -> Rt.call rt from_json [| v |]
   | d -> V.wrong "a Json dictionary" d
+
+let member rt dict key =
+  match dict with
+  | V.Tuple [| to_member; _ |] -> Rt.call rt to_member [| key |]
+  | d -> V.wrong "a JsonKey dictionary" d
+
+let key_of_member rt dict name =
+  match dict with
+  | V.Tuple [| _; of_member |] -> Rt.call rt of_member [| name |]
+  | d -> V.wrong "a JsonKey dictionary" d
 
 (* The values [convert] gives for each element, or the first error, at its position. *)
 let all_ok convert items ~path =
@@ -57,6 +68,10 @@ let entries : entry list =
     pure "Bool.from_json" (A1 J.bool_of);
     pure "String.to_json" (A1 (fun s -> J.con 4 "String" s));
     pure "String.from_json" (A1 J.string_of);
+    pure "String.to_json_key" (A1 Fun.id);
+    pure "String.from_json_key" (A1 V.ok);
+    pure "Int.to_json_key" (A1 (fun n -> J.member_of_number (J.con 2 "Int" n)));
+    pure "Int.from_json_key" (A1 (J.number_of_member (J.int_of "Int")));
     with_rt "List.to_json" (fun rt ->
         A2 (fun d xs -> J.con 5 "Array" (V.list (Array.map (to_json rt d) (V.to_list xs)))));
     with_rt "List.from_json" (fun rt ->
@@ -66,27 +81,41 @@ let entries : entry list =
             | V.Con { tag = 5; args = [| List items |]; _ } ->
                 all_ok (from_json rt d) (Pvec.to_list items) ~path:(Printf.sprintf "[%d]")
             | v -> J.expected "an array" v));
+    (* A map is an object, in the map's order, whose members its keys name (D0076). *)
     with_rt "Map.to_json" (fun rt ->
         A3
-          (fun _ d m ->
+          (fun kd vd m ->
             match m with
             | V.Map m ->
-                J.con 6 "Object"
-                  (V.Map
-                     (Vmap.of_list (List.map (fun (k, v) -> (k, to_json rt d v)) (Vmap.to_list m))))
+                object_of
+                  (List.map (fun (k, v) -> (member rt kd k, to_json rt vd v)) (Vmap.to_list m))
             | v -> V.wrong "a Map" v));
     with_rt "Map.from_json" (fun rt ->
         A3
-          (fun _ d v ->
+          (fun kd vd v ->
             match v with
             | V.Con { tag = 6; args = [| Map m |]; _ } -> (
                 let entries = Vmap.to_list m in
-                let keys = List.map (fun (k, _) -> V.to_string k) entries in
-                match all_ok (from_json rt d) (List.map snd entries) ~path:(List.nth keys) with
-                | V.Con { tag = 0; args = [| List values |]; _ } ->
+                let entry (name, value) =
+                  match key_of_member rt kd name with
+                  | V.Con { tag = 0; args = [| key |]; _ } -> (
+                      match from_json rt vd value with
+                      | V.Con { tag = 0; args = [| value |]; _ } -> V.ok (V.Tuple [| key; value |])
+                      | e -> e)
+                  | e -> e
+                in
+                let names = List.map (fun (k, _) -> V.to_string k) entries in
+                match all_ok entry entries ~path:(List.nth names) with
+                | V.Con { tag = 0; args = [| List pairs |]; _ } ->
                     V.ok
                       (V.Map
-                         (Vmap.of_list (List.combine (List.map fst entries) (Pvec.to_list values))))
+                         (Vmap.of_list
+                            (List.map
+                               (fun pair ->
+                                 match pair with
+                                 | V.Tuple [| k; v |] -> (k, v)
+                                 | p -> V.wrong "a key and value" p)
+                               (Pvec.to_list pairs))))
                 | e -> e)
             | v -> J.expected "an object" v));
     (* A tuple is an array of its elements in order, and [()] the empty array (D0064). Each

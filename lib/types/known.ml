@@ -34,6 +34,7 @@ type t = {
   ord : Def.t;
   show : Def.t;
   json : Def.t;
+  json_key : Def.t;  (** what can name a member of a JSON object (D0076) *)
   add : Def.t;
   subtract : Def.t;
   negate : Def.t;
@@ -87,6 +88,7 @@ let make (prog : P.t) =
     ord = find "Ord";
     show = find "Show";
     json = find "Json";
+    json_key = find "JsonKey";
     add = find "Add";
     subtract = find "Subtract";
     negate = find "Negate";

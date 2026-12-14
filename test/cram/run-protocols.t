@@ -184,3 +184,32 @@ A tuple, `()` included, compares, orders, shows and converts to JSON when its el
   ["hi"] -> Err(expected 2 elements, found 1)
   ["hi", "no"] -> Err([1]: expected an integer, found a string)
   {} -> Err(expected an array, found an object)
+
+A map is a JSON object whose members its keys name, in the map's order (D0076). An integer
+key's name is its digits, and decoding reads it back with the key type's own checks.
+
+  $ cat > maps.mori <<'MORI'
+  > import std/json
+  > 
+  > fn save[K: JsonKey, V: Json](_ m: Map[K, V]) -> String {
+  >   json.encode(m)
+  > }
+  > 
+  > let ids: Map[Int, String] = %{ 10 => "oak", 9 => "elm", -3 => "ash" }
+  > let back: Result[Map[Int, String], json.Error] = json.decode(save(ids))
+  > print("#{save(ids)} #{back == Ok(ids)} #{save(%{ "a" => [1] })}")
+  > let big: Map[BigInt, UInt64] = %{ 123456789012345678901234567890 => 18446744073709551615 }
+  > let big_back: Result[Map[BigInt, UInt64], json.Error] = json.decode(json.encode(big))
+  > print("#{json.encode(big)} #{big_back == Ok(big)}")
+  > for text in ["{\"7\": true}", "{\"300\": true}", "{\"seven\": true}", "{\"7\": 1}"] {
+  >   let small: Result[Map[UInt8, Bool], json.Error] = json.decode(text)
+  >   print("#{text} -> #{small}")
+  > }
+  > MORI
+  $ mori run maps.mori
+  {"10":"oak","9":"elm","-3":"ash"} true {"a":[1]}
+  {"123456789012345678901234567890":18446744073709551615} true
+  {"7": true} -> Ok({7: true})
+  {"300": true} -> Err(300: expected UInt8, found a number outside it)
+  {"seven": true} -> Err(seven: expected an integer as the member's name)
+  {"7": 1} -> Err(7: expected a boolean, found an integer)

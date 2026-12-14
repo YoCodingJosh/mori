@@ -159,6 +159,23 @@ let kind = function
 
 let expected what v = V.err (error (Printf.sprintf "expected %s, found %s" what (kind v)))
 
+(** The member name for an integer key, from the key's JSON number: its digits (D0076). *)
+let member_of_number = function
+  | V.Con { tag = 2; args = [| n |]; _ } -> V.Str (Int64.to_string (V.to_int n))
+  | V.Con { tag = 3; args = [| Str raw |]; _ } when is_integer_text raw -> V.Str raw
+  | v -> V.wrong "an integer's JSON form" v
+
+(** An integer key from member name [name]: the JSON number its digits are, converted by
+    [from_json], which checks the key type's range. *)
+let number_of_member from_json name =
+  let text = V.to_string name in
+  if is_integer_text text then
+    from_json
+      (match Int64.of_string_opt text with
+      | Some n -> con 2 "Int" (V.int64 n)
+      | None -> raw_number text)
+  else V.err (error "expected an integer as the member's name")
+
 (* An integer too large for the type [name], which an [Int] could not hold either. *)
 let outside name = V.err (error (Printf.sprintf "expected %s, found a number outside it" name))
 

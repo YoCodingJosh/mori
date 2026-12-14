@@ -1170,7 +1170,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0064 · The protocols of the built-in types
 
-- **Status:** accepted (M6 default)
+- **Status:** accepted (M6 default); D0076 makes `Map`'s `Json` need `JsonKey` of its keys
 - **Context:** Interpolation needs `Show` (D0017), `==` needs `Eq`, the orderings need `Ord`
   and arithmetic needs the operator protocols (D0045), so the checker must know which
   protocols `Int`, `String` or `List[T]` implement. A built-in type has no Mori source to
@@ -1483,3 +1483,30 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   arguments are computed. A value that is not a literal or a name is kept in a variable
   until the place is read, which costs a little in tight loops: the loops benchmark, whose
   inner statement is `a[i] += j % u`, runs about 4% slower.
+
+## D0076 · The JSON form of a map
+
+- **Status:** accepted; Josh approved it after the M7 review
+- **Context:** D0064 gave `Map[K, V]` `Json` when `K` and `V` have it, but a JSON object's
+  members are named by strings. A review of M7 found that `json.decode` of `{"7": "oak"}` as
+  a `Map[Int, String]` returned a map whose key was the string `"7"`, so adding 1 to it
+  crashed, and that `json.encode(%{ 7 => "oak" })` crashed. A `Map[Float, Int]` or a map
+  keyed by records has no member name that reads back reliably. Go's `encoding/json`
+  accepts string and integer keys. Josh chose that.
+- **Decision:**
+  - A map is a JSON object with a member for each entry, in the map's order. A map is
+    `Json` when its values are `Json` and its keys are `JsonKey`, a prelude protocol that
+    only `String` and the integer types implement. A `String` key is the member's name. An
+    integer key's member name is its digits, as its JSON number would be written:
+    `%{ 7 => "oak" }` is `{"7":"oak"}`.
+  - Decoding reads each member name back as the key type, with the type's own checks:
+    `{"300": true}` as a `Map[UInt8, Bool]` fails with
+    `300: expected UInt8, found a number outside it`, and a name that is not an integer's
+    digits fails with `expected an integer as the member's name`.
+  - No program writes an `impl JsonKey` or `derive(JsonKey)` (E0100, E0097). A generic
+    function that encodes a `Map[K, V]` bounds `K` by `JsonKey`.
+- **Consequences:** Every map that type-checks as `Json` round-trips. A `Map[Float, Int]` is
+  a type error that names `JsonKey` and why. A map with other keys converts through a list
+  of pairs, which is `Json` when the pairs are. An opaque type over `String`, such as
+  url-shortener's `Code`, cannot be a JSON key yet; a later decision could let such a type
+  derive `JsonKey` from the type it wraps.

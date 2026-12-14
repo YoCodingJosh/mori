@@ -327,13 +327,17 @@ let closing_line (text : string) (span : Span.t) =
   | Some _ | None -> span.stop - 1
 
 (* A protocol whose methods have no Mori declaration, since the compiler writes them for
-   each type: a type gets one by `derive`, never by an `impl`. *)
+   each type: a type gets one by `derive`, never by an `impl`, and [JsonKey] only by being
+   built in. *)
 let compiler_written (env : Env.t) (p : Def.t) =
-  Known.is p env.known.json || (p.name = "IntoResponse" && p.module_path = "std/prelude")
+  Known.is p env.known.json || Known.is p env.known.json_key
+  || (p.name = "IntoResponse" && p.module_path = "std/prelude")
 
 let written_builtin (env : Env.t) (m : P.module_) (i : item) (p : Def.t) target ~at =
+  let key = Known.is p env.known.json_key in
   let fixes =
     match head target with
+    | Some _ when key -> []
     | Some d -> (
         match Solve.derive_edit m p d with
         | Some edits ->
@@ -348,9 +352,11 @@ let written_builtin (env : Env.t) (m : P.module_) (i : item) (p : Def.t) target 
        ~label:(Printf.sprintf "the compiler writes `%s`'s methods" p.name)
        ~notes:
          [
-           Printf.sprintf
-             "`derive(%s)` on a type's declaration writes them from its fields or cases (D0057)"
-             p.name;
+           (if key then "only `String` and the integer types implement `JsonKey` (D0076)"
+            else
+              Printf.sprintf
+                "`derive(%s)` on a type's declaration writes them from its fields or cases (D0057)"
+                p.name);
          ]
        ~fixes)
 

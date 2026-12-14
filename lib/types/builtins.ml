@@ -44,6 +44,7 @@ let table : (string * args * string list) list =
           "json.Error";
         ] );
     ("Json", No_args, numbers @ [ "Bool"; "String"; "Url"; "Version"; "Date"; "List"; "Map" ]);
+    ("JsonKey", No_args, "String" :: integers);
     ("Add", No_args, numbers @ [ "Duration" ]);
     ("Subtract", No_args, numbers @ [ "Duration" ]);
     ("Negate", No_args, signed @ [ "Duration" ]);
@@ -56,6 +57,15 @@ let table : (string * args * string list) list =
 (* The types whose protocols need nothing of their arguments: a `Ref` compares by
    identity, and a `Regex` shows its pattern whatever its captures (D0067). *)
 let needs_nothing = [ "Ref"; "Regex" ]
+
+(* What a generic type's impl needs of its parameters: the same protocol of each, except
+   that a [Map]'s keys name a JSON object's members (D0076), and the types in
+   [needs_nothing]. *)
+let requires ~find protocol_name type_name (protocol : Def.t) (params : Ty.param list) =
+  match (protocol_name, type_name, params) with
+  | "Json", "Map", [ key; value ] -> [ (key, find "JsonKey"); (value, protocol) ]
+  | _ when List.mem type_name needs_nothing -> []
+  | _ -> List.map (fun p -> (p, protocol)) params
 
 (** Adds the table's impls to [env]. *)
 let register (env : Env.t) =
@@ -97,9 +107,7 @@ let register (env : Env.t) =
                     | No_args -> []
                     | By_self -> [ target ]
                     | By other -> [ Ty.Con (find other, []) ]);
-                  requires =
-                    (if List.mem type_name needs_nothing then []
-                     else List.map (fun p -> (p, protocol)) params);
+                  requires = requires ~find protocol_name type_name protocol params;
                   source = Built_in;
                   package_std = true;
                 }

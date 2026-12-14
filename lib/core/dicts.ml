@@ -31,6 +31,7 @@ let methods (ctx : Lctx.t) (protocol : Def.t) =
   if Known.is protocol k.eq || Known.is protocol k.ord then []
   else if Known.is protocol k.show then [ ("show", 1); ("debug", 1) ]
   else if Known.is protocol k.json then [ ("to_json", 1); ("from_json", 1) ]
+  else if Known.is protocol k.json_key then [ ("to_json_key", 1); ("from_json_key", 1) ]
   else if is_into_response protocol then [ ("into_response", 1) ]
   else
     match Hashtbl.find_opt ctx.st.env.protos protocol.id with
