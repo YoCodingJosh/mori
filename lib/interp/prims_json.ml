@@ -89,6 +89,30 @@ let entries : entry list =
                          (Vmap.of_list (List.combine (List.map fst entries) (Pvec.to_list values))))
                 | e -> e)
             | v -> J.expected "an object" v));
+    (* A tuple is an array of its elements in order, and [()] the empty array (D0064). Each
+       element's dictionary comes before the value. *)
+    with_rt "Tuple.to_json" (fun rt ->
+        An
+          (fun args ->
+            let n = Array.length args - 1 in
+            let xs = V.elements n args.(n) in
+            J.con 5 "Array" (V.list (Array.init n (fun i -> to_json rt args.(i) xs.(i))))));
+    with_rt "Tuple.from_json" (fun rt ->
+        An
+          (fun args ->
+            let n = Array.length args - 1 in
+            match args.(n) with
+            | V.Con { tag = 5; args = [| List items |]; _ } when Pvec.length items = n -> (
+                let convert (i, item) = from_json rt args.(i) item in
+                let items = List.mapi (fun i item -> (i, item)) (Pvec.to_list items) in
+                match all_ok convert items ~path:(Printf.sprintf "[%d]") with
+                | V.Con { tag = 0; args = [| List values |]; _ } ->
+                    V.ok (if n = 0 then V.Unit else V.Tuple (Pvec.to_array values))
+                | e -> e)
+            | V.Con { tag = 5; args = [| List items |]; _ } ->
+                V.err
+                  (J.error (Printf.sprintf "expected %d elements, found %d" n (Pvec.length items)))
+            | v -> J.expected "an array" v));
     (* An option is its value, or null. *)
     with_rt "Option.to_json" (fun rt ->
         A2

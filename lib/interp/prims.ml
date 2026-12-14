@@ -141,6 +141,13 @@ let debug_with rt dict v =
   | V.Tuple [| _; debug |] -> V.to_string (Rt.call rt debug [| v |])
   | d -> V.wrong "a Show dictionary" d
 
+(* A tuple's primitives get each element's dictionary, then the tuple: [(1, "a")], with
+   each element as it shows inside another value, and [()] for the tuple of none. *)
+let show_tuple rt args =
+  let n = Array.length args - 1 in
+  let xs = V.elements n args.(n) in
+  "(" ^ String.concat ", " (List.init n (fun i -> debug_with rt args.(i) xs.(i))) ^ ")"
+
 let show_list rt dict xs =
   "[" ^ String.concat ", " (Array.to_list (Array.map (debug_with rt dict) xs)) ^ "]"
 
@@ -387,28 +394,8 @@ let entries : entry list =
       with_rt "List.debug" (fun rt -> A2 (fun d xs -> str (show_list rt d (V.to_list xs))));
       with_rt "Map.show" (fun rt -> A3 (fun k v m -> str (show_map rt k v (to_map m))));
       with_rt "Map.debug" (fun rt -> A3 (fun k v m -> str (show_map rt k v (to_map m))));
-      with_rt "Tuple.show" (fun rt ->
-          An
-            (fun args ->
-              let n = Array.length args - 1 in
-              match args.(n) with
-              | Tuple xs ->
-                  str
-                    ("("
-                    ^ String.concat ", " (List.init n (fun i -> debug_with rt args.(i) xs.(i)))
-                    ^ ")")
-              | v -> V.wrong "a tuple" v));
-      with_rt "Tuple.debug" (fun rt ->
-          An
-            (fun args ->
-              let n = Array.length args - 1 in
-              match args.(n) with
-              | Tuple xs ->
-                  str
-                    ("("
-                    ^ String.concat ", " (List.init n (fun i -> debug_with rt args.(i) xs.(i)))
-                    ^ ")")
-              | v -> V.wrong "a tuple" v));
+      with_rt "Tuple.show" (fun rt -> An (fun args -> str (show_tuple rt args)));
+      with_rt "Tuple.debug" (fun rt -> An (fun args -> str (show_tuple rt args)));
       (* Script scope and capabilities. *)
       pure "script.print(_:)"
         (A1

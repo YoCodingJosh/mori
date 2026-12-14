@@ -158,3 +158,29 @@ the type or goes through a bound (D0029).
   > MORI
   $ mori run counter.mori
   11 16 11
+
+A tuple, `()` included, compares, orders, shows and converts to JSON when its elements do
+(D0064). Its JSON form is an array of its elements, and `()`'s is `[]`.
+
+  $ cat > tuples.mori <<'MORI'
+  > import std/json
+  > print("#{()} #{Some(())} #{((), 1)} #{("a", (2, 3.5))}")
+  > print("#{() == ()} #{() <= ()} #{((), 1) == ((), 1)} #{((1, 2), 3) < ((1, 3), 0)}")
+  > print("#{json.encode(())} #{json.encode(("hi", 123))} #{json.encode([(1, (true, "x"))])}")
+  > let unit: Result[(), json.Error] = json.decode("[]")
+  > let nested: Result[List[(Int, (Bool, String))], json.Error] = json.decode("[[1, [true, \"x\"]]]")
+  > print("#{unit} #{nested}")
+  > for text in ["[\"hi\", 1]", "[\"hi\"]", "[\"hi\", \"no\"]", "{}"] {
+  >   let pair: Result[(String, Int), json.Error] = json.decode(text)
+  >   print("#{text} -> #{pair}")
+  > }
+  > MORI
+  $ mori run tuples.mori
+  () Some(()) ((), 1) ("a", (2, 3.5))
+  true true true true
+  [] ["hi",123] [[1,[true,"x"]]]
+  Ok(()) Ok([(1, (true, "x"))])
+  ["hi", 1] -> Ok(("hi", 1))
+  ["hi"] -> Err(expected 2 elements, found 1)
+  ["hi", "no"] -> Err([1]: expected an integer, found a string)
+  {} -> Err(expected an array, found an object)

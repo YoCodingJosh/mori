@@ -129,6 +129,13 @@ let to_string = function Str s -> s | v -> wrong "a String" v
 let to_list = function List xs -> Pvec.to_array xs | v -> wrong "a List" v
 let to_vec = function List xs -> xs | v -> wrong "a List" v
 let list items = List (Pvec.of_array items)
+
+(** The [n] elements of a tuple value; [()] is the tuple of none. *)
+let elements n = function
+  | Tuple xs when Array.length xs = n -> xs
+  | Unit when n = 0 -> [||]
+  | v -> wrong (Printf.sprintf "a tuple of %d" n) v
+
 let of_list xs = List (Pvec.of_list xs)
 let some v = Con { tag = 0; name = "Some"; args = [| v |] }
 let none = Con { tag = 1; name = "None"; args = [||] }
