@@ -304,6 +304,7 @@ and block ctx (b : block) ~expected : Ty.t =
         fun () -> Option.to_list slot.it_type
   in
   ignore (Stmts.stmts inner b.body ~span:b.span (Ctx.expect_for result));
+  Hashtbl.replace ctx.env.block_results (b.span.file, b.span.start) result;
   Ty.Fn (params (), result)
 
 (* [target.field]: a module's item or a function in a type's namespace, which the resolver

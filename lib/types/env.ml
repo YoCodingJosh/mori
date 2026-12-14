@@ -48,6 +48,9 @@ type t = {
   protocols : (int, Def.t list) Hashtbl.t;  (** the protocols each actor declares (D0041) *)
   consts : (int, const_state) Hashtbl.t;  (** constants not yet checked (D0052) *)
   its : (int * int, it_slot) Hashtbl.t;  (** each block's [it], by the block's file and start *)
+  block_results : (int * int, Ty.t) Hashtbl.t;
+      (** each block's result type, by its file and start; one that returns [()] ignores its last
+          value (D0062) *)
   depths : (int, int) Hashtbl.t;
       (** how many blocks enclose each local binding, so an assignment can tell a captured one
           (D0043) *)
@@ -88,6 +91,7 @@ let create prog =
     protocols = Hashtbl.create 16;
     consts = Hashtbl.create 8;
     its = Hashtbl.create 64;
+    block_results = Hashtbl.create 64;
     depths = Hashtbl.create 1024;
     nodes = Hashtbl.create 4096;
     literals = [];

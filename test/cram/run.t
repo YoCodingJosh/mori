@@ -198,6 +198,30 @@ changed receiver (D0029).
   $ mori run places.mori
   tea: [1, 20, 8, 4]
 
+A body that returns `()`, a block whose type returns `()`, and an `if` or `match` whose
+type is `()`, as one without `else`, give `()` even when they end in a value (D0062). An
+`if` or `match` used for its value still gives it.
+
+  $ cat > unit-bodies.mori <<'MORI'
+  > fn ignored() {
+  >   3
+  > }
+  > fn branches(n: Int) {
+  >   match n {
+  >     0 -> "zero"
+  >     _ -> n
+  >   }
+  > }
+  > let quiet: () -> () = { 4 }
+  > let no_else = if true { 5 }
+  > print("#{ignored() == ()} #{branches(0) == ()} #{quiet() == ()} #{no_else == ()}")
+  > let kept = if true { 1 } else { 2 }
+  > print("#{kept}")
+  > MORI
+  $ mori run unit-bodies.mori
+  true true true true
+  1
+
 An assignment or a `var self` call computes the place's indexes, then its value or
 arguments, and only then reads the place and stores into it, so a change the value makes
 to the same variable is kept (D0075). A `return` in a `var self` method computes its value

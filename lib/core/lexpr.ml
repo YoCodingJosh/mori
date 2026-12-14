@@ -164,8 +164,8 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
         (List.concat_map (fun (m : map_entry) -> [ expr ctx m.key; expr ctx m.value ]) entries)
   | E_record { base; fields; type_name = _ } -> record ctx e base fields
   | E_block b -> block ctx b
-  | E_if i -> if_ ctx span i
-  | E_match { scrutinee; arms } -> match_ ctx span scrutinee arms
+  | E_if i -> if_ ctx e i
+  | E_match { scrutinee; arms } -> match_ ctx e scrutinee arms
   | E_binary_literal segments ->
       (* Each value is lowered in order, before the call that takes them all. *)
       let values = List.map (fun (s : segment) -> (s.segment_kind, expr ctx s.segment)) segments in
@@ -550,6 +550,11 @@ and pipe ctx (e : expr) left right =
    (D0043), and its [return] leaves the block (D0036). *)
 and block ctx (b : block) =
   let inner = { ctx with var_self = false } in
+  let discard =
+    match Hashtbl.find_opt ctx.st.env.block_results (b.span.file, b.span.start) with
+    | Some result -> Ty.is_unit result
+    | None -> false
+  in
   let params, prelude =
     match b.params with
     | [] -> (
@@ -571,7 +576,7 @@ and block ctx (b : block) =
         (List.map fst pairs, List.filter_map snd pairs)
   in
   (* The parameters' patterns bind their names before the body is lowered. *)
-  let body = stmts inner ~span:b.span b.body in
+  let body = stmts ~discard inner ~span:b.span b.body in
   let body =
     List.fold_right
       (fun ((v : Ir.var), pat) body -> irrefutable inner b.span (L.var b.span v) pat body)
@@ -579,27 +584,42 @@ and block ctx (b : block) =
   in
   mk b.span (Ir.Lam { params; body; name = "block" })
 
-and body ctx (b : body) = stmts ctx ~span:b.span b.stmts
+(* [discard] says the body's value is ignored (D0062), so its last expression is computed
+   for what it does and the body gives [()]. *)
+and body ?discard ctx (b : body) = stmts ?discard ctx ~span:b.span b.stmts
 
-and if_ ctx span (i : if_expr) =
+(* [e] when nothing uses its value: what it does, then [()]. An expression whose type is [()]
+   already gives [()], so it is left as it is. *)
+and unit_of ctx (e : expr) =
+  if Ty.is_unit (L.expr_type ctx e) then expr ctx e
+  else L.seq e.span (expr ctx e) (L.unit (Span.point ~file:e.span.file e.span.stop))
+
+(* An [if] whose type is [()], as one without [else] or one whose value nothing uses, gives
+   [()] from every branch, even one that ends in a value (D0062). *)
+and if_ ctx (e : expr) (i : if_expr) =
+  let span = e.span in
+  let discard = Ty.is_unit (L.expr_type ctx e) in
   let otherwise () =
     match i.else_ with
     | None -> L.unit span
-    | Some (Else b) -> body ctx b
-    | Some (Else_if e) -> expr ctx e
+    | Some (Else b) -> body ~discard ctx b
+    | Some (Else_if e) -> if discard then unit_of ctx e else expr ctx e
   in
   match i.condition with
   | Cond c ->
       let cond = expr ctx c in
-      let then_ = body ctx i.then_ in
+      let then_ = body ~discard ctx i.then_ in
       mk span (Ir.If { cond; then_; else_ = otherwise () })
   | Cond_let { pattern; value } ->
       let scrutinee = expr ctx value in
       let p = Lpat.pattern ctx ~var:false pattern in
-      let then_ = body ctx i.then_ in
+      let then_ = body ~discard ctx i.then_ in
       decide ctx span scrutinee [ (p, then_) ] ~fail:(otherwise ())
 
-and match_ ctx span scrutinee arms =
+(* A [match] whose type is [()] gives [()] from every arm, as an [if] does. *)
+and match_ ctx (e : expr) scrutinee arms =
+  let span = e.span in
+  let discard = Ty.is_unit (L.expr_type ctx e) in
   let s = expr ctx scrutinee in
   let lowered =
     List.map
@@ -607,9 +627,9 @@ and match_ ctx span scrutinee arms =
         let p = Lpat.pattern ctx ~var:false a.pattern in
         let action =
           match a.result with
-          | Arm_body b -> body ctx b
+          | Arm_body b -> body ~discard ctx b
           | Arm_jump j -> jump ctx j
-          | Arm_expr e -> expr ctx e
+          | Arm_expr e -> if discard then unit_of ctx e else expr ctx e
         in
         (p, action))
       arms
@@ -652,16 +672,16 @@ and jump ctx (j : jump) =
 (** {2 Statements} *)
 
 (* A statement list is one expression: each statement wraps the ones after it, and the
-   last expression statement is the value. *)
-and stmts ctx ~(span : Span.t) (ss : stmt list) : Ir.expr =
+   last expression statement is the value, unless [discard] says the value is ignored. *)
+and stmts ?(discard = false) ctx ~(span : Span.t) (ss : stmt list) : Ir.expr =
   match ss with
   | [] -> L.unit (Span.point ~file:span.file span.stop)
-  | [ { stmt = S_expr e; _ } ] -> expr ctx e
-  | s :: rest -> stmt ctx s rest
+  | [ { stmt = S_expr e; _ } ] -> if discard then unit_of ctx e else expr ctx e
+  | s :: rest -> stmt ~discard ctx s rest
 
-and stmt ctx (s : stmt) rest =
+and stmt ~discard ctx (s : stmt) rest =
   let span = s.span in
-  let continue_ () = stmts ctx ~span rest in
+  let continue_ () = stmts ~discard ctx ~span rest in
   match s.stmt with
   | S_expr e ->
       let first = expr ctx e in

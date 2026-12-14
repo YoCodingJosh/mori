@@ -83,6 +83,13 @@ let params (ctx : L.t) (ps : param list) =
           | None -> Ice.fail "Litems.params: parameter `%s` has no definition" name.text))
     ps ([], None)
 
+(* Whether [f] returns [()]: it has no [->], or [-> ()]. Its body's last value is then
+   ignored (D0062). Mori has no type aliases, so no other result is [()]. *)
+let returns_unit (f : fn_def) =
+  match f.result with
+  | None | Some { ty = T_unit; _ } -> true
+  | Some { ty = T_named _ | T_option _ | T_tuple _ | T_function _ | T_error; _ } -> false
+
 (** A function: its dictionaries, then its parameters. A [var self] method's [self] is a variable
     that starts as the parameter, and it returns [self] beside its result (D0029). *)
 let fn_lambda (ctx : L.t) ~name ~dicts (f : fn_def) =
@@ -91,6 +98,7 @@ let fn_lambda (ctx : L.t) ~name ~dicts (f : fn_def) =
   let body =
     match f.fn_body with Some b -> b | None -> Ice.fail "Litems.fn_lambda: `%s` has no body" name
   in
+  let discard = returns_unit f in
   let code =
     match self with
     | Some (param, true) ->
@@ -104,11 +112,11 @@ let fn_lambda (ctx : L.t) ~name ~dicts (f : fn_def) =
                var = self;
                value = L.var span param;
                body =
-                 L.let_ span result (Lexpr.body ctx body)
+                 L.let_ span result (Lexpr.body ~discard ctx body)
                    (mk span (Ir.Tuple [ L.var span self; L.var span result ]));
              })
-    | Some (param, false) -> Lexpr.body { ctx with self = Some param } body
-    | None -> Lexpr.body ctx body
+    | Some (param, false) -> Lexpr.body ~discard { ctx with self = Some param } body
+    | None -> Lexpr.body ~discard ctx body
   in
   mk span (Ir.Lam { params = dicts @ vars; body = code; name })
 
