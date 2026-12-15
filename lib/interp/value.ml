@@ -35,12 +35,13 @@ type t =
   | Ref of proc_ref  (** an actor, which takes messages (D0041) *)
   | Task of reply  (** a call whose reply is awaited later (D0041) *)
 
-and proc_ref = { pid : int; actor : string }
-(** An actor, by its process's number, which the scheduler looks up, and its name for reports. *)
+and proc_ref = { run : int; pid : int; actor : string }
+(** An actor, by its run's number and its process's, which the scheduler looks up, and its name for
+    reports. Only a simulated run (D0048) has a run of its own. *)
 
 and reply = {
   mutable answer : answer;
-  deadline : float;  (** when the caller stops waiting, in seconds since the epoch *)
+  deadline : int64;  (** when the caller stops waiting, in nanoseconds on its run's clock *)
   callee : proc_ref;
   message : string;  (** the handler's name and labels: [get(_:)] *)
 }

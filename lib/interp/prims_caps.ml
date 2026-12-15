@@ -66,11 +66,13 @@ let read_duration text =
 
 let entries : entry list =
   [
+    (* A clock other than a manual one reads the run's clock, so in a simulated run it reads
+       simulated time (D0048). *)
     with_rt "Clock.now()" (fun rt ->
         A1
           (function
           | V.Handle (Manual_clock m) -> V.Instant m.now
-          | _ -> V.Instant (Int64.of_float ((Unix.gettimeofday () -. rt.st.started) *. 1e9))));
+          | _ -> V.Instant (Sched.now rt.st.sched)));
     (* Only the sleeping process waits; the others run meanwhile. *)
     rt_at "Clock.sleep(for:)" (fun rt at ->
         A2
@@ -78,7 +80,7 @@ let entries : entry list =
             (match (clock, d) with
             | V.Handle (Manual_clock m), V.Duration ns ->
                 Sched.sleep_manual rt ~at m (Num.add at m.now (Int64.max ns 0L))
-            | _, V.Duration ns -> Sched.sleep rt (Int64.to_float ns /. 1e9)
+            | _, V.Duration ns -> Sched.sleep rt ns
             | _, v -> V.wrong "a Duration" v);
             V.Unit));
     pure "String.to_duration()"

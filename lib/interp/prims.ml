@@ -720,7 +720,7 @@ let table =
     (fun m (name, make) -> Smap.add name make m)
     Smap.empty
     (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries
-   @ Prims_sigils.entries @ Prims_numbers.entries @ Prims_actors.entries)
+   @ Prims_sigils.entries @ Prims_numbers.entries @ Prims_actors.entries @ Simulate.entries)
 
 (** {1 Direct code}
 

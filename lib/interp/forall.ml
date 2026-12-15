@@ -7,6 +7,9 @@
 
 module V = Value
 
+let next = Splitmix.next
+let below = Splitmix.below
+let between = Splitmix.between
 let cases = 100
 
 type gen =
@@ -69,28 +72,6 @@ let parse_type text =
   and postfix t i = if i < n && text.[i] = '?' then postfix (Option t) (i + 1) else (t, i)
   and skip i = if i < n && text.[i] = ' ' then skip (i + 1) else i in
   match ty 0 with t, i when i = n -> t | _ -> fail ()
-
-(** {1 Random numbers} *)
-
-(* SplitMix64, written out so the cases stay the same whatever the OCaml version. *)
-type rng = { mutable state : int64 }
-
-let next r =
-  r.state <- Int64.add r.state 0x9E3779B97F4A7C15L;
-  let z = r.state in
-  let z = Int64.mul (Int64.logxor z (Int64.shift_right_logical z 30)) 0xBF58476D1CE4E5B9L in
-  let z = Int64.mul (Int64.logxor z (Int64.shift_right_logical z 27)) 0x94D049BB133111EBL in
-  Int64.logxor z (Int64.shift_right_logical z 31)
-
-(* A number in [0, n). *)
-let below r n = if n <= 0 then 0 else Int64.to_int (Int64.unsigned_rem (next r) (Int64.of_int n))
-let between r lo hi = lo + below r (hi - lo + 1)
-
-(* FNV-1a, so a test's seed depends only on its name. *)
-let seed_of name =
-  String.fold_left
-    (fun h c -> Int64.mul (Int64.logxor h (Int64.of_int (Char.code c))) 0x100000001b3L)
-    0xcbf29ce484222325L name
 
 (** {1 Drawing} *)
 
@@ -257,8 +238,8 @@ let run (rt : Rt.t) ~at ~names ~sources body =
   Array.iteri
     (fun i g -> if is_empty g then V.crash at "`%s` has nothing to draw from" names.(i))
     gens;
-  let seed = seed_of rt.st.test_name in
-  let r = { state = seed } in
+  let seed = Splitmix.seed_of rt.st.test_name in
+  let r = Splitmix.make seed in
   let rec go i =
     if i = cases then rt.st.cases <- rt.st.cases + cases
     else

@@ -52,8 +52,9 @@ let run = function
                 (Mori_interp.Trace.report ~position:(position sources) ~bottom c);
               exit_crash))
 
-(** Runs each file's tests, and exits with 1 if any fail or a file has errors. *)
-let test paths =
+(** Runs each file's tests, and exits with 1 if any fail or a file has errors. With [replay], each
+    `simulate` makes only the run with that seed (D0083). *)
+let test ?replay paths =
   if paths = [] then begin
     prerr_endline "mori test: give one or more files";
     1
@@ -63,7 +64,7 @@ let test paths =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
       | Ok (program, sources) ->
-          let rt = Mori_interp.Rt.create ~position:(position sources) ~args:[] () in
+          let rt = Mori_interp.Rt.create ~position:(position sources) ?replay ~args:[] () in
           Mori_interp.Test_runner.run rt program ~position:(position sources)
     in
     if List.for_all Fun.id (List.map ok paths) then 0 else 1

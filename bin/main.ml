@@ -132,9 +132,34 @@ let test_cmd =
   let test_exits =
     Cmd.Exit.info exit_errors ~doc:"when a test fails or a file has errors." :: Cmd.Exit.defaults
   in
+  (* A seed as a failing simulated run prints it: 16 hex digits, maybe after 0x (D0083). *)
+  let seed_conv =
+    let parse text =
+      let digits =
+        if String.starts_with ~prefix:"0x" text then String.sub text 2 (String.length text - 2)
+        else text
+      in
+      match Int64.of_string_opt ("0x" ^ digits) with
+      | Some seed when digits <> "" && String.length digits <= 16 -> Ok seed
+      | Some _ | None ->
+          Error (`Msg (Printf.sprintf "`%s` is not a seed: give up to 16 hex digits" text))
+    in
+    Arg.conv (parse, fun ppf seed -> Format.fprintf ppf "%016Lx" seed)
+  in
+  let seed =
+    Arg.(
+      value
+      & opt (some seed_conv) None
+      & info [ "seed" ] ~docv:"SEED"
+          ~doc:
+            "Run each $(b,simulate) once, with the seed a failing run printed, to replay that run.")
+  in
   Cmd.v
     (Cmd.info "test" ~doc ~exits:test_exits)
-    Term.(const Run_command.test $ files ~doc:"The Mori source files to test.")
+    Term.(
+      const (fun replay paths -> Run_command.test ?replay paths)
+      $ seed
+      $ files ~doc:"The Mori source files to test.")
 
 let explain_cmd =
   let doc = "Explain an error code, such as E0005, in long form." in

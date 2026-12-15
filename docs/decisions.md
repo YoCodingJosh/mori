@@ -1648,3 +1648,54 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   accident, and reaches for a `Duration`, which shows as `1500ms` (D0042). A record holding
   an `Instant` cannot derive `Show` until it writes its own. If a later milestone gives
   `Instant` a wall-clock reading, that type can have a `Show` of its own.
+
+## D0083 · How a simulated run chooses, keeps time and settles
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** M9 builds D0048's simulation tests on the M8 scheduler (D0081). D0048 says
+  a seed picks "the order of deliveries", that `sim.clock` moves only when every actor
+  waits, and that `--seed S` replays a run, but leaves open what the seed chooses, what
+  other clocks and call deadlines read inside a run, what counts as idle for `settle()`,
+  which test `--seed` replays, where an actor's crash report goes when 200 runs crash one
+  on purpose, and what an actor spawned outside a run is to the code inside it. The
+  prelude also declared `Sim` with no fields, so `sim.clock`, which the design's example
+  uses, did not check.
+- **Decision:**
+  - `Sim` is the record `{ clock: Clock }`, as `Env` is a record of capabilities.
+  - Each `simulate` run has a scheduler of its own, which draws two choices from SplitMix64
+    seeded by the run's seed: which ready process runs next, and how many calls and loop
+    steps its slice lasts, half the time 1 to 8 and otherwise up to M8's 2,000, so a slice
+    can end between any two steps of a handler. A message reaches its mailbox when it is
+    sent, as in M8, so the seed varies the order processes run in and where they are
+    preempted, not how long a message is in transit. Messages from one sender keep their
+    order in every run.
+  - A run keeps time of its own, starting at zero, which jumps to the next timer when no
+    process is ready. Every clock but a `ManualClock`'s reads it, `sim.clock` and
+    `env.clock` alike, and a call's 5 s deadline (D0081) and a sleep are measured on it.
+    So no simulated run reads the real clock, and its timeouts repeat with its seed.
+  - `sim.settle()` returns once no other process in the run is ready and no timer is
+    pending: every other process waits for a message, or on a manual clock. A process
+    waiting on a reply has its call's deadline pending, so `settle()` waits for the reply
+    or the timeout. An actor that sleeps in an endless loop keeps `settle()` from
+    returning.
+  - Run `i`'s seed is the `i`-th number SplitMix64 draws from the FNV-1a hash of the test's
+    name, the hash `forall` seeds from (D0039). `mori test --seed S`, where `S` is the 16
+    hex digits a report prints, makes every `simulate` in the files run once, with `S`;
+    other tests run as usual. The report line counts runs: `ok (200 runs)`, `ok (1 run)`.
+  - A run that crashes, by a failed `assert` or otherwise, fails the test, and the rest of
+    its runs are skipped. The failure adds a line after the crash's message: `in run 26 of
+    100 (seed b9c770958d86303f); `mori test --seed b9c770958d86303f` replays it`.
+  - An actor's crash report (D0081) in a simulated run is held until the run ends, and is
+    written to standard error only if the run failed.
+  - A run's actors stop when its block returns. Sending to an actor spawned outside the run
+    crashes the sender, since that actor's run is waiting for this one to finish. A `Ref`
+    carries its run, so refs of different runs never compare equal.
+  - `simulate(runs: n)` with `n` below 1 crashes. Outside a test it runs, seeded from the
+    empty name.
+- **Consequences:** A failing interleaving reproduces from one seed, and the plain
+  scheduler keeps its order, so M8 programs print what they printed. Simulation does not
+  explore messages overtaking one another between different senders: a message sent in
+  reply to another arrives after it in every run, as it does on one machine. Exploring
+  delays in transit can come with network distribution, after version 1. Time in a busy
+  loop does not move, so code that spins until a clock passes a time never ends under
+  simulation; it must sleep instead.

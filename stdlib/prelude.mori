@@ -545,14 +545,17 @@ pub fn monitor(_ ref: Ref[Actor]) -> Monitor
 
 pub fn demonitor(_ watch: Monitor)
 
-// Simulation tests (D0048).
+// Simulation tests (D0048, D0083).
 
-pub type Sim
+/// A simulated run. Its `clock` reads the run's time, which moves only when every process
+/// waits.
+pub type Sim = { clock: Clock }
 
 /// Runs `body` under a simulated scheduler, once per seed.
 pub fn simulate(runs runs: Int, _ body: (Sim) -> ())
 
-/// Runs every actor until none has a message left.
+/// Returns once every other process in the run is idle: none has a message to handle, and
+/// none waits for time.
 pub fn Sim.settle(self)
 
 // Sandboxed evaluation (D0049, D0058).

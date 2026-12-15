@@ -48,9 +48,9 @@ let missing () =
   keys := Mori_core.Litems.built_in_impl_prims st @ !keys;
   List.filter (fun k -> not (Mori_interp.Prims.mem k)) (List.sort_uniq compare !keys)
 
-(* What remains waits for later phases (PLAN.md): links, monitors, supervisors, `simulate`,
-   `Sim`, and `Mori.eval` with the `Limit` its budget reports, for Phase 2; the C types and `Bytes.ptr` for Phase 3's FFI; `Net`
-   and std/http for Phase 4. *)
+(* What remains waits for later milestones (PLAN.md): links, monitors and supervisors for M10,
+   `Mori.eval` with the `Limit` its budget reports for M11, `Net` and std/http for M12 or
+   Phase 4, and the C types and `Bytes.ptr` for Phase 3's FFI. *)
 let%expect_test "built-ins without a primitive" =
   List.iter print_endline (missing ());
   [%expect
@@ -68,7 +68,6 @@ let%expect_test "built-ins without a primitive" =
     Monitor.show
     Mori.eval(_:caps:budget:)
     Net.only(hosts:)
-    Sim.settle()
     demonitor(_:)
     http.Client.get(_:)
     http.Client.get(_:timeout:)
@@ -88,7 +87,6 @@ let%expect_test "built-ins without a primitive" =
     http.Server.stop()
     link(_:)
     monitor(_:)
-    simulate(runs:_:)
     supervisor.Supervisor.init
     supervisor.Supervisor.restarts()
     supervisor.Supervisor.start(strategy:children:)

@@ -17,8 +17,12 @@ type state = {
   mutable input : string option;  (** standard input, read the first time it is asked for *)
   mutable apply : int -> V.t -> V.t array -> V.t;
       (** calls a function value from a numbered site; set by [Eval] *)
-  mutable test_name : string;  (** the test running, whose name seeds its `forall`s (D0039) *)
+  mutable test_name : string;
+      (** the test running, whose name seeds its `forall`s and `simulate`s (D0039, D0048) *)
   mutable cases : int;  (** how many cases the running test's `forall`s have run *)
+  mutable runs : int;  (** how many runs the running test's `simulate`s have made (D0048) *)
+  replay : int64 option;  (** the seed `mori test --seed` gives, which every `simulate` runs once *)
+  mutable last_run : int;  (** the number of the latest run made; the program's own is 0 *)
   (* The calls the program is inside, outermost first: two arrays of numbers rather than
      one of records, so a call allocates nothing. *)
   mutable sites : int array;  (** where each was called, by its number in [spans] *)
@@ -44,13 +48,10 @@ type t = {
 (** The number of the site of a call made by the runtime rather than the program. *)
 let no_site = 0
 
-(** How many calls and loop steps a process makes before it lets others run, so a busy actor cannot
-    starve the rest (design: Scheduling). *)
-let slice = 2000
-
 let unknown_position (at : Span.t) = Printf.sprintf "file %d, offset %d" at.file at.start
 
-let create ?(position = unknown_position) ?(call_timeout = 5.0) ~args () =
+let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ~args () =
+  let started = Unix.gettimeofday () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
   {
@@ -62,6 +63,9 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ~args () =
         apply = (fun _ _ _ -> Ice.fail "Rt.apply: called before the evaluator was ready");
         test_name = "";
         cases = 0;
+        runs = 0;
+        replay;
+        last_run = 0;
         sites = Array.make 64 no_site;
         callees = Array.make 64 0;
         depth = 0;
@@ -69,9 +73,9 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ~args () =
         names = Dynarray.create ();
         natives = Hashtbl.create 16;
         random = lazy (Random.State.make_self_init ());
-        started = Unix.gettimeofday ();
-        sched = Proc.create ();
-        budget = slice;
+        started;
+        sched = Proc.create ~run:0 (Plain { started });
+        budget = Proc.slice;
         position;
         call_timeout;
       };
@@ -144,11 +148,11 @@ let leave st = st.depth <- st.depth - 1
 
 (* The running process has used its slice: it lets the others run, if any are ready. *)
 let yield_slice st =
-  st.budget <- slice;
+  st.budget <- Proc.next_slice st.sched;
   if Proc.others_ready st.sched then Effect.perform (Proc.Suspend (fun wake -> wake ()))
 
-(** Counts one call or loop step, and lets other processes run once the running one has made [slice]
-    of them. Small enough to be inlined where every call counts. *)
+(** Counts one call or loop step, and lets other processes run once the running one has made its
+    slice of them. Small enough to be inlined where every call counts. *)
 let[@inline] tick st =
   let left = st.budget - 1 in
   st.budget <- left;

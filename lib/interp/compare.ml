@@ -56,7 +56,8 @@ let rec order ~keys (a : V.t) (b : V.t) =
       in
       arrays ~keys (sorted x) (sorted y)
   | Handle x, Handle y -> Stdlib.compare x y
-  | Ref x, Ref y -> Int.compare x.pid y.pid
+  | Ref x, Ref y -> (
+      match Int.compare x.run y.run with 0 -> Int.compare x.pid y.pid | order -> order)
   | Task x, Task y -> if x == y then 0 else Stdlib.compare x.deadline y.deadline
   | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
       | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _

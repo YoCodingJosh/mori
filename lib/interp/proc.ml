@@ -4,7 +4,8 @@
    handler (Sched) parks the fiber's continuation and runs another process.
 
    One scheduler runs each program, held in the run's state (Rt), so nothing about it
-   lives in a global (CLAUDE.md). *)
+   lives in a global (CLAUDE.md). A simulated run (D0048) has a scheduler of its own, which
+   draws its choices from a seed and keeps a clock of its own. *)
 
 module V = Value
 
@@ -49,8 +50,8 @@ type process = {
 type task = { proc : process; run : unit -> unit }
 (** Something a process does next: start, or carry on from where it waited. *)
 
-type timer = { at : float; fire : unit -> unit }
-(** What to do when the real clock reaches [at], in seconds since the epoch. *)
+type timer = { at : int64; fire : unit -> unit }
+(** What to do when the run's clock reaches [at], in nanoseconds since the run began. *)
 
 type sleeper = {
   clock : V.manual;
@@ -61,30 +62,51 @@ type sleeper = {
 }
 (** A process asleep on a manual clock until the clock reaches [until]. *)
 
+(** How a run chooses and keeps time. *)
+type mode =
+  | Plain of { started : float }
+      (** M8's: the process that became ready first runs next, and time is the real clock's, counted
+          from [started], in seconds since the epoch *)
+  | Simulated of { choices : Splitmix.t; mutable now : int64 }
+      (** a simulated run's (D0048): each choice is drawn from [choices], and time is nanoseconds
+          since the run began, which move only when every process waits *)
+
 type t = {
+  run : int;  (** the run's number, which its refs carry, so another run's are told apart *)
+  mode : mode;
+  outer : t option;  (** the run this one was started inside, whose processes wait for it *)
   mutable next_pid : int;
   procs : (int, process) Hashtbl.t;
   ready : task Queue.t;  (** the processes ready to run, in the order they became ready *)
   mutable timers : timer list;  (** soonest first *)
   mutable sleepers : sleeper list;
       (** processes asleep on a manual clock, in the order they slept *)
+  mutable settling : (unit -> unit) list;
+      (** what wakes each process waiting in [settle()] until every other is idle *)
+  mutable held : string list;
+      (** a simulated run's crash reports, newest first, shown only if the run fails *)
   mutable running : process option;  (** the process running now *)
 }
 
-let create () =
+let create ~run ?outer mode =
   {
+    run;
+    mode;
+    outer;
     next_pid = 1;
     procs = Hashtbl.create 16;
     ready = Queue.create ();
     timers = [];
     sleepers = [];
+    settling = [];
+    held = [];
     running = None;
   }
 
-let process ~pid ~name ?behavior ?(header = [||]) ~sites ~callees ~depth () =
+let process ~run ~pid ~name ?behavior ?(header = [||]) ~sites ~callees ~depth () =
   {
     pid;
-    self = { pid; actor = name };
+    self = { run; pid; actor = name };
     behavior;
     header;
     mailbox = Queue.create ();
@@ -99,3 +121,22 @@ let process ~pid ~name ?behavior ?(header = [||]) ~sites ~callees ~depth () =
 
 (** Whether another process is ready to run, so yielding would let it. *)
 let others_ready s = not (Queue.is_empty s.ready)
+
+(** How many calls and loop steps a process makes before it lets others run, so a busy actor cannot
+    starve the rest (design: Scheduling). *)
+let slice = 2000
+
+(** How many calls and loop steps the process about to run may make. A simulated run draws it, half
+    the time from a few steps, so a slice can end between any two steps of a handler and let another
+    process's message in there. *)
+let next_slice s =
+  match s.mode with
+  | Plain _ -> slice
+  | Simulated { choices; _ } ->
+      1 + Splitmix.below choices (if Splitmix.below choices 2 = 0 then 8 else slice)
+
+(** Whether the run is simulated. *)
+let simulated s = match s.mode with Simulated _ -> true | Plain _ -> false
+
+(** Whether run number [run] is one of those [s] was started inside. *)
+let rec inside s run = match s.outer with Some o -> o.run = run || inside o run | None -> false
