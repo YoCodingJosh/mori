@@ -1,6 +1,6 @@
 # Mori — Foundation Plan
 
-The foundation covers Phases 0 and 1 of the design: a corpus of 26 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check.
+The foundation covers Phases 0 and 1 of the design: a corpus of 26 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check. Phase 2 follows in milestones M9 onward, after M8 below.
 
 Read `docs/design.md` for the language itself and `CLAUDE.md` for the working rules.
 
@@ -370,6 +370,68 @@ This milestone runs the four actor programs on a single-threaded scheduler, whic
 - Timeouts are real time, so the 5 s case is tested by a unit test that gives calls a shorter deadline (`Rt.create ~call_timeout`).
 - Not done: `link`, `monitor` and `demonitor`. M7's notes said they belonged to M8, but this plan's scope puts links and monitors in Phase 2 with supervisors, and only chat-room uses them; Josh agreed at the gate. D0077's idea of letting a block that stays inside a handler call a private function is not done either.
 - Found after the gate: showing an `Instant` or `Bytes` was an internal error, since D0064 gave both a `Show` the interpreter lacked. D0082, which Josh chose, takes `Show` from `Instant` and shows `Bytes` as their literal, and the built-ins test now checks every built-in impl has its primitives.
+
+## Phase 2: actors and capabilities
+
+The design's Phase 2 is "scheduler, typed protocols, links, monitors and supervisors; capability checking, script mode and seeded simulation tests", with the gate "the URL shortener runs, and a planted race reproduces from its seed". The foundation already built part of it: typed protocols (M6), the single-threaded scheduler (M8), script mode (D0060), and capability checking, which holds by construction because a function reaches IO only through capability values it was handed and only a script's top-level statements see `env`. Phase 2 builds the rest, plus the two places authority is narrowed at run time: `Mori.eval`'s grants and `Net.only`.
+
+The work stays in the interpreter. Core gains only what a feature needs, and stays backend-neutral for Phase 3.
+
+### Open questions for Josh
+
+These two conflict with what the foundation recorded, so they wait for Josh. Neither blocks M9 to M11.
+
+| Question | The conflict | Recommendation |
+| --- | --- | --- |
+| Does the URL shortener run in Phase 2? | The design's Phase 2 gate says so. The corpus marks url-shortener `requires: phase4`, and this plan's foundation scope puts the networking stdlib in Phase 4. | Yes, as M12: exactly D0050's surface over local sockets, which also runs http-retry. It is the first test of blocking IO inside cheap processes, the design's answer to function coloring. The full std/http design stays in Phase 4. |
+| Does the interpreter get the M:N scheduler? | The foundation scope names "the M:N scheduler (Phase 2)". The design's Phase 2 bullet says only "scheduler". | Defer it to Phase 3's native runtime, which must build work stealing in C anyway. A multicore interpreter means making every mutable runtime record domain-safe for code Phase 3 replaces, and simulation needs one thread regardless. `pick` stays the seam. |
+
+### M9 · Seeded scheduler and simulation tests
+
+This milestone makes every interleaving of a test reproducible from a seed.
+
+- Every scheduling choice goes through `pick` already. A plain `mori run` keeps M8's order, the process that became ready first. A simulated run draws each choice from SplitMix64: which ready process runs next, and how many calls and loop steps its slice lasts, so preemption lands at different points.
+- `simulate(runs:)` runs its body that many times, each in a fresh scheduler seeded from the test's name and the run's number (D0048). The actors a run spawns stop when its body returns, and the next run numbers refs from 1 again.
+- A simulated run never reads the real clock. `sim.clock`, call deadlines and sleeps use simulated time, which jumps to the next deadline when every process waits, so a timeout repeats too.
+- `sim.settle()` returns once every other process in the run is idle with an empty mailbox.
+- A failed assertion fails the test, and the report names the run's seed. `mori test --seed S` replays that run alone, with the same choices, so its output is byte for byte the same.
+- Crash reports from simulated runs are held back and printed under a failing run's report, so 200 runs that crash on purpose do not flood standard error.
+
+**Gate:** a planted race (clients doing a read, then a write, through a counter actor) fails under some seed within 100 runs; its report names the seed; `mori test --seed S` replays it with identical output; the race-free version passes 1,000 runs; two runs of `mori test` print the same report; and the M8 programs' output is unchanged.
+
+### M10 · Links, monitors and supervisors
+
+This milestone carries crashes to whoever needs to know, as D0047 says, and runs chat-room.
+
+- `link`, `monitor` and `demonitor` are primitives. A monitored actor's end arrives as a `down(watch:reason:)` message, and a link crashes the other end with the same reason. Links and monitors belong to one life of an actor.
+- std/supervisor's `Supervisor` is a built-in actor whose handlers are OCaml. It links to its children and restarts a crashed one in place: the same `Ref` and mailbox, the same header arguments, every `state` initializer run again. Calls queued for the crashed life reach the new one, which amends D0081.
+- `OneForOne`, `OneForAll` and `RestForOne` behave as in Erlang. More than 3 restarts within 5 seconds crash the supervisor, and so its children; under simulation the 5 seconds are simulated time.
+
+**Gate:** chat-room's `mori test` output matches its `.out` with `requires: phase2` removed; cram tests show a link crashing each end, a link to an ended actor, `down` with each reason, `demonitor`, each strategy, the restart limit, a queued call reaching the restarted actor, and a signal from an old life's link being dropped.
+
+### M11 · Sandboxed evaluation
+
+This milestone runs untrusted scripts with only the capabilities granted to them, as D0049 says.
+
+- `Mori.eval[T]` checks its code as a script in which `env` holds only the granted capabilities, and `print` and `stdin` exist only when `Stdio` is granted. Problems come back as `Rejected`, with lines counted from the start of the code. An ungranted capability and a last statement of the wrong type get messages of their own, as plugin-sandbox's output shows.
+- Lowering passes `T` to the runtime, so the check can compare the script's type with it.
+- The script runs in a process of its own, and `eval` waits for it. A crash comes back as `Failed(reason)`. The actors it spawned stop when it ends.
+- Reductions are the calls and loop steps the slice already counts. How bytes are counted needs a decision record: OCaml's heap is shared, so live memory per process is out of reach until Phase 3's per-actor heaps. The likely answer is the words the plugin's process allocates, read from the GC's counters around each of its slices.
+
+**Gate:** plugin-sandbox's output matches its `.out` with `requires: phase2` removed, and cram tests cover each `EvalError`, each grant, both budgets, and a plugin whose actors stop with it.
+
+### M12 · The HTTP surface and the URL shortener
+
+This milestone is planned only if Josh answers yes to the first open question.
+
+- `Net`, `Net.only(hosts:)`, and std/http's `Server` and `Client` as D0050 declares them, over Unix sockets in OCaml, with no TLS. The scheduler's idle wait becomes a `select` over the sockets processes wait on.
+- Each request runs its handler in a process of its own. `Url.parse`, `json.decode[T]` and the `IntoResponse` derive get the runtime they still lack.
+
+**Gate:** url-shortener and http-retry match their `.out` files with `requires: phase4` removed.
+
+### Phase 2 gate
+
+Every corpus program but zlib-crc runs and matches its `.out`, a planted race reproduces from its seed, and CI is green. If M12 is not planned, url-shortener and http-retry stay in Phase 4.
 
 ## Testing strategy
 
