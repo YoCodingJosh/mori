@@ -118,13 +118,15 @@ let main (rt : Rt.t) (f : unit -> V.t) =
   st.sched <- s;
   let p = Proc.process ~pid:0 ~name:"main" ~sites:st.sites ~callees:st.callees ~depth:st.depth () in
   let result = ref None in
-  start s p (fun () -> result := Some (match f () with v -> Ok v | exception e -> Error e));
+  start s p (fun () ->
+      result :=
+        Some (match f () with v -> Ok v | exception e -> Error (e, Printexc.get_raw_backtrace ())));
   let outcome = drive st s ~finished:(fun () -> Option.is_some !result) in
   load st p;
   st.sched <- outer;
   match (!result, outcome) with
   | Some (Ok v), _ -> v
-  | Some (Error e), _ -> raise e
+  | Some (Error (e, trace)), _ -> Printexc.raise_with_backtrace e trace
   | None, Error () -> (
       (* Waiting on a reply has a deadline, so only a sleep on a manual clock waits forever. *)
       match List.find_opt (fun (z : Proc.sleeper) -> z.sleeper = p.pid) s.sleepers with

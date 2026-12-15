@@ -74,6 +74,9 @@ let add_int b k n =
       (Char.unsafe_chr (Int64.to_int (Int64.logand (Int64.shift_right_logical n shift) 0xffL)))
   done
 
+(* A spec's segment kinds, which Core writes joined by commas: none for [<<>>]. *)
+let segments spec = if spec = "" then [] else String.split_on_char ',' spec
+
 let build at spec values =
   let b = Buffer.create 16 in
   List.iteri
@@ -85,7 +88,7 @@ let build at spec values =
           add_int b k (raw v)
       | Rest | Count _ | Count_of _ -> (
           match v with V.Bytes s -> Buffer.add_string b s | v -> V.wrong "Bytes" v))
-    (String.split_on_char ',' spec);
+    (segments spec);
   V.Bytes (Buffer.contents b)
 
 (** {1 Matching} *)
@@ -106,7 +109,7 @@ let size_of (v : V.t) = Int64.to_int (raw v)
 
 (* [Some] of what the segments bind, if [s] holds exactly what [spec] lays out. *)
 let match_ s spec =
-  let segments = Array.of_list (String.split_on_char ',' spec) in
+  let segments = Array.of_list (segments spec) in
   let read = Array.make (Array.length segments) V.Unit in
   let len = String.length s in
   let split text =

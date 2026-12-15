@@ -48,3 +48,17 @@ A value too large for its segment crashes, as overflow does.
   $ mori run show.mori
   <<1, 2, 255>> [<<1, 2, 255>>, <<7>>] Packet { body: <<1, 2, 255>> }
   [show.mori:4] b = <<1, 2, 255>>
+
+The empty literal `<<>>` builds no bytes, and the empty pattern matches only them.
+
+  $ cat > empty.mori <<'MORI'
+  > fn describe(_ b: Bytes) -> String {
+  >   match b {
+  >     <<>> -> "empty"
+  >     _ -> "#{b.length()} bytes"
+  >   }
+  > }
+  > print("#{describe(<<>>)}, #{describe(<<1>>)}, #{<<>>}")
+  > MORI
+  $ mori run empty.mori
+  empty, 1 bytes, <<>>
