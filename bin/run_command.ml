@@ -40,7 +40,7 @@ let run = function
       match checked ~command:"run" path with
       | Error code -> code
       | Ok (program, sources) -> (
-          let rt = Mori_interp.Rt.create ~args in
+          let rt = Mori_interp.Rt.create ~position:(position sources) ~args () in
           match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
           | Ok () ->
               flush stdout;
@@ -63,7 +63,7 @@ let test paths =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
       | Ok (program, sources) ->
-          let rt = Mori_interp.Rt.create ~args:[] in
+          let rt = Mori_interp.Rt.create ~position:(position sources) ~args:[] () in
           Mori_interp.Test_runner.run rt program ~position:(position sources)
     in
     if List.for_all Fun.id (List.map ok paths) then 0 else 1

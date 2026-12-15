@@ -9,8 +9,11 @@
    loop, and a jump to its join point. A [return] in tail position is only its value, and
    a function or loop with nothing to catch sets up no handler. A global function's call
    to itself in tail position starts its body again in the same frame, so recursion, the
-   language's loop of unknown length, runs in constant stack (D0020). Actor operations
-   arrive with the scheduler in M8. *)
+   language's loop of unknown length, runs in constant stack (D0020).
+
+   Every call and loop step counts towards the running process's slice, so a busy actor
+   lets the others run (Rt.tick). A spawn, a send and a wait for a reply go to the
+   scheduler (Sched), and a program runs as its main process. *)
 
 open Mori_core
 module V = Value
@@ -40,6 +43,7 @@ type t = {
   rt : Rt.t;
   index : (int, int) Hashtbl.t;  (** each global's place in [cells], by its id *)
   mutable cells : cell array;
+  behaviors : (int, Proc.behavior) Hashtbl.t;  (** each actor's code, by its global's id *)
 }
 
 let new_scope ?itself () =
@@ -131,6 +135,7 @@ let rec untail sc (e : Ir.expr) : Ir.expr =
 (* Runs closure [c] on a frame holding [locals], noting the call while it runs (Rt). *)
 let run_closure st site (c : V.closure) locals =
   Rt.enter st site c.callee;
+  Rt.tick st;
   let v = c.code.run { locals; free = c.captured } in
   Rt.leave st;
   v
@@ -248,8 +253,46 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       let message = compile message in
       let at = e.span in
       fun f -> V.crash at "%s" (V.to_string (message f))
-  | Spawn _ | Send _ ->
-      Mori_diag.Ice.fail "Eval.compile: actors run once the scheduler arrives (M8)"
+  | Spawn { actor; args } -> (
+      let args = Array.of_list (List.map compile args) in
+      match Hashtbl.find_opt ev.behaviors actor.gid with
+      | Some b -> fun f -> Sched.spawn ev.rt b (Array.map (fun a -> a f) args)
+      | None -> Mori_diag.Ice.fail "Eval.compile: actor `%s` was never defined" actor.gname)
+  | Send { target; message; args; reply } -> send ev sc e.span ~target ~message ~args reply
+
+(* A message to an actor: the target, then the arguments, are computed first. A call waits for
+   its reply, and a failed one crashes the sender with the actor, message and reason. *)
+and send ev sc at ~target ~message ~args reply =
+  let target = compile ev sc target in
+  let args = Array.of_list (List.map (compile ev sc) args) in
+  let rt = ev.rt in
+  let values f =
+    let t = target f in
+    (t, Array.map (fun a -> a f) args)
+  in
+  match reply with
+  | Cast ->
+      fun f ->
+        let t, args = values f in
+        Sched.cast rt t message args;
+        V.Unit
+  | Call -> (
+      fun f ->
+        let t, args = values f in
+        let reply = Sched.call rt t message args in
+        match Sched.await rt reply with
+        | Ok v -> v
+        | Error e -> V.crash at "%s" (Sched.failure reply e))
+  | Try -> (
+      fun f ->
+        let t, args = values f in
+        match Sched.await rt (Sched.call rt t message args) with
+        | Ok v -> V.ok v
+        | Error e -> V.err (V.call_error_value e))
+  | Async ->
+      fun f ->
+        let t, args = values f in
+        V.Task (Sched.call rt t message args)
 
 (* [return value] where it is not the body's last step. A value computed in steps returns
    from each place it finishes, so one that finishes with a call to the function itself
@@ -314,11 +357,24 @@ and lambda ?itself ev sc lam ~params ~body ~name =
     | false, false -> code
     | true, false -> ( fun f -> try code f with V.Return v -> v)
     | false, true ->
-        let rec again f = match code f with v -> v | exception V.Restart -> again f in
+        let st = ev.rt.st in
+        let rec again f =
+          match code f with
+          | v -> v
+          | exception V.Restart ->
+              Rt.tick st;
+              again f
+        in
         again
     | true, true ->
+        let st = ev.rt.st in
         let rec again f =
-          match code f with v -> v | exception V.Return v -> v | exception V.Restart -> again f
+          match code f with
+          | v -> v
+          | exception V.Return v -> v
+          | exception V.Restart ->
+              Rt.tick st;
+              again f
         in
         again
   in
@@ -482,12 +538,15 @@ and loop ev sc var collection body =
   let body_breaks = sc.breaks and body_continues = sc.continues in
   sc.breaks <- breaks;
   sc.continues <- continues;
+  let st = ev.rt.st in
   let step =
     if body_continues then (fun f v ->
       f.V.locals.(i) <- v;
+      Rt.tick st;
       try ignore (body f) with V.Continue -> ())
     else fun f v ->
       f.V.locals.(i) <- v;
+      Rt.tick st;
       ignore (body f)
   in
   let run f =
@@ -526,9 +585,16 @@ and loop ev sc var collection body =
 (* Makes the program's globals ready, each computed the first time it is read, and gives
    back a function that runs an expression among them. *)
 
-(** Compiles [program] and runs it. *)
+(** Compiles [program], and gives back a function that runs an expression among its globals as a
+    program's main process, with the actors it spawns (Sched). *)
 let load (rt : Rt.t) (program : Ir.program) =
-  let ev = { rt; index = Hashtbl.create 256; cells = [||] } in
+  let ev = { rt; index = Hashtbl.create 256; cells = [||]; behaviors = Hashtbl.create 8 } in
+  (* Each actor's record exists before any code is compiled, so a spawn holds it. *)
+  List.iter
+    (fun ((g : Ir.global), (a : Ir.actor)) ->
+      Hashtbl.replace ev.behaviors g.gid
+        { Proc.name = a.actor_name; init = V.Unit; handlers = Hashtbl.create 8 })
+    program.actors;
   rt.st.apply <- apply rt.st;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
   (* The cells exist before any code is compiled, so a read holds its global's cell. *)
@@ -550,7 +616,15 @@ let load (rt : Rt.t) (program : Ir.program) =
     fun () -> code { V.locals = Locals.make (Int.max sc.size 1); free = [||] }
   in
   List.iteri (fun i (g, e) -> ev.cells.(i).state <- Waiting (top ~defines:g e)) program.defs;
-  fun e -> top e ()
+  List.iter
+    (fun ((g : Ir.global), (a : Ir.actor)) ->
+      let b = Hashtbl.find ev.behaviors g.gid in
+      b.init <- top a.init ();
+      List.iter
+        (fun (h : Ir.handler) -> Hashtbl.replace b.handlers h.message (top h.code ()))
+        a.handlers)
+    program.actors;
+  fun e -> Sched.main rt (top e)
 
 (** Runs the program's [main]. *)
 let run rt (program : Ir.program) = ignore (load rt program program.main)

@@ -32,6 +32,30 @@ type t =
   | Handle of handle  (** a capability *)
   | Regex of regex
   | Match of { groups : Re.Group.t; regex : regex }
+  | Ref of proc_ref  (** an actor, which takes messages (D0041) *)
+  | Task of reply  (** a call whose reply is awaited later (D0041) *)
+
+and proc_ref = { pid : int; actor : string }
+(** An actor, by its process's number, which the scheduler looks up, and its name for reports. *)
+
+and reply = {
+  mutable answer : answer;
+  deadline : float;  (** when the caller stops waiting, in seconds since the epoch *)
+  callee : proc_ref;
+  message : string;  (** the handler's name and labels: [get(_:)] *)
+}
+(** The reply to a call, which the caller waits for. A late reply, after the caller stopped waiting,
+    is dropped. *)
+
+and answer =
+  | Pending of (unit -> unit) list  (** and what wakes each process waiting for it *)
+  | Replied of t
+  | Failed of call_error
+
+(** The prelude's [CallError] and [ExitReason] (D0058). *)
+and call_error = Timeout | Ended of exit_reason
+
+and exit_reason = Crashed of string | Stopped
 
 and regex = {
   re : Re.re;
@@ -56,8 +80,19 @@ and closure = {
 and code = { mutable run : frame -> t }
 and frame = { locals : t array; free : t array }
 
-(** What a capability reaches (design: Capabilities). *)
-and handle = Stdio | Clock | Random | Vars | Fs | Net | Dir of { path : string; writable : bool }
+(** What a capability reaches (design: Capabilities). A manual clock is std/time's [ManualClock]'s
+    time, which its [Clock]s read and only the actor moves. *)
+and handle =
+  | Stdio
+  | Clock
+  | Manual_clock of manual
+  | Random
+  | Vars
+  | Fs
+  | Net
+  | Dir of { path : string; writable : bool }
+
+and manual = { mutable now : int64  (** nanoseconds since the clock started *) }
 
 (** {1 Control} *)
 
@@ -110,6 +145,8 @@ let wrong what (v : t) =
     | Bytes _ -> "Bytes"
     | Regex _ -> "a Regex"
     | Match _ -> "a Match"
+    | Ref _ -> "a Ref"
+    | Task _ -> "a Task"
   in
   Mori_diag.Ice.fail "the interpreter expected %s, found %s" what kind
 
@@ -155,3 +192,24 @@ let none = Con { tag = 1; name = "None"; args = [||] }
 let of_option = function Some v -> some v | None -> none
 let ok v = Con { tag = 0; name = "Ok"; args = [| v |] }
 let err v = Con { tag = 1; name = "Err"; args = [| v |] }
+
+(** A [CallError] as the prelude declares it: [Timeout | Ended(ExitReason)], and [ExitReason] as
+    [Crashed(String) | Stopped] (D0058). *)
+let call_error_value = function
+  | Timeout -> Con { tag = 0; name = "Timeout"; args = [||] }
+  | Ended reason ->
+      let reason =
+        match reason with
+        | Crashed why -> Con { tag = 0; name = "Crashed"; args = [| Str why |] }
+        | Stopped -> Con { tag = 1; name = "Stopped"; args = [||] }
+      in
+      Con { tag = 1; name = "Ended"; args = [| reason |] }
+
+(** A [CallError] as the prelude's [Show] writes it. *)
+let call_error_text = function
+  | Timeout -> "timed out"
+  | Ended (Crashed why) -> "crashed: " ^ why
+  | Ended Stopped -> "stopped"
+
+(** A [Ref] as its [Show] writes it: the actor's name and its process's number. *)
+let ref_text (r : proc_ref) = Printf.sprintf "%s#%d" r.actor r.pid

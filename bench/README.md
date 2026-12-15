@@ -62,3 +62,6 @@ the third, so its column is from then.
   changes its list in place. A third of `loops`' time is copying the path of each update.
   Updating in place when nothing else can see the list would close the gap, but needs to
   know that nothing does.
+- **Taking turns costs little.** Since M8 every call and loop step counts towards the
+  running process's slice, so a busy actor lets the others run. On fibonacci 37 that
+  measured within 2% of the tuned column, inside the run-to-run noise.

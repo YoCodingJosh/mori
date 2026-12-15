@@ -1,10 +1,10 @@
-The M7 gate: each corpus program that runs prints exactly its `.out`. A program runs as
-examples/README.md says: in an empty directory, with NAME.in on standard input, NAME.args
-as its arguments, one per line, and no environment variables. A library, with no `main`
-and no script statements, runs under `mori test` instead (D0039). Only standard output is
-compared, since calc's `dbg` writes to standard error. A program that prints something
-else shows the difference and what it wrote to standard error; one that exits with a
-status other than 0 shows it.
+The M7 and M8 gates: each corpus program that runs prints exactly its `.out`. A program
+runs as examples/README.md says: in an empty directory, with NAME.in on standard input,
+NAME.args as its arguments, one per line, and no environment variables. A library, with no
+`main` and no script statements, runs under `mori test` instead (D0039). Only standard
+output is compared, since calc's `dbg` writes to standard error. A program that prints
+something else shows the difference and what it wrote to standard error; one that exits
+with a status other than 0 shows it.
 
   $ ex=$(cd ../../examples && pwd)
   $ mori=$(command -v mori)
@@ -44,6 +44,14 @@ status other than 0 shows it.
   $ run game-of-life
   $ run string-ext
   $ run list-props test
+
+The M8 gate: the actor programs, each on the one scheduler. kv-store's store crashes twice,
+and each crash's report goes to standard error, which is not compared.
+
+  $ run rate-limiter
+  $ run kv-store
+  $ run job-queue
+  $ run traffic-light
 
 bank-transfer defaults the count of payments only when the request has none. A count too
 large for an `Int` stops the run with an error rather than sending one payment.

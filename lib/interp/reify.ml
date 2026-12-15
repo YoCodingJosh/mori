@@ -43,4 +43,6 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
   | Instant _ -> raise (Not_data "an Instant")
   | Closure _ | Native _ -> raise (Not_data "a function")
   | Handle _ -> raise (Not_data "a capability")
+  | Ref _ -> raise (Not_data "an actor")
+  | Task _ -> raise (Not_data "a task")
   | Match _ -> raise (Not_data "a regex match")

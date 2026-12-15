@@ -75,7 +75,7 @@ let run (env : Env.t) (prog : P.t) (m : P.module_) =
   | [] -> { diagnostics = []; constants }
   | sites ->
       let program, lowered = Mori_core.Litems.comptime env prog m sites in
-      let rt = Rt.create ~args:[] in
+      let rt = Rt.create ~position:(position prog) ~args:[] () in
       (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
       rt.st.input <- Some "";
       let eval = Eval.load rt program in

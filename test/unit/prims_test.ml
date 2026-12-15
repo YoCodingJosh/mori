@@ -46,9 +46,9 @@ let missing () =
     r.program.order;
   List.filter (fun k -> not (Mori_interp.Prims.mem k)) (List.sort_uniq compare !keys)
 
-(* What remains waits for later work (PLAN.md): `Task` and std/time's `ManualClock` for M8's
-   scheduler; links, monitors, supervisors, `simulate`, `Sim` and `Mori.eval` for Phase 2;
-   the C types and `Bytes.ptr` for Phase 3's FFI; `Net` and std/http for Phase 4. *)
+(* What remains waits for later phases (PLAN.md): links, monitors, supervisors, `simulate`,
+   `Sim` and `Mori.eval` for Phase 2; the C types and `Bytes.ptr` for Phase 3's FFI; `Net`
+   and std/http for Phase 4. *)
 let%expect_test "built-ins without a primitive" =
   List.iter print_endline (missing ());
   [%expect
@@ -63,8 +63,6 @@ let%expect_test "built-ins without a primitive" =
     Mori.eval(_:caps:budget:)
     Net.only(hosts:)
     Sim.settle()
-    Task.await()
-    Task.await_all(_:)
     demonitor(_:)
     http.Client.get(_:)
     http.Client.get(_:timeout:)
@@ -88,8 +86,4 @@ let%expect_test "built-ins without a primitive" =
     supervisor.Supervisor.init
     supervisor.Supervisor.restarts()
     supervisor.Supervisor.start(strategy:children:)
-    time.ManualClock.advance(by:)
-    time.ManualClock.clock()
-    time.ManualClock.init
-    time.ManualClock.now()
     |}]

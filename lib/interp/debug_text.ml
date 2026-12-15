@@ -54,5 +54,7 @@ let rec value (v : V.t) =
       Printf.sprintf "%Ld%s%Ld" start (if inclusive then "..=" else "..<") stop
   | Closure { name; _ } | Native { name; _ } -> "<fn " ^ name ^ ">"
   | Handle _ -> "<capability>"
+  | Ref r -> V.ref_text r
+  | Task _ -> "<task>"
   | Regex r -> r.source
   | Match _ -> "<match>"

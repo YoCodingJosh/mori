@@ -67,15 +67,20 @@ let read_duration text =
 let entries : entry list =
   [
     with_rt "Clock.now()" (fun rt ->
-        A1 (fun _ -> V.Instant (Int64.of_float ((Unix.gettimeofday () -. rt.st.started) *. 1e9))));
-    pure "Clock.sleep(for:)"
-      (A2
-         (fun _ d ->
-           (match d with
-           | V.Duration ns when ns > 0L -> Unix.sleepf (Int64.to_float ns /. 1e9)
-           | V.Duration _ -> ()
-           | v -> V.wrong "a Duration" v);
-           V.Unit));
+        A1
+          (function
+          | V.Handle (Manual_clock m) -> V.Instant m.now
+          | _ -> V.Instant (Int64.of_float ((Unix.gettimeofday () -. rt.st.started) *. 1e9))));
+    (* Only the sleeping process waits; the others run meanwhile. *)
+    rt_at "Clock.sleep(for:)" (fun rt at ->
+        A2
+          (fun clock d ->
+            (match (clock, d) with
+            | V.Handle (Manual_clock m), V.Duration ns ->
+                Sched.sleep_manual rt ~at m (Num.add at m.now (Int64.max ns 0L))
+            | _, V.Duration ns -> Sched.sleep rt (Int64.to_float ns /. 1e9)
+            | _, v -> V.wrong "a Duration" v);
+            V.Unit));
     pure "String.to_duration()"
       (A1
          (fun s ->

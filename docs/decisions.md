@@ -1581,3 +1581,43 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   means: either the label was written, or no twin could take the renamed variable. Calls
   to a function without such a twin keep the short form; the corpus has none of the other
   kind.
+
+## D0081 · How the M8 scheduler runs actors
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** M8 runs rate-limiter, kv-store, job-queue and traffic-light on a
+  single-threaded scheduler. D0041 gives the shape of sends and crashes, but leaves open
+  what happens to calls still in a crashed actor's mailbox, when an actor's state is made,
+  when a call's 5 s start, what a crash report says, how a `Ref` shows (D0064 says only
+  that it shows by identity), and how std/time's `ManualClock` behaves past `now` and
+  `advance`.
+- **Decision:**
+  - `spawn` returns at once. The actor makes its state in its own process, before its
+    first message, so its initializers can call other actors. A crash there ends it, and
+    its report says it crashed while starting.
+  - When a handler crashes, the call it was handling and every call still in its mailbox
+    fail with `Ended(Crashed(reason))`, since each was sent to the life that crashed. A
+    call sent after the actor ended fails with `Ended(Stopped)`, as D0041 says, and a cast
+    to it is dropped. This is what Erlang's `gen_server:call` reports in each case.
+  - A call's 5 s run from when it is sent. A task from `async` keeps that deadline, so
+    awaiting it later than 5 s after the send fails with `Timeout` unless the reply came.
+    A reply that comes after its caller stopped waiting is dropped.
+  - An actor's crash is reported on standard error as `crash in Store#2 handling
+    incr(_:): REASON`, followed by the trace that M7's crash reports print. A plain call
+    or `await` that fails crashes the caller with `the call to Store#2's incr(_:) failed:
+    REASON`, where `REASON` is the `CallError` as it shows, so the report names the actor,
+    the message and the span.
+  - A `Ref` shows as its actor's name and its number, `Store#2`. Actors are numbered from
+    1 in the order the run spawns them, so the number is the same on every run.
+  - The scheduler runs the process that became ready first. A process lets the others run
+    when it waits, or after 2,000 calls and loop steps. With no timeouts, a program's
+    output is the same on every run.
+  - `Clock.sleep` waits only its own process. On a `ManualClock`'s clock it waits until
+    another process advances that clock past the time. A sleep that nothing can end, when
+    every other process waits too, crashes where it sleeps.
+  - A `ManualClock` starts at its own zero. `advance` by a negative duration crashes the
+    actor, since time that goes back would break every `Instant` already read.
+- **Consequences:** A caller can tell a crash it raced, `Crashed`, from an actor it should
+  have known was gone, `Stopped`. Calls stay deterministic because nothing depends on the
+  real clock except timeouts and real sleeps. Phase 2's supervisors keep the mailbox across
+  a restart (D0047), so queued calls then reach the new life instead of failing.

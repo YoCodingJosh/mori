@@ -503,13 +503,33 @@ pub protocol Actor {}
 pub type ExitReason =
   | Crashed(String)
   | Stopped
-  derive(Eq, Show)
+  derive(Eq)
+
+/// Shows as a phrase: `crashed: REASON` or `stopped` (D0047).
+impl Show for ExitReason {
+  fn show(self) -> String {
+    match self {
+      Crashed(reason) -> "crashed: #{reason}"
+      Stopped         -> "stopped"
+    }
+  }
+}
 
 /// Why a call failed: it timed out, or the actor ended.
 pub type CallError =
   | Timeout
   | Ended(ExitReason)
-  derive(Eq, Show)
+  derive(Eq)
+
+/// Shows as a phrase: `timed out`, or how the actor ended (D0058).
+impl Show for CallError {
+  fn show(self) -> String {
+    match self {
+      Timeout       -> "timed out"
+      Ended(reason) -> "#{reason}"
+    }
+  }
+}
 
 /// Every task's result, in the tasks' order.
 pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]

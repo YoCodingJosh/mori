@@ -29,6 +29,10 @@ type state = {
   natives : (string, int) Hashtbl.t;  (** the number of each built-in callee met so far *)
   random : Random.State.t Lazy.t;  (** seeded from the system the first time it is used *)
   started : float;  (** when the run began, in seconds; an `Instant` counts from here *)
+  mutable sched : Proc.t;  (** the processes of the program running now (Sched) *)
+  mutable budget : int;  (** calls and loop steps left before the running process yields *)
+  position : Span.t -> string;  (** a span as a report writes it: [file.mori:3:5] *)
+  call_timeout : float;  (** how long a call waits for its reply, in seconds: 5 (D0041) *)
 }
 
 type t = {
@@ -40,7 +44,13 @@ type t = {
 (** The number of the site of a call made by the runtime rather than the program. *)
 let no_site = 0
 
-let create ~args =
+(** How many calls and loop steps a process makes before it lets others run, so a busy actor cannot
+    starve the rest (design: Scheduling). *)
+let slice = 2000
+
+let unknown_position (at : Span.t) = Printf.sprintf "file %d, offset %d" at.file at.start
+
+let create ?(position = unknown_position) ?(call_timeout = 5.0) ~args () =
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
   {
@@ -60,6 +70,10 @@ let create ~args =
         natives = Hashtbl.create 16;
         random = lazy (Random.State.make_self_init ());
         started = Unix.gettimeofday ();
+        sched = Proc.create ();
+        budget = slice;
+        position;
+        call_timeout;
       };
   }
 
@@ -127,6 +141,18 @@ let enter st site callee =
   st.depth <- d + 1
 
 let leave st = st.depth <- st.depth - 1
+
+(* The running process has used its slice: it lets the others run, if any are ready. *)
+let yield_slice st =
+  st.budget <- slice;
+  if Proc.others_ready st.sched then Effect.perform (Proc.Suspend (fun wake -> wake ()))
+
+(** Counts one call or loop step, and lets other processes run once the running one has made [slice]
+    of them. Small enough to be inlined where every call counts. *)
+let[@inline] tick st =
+  let left = st.budget - 1 in
+  st.budget <- left;
+  if left <= 0 then yield_slice st
 
 (* The calls above [depth], innermost first. *)
 let calls_above st depth =
