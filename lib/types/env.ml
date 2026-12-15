@@ -64,6 +64,8 @@ type t = {
   var_self : (int, unit) Hashtbl.t;  (** the methods that take [var self] (D0029), by id *)
   methods : (int * int, method_choice) Hashtbl.t;
       (** the method each call chose, by the file and offset of the method's name *)
+  sends : (int * int, Proto.handler) Hashtbl.t;
+      (** the handler each message to a [Ref] chose, by the file and offset of its name (D0041) *)
   protos : (int, Proto.protocol) Hashtbl.t;  (** each protocol, by its id *)
   handlers : (int, Proto.handler list) Hashtbl.t;
       (** each actor's handlers and each protocol's messages, by the actor's or protocol's id *)
@@ -101,6 +103,7 @@ let create prog =
     literals = [];
     var_self = Hashtbl.create 64;
     methods = Hashtbl.create 256;
+    sends = Hashtbl.create 32;
     protos = Hashtbl.create 32;
     handlers = Hashtbl.create 16;
     headers = Hashtbl.create 16;

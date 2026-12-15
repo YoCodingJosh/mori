@@ -125,7 +125,7 @@ let rec untail sc (e : Ir.expr) : Ir.expr =
            })
   | Join r -> k (Join { r with handler = untail r.handler; body = untail r.body })
   | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Assign _ | Construct _ | Record _ | Tuple _
-  | Field _ | Update _ | Proj _ | Jump _ | For _ | Break | Continue | Panic _ ->
+  | Field _ | Update _ | Proj _ | Jump _ | For _ | Break | Continue | Panic _ | Spawn _ | Send _ ->
       e
 
 (* Runs closure [c] on a frame holding [locals], noting the call while it runs (Rt). *)
@@ -248,6 +248,8 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       let message = compile message in
       let at = e.span in
       fun f -> V.crash at "%s" (V.to_string (message f))
+  | Spawn _ | Send _ ->
+      Mori_diag.Ice.fail "Eval.compile: actors run once the scheduler arrives (M8)"
 
 (* [return value] where it is not the body's last step. A value computed in steps returns
    from each place it finishes, so one that finishes with a call to the function itself
@@ -273,7 +275,8 @@ and return_ ev sc (value : Ir.expr) =
            })
   | Join r -> k (Join { r with handler = ret r.handler; body = ret r.body })
   | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Assign _ | Construct _ | Record _ | Tuple _
-  | Field _ | Update _ | Proj _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ ->
+  | Field _ | Update _ | Proj _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _
+  | Send _ ->
       sc.returns <- true;
       let value = compile ev sc value in
       fun f -> raise (V.Return (value f))
@@ -396,7 +399,7 @@ and test ev sc (e : Ir.expr) : V.frame -> bool =
       | None -> any ())
   | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _ | Seq _
   | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _ | Join _ | Jump _
-  | For _ | Break | Continue | Return _ | Panic _ ->
+  | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
       any ()
 
 (* Recursive functions: each is made, then each one's captured copy of the others is set,
@@ -539,7 +542,8 @@ let load (rt : Rt.t) (program : Ir.program) =
       | Lam { params; body; name }, Some g -> lambda ~itself:g.gid ev sc e ~params ~body ~name
       | ( ( Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Let _ | Let_rec _ | Let_mut _
           | Assign _ | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _
-          | Switch _ | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ ),
+          | Switch _ | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _
+          | Send _ ),
           _ ) ->
           compile ev sc e
     in

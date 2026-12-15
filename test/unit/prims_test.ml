@@ -1,6 +1,6 @@
-(* Every function the standard library declares without a body is a primitive the
-   interpreter provides (D0057). This lists the ones it does not provide yet, so a gap is
-   a test change rather than an internal error when a program first calls one. *)
+(* Every function and actor handler the standard library declares without a body is a
+   primitive the interpreter provides (D0057). This lists the ones it does not provide yet,
+   so a gap is a test change rather than an internal error when a program first calls one. *)
 
 open Mori_resolve
 open Mori_syntax.Ast
@@ -37,14 +37,18 @@ let missing () =
                   (fun f -> consider (Mori_core.Litems.fn_name f).span)
                   (Mori_core.Litems.member_fns members)
             | Top_item { item = I_const { const_name; _ }; _ } -> consider const_name.span
+            | Top_item { item = I_actor { actor_name; _ }; _ } -> (
+                match Mori_types.Env.def_at c.env actor_name.span with
+                | Some d -> keys := Mori_core.Litems.actor_prims st d @ !keys
+                | None -> ())
             | Top_item _ | Top_stmt _ -> ())
           m.file.top)
     r.program.order;
   List.filter (fun k -> not (Mori_interp.Prims.mem k)) (List.sort_uniq compare !keys)
 
-(* What remains waits for later milestones (PLAN.md): `Task`, `link`, `monitor` and
-   `demonitor` for M8's actors; supervisors, `simulate`, `Sim` and `Mori.eval` for Phase
-   2; the C types and `Bytes.ptr` for Phase 3's FFI; `Net` and std/http for Phase 4. *)
+(* What remains waits for later work (PLAN.md): `Task` and std/time's `ManualClock` for M8's
+   scheduler; links, monitors, supervisors, `simulate`, `Sim` and `Mori.eval` for Phase 2;
+   the C types and `Bytes.ptr` for Phase 3's FFI; `Net` and std/http for Phase 4. *)
 let%expect_test "built-ins without a primitive" =
   List.iter print_endline (missing ());
   [%expect
@@ -81,5 +85,11 @@ let%expect_test "built-ins without a primitive" =
     link(_:)
     monitor(_:)
     simulate(runs:_:)
+    supervisor.Supervisor.init
+    supervisor.Supervisor.restarts()
     supervisor.Supervisor.start(strategy:children:)
+    time.ManualClock.advance(by:)
+    time.ManualClock.clock()
+    time.ManualClock.init
+    time.ManualClock.now()
     |}]

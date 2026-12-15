@@ -55,8 +55,18 @@ let index (st : L.state) =
                         (member_fns members)
                   | None -> ())
               | I_const { const_name; value; _ } -> add const_name.span (L.Const_src (m, value))
-              | I_type _ | I_impl _ | I_derive _ | I_actor _ | I_test _ | I_extern _ | I_error -> ()
-              ))
+              | I_actor { actor_name; header; members; protocols = _ } -> (
+                  match Env.def_at st.env actor_name.span with
+                  | Some actor_def ->
+                      let code =
+                        { L.actor_def; header = Option.value header ~default:[]; members }
+                      in
+                      add actor_name.span (L.Actor_src (m, code));
+                      List.iter
+                        (fun f -> add (fn_name f).span (L.Actor_fn_src (m, f, code)))
+                        (member_fns members)
+                  | None -> ())
+              | I_type _ | I_impl _ | I_derive _ | I_test _ | I_extern _ | I_error -> ()))
         m.file.top)
     st.prog.order
 
@@ -83,10 +93,11 @@ let params (ctx : L.t) (ps : param list) =
           | None -> Ice.fail "Litems.params: parameter `%s` has no definition" name.text))
     ps ([], None)
 
-(* Whether [f] returns [()]: it has no [->], or [-> ()]. Its body's last value is then
-   ignored (D0062). Mori has no type aliases, so no other result is [()]. *)
-let returns_unit (f : fn_def) =
-  match f.result with
+(* Whether a function or handler declared with [result] returns [()]: it has no [->], or
+   [-> ()]. Its body's last value is then ignored (D0062). Mori has no type aliases, so no
+   other result is [()]. *)
+let returns_unit (result : type_expr option) =
+  match result with
   | None | Some { ty = T_unit; _ } -> true
   | Some { ty = T_named _ | T_option _ | T_tuple _ | T_function _ | T_error; _ } -> false
 
@@ -98,7 +109,7 @@ let fn_lambda (ctx : L.t) ~name ~dicts (f : fn_def) =
   let body =
     match f.fn_body with Some b -> b | None -> Ice.fail "Litems.fn_lambda: `%s` has no body" name
   in
-  let discard = returns_unit f in
+  let discard = returns_unit f.result in
   let code =
     match self with
     | Some (param, true) ->
@@ -133,6 +144,181 @@ let with_dicts (ctx : L.t) bounds =
   in
   ({ ctx with dicts }, List.map (fun (_, _, v) -> v) vars)
 
+(** {1 Actors} *)
+
+let state_fields (code : L.actor_code) =
+  List.filter_map
+    (fun (m : member) ->
+      match m.member with
+      | M_state { state_name; init; annot = _ } -> Some (state_name, init)
+      | M_fn _ | M_handler _ | M_error -> None)
+    code.members
+
+let state_type (st : L.state) (code : L.actor_code) =
+  match Hashtbl.find_opt st.prog.states code.actor_def.id with
+  | Some state -> Ty.Con (state, [])
+  | None -> Ty.Error
+
+(* The context a handler or private function runs in: its state is [self], which starts as
+   the [state] parameter, and the header's values are parameters after it. *)
+let actor_context (st : L.state) m (code : L.actor_code) =
+  let ctx = L.context st m in
+  let state = L.fresh ctx "state" (state_type st code) in
+  let header, _ = params ctx code.header in
+  let fields = Hashtbl.create 8 in
+  List.iteri
+    (fun i ((name : name), _) ->
+      match L.def_at ctx name.span with
+      | Some d -> Hashtbl.replace fields d.id i
+      | None -> Ice.fail "Litems.actor_context: field `%s` has no definition" name.text)
+    (state_fields code);
+  let self = L.fresh ctx "self" state.ty in
+  L.mutable_ ctx self;
+  ( { ctx with self = Some self; var_self = true; actor = Some { fields; header } },
+    state,
+    header,
+    self )
+
+(* A handler's or private function's code: a function of the state, the header's values and
+   its own parameters, giving its changed state beside its result (D0029). *)
+let actor_lambda (st : L.state) m (code : L.actor_code) ~name ~(ps : param list) ~result
+    (body : body) =
+  let ctx, state, header, self = actor_context st m code in
+  let own, _ = params ctx ps in
+  let span = body.span in
+  let code =
+    mk span
+      (Ir.Let_mut
+         {
+           var = self;
+           value = L.var span state;
+           body =
+             Lexpr.paired ctx self ~name:"result"
+               (Lexpr.body ~discard:(returns_unit result) ctx body);
+         })
+  in
+  mk span (Ir.Lam { params = (state :: header) @ own; body = code; name })
+
+(* A function private to an actor (D0077). *)
+let actor_fn (st : L.state) m (code : L.actor_code) (d : Def.t) (f : fn_def) =
+  match f.fn_body with
+  | Some body ->
+      actor_lambda st m code
+        ~name:(code.actor_def.name ^ "." ^ Def.signature d)
+        ~ps:f.params ~result:f.result body
+  | None -> Ice.fail "Litems.actor_fn: `%s` has no body" d.name
+
+(* The primitive a standard actor's handler is (D0057): [time.ManualClock.now()]. *)
+let actor_prim (code : L.actor_code) what =
+  let prefix =
+    if code.actor_def.module_path = "std/prelude" then ""
+    else L.module_tail code.actor_def.module_path ^ "."
+  in
+  prefix ^ code.actor_def.name ^ "." ^ what
+
+(* A standard actor's handler without a body is a primitive of the state, the header's values
+   and its own, which gives its result; the state it keeps is the runtime's. *)
+let built_in_handler (st : L.state) m (code : L.actor_code) ~message ~(ps : param list) span =
+  let ctx = L.context st m in
+  let state = L.fresh ctx "state" (state_type st code) in
+  let header, _ = params ctx code.header in
+  let own, _ = params ctx ps in
+  let args = List.map (L.var span) ((state :: header) @ own) in
+  let result = L.prim span (actor_prim code message) args in
+  mk span
+    (Ir.Lam
+       {
+         params = (state :: header) @ own;
+         body = mk span (Ir.Tuple [ L.var span state; result ]);
+         name = code.actor_def.name ^ "." ^ message;
+       })
+
+(* The first state: each field's initializer in order, which sees the header and the fields
+   before it (D0041). A standard actor whose handlers are primitives makes its state with
+   one too. *)
+let actor_init (st : L.state) m (code : L.actor_code) ~built_in =
+  let ctx = L.context st m in
+  let header, _ = params ctx code.header in
+  let span = code.actor_def.site |> Option.value ~default:(Span.point ~file:0 0) in
+  let body =
+    if built_in then L.prim span (actor_prim code "init") (List.map (L.var span) header)
+    else
+      let fields = state_fields code in
+      let rec go = function
+        | [] ->
+            let values =
+              List.map
+                (fun ((name : name), _) ->
+                  L.var name.span (L.local ctx (Lexpr.def_of ctx name.span)))
+                fields
+            in
+            mk span (Ir.Record { type_name = "State"; fields = values })
+        | ((name : name), init) :: rest ->
+            let value = Lexpr.expr ctx init in
+            let d = Lexpr.def_of ctx name.span in
+            let var = L.bind ctx d (value_type st d) in
+            L.mutable_ ctx var;
+            mk name.span (Ir.Let_mut { var; value; body = go rest })
+      in
+      go fields
+  in
+  mk span (Ir.Lam { params = header; body; name = Def.signature code.actor_def })
+
+(* The handlers a [Ref] can send to. Only the runtime sends [upgrade], during hot reload,
+   which the interpreter does not do (D0053). *)
+let sendable (code : L.actor_code) =
+  List.filter_map
+    (fun (mem : member) ->
+      match mem.member with
+      | M_handler h when h.handler_name.text <> "upgrade" -> Some h
+      | M_handler _ | M_fn _ | M_state _ | M_error -> None)
+    code.members
+
+(* A handler's message: its name and labels, as a send names it: [set(_:to:)]. *)
+let message_of (h : handler) =
+  h.handler_name.text ^ "("
+  ^ String.concat ""
+      (List.map (function Some l -> l ^ ":" | None -> "_:") (Def.param_labels h.params))
+  ^ ")"
+
+(* A standard actor whose handlers have no bodies, which the runtime provides (D0057). *)
+let is_built_in handlers = List.exists (fun (h : handler) -> Option.is_none h.body) handlers
+
+(** The primitives standard actor [d] needs, if its handlers have no bodies (D0057): one for its
+    state, and one for each handler. *)
+let actor_prims (st : L.state) (d : Def.t) =
+  match Hashtbl.find_opt st.sources d.id with
+  | Some (Actor_src (_, code)) when is_built_in (sendable code) ->
+      actor_prim code "init" :: List.map (fun h -> actor_prim code (message_of h)) (sendable code)
+  | Some (Actor_src _ | Fn_src _ | Const_src _ | Actor_fn_src _) | None -> []
+
+(* An actor, lowered when something spawns it: every handler a [Ref] can send to, since a
+   [Ref] to a protocol reaches whichever actor it refers to. *)
+let actor (st : L.state) (d : Def.t) : Ir.actor =
+  match Hashtbl.find_opt st.sources d.id with
+  | Some (Actor_src (m, code)) ->
+      let handlers = sendable code in
+      let built_in = is_built_in handlers in
+      let handler (h : handler) : Ir.handler =
+        let message = message_of h in
+        let code =
+          match h.body with
+          | Some body ->
+              actor_lambda st m code
+                ~name:(d.name ^ "." ^ message)
+                ~ps:h.params ~result:h.result body
+          | None -> built_in_handler st m code ~message ~ps:h.params h.handler_name.span
+        in
+        { message; code }
+      in
+      {
+        actor_name = d.name;
+        init = actor_init st m code ~built_in;
+        handlers = List.map handler handlers;
+      }
+  | Some (Fn_src _ | Const_src _ | Actor_fn_src _) | None ->
+      Ice.fail "Litems.actor: `%s` is not an actor" d.name
+
 let definition (st : L.state) (d : Def.t) =
   match Hashtbl.find_opt st.sources d.id with
   | Some (Fn_src (m, f)) ->
@@ -140,11 +326,13 @@ let definition (st : L.state) (d : Def.t) =
       let s = Lexpr.scheme ctx d in
       let ctx, dicts = with_dicts ctx (Dicts.bounds ctx s) in
       fn_lambda ctx ~name:(Def.signature d) ~dicts f
+  | Some (Actor_fn_src (m, f, code)) -> actor_fn st m code d f
   | Some (Const_src (m, Some value)) -> (
       match L.constant st value.span with Some c -> c | None -> Lexpr.expr (L.context st m) value)
   | Some (Const_src (_, None)) ->
       let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
       L.prim span (L.prim_key st d) []
+  | Some (Actor_src _) -> Ice.fail "Litems.definition: actor `%s` is not a value" d.name
   | None -> Ice.fail "Litems.definition: `%s` has no code" d.name
 
 (* A default method takes the dictionary of the type it runs for, which its calls of the
@@ -288,7 +476,12 @@ let rec drain (st : L.state) =
           st.extra <- rest;
           L.define st g (make ());
           drain st
-      | [] -> ())
+      | [] -> (
+          match Queue.take_opt st.actors_pending with
+          | Some d ->
+              st.actors <- (L.actor_global st d, actor st d) :: st.actors;
+              drain st
+          | None -> ()))
 
 (* A module program runs `main` with the root capabilities; an error it returns is
    written as `error: ` and its `show`, and the program exits with status 1 (D0027). *)
@@ -369,7 +562,14 @@ let comptime env (prog : P.t) (m : P.module_) (sites : Env.comptime_site list) =
       sites
   in
   drain st;
-  ({ Ir.defs = List.rev st.defs; main = L.unit m.file.span; runs_main = false; tests = [] }, lowered)
+  ( {
+      Ir.defs = List.rev st.defs;
+      actors = List.rev st.actors;
+      main = L.unit m.file.span;
+      runs_main = false;
+      tests = [];
+    },
+    lowered )
 
 (** The program [m] makes: running it, or with [~tests], running its tests instead. [constants]
     holds what the comptime phase computed. *)
@@ -388,4 +588,4 @@ let program ?(tests = false) ?constants env (prog : P.t) (m : P.module_) : Ir.pr
       | stmts, _ -> (Lexpr.stmts ctx ~span:m.file.span stmts, false, [])
   in
   drain st;
-  { defs = List.rev st.defs; main; runs_main; tests }
+  { defs = List.rev st.defs; actors = List.rev st.actors; main; runs_main; tests }

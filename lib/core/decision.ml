@@ -255,7 +255,7 @@ let rec count_jumps counts (e : Ir.expr) =
       go body
   | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Let_rec _ | Assign _ | Seq _ | Construct _
   | Record _ | Tuple _ | Field _ | Update _ | Proj _ | For _ | Break | Continue | Return _ | Panic _
-    ->
+  | Spawn _ | Send _ ->
       ()
 
 (* Puts each arm that one leaf reaches in place of its jump. *)
@@ -285,7 +285,7 @@ let rec inline (c : ctx) (once : (int, Ir.var list * Ir.expr) Hashtbl.t) (e : Ir
     | Join r -> Join { r with handler = go r.handler; body = go r.body }
     | Let_mut _ | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Let_rec _ | Assign _ | Seq _
     | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | For _ | Break | Continue
-    | Return _ | Panic _ ->
+    | Return _ | Panic _ | Spawn _ | Send _ ->
         e.e
   in
   { e with e = kind }

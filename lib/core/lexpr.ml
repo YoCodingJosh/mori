@@ -5,7 +5,11 @@
    arguments, `?`, `?.` and `??` are matches on options and results, interpolation shows
    and concatenates, a `var self` method returns its changed receiver beside its result
    (D0029), and assigning to a place rebuilds the values it is inside, after the value
-   assigned has been computed (D0075). *)
+   assigned has been computed (D0075).
+
+   Inside an actor, the state is [self]: a field is the state's field, and a private
+   function is a [var self] method of the state, passed the header's values too (D0041).
+   A message to a [Ref] is a [Send] named by its handler's name and labels. *)
 
 open Mori_diag
 open Mori_syntax
@@ -15,6 +19,7 @@ module Env = Mori_types.Env
 module Ty = Mori_types.Ty
 module Known = Mori_types.Known
 module Proto = Mori_types.Proto
+module Messages = Mori_types.Messages
 module L = Lctx
 
 let mk = Ir.mk
@@ -99,6 +104,10 @@ let show (ctx : L.t) span ty value =
         Dicts.call ctx span k.show (Dicts.at ctx span k.show ty) "show" [ value ]
 
 (** {1 Expressions} *)
+
+(* Whether the name at [span] is an actor's private function (D0077). *)
+let is_actor_fn (ctx : L.t) span =
+  match L.def_at ctx span with Some d -> Hashtbl.mem ctx.st.env.actor_fns d.id | None -> false
 
 let comparison_prim : binary_op -> string option = function
   | Eq -> Some "=="
@@ -185,7 +194,7 @@ let rec paired (ctx : L.t) self ~name (value : Ir.expr) : Ir.expr =
   (* These leave without finishing here; a [Return] is already paired. *)
   | Return _ | Jump _ | Break | Continue | Panic _ -> value
   | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Assign _ | Construct _ | Record _ | Tuple _
-  | Field _ | Update _ | Proj _ | For _ ->
+  | Field _ | Update _ | Proj _ | For _ | Spawn _ | Send _ ->
       let span = value.span in
       L.share ctx span name Ty.Error value (fun value ->
           mk span (Ir.Tuple [ L.var span self; value ]))
@@ -224,7 +233,10 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
       (* Each value is lowered in order, before the call that takes them all. *)
       let values = List.map (fun (s : segment) -> (s.segment_kind, expr ctx s.segment)) segments in
       Lbinary.literal span values
-  | E_spawn _ -> unsupported span "`spawn`"
+  | E_spawn { actor; args } ->
+      (* The arguments are in the header's order: the resolver matched their labels (D0041). *)
+      let args = List.map (fun (a : arg) -> expr ctx a.value) args in
+      mk span (Ir.Spawn { actor = L.actor_global ctx.st (def_of ctx actor.name.span); args })
   | E_unsafe b -> body ctx b
   | E_call { callee; args; trailing } ->
       call ctx e ~piped:None callee (Option.value args ~default:[]) trailing
@@ -254,14 +266,19 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
         let k = known ctx in
         Dicts.call ctx span k.negate (Dicts.at ctx span k.negate t) "negated" [ expr ctx operand ]
   | E_unary { op = Not; operand } -> L.prim span "not" [ expr ctx operand ]
-  | E_message _ -> unsupported span "a message"
+  | E_message { op; send = operand } -> message ctx span op operand
   | E_binary { op; op_span; left; right } -> binary ctx e op op_span left right
   | E_error -> Ice.fail "Lexpr.expr: a parse error reached lowering"
 
 (* A name in value position. *)
 and reference (ctx : L.t) span ~evidence (d : Def.t) =
   match d.kind with
-  | Local _ -> L.var span (L.local ctx d)
+  | Local _ -> (
+      match (L.actor_field ctx d, ctx.self) with
+      | Some index, Some self ->
+          mk span (Ir.Field { target = L.var span self; index; name = d.name })
+      | Some _, None -> Ice.fail "Lexpr.reference: an actor's field outside its state"
+      | None, _ -> L.var span (L.local ctx d))
   | Fn _ -> fn_value ctx span ~evidence d
   | Const -> mk span (Ir.Global (L.global ctx.st d))
   | Constructor _ -> construct ctx span d []
@@ -307,7 +324,7 @@ and optional_capture ctx (e : expr) (value : Ir.expr) =
       { value with e = Prim { prim = "Match.optional_capture"; args } }
   | Prim _ | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _
   | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _
-  | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ ->
+  | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
       value
 
 and read_field (ctx : L.t) span t target (field : name) =
@@ -412,6 +429,8 @@ and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
         | _ -> "[dbg]"
       in
       call_fn ctx span ~evidence d (supplied ctx ~piped args trailing @ [ L.string span where ])
+  | Fn _ when Hashtbl.mem ctx.st.env.actor_fns d.id ->
+      actor_fn_call ctx span d (supplied ctx ~piped args trailing)
   | Fn _ -> call_fn ctx span ~evidence d (supplied ctx ~piped args trailing)
   | Constructor _ -> construct ctx span d (supplied ctx ~piped args trailing)
   | Local _ | Const ->
@@ -420,14 +439,90 @@ and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
   | Module _ | Type _ | Protocol | Actor _ | Type_param | Sigil | Field ->
       Ice.fail "Lexpr.named_call: %s `%s` is not callable" (Def.describe d) d.name
 
+(* A call of an actor's private function, inside the actor: a [var self] method of the state,
+   given the header's values before its own arguments (D0041, D0029). The arguments are
+   computed before the state is read, since one can change it (D0075). This is the form
+   [paired] knows, so a call to it as the last thing a handler or function does is in tail
+   position (D0020). *)
+and actor_fn_call ctx span (d : Def.t) args =
+  match (ctx.self, ctx.actor) with
+  | Some self, Some actor ->
+      L.share_all ctx span "arg" args (fun args ->
+          let pair = L.fresh ctx "changed" Ty.Error in
+          let header = List.map (L.var span) actor.header in
+          let call =
+            L.app span (mk span (Ir.Global (L.global ctx.st d))) ((L.var span self :: header) @ args)
+          in
+          L.let_ span pair call
+            (L.seq span
+               (mk span
+                  (Ir.Assign
+                     {
+                       var = self;
+                       value = mk span (Ir.Proj { target = L.var span pair; index = 0 });
+                     }))
+               (mk span (Ir.Proj { target = L.var span pair; index = 1 }))))
+  | Some _, None | None, _ ->
+      Ice.fail "Lexpr.actor_fn_call: `%s` is called outside its actor at %s" d.name
+        (Lbasic.span_text span)
+
+(* A message to the [Ref] [target], by its handler's name and labels. [?.] sends only when
+   there is a [Ref], as it calls a method. *)
+and send ctx span ~reply ~callee ~target ~optional ~piped args trailing (h : Proto.handler) =
+  let message = Messages.signature h in
+  let make receiver =
+    mk span
+      (Ir.Send { target = receiver; message; args = supplied ctx ~piped args trailing; reply })
+  in
+  if optional then
+    let t = L.expr_type ctx target in
+    L.share ctx span "opt" t (expr ctx target) (fun scrutinee ->
+        on_option ctx span scrutinee ~on_none:(none ctx span) ~on_some:(fun receiver ->
+            let result = make receiver in
+            if returns_option ctx callee then result else some ctx span result))
+  else make (expr ctx target)
+
+(* [send r.m()], [try r.m()] or [async r.m()] (D0041, D0068). *)
+and message ctx span (op : message_op) (operand : expr) =
+  let reply : Ir.reply = match op with Send -> Cast | Try_call -> Try | Async -> Async in
+  match operand.expr with
+  | E_call
+      {
+        callee = { expr = E_field { target; field; optional = false }; _ } as callee;
+        args;
+        trailing;
+      } -> (
+      match Hashtbl.find_opt ctx.st.env.sends (field.span.file, field.span.start) with
+      | Some h ->
+          send ctx span ~reply ~callee ~target ~optional:false ~piped:None
+            (Option.value args ~default:[]) trailing h
+      | None -> Ice.fail "Lexpr.message: the checker chose no handler at %s" (Lbasic.span_text span)
+      )
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_binary _ | E_error ->
+      Ice.fail "Lexpr.message: the checker let `%s` take what is not a message at %s"
+        (match op with Send -> "send" | Try_call -> "try" | Async -> "async")
+        (Lbasic.span_text span)
+
 (* [x.m(args)]: the method the checker chose, with [x] first. A [var self] method gives back
-   the changed receiver, which goes back where [x] came from (D0029). *)
+   the changed receiver, which goes back where [x] came from (D0029). A [Ref]'s [r.m(args)] is
+   a message, a call when its handler replies and a cast when it does not (D0041). *)
 and method_call ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =
+  match Hashtbl.find_opt ctx.st.env.sends (field.span.file, field.span.start) with
+  | Some h ->
+      let reply : Ir.reply = if Messages.is_cast h then Cast else Call in
+      send ctx span ~reply ~callee ~target ~optional ~piped args trailing h
+  | None -> method_on ctx span ~piped ~callee ~target ~field ~optional args trailing
+
+and method_on ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =
   let env = ctx.st.env in
   let choice =
     match Hashtbl.find_opt env.methods (field.span.file, field.span.start) with
     | Some c -> c
-    | None -> unsupported span "a message to an actor"
+    | None ->
+        Ice.fail "Lexpr.method_call: the checker chose no method at %s" (Lbasic.span_text span)
   in
   let receiver_type =
     let t = L.expr_type ctx target in
@@ -591,6 +686,9 @@ and pipe ctx (e : expr) left right =
   | E_call { callee; args; trailing } ->
       call ctx { right with span = e.span } ~piped:(Some piped) callee
         (Option.value args ~default:[]) trailing
+  | E_name _ when is_actor_fn ctx right.span ->
+      (* [x |> f] calls an actor's private function, which is never a value (D0077). *)
+      actor_fn_call ctx e.span (def_of ctx right.span) [ piped ]
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _
@@ -905,7 +1003,13 @@ and place ctx (p : expr) (k : path -> Ir.expr) : Ir.expr =
   | E_name _ -> (
       let d = def_of ctx span in
       match d.kind with
-      | Local _ -> k { root = L.local ctx d; at = span; steps = [] }
+      | Local _ -> (
+          match (L.actor_field ctx d, ctx.self) with
+          | Some index, Some self ->
+              let field = { span; holder = Ty.Error; part = At_field { index; name = d.name } } in
+              k { root = self; at = span; steps = [ field ] }
+          | Some _, None -> Ice.fail "Lexpr.place: an actor's field outside its state"
+          | None, _ -> k { root = L.local ctx d; at = span; steps = [] })
       | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil
       | Field ->
           Ice.fail "Lexpr.place: `%s` is not a variable" d.name)

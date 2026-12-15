@@ -94,6 +94,7 @@ and message_call (ctx : Ctx.t) ?message ~op ~span ~operand ~callee ~field refere
   match Option.map (fun d -> (d, Messages.find ctx d field labelled)) referent with
   | Some (_, Some h) when List.length h.params = List.length supplied ->
       Env.record ctx.env callee.span callee.id (Ty.Fn (h.params, h.result));
+      Hashtbl.replace ctx.env.sends (field.span.file, field.span.start) h;
       (* The message under `send`, `try` or `async` has the plain send's type. *)
       Option.iter (fun (m : expr) -> Env.record ctx.env m.span m.id h.result) message;
       List.iter2 (supply ctx) h.params supplied;

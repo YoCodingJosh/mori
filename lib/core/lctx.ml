@@ -29,6 +29,11 @@ type con_info = {
 type source =
   | Fn_src of P.module_ * Ast.fn_def  (** a function, or a method of an extension *)
   | Const_src of P.module_ * Ast.expr option  (** [None] for a value the runtime provides *)
+  | Actor_src of P.module_ * actor_code  (** an actor (D0041) *)
+  | Actor_fn_src of P.module_ * Ast.fn_def * actor_code
+      (** a function private to an actor, which runs inside it (D0077) *)
+
+and actor_code = { actor_def : Def.t; header : Ast.param list; members : Ast.member list }
 
 type default = {
   in_module : P.module_;
@@ -57,10 +62,21 @@ type state = {
       (** each protocol's default methods, by the protocol's id and the method's name *)
   mutable extra : (Ir.global * (unit -> Ir.expr)) list;
       (** globals that no definition names, to lower, such as default methods *)
+  mutable actors : (Ir.global * Ir.actor) list;  (** the actors made, newest first *)
+  actors_pending : Def.t Queue.t;  (** actors spawned and not lowered yet *)
+  actor_globals : (int, Ir.global) Hashtbl.t;  (** each actor's global, by its definition's id *)
   constants : (int * int, Ir.expr) Hashtbl.t option;
       (** what each comptime site computed, by its file and start (D0033): [None] while the comptime
           phase lowers the sites themselves, which then run as written *)
 }
+
+type actor_scope = {
+  fields : (int, int) Hashtbl.t;  (** each field's place in the state, by its definition's id *)
+  header : Ir.var list;  (** in the header's order *)
+}
+(** Inside an actor's handler or private function, whose [self] is the actor's state: each field is
+    that record's field, and the header's values are parameters, passed on to each private function
+    it calls (D0041). *)
 
 type t = {
   st : state;
@@ -71,6 +87,7 @@ type t = {
       (** the dictionary of each bounded type parameter, by its id and the protocol's *)
   self : Ir.var option;
   var_self : bool;  (** whether the function returns its changed [self] with its result *)
+  actor : actor_scope option;
 }
 
 let create ?constants env prog ~main =
@@ -91,6 +108,9 @@ let create ?constants env prog ~main =
     sources = Hashtbl.create 512;
     defaults = Hashtbl.create 16;
     extra = [];
+    actors = [];
+    actors_pending = Queue.create ();
+    actor_globals = Hashtbl.create 8;
   }
 
 (** The value the comptime phase computed for the site at [span], when lowering the program that
@@ -110,6 +130,7 @@ let context st m =
     dicts = [];
     self = None;
     var_self = false;
+    actor = None;
   }
 
 let known ctx = ctx.st.env.known
@@ -143,10 +164,15 @@ let module_tail path =
   | Some i -> String.sub path (i + 1) (String.length path - i - 1)
   | None -> path
 
-(* How a definition's global prints: its name as written, with its module's last part
-   when it comes from a module other than the program's own and the prelude. *)
+(* How a definition's global prints: its name as written, with its actor's when it is an
+   actor's private function, and with its module's last part when it comes from a module
+   other than the program's own and the prelude. *)
 let display st (d : Def.t) =
-  let name = Def.qualified_name d in
+  let name =
+    match Hashtbl.find_opt st.env.actor_fns d.id with
+    | Some actor -> actor.name ^ "." ^ d.name
+    | None -> Def.qualified_name d
+  in
   match P.find_module st.prog d.module_path with
   | Some m when d.module_path <> "std/prelude" && (m.std || m.path <> st.main) ->
       module_tail d.module_path ^ "." ^ name
@@ -160,6 +186,16 @@ let global st (d : Def.t) =
       let g : Ir.global = { gname = display st d; gid = d.id } in
       Hashtbl.replace st.globals d.id g;
       Queue.push d st.pending;
+      g
+
+(** The global for actor [d], which is lowered once something spawns it. *)
+let actor_global st (d : Def.t) =
+  match Hashtbl.find_opt st.actor_globals d.id with
+  | Some g -> g
+  | None ->
+      let g : Ir.global = { gname = display st d; gid = d.id } in
+      Hashtbl.replace st.actor_globals d.id g;
+      Queue.push d st.actors_pending;
       g
 
 (** A global that no definition names, such as a protocol's built-in dictionary, made once. *)
@@ -261,7 +297,7 @@ let share ctx span name ty (value : Ir.expr) (k : Ir.expr -> Ir.expr) =
   | Lit _ | Global _ -> k value
   | Var _ | Lam _ | App _ | Prim _ | Let _ | Let_rec _ | Let_mut _ | Assign _ | Seq _ | If _
   | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _ | Join _ | Jump _
-  | For _ | Break | Continue | Return _ | Panic _ ->
+  | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
       let v = fresh ctx name ty in
       let_ span v value (k (var span v))
 
@@ -299,7 +335,14 @@ let prim_key st (d : Def.t) =
 let built_in st (d : Def.t) =
   match Hashtbl.find_opt st.sources d.id with
   | Some (Fn_src (_, { fn_body = None; _ })) | Some (Const_src (_, None)) -> true
-  | Some (Fn_src (_, { fn_body = Some _; _ }) | Const_src (_, Some _)) | None -> false
+  | Some (Fn_src (_, { fn_body = Some _; _ }) | Const_src (_, Some _) | Actor_src _ | Actor_fn_src _)
+  | None ->
+      false
+
+(** The field of the actor's state that local definition [d] is, by its place, inside a handler or
+    private function. *)
+let actor_field ctx (d : Def.t) =
+  match ctx.actor with Some a -> Hashtbl.find_opt a.fields d.id | None -> None
 
 let label st () = fresh_id st
 

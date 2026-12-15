@@ -11,7 +11,13 @@
 
    A protocol dictionary is a tuple of the protocol's methods, in declaration order, each a
    function taking the receiver first. An impl with requirements, such as `List[T]: Show`
-   given `T: Show`, is a function from the dictionaries it requires to its own. *)
+   given `T: Show`, is a function from the dictionaries it requires to its own.
+
+   An actor (D0041) is its state's initializer and a function per handler, each named by
+   its message, such as [set(_:to:)], since a [Ref] to a protocol reaches whichever actor
+   it refers to. The state is a record of the actor's fields, [State] (D0053). A handler
+   takes the state, then the header's values, then the message's, and gives back the
+   state it leaves beside its result, as a [var self] method does (D0029). *)
 
 open Mori_diag
 module Ty = Mori_types.Ty
@@ -77,14 +83,36 @@ and expr_kind =
   | Continue
   | Return of expr  (** leaves the innermost [Lam] *)
   | Panic of expr  (** crashes with the message, a [String] *)
+  | Spawn of { actor : global; args : expr list }
+      (** starts the actor with its header's values, in order, and gives its [Ref] *)
+  | Send of { target : expr; message : string; args : expr list; reply : reply }
+      (** a message to the [Ref] [target], by its handler's name and labels: [get(_:)] *)
+
+(** What a send waits for (D0041). *)
+and reply =
+  | Cast  (** nothing: it gives [()] at once *)
+  | Call  (** the handler's result, crashing the sender if the call fails *)
+  | Try  (** the result as [Ok], or why the call failed as [Err] *)
+  | Async  (** a [Task] that gives the result later *)
 
 let mk span e = { e; span }
+
+type handler = { message : string; code : expr }
+(** A handler: the message it answers and a function of the state, the header's values and the
+    message's, giving the new state and the result as a pair. *)
+
+type actor = {
+  actor_name : string;
+  init : expr;  (** a function of the header's values that gives the first state *)
+  handlers : handler list;  (** in declaration order *)
+}
 
 type test_case = { test_name : string; example : bool; test_span : Span.t; test_body : expr }
 (** A test or doc example (D0039, D0040), which `mori test` runs. *)
 
 type program = {
   defs : (global * expr) list;  (** in the order they were made; any may refer to any other *)
+  actors : (global * actor) list;  (** the actors the program spawns, in the order first spawned *)
   main : expr;  (** what running the program does *)
   runs_main : bool;
       (** whether [main] calls a module's `main`, rather than running a script's statements, so a
@@ -146,6 +174,10 @@ let free_vars (e : expr) =
     | For { var; collection; body } ->
         go bound collection;
         go (Ids.add var.id bound) body
+    | Spawn { args; actor = _ } -> List.iter (go bound) args
+    | Send { target; args; message = _; reply = _ } ->
+        go bound target;
+        List.iter (go bound) args
   in
   go Ids.empty e;
   List.rev !found

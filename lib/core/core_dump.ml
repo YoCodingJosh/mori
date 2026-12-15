@@ -76,10 +76,16 @@ let rec expr ~here (e : expr) =
   | Continue -> atom "continue"
   | Return e -> tagged "return" [ expr e ]
   | Panic e -> tagged "panic" [ expr e ]
+  | Spawn { actor; args } -> tagged "spawn" (atom ("@" ^ actor.gname) :: List.map expr args)
+  | Send { target; message; args; reply } ->
+      tagged (reply_tag reply) (expr target :: atom message :: List.map expr args)
+
+and reply_tag = function Cast -> "cast" | Call -> "call" | Try -> "try" | Async -> "async"
 
 (** A program: its definitions, one S-expression each, then what running it does. *)
 let rec program ~here (p : program) =
   definitions ~here p.defs
+  ^ String.concat "" (List.map (actor ~here) p.actors)
   ^ S.to_string (tagged "main" [ expr ~here p.main ])
   ^ "\n"
   ^ String.concat ""
@@ -89,6 +95,17 @@ let rec program ~here (p : program) =
              (tagged "test" [ S.Atom (Printf.sprintf "%S" t.test_name); expr ~here t.test_body ])
            ^ "\n")
          p.tests)
+
+(* An actor: its initializer, then each handler by its message. *)
+and actor ~here ((g : global), (a : Ir.actor)) =
+  S.to_string
+    (tagged "actor"
+       (atom ("@" ^ g.gname)
+       :: tagged "init" [ expr ~here a.init ]
+       :: List.map
+            (fun (h : Ir.handler) -> tagged "on" [ atom h.message; expr ~here h.code ])
+            a.handlers))
+  ^ "\n"
 
 (** Definitions, one S-expression each. *)
 and definitions ~here (defs : (global * expr) list) =
