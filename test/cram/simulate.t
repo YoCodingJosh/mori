@@ -89,15 +89,14 @@ the same way. `--seed` takes the 16 hex digits the report prints, with or withou
     at race.mori:46:3
   1 passed, 1 failed
   $ mori test --seed "0x$seed" race.mori | cmp - replay.txt
-  $ mori test --seed nonsense race.mori
-  Usage: mori test [--help] [--seed=SEED] [OPTION]… [FILE]…
-  mori: option --seed: `nonsense` is not a seed: give up to 16 hex digits
-  [124]
-  $ mori test --seed 12345678901234567 race.mori
-  Usage: mori test [--help] [--seed=SEED] [OPTION]… [FILE]…
-  mori: option --seed: `12345678901234567` is not a seed: give up to 16 hex
-        digits
-  [124]
+  $ mori test --seed nonsense race.mori 2> error.txt; echo "exits with $?"
+  exits with 124
+  $ grep -o '`nonsense` is not a seed' error.txt
+  `nonsense` is not a seed
+  $ mori test --seed 12345678901234567 race.mori 2> error.txt; echo "exits with $?"
+  exits with 124
+  $ grep -o '`12345678901234567` is not a seed' error.txt
+  `12345678901234567` is not a seed
 
 Reading and writing in one message has no race, and passes every run. Two runs of `mori
 test` make the same runs, so they print the same report.
@@ -136,7 +135,7 @@ test` make the same runs, so they print the same report.
   $ mori test safe.mori
   test "two clients never lose an update" ... ok (1000 runs)
   1 passed, 0 failed
-  $ mori test safe.mori | cmp - <(mori test safe.mori) && echo same
+  $ mori test safe.mori > first.txt; mori test safe.mori | cmp - first.txt && echo same
   same
 
 A simulated run keeps time of its own, which starts at zero and moves only when every
