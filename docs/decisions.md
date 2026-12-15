@@ -1584,7 +1584,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0081 · How the M8 scheduler runs actors
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it at the M8 gate
 - **Context:** M8 runs rate-limiter, kv-store, job-queue and traffic-light on a
   single-threaded scheduler. D0041 gives the shape of sends and crashes, but leaves open
   what happens to calls still in a crashed actor's mailbox, when an actor's state is made,
