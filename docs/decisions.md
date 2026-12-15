@@ -1702,7 +1702,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0084 · How links, monitors and supervisors run
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it at the M10 gate
 - **Context:** M10 runs D0047's links, monitors and supervisors, and chat-room with them.
   D0047 leaves open when a crash reaches the other end of a link, whether anything but a
   crash travels along one, what a crash a link causes reports, what the main program can
