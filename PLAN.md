@@ -361,7 +361,7 @@ This milestone runs the four actor programs on a single-threaded scheduler, whic
 
 **Gate:** the four M8 programs match their `.out` files, two runs of the same program produce identical output, and a test shows a crashed actor failing its caller's call while other actors keep running.
 
-**Gate passed locally 2026-12-14**; done once CI passes on the pushed commits. Deviations and notes:
+**Done 2026-12-14.** CI passed on the gate's commits. Deviations and notes:
 - An actor lowers to its state's initializer and one function per handler, named by its message (`set(_:to:)`), so a `Ref` to a protocol reaches whichever actor it refers to. The state is the `State` record (D0053), and a handler is a `var self` method of it (D0029) that also takes the header's values. A private function is one too, so traffic-light's `catch_up()` calling itself stays a tail call (D0020). Core gains `Spawn` and `Send`, and a program lists its actors.
 - The scheduler uses one effect, `Suspend`, which parks a process until something wakes it: a reply, a message, a timer or a manual clock. Each process keeps its own record of calls, so a crash in an actor traces that actor's calls. A process yields after 2,000 calls and loop steps, which cost within 2% on the benchmarks. `pick` is the one place a scheduling choice is made.
 - D0081 (proposed, awaiting Josh) settles what D0041 left open: calls still in a crashed actor's mailbox fail with its crash's reason, calls sent after it ended fail with `stopped`, and casts to it are dropped. A call's 5 s run from when it is sent. An actor makes its state in its own process, after `spawn` returns. It also fixes the crash report's wording, shows a `Ref` as `Store#2`, and says how std/time's `ManualClock` and `Clock.sleep` behave.
