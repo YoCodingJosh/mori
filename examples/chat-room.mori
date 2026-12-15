@@ -1,4 +1,3 @@
-// requires: phase2
 // chat-room: a room that broadcasts each line to everyone in it, checked by simulation
 // tests. The room monitors its listeners and drops one that crashes, a link ties the room's
 // history to the room, and a supervisor restarts a crashed room with fresh state. Each test

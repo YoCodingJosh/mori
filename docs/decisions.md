@@ -1699,3 +1699,63 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   delays in transit can come with network distribution, after version 1. Time in a busy
   loop does not move, so code that spins until a clock passes a time never ends under
   simulation; it must sleep instead.
+
+## D0084 · How links, monitors and supervisors run
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** M10 runs D0047's links, monitors and supervisors, and chat-room with them.
+  D0047 leaves open when a crash reaches the other end of a link, whether anything but a
+  crash travels along one, what a crash a link causes reports, what the main program can
+  link and monitor, what monitoring an actor that has already ended does, whether
+  `demonitor` takes back a `down` already sent, how `OneForAll` stops the siblings it
+  restarts, what counts as one restart, and when `Supervisor.start` takes its children.
+  The last mattered at once: a supervisor that took its children in its own process, as
+  D0081 has every actor make its state, left a moment after `Supervisor.start` returned in
+  which a crash was not restarted in place and the calls queued for the child failed.
+- **Decision:**
+  - Each spawn or restart starts a life of an actor, and links and monitors belong to the
+    life that made them (D0047). A life ends when a handler crashes, when a link ends it, or
+    when its supervisor stops it to restart it beside a crashed sibling.
+  - A link carries any end: when one end's life ends, the other's ends with the same
+    reason, `Crashed` or `Stopped`. D0047 names crashes; a supervisor stopping a sibling is
+    the one other way a life ends, and the sibling's linked helpers should end with it, as
+    chat-room's history ends with its room. The end of a run stops every actor without
+    signals.
+  - Links, monitors and supervisors act when the crash happens, in the process that
+    crashed, not when another process next runs. So a supervised child is never seen
+    ended: a message sent to it after its crash waits in its mailbox for its next life.
+    Restarts that one restart causes in turn, through a sibling's link, wait until it is
+    done.
+  - A life a link ends with a crash is reported as `crash in History#2: linked to Room#1,
+    which crashed: REASON`, then `at` the `link` call. One a link ends with `Stopped` is not
+    a crash and is not reported. The main program can link, and a link that ends it crashes
+    the run in the same words, at the `link` call. Linking to oneself makes no link.
+  - Only an actor with a `down` handler can monitor. The checker holds an actor that calls
+    `monitor` to that (D0047); at run time `monitor` crashes the caller when it cannot take
+    `down`, which covers a function called from such an actor, and the main program, which
+    takes no messages. Monitoring an actor that has already ended sends `down` at once.
+    `down` is a cast. `demonitor` also takes back a `down` its watcher has not handled yet.
+    A `Monitor` shows as `Monitor#1`, numbered in the order its run makes them.
+  - `Supervisor.start` takes its children before it returns, in the caller's process: it
+    restarts at once a child that has already ended, supervises a child listed twice once,
+    and crashes the caller if a child already has a live supervisor. A supervisor that its
+    own supervisor restarts takes its children again the same way, in the process whose
+    crash restarted it. This is the one exception to D0081's rule that an actor makes its
+    state in its own process: a supervisor's state is the runtime's and runs no program
+    code. `spawn Supervisor()` makes a supervisor of nothing.
+  - The siblings `OneForAll` and `RestForOne` restart end with `Stopped`: the call each was
+    handling fails with `Ended(Stopped)`, its monitors send `down` with `stopped`, and its
+    links end their other ends. Like the crashed child, each keeps its mailbox for its next
+    life.
+  - Each crash a supervisor acts on is one restart, however many children its strategy
+    restarts. A fourth within 5 seconds of the run's clock crashes the supervisor with
+    `more than 3 restarts within 5s`: that child stays ended, the calls queued for it fail
+    with its crash's reason, and the supervisor's other children end with the supervisor's.
+    `restarts()` counts the restarts of the supervisor's current life.
+- **Consequences:** A caller of a supervised actor sees its call fail only if the call was
+  the one being handled when the actor crashed, never with `stopped`. Simulation explores
+  no gap between a crash and its restart, because there is none. One crash can end many
+  lives in one step, through chains of links, and a tree of supervisors restarts from the
+  top down in that step. Supervisors cannot be written in Mori itself, since nothing else
+  can act during another process's crash or adopt children before `Supervisor.start`
+  returns; that is the price of never refusing a supervised actor's messages.

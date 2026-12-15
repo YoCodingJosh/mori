@@ -53,6 +53,11 @@ and each crash's report goes to standard error, which is not compared.
   $ run job-queue
   $ run traffic-light
 
+The M10 gate: chat-room is a library whose tests run under the simulated scheduler (D0083),
+with links, monitors and a supervisor (D0047, D0084).
+
+  $ run chat-room test
+
 bank-transfer defaults the count of payments only when the request has none. A count too
 large for an `Int` stops the run with an error rather than sending one payment.
 

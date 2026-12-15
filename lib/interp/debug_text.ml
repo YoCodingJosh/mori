@@ -59,5 +59,6 @@ let rec value (v : V.t) =
   | Handle _ -> "<capability>"
   | Ref r -> V.ref_text r
   | Task _ -> "<task>"
+  | Monitor n -> V.monitor_text n
   | Regex r -> r.source
   | Match _ -> "<match>"

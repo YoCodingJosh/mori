@@ -1,6 +1,7 @@
-(* The primitives of actors (D0041) and of std/time's `ManualClock`: awaiting tasks, a
-   `Ref`'s `Show` (D0064), and the manual clock's handlers. A manual clock's state is the
-   `Clock` its `clock()` hands out, so every reader sees the time the actor moved it to. *)
+(* The primitives of actors (D0041, D0047) and of std/time's `ManualClock`: awaiting tasks,
+   links, monitors, std/supervisor's `Supervisor`, the `Show` of a `Ref` and a `Monitor`
+   (D0064), and the manual clock's handlers. A manual clock's state is the `Clock` its
+   `clock()` hands out, so every reader sees the time the actor moved it to. *)
 
 open Prim
 module V = Value
@@ -13,6 +14,7 @@ let await rt at t =
   match Sched.await rt reply with Ok v -> v | Error e -> V.crash at "%s" (Sched.failure reply e)
 
 let ref_text = function V.Ref r -> str (V.ref_text r) | v -> V.wrong "a Ref" v
+let monitor = function V.Monitor n -> n | v -> V.wrong "a Monitor" v
 let manual = function V.Handle (Manual_clock m) -> m | v -> V.wrong "a manual clock" v
 
 let advance rt at clock step =
@@ -33,6 +35,28 @@ let entries : entry list =
         A1 (fun tasks -> V.list (Array.map (await rt at) (V.to_list tasks))));
     pure "Ref.show" (A1 ref_text);
     pure "Ref.debug" (A1 ref_text);
+    rt_at "link(_:)" (fun rt at ->
+        A1
+          (fun r ->
+            Life.link rt ~at r;
+            r));
+    rt_at "monitor(_:)" (fun rt at -> A1 (Life.monitor rt ~at));
+    with_rt "demonitor(_:)" (fun rt ->
+        A1
+          (fun m ->
+            Life.demonitor rt (monitor m);
+            V.Unit));
+    pure "Monitor.show" (A1 (fun m -> str (V.monitor_text (monitor m))));
+    pure "Monitor.debug" (A1 (fun m -> str (V.monitor_text (monitor m))));
+    rt_at "supervisor.Supervisor.start(strategy:children:)" (fun rt at ->
+        A2 (Life.start_supervisor rt ~at));
+    (* `spawn Supervisor()` makes a supervisor of nothing. *)
+    rt_at "supervisor.Supervisor.init" (fun rt at ->
+        A0
+          (fun () ->
+            Life.supervise rt ~at (Sched.running rt.st.sched) Proc.One_for_one [];
+            V.Unit));
+    with_rt "supervisor.Supervisor.restarts()" (fun rt -> A1 (fun _ -> Life.restarts rt));
     (* A manual clock starts at its zero, and moves only when `advance` moves it. *)
     pure "time.ManualClock.init" (A0 (fun () -> V.Handle (Manual_clock { now = 0L })));
     pure "time.ManualClock.now()" (A1 (fun c -> V.Instant (manual c).now));

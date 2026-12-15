@@ -20,24 +20,43 @@ type envelope = {
 }
 (** A message in a mailbox. *)
 
+type life = Alive | Ended of V.exit_reason
+
+(** std/supervisor's [Strategy] (D0047): which children a supervisor restarts when one crashes. *)
+type strategy =
+  | One_for_one  (** the crashed child *)
+  | One_for_all  (** every child *)
+  | Rest_for_one  (** the crashed child and those listed after it *)
+
 type behavior = {
   name : string;
   mutable init : V.t;  (** a function of the header's values that gives the first state *)
+  at_once : (process -> V.t array -> V.t) option;
+      (** for a supervisor, whose state is the runtime's and runs no program code: makes the first
+          state in the process that starts the actor, before it returns, rather than in the actor's
+          own (D0084). It replaces [init]. *)
   handlers : (string, V.t) Hashtbl.t;
       (** each handler, by its message: a function of the state, the header's values and the
           message's, giving the new state and the result *)
 }
-(** What an actor does, made from its Core once per run. *)
+(** What an actor does, made from its Core once per run, or by the runtime for a supervisor. *)
 
-type life = Alive | Ended of V.exit_reason
-
-type process = {
+and process = {
   pid : int;
   self : V.proc_ref;
   behavior : behavior option;  (** [None] for the main program, which takes no messages *)
   header : V.t array;
   mailbox : envelope Queue.t;  (** first in, first out, so one sender's messages keep their order *)
   mutable life : life;
+  mutable gen : int;
+      (** which life it is in. Each end of a life counts one, so what an earlier life left waiting,
+          a continuation or a timer, is dropped rather than run *)
+  mutable links : link list;  (** the links its life has made or been given, newest first *)
+  mutable supervisor : link option;  (** the supervisor that restarts it, in that one's life *)
+  mutable supervision : supervision option;  (** a supervisor's children and restarts *)
+  mutable watched_by : int list;  (** the monitors on its life, by number, oldest first *)
+  mutable cause : (string * Mori_diag.Span.t option) option;
+      (** when a link ended its life: why, as its crash says, and where the link was made *)
   mutable receiving : (unit -> unit) option;  (** wakes it when it waits for a message *)
   mutable handling : envelope option;  (** the message it is handling, if any *)
   mutable state : V.t;
@@ -47,11 +66,30 @@ type process = {
   mutable depth : int;
 }
 
-type task = { proc : process; run : unit -> unit }
-(** Something a process does next: start, or carry on from where it waited. *)
+and link = { other : process; gen : int; site : Mori_diag.Span.t option }
+(** A link to [other]'s life [gen] (D0047), made at [site] by a call to `link`, or by a supervisor.
+*)
 
-type timer = { at : int64; fire : unit -> unit }
-(** What to do when the run's clock reaches [at], in nanoseconds since the run began. *)
+and supervision = {
+  strategy : strategy;
+  mutable children : process list;  (** in the order `Supervisor.start` listed them *)
+  mutable restarts : int;  (** how many its life has made *)
+  mutable recent : int64 list;  (** when it made the latest ones, on the run's clock, oldest first *)
+}
+
+type monitor = { watcher : process; watcher_gen : int }
+(** A monitor (D0047): the life that asked for `down`. *)
+
+type exit = { sup : process; sup_gen : int; child : process; gen : int; reason : V.exit_reason }
+(** The end of [child]'s life [gen], which the life [sup_gen] of its supervisor [sup] has yet to act
+    on. *)
+
+type task = { proc : process; gen : int; run : unit -> unit }
+(** Something a process does next, in life [gen]: start, or carry on from where it waited. *)
+
+type timer = { at : int64; fire : unit -> unit; owner : process; owner_gen : int }
+(** What to do when the run's clock reaches [at], in nanoseconds since the run began, for the life
+    [owner_gen] of [owner], which waits for it. *)
 
 type sleeper = {
   clock : V.manual;
@@ -81,6 +119,10 @@ type t = {
   mutable timers : timer list;  (** soonest first *)
   mutable sleepers : sleeper list;
       (** processes asleep on a manual clock, in the order they slept *)
+  monitors : (int, monitor) Hashtbl.t;  (** the monitors not yet fired or cancelled, by number *)
+  mutable next_monitor : int;
+  exits : exit Queue.t;  (** children's ends their supervisors have yet to act on, oldest first *)
+  mutable restarting : bool;  (** whether a supervisor is acting on [exits] now *)
   mutable settling : (unit -> unit) list;
       (** what wakes each process waiting in [settle()] until every other is idle *)
   mutable held : string list;
@@ -98,6 +140,10 @@ let create ~run ?outer mode =
     ready = Queue.create ();
     timers = [];
     sleepers = [];
+    monitors = Hashtbl.create 8;
+    next_monitor = 1;
+    exits = Queue.create ();
+    restarting = false;
     settling = [];
     held = [];
     running = None;
@@ -111,6 +157,12 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ~sites ~callees ~depth ()
     header;
     mailbox = Queue.create ();
     life = Alive;
+    gen = 0;
+    links = [];
+    supervisor = None;
+    supervision = None;
+    watched_by = [];
+    cause = None;
     receiving = None;
     handling = None;
     state = V.Unit;

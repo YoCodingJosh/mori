@@ -34,6 +34,7 @@ type t =
   | Match of { groups : Re.Group.t; regex : regex }
   | Ref of proc_ref  (** an actor, which takes messages (D0041) *)
   | Task of reply  (** a call whose reply is awaited later (D0041) *)
+  | Monitor of int  (** a monitor, by its number in its run (D0047) *)
 
 and proc_ref = { run : int; pid : int; actor : string }
 (** An actor, by its run's number and its process's, which the scheduler looks up, and its name for
@@ -148,6 +149,7 @@ let wrong what (v : t) =
     | Match _ -> "a Match"
     | Ref _ -> "a Ref"
     | Task _ -> "a Task"
+    | Monitor _ -> "a Monitor"
   in
   Mori_diag.Ice.fail "the interpreter expected %s, found %s" what kind
 
@@ -194,23 +196,24 @@ let of_option = function Some v -> some v | None -> none
 let ok v = Con { tag = 0; name = "Ok"; args = [| v |] }
 let err v = Con { tag = 1; name = "Err"; args = [| v |] }
 
-(** A [CallError] as the prelude declares it: [Timeout | Ended(ExitReason)], and [ExitReason] as
-    [Crashed(String) | Stopped] (D0058). *)
+(** An [ExitReason] as the prelude declares it: [Crashed(String) | Stopped] (D0058). *)
+let exit_reason_value = function
+  | Crashed why -> Con { tag = 0; name = "Crashed"; args = [| Str why |] }
+  | Stopped -> Con { tag = 1; name = "Stopped"; args = [||] }
+
+(** An [ExitReason] as the prelude's [Show] writes it. *)
+let exit_reason_text = function Crashed why -> "crashed: " ^ why | Stopped -> "stopped"
+
+(** A [CallError] as the prelude declares it: [Timeout | Ended(ExitReason)] (D0058). *)
 let call_error_value = function
   | Timeout -> Con { tag = 0; name = "Timeout"; args = [||] }
-  | Ended reason ->
-      let reason =
-        match reason with
-        | Crashed why -> Con { tag = 0; name = "Crashed"; args = [| Str why |] }
-        | Stopped -> Con { tag = 1; name = "Stopped"; args = [||] }
-      in
-      Con { tag = 1; name = "Ended"; args = [| reason |] }
+  | Ended reason -> Con { tag = 1; name = "Ended"; args = [| exit_reason_value reason |] }
 
 (** A [CallError] as the prelude's [Show] writes it. *)
-let call_error_text = function
-  | Timeout -> "timed out"
-  | Ended (Crashed why) -> "crashed: " ^ why
-  | Ended Stopped -> "stopped"
+let call_error_text = function Timeout -> "timed out" | Ended reason -> exit_reason_text reason
 
 (** A [Ref] as its [Show] writes it: the actor's name and its process's number. *)
 let ref_text (r : proc_ref) = Printf.sprintf "%s#%d" r.actor r.pid
+
+(** A [Monitor] as its [Show] writes it, numbered from 1 in the order its run made them. *)
+let monitor_text n = Printf.sprintf "Monitor#%d" n

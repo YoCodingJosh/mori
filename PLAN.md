@@ -418,6 +418,13 @@ This milestone carries crashes to whoever needs to know, as D0047 says, and runs
 
 **Gate:** chat-room's `mori test` output matches its `.out` with `requires: phase2` removed; cram tests show a link crashing each end, a link to an ended actor, `down` with each reason, `demonitor`, each strategy, the restart limit, a queued call reaching the restarted actor, and a signal from an old life's link being dropped.
 
+**Gate passed locally 2026-12-14**; done once CI passes on the pushed commits. Deviations and notes:
+- D0084 (proposed, awaiting Josh) settles what D0047 left open. Links, monitors and supervisors act when the crash happens, in the process that crashed, so a supervised actor is never seen ended and a message sent to it after a crash waits for its next life. A link carries `Stopped` as well as crashes, so a sibling that `OneForAll` restarts takes its linked helpers with it. The siblings a strategy restarts end with `Stopped`, and each crash a supervisor acts on counts one restart.
+- `Supervisor.start` takes its children before it returns, and a supervisor restarted by its own does the same in the process whose crash restarted it. The first version took them in the supervisor's own process, as D0081 has every actor make its state, and the cram tests caught the gap that left: a crash right after `Supervisor.start` failed the calls queued for the child, and a supervisor tree refused calls to a child until the restarted supervisor next ran.
+- A process carries the number of its life. Each task, timer and link records the life it belongs to, and the scheduler drops what an ended life left waiting rather than resuming it. Actors' lives moved out of `Sched` into `Life`, which `Sched` knows nothing of.
+- `Monitor` is a runtime value of its own, shown as `Monitor#1`, and `monitor` crashes a caller that cannot take `down`, such as the main program.
+- chat-room's four tests pass 200 runs each, as its `.out` says, and 5,000 each in a scratch copy, in a third of a second. `test/cram/run-links.t` shows the gate's cases on the plain scheduler.
+
 ### M11 · Sandboxed evaluation
 
 This milestone runs untrusted scripts with only the capabilities granted to them, as D0049 says.

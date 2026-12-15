@@ -1,0 +1,391 @@
+(* The lives of actors (D0041, D0047, D0081, D0084). An actor's process makes its state, then
+   handles one message at a time from its mailbox, each to completion. Each spawn or restart
+   starts a life of the actor, and links and monitors belong to the life that made them.
+
+   A life ends when a handler crashes, when a link ends it, or when its supervisor restarts it
+   beside a crashed sibling. When it ends, the call it was handling fails, its links end their
+   other ends with the same reason, and its monitors send `down`. An actor that has ended for
+   good fails the calls left in its mailbox too. A supervised one keeps them for the life its
+   supervisor starts at once, so a message sent to it is never refused.
+
+   A supervisor's work happens in the process whose crash set it off, as soon as the crash is
+   known, rather than when the supervisor's own process next runs. Restarts that one crash
+   causes in turn wait in a queue until the restarts before them are done. *)
+
+open Mori_diag
+module V = Value
+
+(** {1 Reports} *)
+
+(* A crash report goes to standard error, or in a simulated run waits to see whether the run
+   fails (D0083). *)
+let report (rt : Rt.t) text =
+  let s = rt.st.sched in
+  if Proc.simulated s then s.held <- text :: s.held
+  else begin
+    flush stdout;
+    prerr_string text;
+    flush stderr
+  end
+
+(* Why a link ends the other end's life, as the crash it causes says. *)
+let linked_text (from : V.proc_ref) = function
+  | V.Crashed why -> Printf.sprintf "linked to %s, which crashed: %s" (V.ref_text from) why
+  | Stopped -> Printf.sprintf "linked to %s, which stopped" (V.ref_text from)
+
+(** {1 Lives} *)
+
+(* A supervisor restarts at most 3 times within 5 seconds of the run's clock (D0047). *)
+let window = 5_000_000_000L
+let too_many = "more than 3 restarts within 5s"
+let fail_call reason (env : Proc.envelope) = Sched.answer env.reply (V.Failed (Ended reason))
+let alive (p : Proc.process) = match p.life with Alive -> true | Ended _ -> false
+
+(* Whether link [l] still reaches the life it was made with. *)
+let live (l : Proc.link) = l.other.gen = l.gen && alive l.other
+
+(* Whether [c] is in the care of [sup]'s life [gen]. *)
+let supervised_by (sup : Proc.process) ~gen (c : Proc.process) =
+  match c.supervisor with Some l -> l.other == sup && l.gen = gen | None -> false
+
+(** The message the runtime sends when a monitored actor ends (D0047). *)
+let down_message = "down(_:reason:)"
+
+(* Fires monitor [id] with [reason], unless it was cancelled or its watcher's life is over. *)
+let down (rt : Rt.t) reason id =
+  let s = rt.st.sched in
+  match Hashtbl.find_opt s.monitors id with
+  | None -> ()
+  | Some m ->
+      Hashtbl.remove s.monitors id;
+      if m.watcher.gen = m.watcher_gen && alive m.watcher then
+        Sched.deliver m.watcher
+          {
+            message = down_message;
+            args = [| V.Monitor id; V.exit_reason_value reason |];
+            reply = None;
+          }
+
+(* An actor's process: its state, unless [made] says it is made already, then each message in
+   turn, until a handler crashes. *)
+let rec serve (rt : Rt.t) (p : Proc.process) (b : Proc.behavior) ~made () =
+  let run f args = Rt.catching rt (fun () -> rt.st.apply Rt.no_site f args) in
+  let rec loop () =
+    let env = Sched.receive p in
+    p.handling <- Some env;
+    let handler =
+      match Hashtbl.find_opt b.handlers env.message with
+      | Some h -> h
+      | None -> Ice.fail "Life.serve: `%s` has no handler `%s`" b.name env.message
+    in
+    match run handler (Array.concat [ [| p.state |]; p.header; env.args ]) with
+    | Ok (V.Tuple [| state; result |]) ->
+        p.state <- state;
+        p.handling <- None;
+        Sched.answer env.reply (V.Replied result);
+        loop ()
+    | Ok v -> V.wrong "a handler's state and result" v
+    | Error c -> crashed rt p c
+  in
+  if made then loop ()
+  else
+    match run b.init p.header with
+    | Ok state ->
+        p.state <- state;
+        loop ()
+    | Error c -> crashed rt p c
+
+(* [p] crashed: its report goes out, and its life ends. *)
+and crashed rt p (c : Rt.crashed) =
+  let doing = match p.handling with Some env -> "handling " ^ env.message | None -> "starting" in
+  report rt
+    (Printf.sprintf "crash in %s %s: %s\n" (V.ref_text p.self) doing
+       (Trace.report ~position:rt.st.position ~bottom:Main c));
+  end_life rt p (V.Crashed c.message)
+
+(* [p]'s life ends with [reason]. A supervisor still in the life [p] was given to restarts it;
+   otherwise it has ended for good. *)
+and end_life rt (p : Proc.process) reason =
+  match p.supervisor with
+  | Some sup when live sup ->
+      close rt p reason ~keep:true;
+      child_ended rt sup.other p reason
+  | Some _ | None -> close rt p reason ~keep:false
+
+(* Ends [p]'s life: the call it was handling fails, and unless [keep], so do those in its
+   mailbox. Then its links end their other ends, a supervisor's children end with it, and its
+   monitors fire. The main program's end is the run's, which stops every actor without
+   signals, so its links carry nothing. *)
+and close rt (p : Proc.process) reason ~keep =
+  let links = match p.behavior with Some _ -> p.links | None -> [] in
+  let watched = p.watched_by and supervision = p.supervision in
+  let gen = p.gen in
+  p.life <- Ended reason;
+  p.gen <- gen + 1;
+  p.links <- [];
+  p.watched_by <- [];
+  p.supervisor <- None;
+  p.supervision <- None;
+  p.receiving <- None;
+  Option.iter (fail_call reason) p.handling;
+  p.handling <- None;
+  if not keep then begin
+    Queue.iter (fail_call reason) p.mailbox;
+    Queue.clear p.mailbox
+  end;
+  List.iter
+    (fun (l : Proc.link) -> if live l then linked_end rt l.other ~from:p.self ~site:l.site reason)
+    links;
+  Option.iter
+    (fun (sv : Proc.supervision) ->
+      List.iter
+        (fun c ->
+          if alive c && supervised_by p ~gen c then linked_end rt c ~from:p.self ~site:None reason)
+        sv.children)
+    supervision;
+  List.iter (down rt reason) watched
+
+(* A link to [from], made at [site], ends [q]'s life with [from]'s reason. *)
+and linked_end rt (q : Proc.process) ~from ~site reason =
+  let why = linked_text from reason in
+  (match (reason, q.behavior) with
+  | V.Crashed _, Some _ ->
+      let where = match site with Some at -> "\n  at " ^ rt.st.position at | None -> "" in
+      report rt (Printf.sprintf "crash in %s: %s%s\n" (V.ref_text q.self) why where)
+  | V.Crashed _, None | V.Stopped, _ -> ());
+  q.cause <- Some (why, site);
+  end_life rt q reason
+
+(* [child], in [sup]'s care, ended with [reason], and waits for [sup] to restart it. *)
+and child_ended rt sup child reason =
+  let s = rt.st.sched in
+  Queue.push { Proc.sup; sup_gen = sup.gen; child; gen = child.gen; reason } s.exits;
+  if not s.restarting then begin
+    s.restarting <- true;
+    Fun.protect
+      ~finally:(fun () -> s.restarting <- false)
+      (fun () ->
+        while not (Queue.is_empty s.exits) do
+          restart_for rt (Queue.take s.exits)
+        done)
+  end
+
+(* What [sup]'s strategy makes of [child]'s end, unless a restart already started a new life
+   for it: it restarts [child] and the siblings its strategy names, or crashes when that would
+   be more than 3 restarts within 5 seconds (D0047). *)
+and restart_for rt ({ sup; sup_gen; child; gen; reason } : Proc.exit) =
+  match (child.life, sup.supervision) with
+  | Ended _, Some sv when child.gen = gen && sup.gen = sup_gen && alive sup ->
+      if note_restart rt sv then begin
+        let again = chosen sv child in
+        List.iter (fun c -> if c != child && alive c then close rt c V.Stopped ~keep:true) again;
+        List.iter (restart rt sup) again
+      end
+      else begin
+        give_up child reason;
+        report rt (Printf.sprintf "crash in %s: %s\n" (V.ref_text sup.self) too_many);
+        end_life rt sup (V.Crashed too_many)
+      end
+  | Ended _, (Some _ | None) when child.gen = gen -> give_up child reason
+  | Ended _, (Some _ | None) | Alive, (Some _ | None) -> ()
+
+(* Starts [c]'s next life under [sup], with the mailbox its last one left. *)
+and restart rt (sup : Proc.process) (c : Proc.process) =
+  match (c.life, c.behavior) with
+  | Alive, _ -> ()
+  | Ended _, None -> Ice.fail "Life.restart: the main process has no supervisor"
+  | Ended _, Some b -> (
+      c.life <- Alive;
+      c.state <- V.Unit;
+      c.depth <- 0;
+      c.cause <- None;
+      c.supervisor <- Some { other = sup; gen = sup.gen; site = None };
+      match b.at_once with
+      | None -> Sched.start rt.st.sched c (serve rt c b ~made:false)
+      | Some make -> (
+          match Rt.catching rt (fun () -> make c c.header) with
+          | Ok state ->
+              c.state <- state;
+              Sched.start rt.st.sched c (serve rt c b ~made:true)
+          | Error crash -> crashed rt c crash))
+
+(* The children a supervisor restarts when [child] crashes, in the order it lists them. *)
+and chosen (sv : Proc.supervision) child =
+  match sv.strategy with
+  | One_for_one -> [ child ]
+  | One_for_all -> sv.children
+  | Rest_for_one ->
+      let rec from = function
+        | [] -> []
+        | c :: rest -> if c == child then c :: rest else from rest
+      in
+      from sv.children
+
+(* Counts a restart, and says whether it is within the limit: no more than 3 in 5 seconds of
+   the run's clock. *)
+and note_restart rt (sv : Proc.supervision) =
+  let now = Sched.now rt.st.sched in
+  let recent = List.filter (fun t -> Int64.compare (Int64.sub now t) window < 0) sv.recent in
+  sv.recent <- recent @ [ now ];
+  let within = List.length sv.recent <= 3 in
+  if within then sv.restarts <- sv.restarts + 1;
+  within
+
+(* A child its supervisor will not restart: the calls waiting for its next life fail. *)
+and give_up (child : Proc.process) reason =
+  Queue.iter (fail_call reason) child.mailbox;
+  Queue.clear child.mailbox
+
+(** Starts an actor with its header's values and gives its [Ref]. Its state is made in its own
+    process, before its first message, or for a supervisor before this returns: a crash there is the
+    caller's. *)
+let spawn (rt : Rt.t) (b : Proc.behavior) header =
+  let s = rt.st.sched in
+  let pid = s.next_pid in
+  s.next_pid <- pid + 1;
+  let p =
+    Proc.process ~run:s.run ~pid ~name:b.name ~behavior:b ~header ~sites:(Array.make 16 Rt.no_site)
+      ~callees:(Array.make 16 0) ~depth:0 ()
+  in
+  Hashtbl.replace s.procs pid p;
+  (match b.at_once with
+  | None -> Sched.start s p (serve rt p b ~made:false)
+  | Some make -> (
+      match make p header with
+      | state ->
+          p.state <- state;
+          Sched.start s p (serve rt p b ~made:true)
+      | exception (V.Crash { message; _ } as e) ->
+          close rt p (V.Crashed message) ~keep:false;
+          raise e));
+  V.Ref p.self
+
+(** {1 Links and monitors} *)
+
+(** Ties the running process's life to that of the actor [ref_] names, at [at] (D0047). Linking to
+    an actor that has ended crashes at once. *)
+let link (rt : Rt.t) ~at ref_ =
+  let s = rt.st.sched in
+  let me = Sched.running s in
+  let ended (r : V.proc_ref) reason =
+    V.crash at "cannot link to %s, which has already ended: %s" (V.ref_text r)
+      (V.exit_reason_text reason)
+  in
+  match Sched.target s ~at ref_ with
+  | r, None -> ended r V.Stopped
+  | r, Some { life = Ended reason; _ } -> ended r reason
+  | _, Some p when p == me -> ()
+  | _, Some p ->
+      me.links <- { other = p; gen = p.gen; site = Some at } :: me.links;
+      p.links <- { other = me; gen = me.gen; site = Some at } :: p.links
+
+(** Asks for `down` when the actor [ref_] names ends, and gives the monitor. The running process
+    must be an actor that handles `down`. An actor that has already ended is reported at once. *)
+let monitor (rt : Rt.t) ~at ref_ =
+  let s = rt.st.sched in
+  let me = Sched.running s in
+  (match me.behavior with
+  | Some b when Hashtbl.mem b.handlers down_message -> ()
+  | Some b -> V.crash at "%s has no `down` handler, so it cannot monitor an actor" b.name
+  | None -> V.crash at "the main program takes no messages, so it cannot monitor an actor");
+  let id = s.next_monitor in
+  s.next_monitor <- id + 1;
+  Hashtbl.replace s.monitors id { watcher = me; watcher_gen = me.gen };
+  (match Sched.target s ~at ref_ with
+  | _, Some ({ life = Alive; _ } as p) -> p.watched_by <- p.watched_by @ [ id ]
+  | _, Some { life = Ended reason; _ } -> down rt reason id
+  | _, None -> down rt V.Stopped id);
+  V.Monitor id
+
+(* Whether [env] is the `down` of monitor [id]. *)
+let is_down id (env : Proc.envelope) =
+  env.message = down_message && match env.args with [| V.Monitor n; _ |] -> n = id | _ -> false
+
+(** Cancels monitor [id], and takes back the `down` it sent, if its watcher has not handled it yet.
+*)
+let demonitor (rt : Rt.t) id =
+  let s = rt.st.sched in
+  let unsend (p : Proc.process) =
+    let kept =
+      Queue.fold (fun kept env -> if is_down id env then kept else env :: kept) [] p.mailbox
+    in
+    Queue.clear p.mailbox;
+    List.iter (fun env -> Queue.push env p.mailbox) (List.rev kept)
+  in
+  (match Hashtbl.find_opt s.monitors id with
+  | Some m ->
+      Hashtbl.remove s.monitors id;
+      unsend m.watcher
+  | None -> ());
+  unsend (Sched.running s)
+
+(** {1 Supervisors} *)
+
+(* std/supervisor's [Strategy], by constructor. *)
+let strategy_of = function
+  | V.Con { name = "OneForOne"; _ } -> Proc.One_for_one
+  | V.Con { name = "OneForAll"; _ } -> Proc.One_for_all
+  | V.Con { name = "RestForOne"; _ } -> Proc.Rest_for_one
+  | v -> V.wrong "a supervisor's Strategy" v
+
+(** Makes [me] a supervisor of the actors [children] name, by [strategy] (D0047). It runs in the
+    caller of `Supervisor.start`, at [at], or in [me] when its own supervisor restarts it. A child
+    that has already ended is restarted at once. *)
+let supervise (rt : Rt.t) ~at (me : Proc.process) strategy children =
+  let s = rt.st.sched in
+  (* Every child is checked before any is taken, so a mistake leaves the others as they were. *)
+  let check ref_ =
+    match Sched.target s ~at ref_ with
+    | _, Some c ->
+        (match c.supervisor with
+        | Some l when live l && l.other != me ->
+            V.crash at "%s already has a supervisor, %s" (V.ref_text c.self)
+              (V.ref_text l.other.self)
+        | Some _ | None -> ());
+        c
+    | r, None -> V.crash at "%s belongs to a run that has ended" (V.ref_text r)
+  in
+  let children =
+    List.fold_left
+      (fun kept c -> if List.memq c kept then kept else kept @ [ c ])
+      [] (List.map check children)
+  in
+  let sv : Proc.supervision = { strategy; children; restarts = 0; recent = [] } in
+  me.supervision <- Some sv;
+  let adopt (c : Proc.process) =
+    match c.life with
+    | Alive -> c.supervisor <- Some { other = me; gen = me.gen; site = None }
+    | Ended _ -> if note_restart rt sv then restart rt me c else V.crash at "%s" too_many
+  in
+  List.iter adopt children
+
+(** How many restarts the running supervisor's life has made. *)
+let restarts (rt : Rt.t) =
+  match (Sched.running rt.st.sched).supervision with
+  | Some sv -> V.Int sv.restarts
+  | None -> Ice.fail "Life.restarts: the running process supervises nothing"
+
+(* What a supervisor does. Its header is the strategy and the children, and each of its lives
+   takes the children as it starts, in the process that starts it: the caller of
+   `Supervisor.start`, or the process whose crash made its own supervisor restart it. So a
+   message sent to a child is never refused for want of a supervisor. Its state is the
+   runtime's, and its one handler counts its restarts. *)
+let supervisor_behavior (rt : Rt.t) ~at : Proc.behavior =
+  let handlers = Hashtbl.create 1 in
+  Hashtbl.replace handlers "restarts()"
+    (V.Native
+       {
+         name = "Supervisor.restarts()";
+         arity = 3;
+         fn = (fun args -> V.Tuple [| args.(0); restarts rt |]);
+       });
+  let take me header =
+    supervise rt ~at me (strategy_of header.(0)) (Array.to_list (V.to_list header.(1)));
+    V.Unit
+  in
+  { name = "Supervisor"; init = V.Unit; at_once = Some take; handlers }
+
+(** Starts a supervisor of the actors [children] name, by [strategy], called at [at], and gives its
+    [Ref] once it has taken them, so a child that crashes from then on is restarted in place. *)
+let start_supervisor (rt : Rt.t) ~at strategy children =
+  spawn rt (supervisor_behavior rt ~at) [| strategy; children |]

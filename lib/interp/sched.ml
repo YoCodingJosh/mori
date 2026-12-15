@@ -9,11 +9,9 @@
    it depends on the real clock, and its seed replays it exactly. Its crash reports are
    held, and shown only if the run fails.
 
-   An actor's process starts its state, then handles one message at a time from its
-   mailbox, each to completion, as D0041 says. A crash in a handler ends the actor: its
-   report goes to standard error, and the call it was handling fails with
-   [Ended(Crashed(reason))], as do the calls still in its mailbox. A call sent after it
-   ended fails with [Ended(Stopped)], and a cast to it is dropped (D0081).
+   What an actor's process does, and how its lives start and end, is Life's. Here a call
+   sent to an actor that has ended fails with [Ended(Stopped)], and a cast to it is dropped
+   (D0081).
 
    The program ends when its main process does, and the actors still running stop. *)
 
@@ -61,11 +59,12 @@ let start (s : Proc.t) (p : Proc.process) body =
           | Proc.Suspend register ->
               Some
                 (fun (k : (a, unit) continuation) ->
-                  register (fun () -> ready s { proc = p; run = (fun () -> continue k ()) }))
+                  let gen = p.gen in
+                  register (fun () -> ready s { proc = p; gen; run = (fun () -> continue k ()) }))
           | _ -> None);
     }
   in
-  ready s { proc = p; run = (fun () -> match_with body () handler) }
+  ready s { proc = p; gen = p.gen; run = (fun () -> match_with body () handler) }
 
 (** {1 Time} *)
 
@@ -83,8 +82,17 @@ let wait_until (s : Proc.t) at =
       if Int64.compare wait 0L > 0 then Unix.sleepf (Int64.to_float wait /. 1e9)
   | Simulated sim -> if Int64.compare at sim.now > 0 then sim.now <- at
 
+(* The process running now. *)
+let running (s : Proc.t) =
+  match s.running with Some p -> p | None -> Ice.fail "Sched.running: no process is running"
+
+(* Whether [t]'s process still waits for it, in the life that set it. *)
+let live_timer (t : Proc.timer) = t.owner.gen = t.owner_gen
+
+(* A timer for the running process, which waits for it. *)
 let add_timer (s : Proc.t) at fire =
-  let timer : Proc.timer = { at; fire } in
+  let owner = running s in
+  let timer : Proc.timer = { at; fire; owner; owner_gen = owner.gen } in
   let rec insert = function
     | [] -> [ timer ]
     | (t : Proc.timer) :: rest when t.at <= at -> t :: insert rest
@@ -95,9 +103,11 @@ let add_timer (s : Proc.t) at fire =
 
 let cancel (s : Proc.t) timer = s.timers <- List.filter (fun t -> t != timer) s.timers
 
-(* Fires each timer whose time has come, soonest first. *)
+(* Fires each timer whose time has come, soonest first, after dropping those whose process has
+   gone on to another life. *)
 let expire (s : Proc.t) =
   if s.timers <> [] then begin
+    s.timers <- List.filter live_timer s.timers;
     let now = now s in
     let rec go () =
       match s.timers with
@@ -121,6 +131,7 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
   else begin
     expire s;
     match pick s with
+    | Some task when task.gen <> task.proc.gen -> drive st s ~finished
     | Some task ->
         load st task.proc;
         s.running <- Some task.proc;
@@ -157,6 +168,13 @@ let stuck (s : Proc.t) (p : Proc.process) =
         }
   | None -> Ice.fail "Sched.stuck: every process waits, and the main process on no clock"
 
+(* The crash of the main process [p], which a link ended (D0084). *)
+let linked (s : Proc.t) (p : Proc.process) =
+  match p.cause with
+  | Some (message, Some at) -> V.Crash { message; at; inner = [] }
+  | Some (_, None) | None ->
+      Ice.fail "Sched.linked: run %d's main process ended with no link that ended it" s.run
+
 (** Runs [f] as the main process of a new run in [mode], with the actors it spawns, inside the run
     going on now, and gives how [f] ended, and the run. The actors still running when [f] returns
     are stopped. After a crash in [f], the run's record of calls is as it was when [f] crashed, so
@@ -175,18 +193,27 @@ let run_main (rt : Rt.t) mode (f : unit -> V.t) =
       result :=
         Some (match f () with v -> Ok v | exception e -> Error (e, Printexc.get_raw_backtrace ())));
   st.sched <- s;
+  let depth = st.depth in
+  let finished () =
+    Option.is_some !result || match p.life with Alive -> false | Ended _ -> true
+  in
   let outcome =
     Fun.protect
       ~finally:(fun () ->
         st.sched <- outer;
         st.budget <- budget)
-      (fun () -> drive st s ~finished:(fun () -> Option.is_some !result))
+      (fun () -> drive st s ~finished)
   in
   load st p;
-  match (!result, outcome) with
-  | Some r, _ -> (r, s)
-  | None, Error () -> (Error (stuck s p, Printexc.get_callstack 0), s)
-  | None, Ok () -> Ice.fail "Sched.run_main: the main process stopped without finishing"
+  match (!result, p.life, outcome) with
+  | Some r, _, _ -> (r, s)
+  | None, Ended _, _ ->
+      (* A link ended it while it waited: its crash is where the link was made, below the calls
+         the run was started in. *)
+      st.depth <- depth;
+      (Error (linked s p, Printexc.get_callstack 0), s)
+  | None, Alive, Error () -> (Error (stuck s p, Printexc.get_callstack 0), s)
+  | None, Alive, Ok () -> Ice.fail "Sched.run_main: the main process stopped without finishing"
 
 (** Runs [f] as a program's main process, with the actors it spawns, and gives what it gives. A
     crash in [f] is raised again here, with [f]'s trace. *)
@@ -228,69 +255,6 @@ let rec receive (p : Proc.process) =
   | None ->
       Effect.perform (Proc.Suspend (fun wake -> p.receiving <- Some wake));
       receive p
-
-(* [p] crashed: its report goes to standard error, and every call waiting on it fails with
-   the reason. *)
-let crashed (rt : Rt.t) (p : Proc.process) (c : Rt.crashed) =
-  let doing = match p.handling with Some env -> "handling " ^ env.message | None -> "starting" in
-  let report =
-    Printf.sprintf "crash in %s %s: %s\n" (V.ref_text p.self) doing
-      (Trace.report ~position:rt.st.position ~bottom:Main c)
-  in
-  let s = rt.st.sched in
-  if Proc.simulated s then s.held <- report :: s.held
-  else begin
-    flush stdout;
-    prerr_string report;
-    flush stderr
-  end;
-  let reason = V.Crashed c.message in
-  p.life <- Ended reason;
-  let fail (env : Proc.envelope) = answer env.reply (V.Failed (Ended reason)) in
-  Option.iter fail p.handling;
-  p.handling <- None;
-  Queue.iter fail p.mailbox;
-  Queue.clear p.mailbox
-
-(* An actor's process: its state, then each message in turn, until a handler crashes. *)
-let serve (rt : Rt.t) (p : Proc.process) (b : Proc.behavior) () =
-  let run f args = Rt.catching rt (fun () -> rt.st.apply Rt.no_site f args) in
-  let rec loop () =
-    let env = receive p in
-    p.handling <- Some env;
-    let handler =
-      match Hashtbl.find_opt b.handlers env.message with
-      | Some h -> h
-      | None -> Ice.fail "Sched.serve: `%s` has no handler `%s`" b.name env.message
-    in
-    match run handler (Array.concat [ [| p.state |]; p.header; env.args ]) with
-    | Ok (V.Tuple [| state; result |]) ->
-        p.state <- state;
-        p.handling <- None;
-        answer env.reply (V.Replied result);
-        loop ()
-    | Ok v -> V.wrong "a handler's state and result" v
-    | Error c -> crashed rt p c
-  in
-  match run b.init p.header with
-  | Ok state ->
-      p.state <- state;
-      loop ()
-  | Error c -> crashed rt p c
-
-(** Starts an actor with its header's values and gives its [Ref]. Its state is made in its own
-    process, before its first message. *)
-let spawn (rt : Rt.t) (b : Proc.behavior) header =
-  let s = rt.st.sched in
-  let pid = s.next_pid in
-  s.next_pid <- pid + 1;
-  let p =
-    Proc.process ~run:s.run ~pid ~name:b.name ~behavior:b ~header ~sites:(Array.make 16 Rt.no_site)
-      ~callees:(Array.make 16 0) ~depth:0 ()
-  in
-  Hashtbl.replace s.procs pid p;
-  start s p (serve rt p b);
-  V.Ref p.self
 
 (* The process [ref_] names, or [None] when its run is over, so it has stopped. An actor of a
    run this one is inside cannot be reached, since its run waits for this one to finish. *)

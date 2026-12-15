@@ -256,7 +256,7 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
   | Spawn { actor; args } -> (
       let args = Array.of_list (List.map compile args) in
       match Hashtbl.find_opt ev.behaviors actor.gid with
-      | Some b -> fun f -> Sched.spawn ev.rt b (Array.map (fun a -> a f) args)
+      | Some b -> fun f -> Life.spawn ev.rt b (Array.map (fun a -> a f) args)
       | None -> Mori_diag.Ice.fail "Eval.compile: actor `%s` was never defined" actor.gname)
   | Send { target; message; args; reply } -> send ev sc e.span ~target ~message ~args reply
 
@@ -593,7 +593,7 @@ let load (rt : Rt.t) (program : Ir.program) =
   List.iter
     (fun ((g : Ir.global), (a : Ir.actor)) ->
       Hashtbl.replace ev.behaviors g.gid
-        { Proc.name = a.actor_name; init = V.Unit; handlers = Hashtbl.create 8 })
+        { Proc.name = a.actor_name; init = V.Unit; at_once = None; handlers = Hashtbl.create 8 })
     program.actors;
   rt.st.apply <- apply rt.st;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
