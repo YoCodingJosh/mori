@@ -436,6 +436,14 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 
 **Gate:** plugin-sandbox's output matches its `.out` with `requires: phase2` removed, and cram tests cover each `EvalError`, each grant, both budgets, and a plugin whose actors stop with it.
 
+**Gate passed locally 2026-12-15**; done once CI passes on the pushed commits. Deviations and notes:
+- D0085, which Josh approved at the gate, settles what D0049 left open. A plugin imports only `std/` modules, and a `Dir` grant is `env.dir`, since `Env` has no field for one directory. A type in `T` that the plugin cannot name fits only a value of every type, such as `None`. The plugin's check runs in its own process, so compile-time code spends its budget, and everything it spawns stops when it ends or when its caller's life does.
+- Bytes are sampled with `Gc.Memprof` rather than counted as the words a plugin allocates, as this section first suggested. plugin-sandbox's `spin` allocates about 64 bytes a step, so counting allocation would stop it after about 250,000 of the million reductions its `.out` shows. A sample counts while the plugin keeps its block, so young garbage is free.
+- Checking and lowering moved from `bin/` into `Pipeline`, which `mori check` and `Mori.eval` share. `Comptime.run` takes the evaluator's `load` as an argument, so `Eval` can reach the checker without a cycle.
+- `mori check --plugin`, with `--grant` and `--returns TYPE`, checks a file as `Mori.eval` would, so E0103 and E0104 have cram tests without a host. `Range.fold` joined the prelude, as `docs/coverage.md` already promised, for plugin-sandbox's factorial plugin.
+- `test/cram/run-eval.t` shows the gate's cases, and `test/cram/check-plugin.t` the two new errors.
+- Left open: `Grant`'s `Dir(fs.Dir)` takes a `Dir[ReadWrite]`, so a host cannot grant a read-only directory. Josh suggests explicit read and write directories, as separate grants and perhaps lists of each; that change to D0049 needs a decision record. D0085's consequences list the budget's gaps, which have no chosen fix yet.
+
 ### M12 · The HTTP surface and the URL shortener
 
 - `Net`, `Net.only(hosts:)`, and std/http's `Server` and `Client` as D0050 declares them, over Unix sockets in OCaml, with no TLS. The scheduler's idle wait becomes a `select` over the sockets processes wait on.

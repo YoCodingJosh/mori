@@ -1762,7 +1762,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0085 · How `Mori.eval` checks, runs and budgets a plugin
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it at the M11 gate
 - **Context:** M11 runs D0049's `Mori.eval`. D0049 says what a plugin may name and what
   comes back, but leaves open what code a plugin may import, how `T` from the caller's
   program meets the plugin's types, where the plugin's compile-time code runs, which of a
