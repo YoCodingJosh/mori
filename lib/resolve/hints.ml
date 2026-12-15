@@ -26,8 +26,19 @@ let script_note = function
       ]
   | _ -> []
 
+(* `print` or `stdin` in the statements of a plugin that was not granted `Stdio` (D0085). *)
+let not_granted (ctx : Ctx.t) name (span : Span.t) =
+  Ctx.report ctx
+    (Diagnostic.error Codes.not_granted span
+       (Printf.sprintf "`%s` was not granted to this plugin" name)
+       ~notes:[ "a plugin has `print` and `stdin` when it is granted `Stdio`" ])
+
 let unknown_name (ctx : Ctx.t) name (span : Span.t) =
   match name with
+  | _
+    when Option.is_some ctx.prog.plugin && (not ctx.in_function) && List.mem name Plugin.stdio_names
+    ->
+      not_granted ctx name span
   | "null" | "nil" ->
       Ctx.report ctx
         (Diagnostic.error Codes.unknown_name span

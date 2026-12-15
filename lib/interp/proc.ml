@@ -64,7 +64,39 @@ and process = {
   mutable sites : int array;
   mutable callees : int array;
   mutable depth : int;
+  plugin : plugin option;
+      (** the innermost plugin it belongs to (D0085): one `Mori.eval` started it, or a process that
+          belongs to one spawned it *)
+  mutable evaluating : plugin option;  (** the plugin it waits for in `Mori.eval` *)
 }
+
+and plugin = {
+  reductions : int;  (** the calls and loop steps it may make *)
+  bytes : int;  (** the memory it may hold, as sampled *)
+  mutable spent : int;  (** the calls and loop steps its processes have made *)
+  mutable samples : int;
+      (** how many of the words sampled while its processes ran are still held (Sampling) *)
+  mutable compiling : bool;
+      (** whether its process is checking and compiling its code, whose memory is not its own *)
+  outer : plugin option;  (** the plugin whose code started it, whose budget it counts against *)
+  mutable members : process list;  (** its processes and its inner plugins', newest first *)
+  mutable inner : plugin list;  (** the plugins its code started *)
+  mutable ended : ending option;  (** how it ended, once it has *)
+  mutable waiter : (unit -> unit) option;  (** wakes the process waiting for it in `Mori.eval` *)
+  mutable stop : ending -> unit;  (** ends it, and its processes with it *)
+}
+(** Code that `Mori.eval` runs (D0049, D0085): its processes, at any depth, and its budget. *)
+
+(** How a plugin ended (D0049): its statements' value, the problems that kept it from running, a
+    crash's message, or the budget it ran out of. One whose caller stopped waiting for it, or that
+    an outer plugin's end ended, has [Stopped_with_caller]. *)
+and ending =
+  | Gave of V.t
+  | Rejected_with of V.t list  (** the prelude's [Diagnostic]s *)
+  | Crashed_with of string
+  | Out_of_reductions
+  | Out_of_bytes
+  | Stopped_with_caller
 
 and link = { other : process; gen : int; site : Mori_diag.Span.t option }
 (** A link to [other]'s life [gen] (D0047), made at [site] by a call to `link`, or by a supervisor.
@@ -128,6 +160,7 @@ type t = {
   mutable held : string list;
       (** a simulated run's crash reports, newest first, shown only if the run fails *)
   mutable running : process option;  (** the process running now *)
+  mutable plugins : plugin list;  (** the plugins started in the run, newest first *)
 }
 
 let create ~run ?outer mode =
@@ -147,9 +180,10 @@ let create ~run ?outer mode =
     settling = [];
     held = [];
     running = None;
+    plugins = [];
   }
 
-let process ~run ~pid ~name ?behavior ?(header = [||]) ~sites ~callees ~depth () =
+let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~depth () =
   {
     pid;
     self = { run; pid; actor = name };
@@ -169,7 +203,25 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ~sites ~callees ~depth ()
     sites;
     callees;
     depth;
+    plugin;
+    evaluating = None;
   }
+
+(** {1 Plugins} *)
+
+(** The plugin and those it is inside, innermost first. *)
+let rec plugins (p : plugin option) = match p with Some pl -> pl :: plugins pl.outer | None -> []
+
+(** Makes [p] one of [pl]'s processes, and of each plugin [pl] is inside. *)
+let join (pl : plugin) (p : process) =
+  List.iter (fun (pl : plugin) -> pl.members <- p :: pl.members) (plugins (Some pl))
+
+(** Whether [pl] has used up a budget: one call or loop step more than it may make, or more memory
+    than it may hold, given the bytes one sample stands for. *)
+let exhausted ~bytes_per_sample (pl : plugin) =
+  if pl.spent > pl.reductions then Some Out_of_reductions
+  else if Float.of_int pl.samples *. bytes_per_sample > Float.of_int pl.bytes then Some Out_of_bytes
+  else None
 
 (** Whether another process is ready to run, so yielding would let it. *)
 let others_ready s = not (Queue.is_empty s.ready)

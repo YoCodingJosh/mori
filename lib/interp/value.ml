@@ -107,6 +107,10 @@ exception Restart
 (** A function's call to itself as the last thing it does: the arguments are already in its
     parameters' slots, and its body starts again in the same frame (D0020). *)
 
+exception Halted
+(** The running process belongs to a plugin that has ended (D0085), whose end has ended its life
+    already, so it stops where it is. Only the top of a process catches it. *)
+
 (** {1 Crashes} *)
 
 type call = { site : Mori_diag.Span.t option; callee : string; native : bool }

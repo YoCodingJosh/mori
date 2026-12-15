@@ -6,8 +6,11 @@ module Def = Mori_resolve.Def
 
 type result = { env : Env.t; diagnostics : Diagnostic.t list  (** in file order *) }
 
-let check (r : Mori_resolve.Resolver.result) =
+(** Checks the program [r] resolved. With [returns], it is code that `Mori.eval` checks, whose last
+    statement must have the host's type [T], which messages name as module [here] does (D0085). *)
+let check ?returns (r : Mori_resolve.Resolver.result) =
   let env = Env.create r.program in
+  Option.iter (fun (t, here) -> env.returns <- Some (Plugin_result.translate env ~here t)) returns;
   let modules = List.rev r.program.order in
   List.iter (Items.arities env) modules;
   List.iter (Items.declarations env) modules;

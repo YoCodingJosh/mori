@@ -1759,3 +1759,61 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   top down in that step. Supervisors cannot be written in Mori itself, since nothing else
   can act during another process's crash or adopt children before `Supervisor.start`
   returns; that is the price of never refusing a supervised actor's messages.
+
+## D0085 · How `Mori.eval` checks, runs and budgets a plugin
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** M11 runs D0049's `Mori.eval`. D0049 says what a plugin may name and what
+  comes back, but leaves open what code a plugin may import, how `T` from the caller's
+  program meets the plugin's types, where the plugin's compile-time code runs, which of a
+  plugin's processes its budget covers, what happens to a plugin whose caller goes away or
+  that waits forever, and, as PLAN.md notes, how bytes are counted when OCaml's heap is
+  shared. PLAN.md suggested counting the words a plugin allocates. That would stop
+  plugin-sandbox's `spin` by bytes: each of its steps allocates about 8 words, so its 16 MB
+  budget would be spent after about 250,000 of the 1,000,000 reductions its `.out` shows.
+- **Decision:**
+  - The code is checked as a script named `plugin.mori` in a program of its own, which can
+    import `std/` modules and nothing else, since a plugin reads no file it was not granted.
+    Its `env` is a record whose fields are the capabilities granted, by the names `Env` gives
+    them: `stdio`, `clock`, `random` and `net`. `Env` has no field for a directory, so a
+    `Dir` grant is `env.dir`. Naming an ungranted field is E0103, as are `print` and
+    `stdin` without `Stdio`. Granting one kind of capability twice crashes the caller.
+  - Lowering passes `T` to the primitive. A type from a `std/` module the plugin loads
+    becomes the plugin's own; any other, such as one the caller defines or a type
+    parameter, becomes a type the plugin cannot name, which only a value of every type,
+    such as `None` or `[]`, fits. The last statement is inferred first and then compared
+    with `T`, so `42` ends a plugin asked for an `Int64`. A mismatch is E0104, and a last
+    statement that is not an expression, or no statement at all, gives `()`.
+  - `Rejected` holds the errors, not the warnings, in source order, each `line` counted
+    from the code's first. A crash is `Failed` with the crash's message.
+  - The plugin has a process of its own, in the caller's run. The check runs there too, so
+    a constant or `comptime fn` that never finishes spends the budget like a loop. The
+    processes a plugin's processes spawn, at any depth, are the plugin's, and all of them
+    stop, with `Stopped`, when it ends, whatever it ends with. A plugin also ends when its
+    caller's life does, and when a plugin it is inside ends. A plugin's own `Mori.eval`
+    counts against its budget as well as its own.
+  - Reductions are the calls and loop steps a slice counts. A plugin may make exactly
+    `reductions`; its slices are cut short so that the one more step ends it.
+  - Bytes are the memory a plugin holds, estimated by sampling. While a plugin runs, the
+    GC samples about one word in a thousand allocated (OCaml's `Gc.Memprof`). A sample
+    taken while one of the plugin's processes runs counts from when its block survives a
+    minor collection until the GC frees it, as 8,000 bytes on a 64-bit machine. Young
+    garbage, most of what an interpreter allocates, never counts. What the compiler
+    allocates while checking the plugin's code is not the plugin's. Both budgets are
+    compared where slices end.
+  - A budget of less than 1 crashes the caller. A plugin whose processes all wait for
+    something that can never happen fails, so its caller goes on: when nothing in the run
+    can move, the newest plugin still running fails with `it waits for something that will
+    never happen: every process that could wake it is waiting too`.
+  - `dbg` works in a plugin as anywhere. Crash reports from a plugin's actors place them in
+    `plugin.mori`.
+  - `mori check --plugin`, with `--grant` and `--returns TYPE`, checks a file as `Mori.eval`
+    would, so E0103 and E0104 can be seen and tested without a host.
+- **Consequences:** A plugin's authority is the list in the call and its time is bounded
+  exactly. Its memory is bounded only roughly: a plugin within a sample or two of its
+  budget can land on either side, the check runs only where slices end, so a single
+  primitive that builds a huge value overshoots before it is stopped, and compile-time code
+  is bounded by reductions alone. Live memory per process needs Phase 3's per-actor heaps.
+  A function a plugin returns runs in its caller's process, outside any budget, with the
+  capabilities the plugin had, and an actor a plugin returns has already stopped. Each call
+  checks the standard modules the plugin imports again, which costs milliseconds.

@@ -30,6 +30,7 @@ let lit = function
   | String s -> atom (S.quote s)
   | Duration ns -> atom (Int64.to_string ns ^ "ns")
   | Unit -> atom "()"
+  | Type { ty; here } -> tagged "type" [ atom (Mori_types.Ty_print.to_string ~here ty) ]
 
 let test = function Tag c -> atom (Printf.sprintf "%s#%d" c.con_name c.tag) | Lit l -> lit l
 

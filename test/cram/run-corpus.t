@@ -58,6 +58,11 @@ with links, monitors and a supervisor (D0047, D0084).
 
   $ run chat-room test
 
+The M11 gate: plugin-sandbox runs each plugin with `Mori.eval`, granted only `Stdio` and
+under a budget (D0049, D0085).
+
+  $ run plugin-sandbox
+
 bank-transfer defaults the count of payments only when the request has none. A count too
 large for an `Int` stops the run with an error rather than sending one payment.
 

@@ -65,13 +65,21 @@ type t = {
   copies : (int, copy) Hashtbl.t;  (** each derive copy's file, by its id *)
   user_derives : (int, unit) Hashtbl.t;
       (** the protocols a program derives with its own [derive P for T], by id *)
+  plugin : plugin option;
+      (** for code that `Mori.eval` checks (D0049, D0085), what was granted to it *)
   mutable diagnostics : Diagnostic.t list;
 }
 
-let create ~read ~root ~first_file =
+and plugin = {
+  granted : string list;  (** the fields its [env] holds, such as [stdio] *)
+  script : string;  (** the text of its std/script, whose [env] holds only those (Plugin) *)
+}
+
+let create ?plugin ~read ~root ~first_file () =
   {
     read;
     root;
+    plugin;
     next_def = 0;
     next_file = first_file;
     modules = Hashtbl.create 16;

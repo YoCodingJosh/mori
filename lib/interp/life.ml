@@ -100,7 +100,7 @@ and crashed rt p (c : Rt.crashed) =
   let doing = match p.handling with Some env -> "handling " ^ env.message | None -> "starting" in
   report rt
     (Printf.sprintf "crash in %s %s: %s\n" (V.ref_text p.self) doing
-       (Trace.report ~position:rt.st.position ~bottom:Main c));
+       (Trace.report ~position:(Rt.where rt.st) ~bottom:Main c));
   end_life rt p (V.Crashed c.message)
 
 (* [p]'s life ends with [reason]. A supervisor still in the life [p] was given to restarts it;
@@ -115,11 +115,17 @@ and end_life rt (p : Proc.process) reason =
 (* Ends [p]'s life: the call it was handling fails, and unless [keep], so do those in its
    mailbox. Then its links end their other ends, a supervisor's children end with it, and its
    monitors fire. The main program's end is the run's, which stops every actor without
-   signals, so its links carry nothing. *)
+   signals, so its links carry nothing. A plugin it was waiting for ends too, since nothing
+   waits for its value any more (D0085). *)
 and close rt (p : Proc.process) reason ~keep =
   let links = match p.behavior with Some _ -> p.links | None -> [] in
   let watched = p.watched_by and supervision = p.supervision in
   let gen = p.gen in
+  let evaluating = p.evaluating in
+  p.evaluating <- None;
+  Option.iter
+    (fun (pl : Proc.plugin) -> if Option.is_none pl.ended then pl.stop Stopped_with_caller)
+    evaluating;
   p.life <- Ended reason;
   p.gen <- gen + 1;
   p.links <- [];
@@ -150,7 +156,7 @@ and linked_end rt (q : Proc.process) ~from ~site reason =
   let why = linked_text from reason in
   (match (reason, q.behavior) with
   | V.Crashed _, Some _ ->
-      let where = match site with Some at -> "\n  at " ^ rt.st.position at | None -> "" in
+      let where = match site with Some at -> "\n  at " ^ Rt.where rt.st at | None -> "" in
       report rt (Printf.sprintf "crash in %s: %s%s\n" (V.ref_text q.self) why where)
   | V.Crashed _, None | V.Stopped, _ -> ());
   q.cause <- Some (why, site);
@@ -243,10 +249,13 @@ let spawn (rt : Rt.t) (b : Proc.behavior) header =
   let s = rt.st.sched in
   let pid = s.next_pid in
   s.next_pid <- pid + 1;
+  (* An actor a plugin's process spawns belongs to the plugin (D0085). *)
+  let plugin = Option.bind s.running (fun (q : Proc.process) -> q.plugin) in
   let p =
-    Proc.process ~run:s.run ~pid ~name:b.name ~behavior:b ~header ~sites:(Array.make 16 Rt.no_site)
-      ~callees:(Array.make 16 0) ~depth:0 ()
+    Proc.process ~run:s.run ~pid ~name:b.name ~behavior:b ~header ?plugin
+      ~sites:(Array.make 16 Rt.no_site) ~callees:(Array.make 16 0) ~depth:0 ()
   in
+  Option.iter (fun pl -> Proc.join pl p) plugin;
   Hashtbl.replace s.procs pid p;
   (match b.at_once with
   | None -> Sched.start s p (serve rt p b ~made:false)

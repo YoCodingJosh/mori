@@ -15,13 +15,9 @@ let checked ?(tests = false) ~command path =
   | Some c -> (
       let sources = c.resolved.sources in
       Report.print Human ~sources c.diagnostics;
-      match c.typed with
-      | Some typed when not (List.exists Diagnostic.is_error c.diagnostics) ->
-          Ok
-            ( Mori_core.Litems.program ~tests ~constants:c.constants typed.env c.resolved.program
-                c.resolved.main,
-              sources )
-      | Some _ | None ->
+      match Mori_interp.Pipeline.lower ~tests c with
+      | Some program -> Ok (program, sources)
+      | None ->
           ignore command;
           Error 1)
 

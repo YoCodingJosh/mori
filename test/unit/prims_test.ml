@@ -48,9 +48,8 @@ let missing () =
   keys := Mori_core.Litems.built_in_impl_prims st @ !keys;
   List.filter (fun k -> not (Mori_interp.Prims.mem k)) (List.sort_uniq compare !keys)
 
-(* What remains waits for later milestones (PLAN.md): `Mori.eval` with the `Limit` its budget
-   reports for M11, `Net` and std/http for M12, and the C types and `Bytes.ptr` for Phase 3's
-   FFI. *)
+(* What remains waits for later milestones (PLAN.md): `Net` and std/http for M12, and the C
+   types and `Bytes.ptr` for Phase 3's FFI. *)
 let%expect_test "built-ins without a primitive" =
   List.iter print_endline (missing ());
   [%expect
@@ -62,9 +61,6 @@ let%expect_test "built-ins without a primitive" =
     CUInt.from(_:)
     CULong.from(_:)
     CULong.to_int()
-    Limit.debug
-    Limit.show
-    Mori.eval(_:caps:budget:)
     Net.only(hosts:)
     http.Client.get(_:)
     http.Client.get(_:timeout:)

@@ -392,8 +392,15 @@ let bodies (env : Env.t) (m : P.module_) =
           | None -> ())
       | I_type _ | I_extern _ | I_error -> ())
     (items m);
-  (* A script's statements run in order, as one body (D0012). *)
+  (* A script's statements run in order, as one body (D0012). Code that `Mori.eval` checks
+     must end with the type it asks for (D0085). *)
   let statements =
     List.filter_map (function Top_stmt s -> Some s | Top_item _ -> None) m.file.top
   in
-  if statements <> [] then Infer.within_item ctx (fun () -> List.iter (Stmts.stmt ctx) statements)
+  match env.returns with
+  | Some expected when not m.std ->
+      Infer.within_item ctx (fun () ->
+          Plugin_result.statements ctx statements ~span:m.file.span expected)
+  | Some _ | None ->
+      if statements <> [] then
+        Infer.within_item ctx (fun () -> List.iter (Stmts.stmt ctx) statements)

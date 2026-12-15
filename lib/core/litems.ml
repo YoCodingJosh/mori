@@ -593,8 +593,10 @@ let comptime env (prog : P.t) (m : P.module_) (sites : Env.comptime_site list) =
     lowered )
 
 (** The program [m] makes: running it, or with [~tests], running its tests instead. [constants]
-    holds what the comptime phase computed. *)
-let program ?(tests = false) ?constants env (prog : P.t) (m : P.module_) : Ir.program =
+    holds what the comptime phase computed. With [~script], it runs [m]'s statements and gives the
+    last one's value even when [m] has a `main`, as `Mori.eval` runs its code (D0085). *)
+let program ?(tests = false) ?(script = false) ?constants env (prog : P.t) (m : P.module_) :
+    Ir.program =
   let st = L.create ?constants env prog ~main:m.path in
   index st;
   let ctx = L.context st m in
@@ -605,7 +607,7 @@ let program ?(tests = false) ?constants env (prog : P.t) (m : P.module_) : Ir.pr
     if tests then (L.unit m.file.span, false, tests_of ctx m)
     else
       match (statements, P.values_of m.values "main") with
-      | [], [ d ] -> (run_main ctx d, true, [])
+      | [], [ d ] when not script -> (run_main ctx d, true, [])
       | stmts, _ -> (Lexpr.stmts ctx ~span:m.file.span stmts, false, [])
   in
   drain st;

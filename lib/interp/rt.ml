@@ -35,20 +35,31 @@ type state = {
   started : float;  (** when the run began, in seconds; an `Instant` counts from here *)
   mutable sched : Proc.t;  (** the processes of the program running now (Sched) *)
   mutable budget : int;  (** calls and loop steps left before the running process yields *)
-  position : Span.t -> string;  (** a span as a report writes it: [file.mori:3:5] *)
+  mutable given : int;  (** how many the running process's slice started with *)
+  position : Span.t -> string;  (** a span in the program as a report writes it: [file.mori:3:5] *)
   call_timeout : float;  (** how long a call waits for its reply, in seconds: 5 (D0041) *)
+  mutable next_file : int;
+      (** the first source id of the next code `Mori.eval` checks, far past the program's own *)
+  mutable evaluated : Source.t list;  (** the code of the plugins running now, for reports *)
+  mutable sampled : int;  (** how many plugins are running, whose memory is sampled (Sampling) *)
+  mutable profile : Gc.Memprof.t option;  (** the sampling, while any plugin runs *)
 }
 
 type t = {
   args : string list;  (** the command-line arguments after the program's path (D0035) *)
   st : state;
   site : int;  (** where the program calls the primitive holding this view, by number *)
+  granted : V.t option;
+      (** for a plugin's code, the [env] its statements see: only what was granted (D0085) *)
 }
 
 (** The number of the site of a call made by the runtime rather than the program. *)
 let no_site = 0
 
 let unknown_position (at : Span.t) = Printf.sprintf "file %d, offset %d" at.file at.start
+
+(* Source ids of code `Mori.eval` checks start here, so a span says whose code it is in. *)
+let first_evaluated_file = 1_000_000
 
 let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ~args () =
   let started = Unix.gettimeofday () in
@@ -57,6 +68,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ~args ()
   {
     args;
     site = no_site;
+    granted = None;
     st =
       {
         input = None;
@@ -76,8 +88,13 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ~args ()
         started;
         sched = Proc.create ~run:0 (Plain { started });
         budget = Proc.slice;
+        given = Proc.slice;
         position;
         call_timeout;
+        next_file = first_evaluated_file;
+        evaluated = [];
+        sampled = 0;
+        profile = None;
       };
   }
 
@@ -146,9 +163,54 @@ let enter st site callee =
 
 let leave st = st.depth <- st.depth - 1
 
-(* The running process has used its slice: it lets the others run, if any are ready. *)
+(** {1 Slices and budgets} *)
+
+(** How many of the words allocated a plugin's memory is sampled at (Sampling), and the bytes one
+    sample stands for. *)
+let sampling_rate = 1e-3
+
+let bytes_per_sample = Float.of_int (Sys.word_size / 8) /. sampling_rate
+
+(* The plugins the running process belongs to, innermost first (D0085). *)
+let running_plugins st = match st.sched.running with Some p -> Proc.plugins p.plugin | None -> []
+
+(** Starts the running process's slice of [n] calls and loop steps, or fewer when a plugin it
+    belongs to has fewer left. A plugin may make as many as its budget allows; its slice reaches one
+    past that, so the step that goes over ends the slice, and the plugin with it (D0085). *)
+let start_slice st n =
+  let n =
+    List.fold_left
+      (fun n (pl : Proc.plugin) -> Int.min n (pl.reductions - pl.spent + 1))
+      n (running_plugins st)
+  in
+  let n = Int.max n 1 in
+  st.budget <- n;
+  st.given <- n
+
+(** Counts the steps the running process has made in its slice towards its plugins' budgets. *)
+let end_slice st =
+  let made = st.given - st.budget in
+  st.given <- st.budget;
+  if made > 0 then
+    List.iter (fun (pl : Proc.plugin) -> pl.spent <- pl.spent + made) (running_plugins st)
+
+(** The outermost plugin the running process belongs to that has used up a budget, and which. *)
+let exhausted st =
+  List.fold_left
+    (fun found (pl : Proc.plugin) ->
+      match Proc.exhausted ~bytes_per_sample pl with Some why -> Some (pl, why) | None -> found)
+    None (running_plugins st)
+
+(* The running process has used its slice: it lets the others run, if any are ready. If a plugin
+   it belongs to has used up its budget, the plugin ends, and the process stops here. *)
 let yield_slice st =
-  st.budget <- Proc.next_slice st.sched;
+  end_slice st;
+  (match exhausted st with
+  | Some (pl, why) ->
+      pl.stop why;
+      raise V.Halted
+  | None -> ());
+  start_slice st (Proc.next_slice st.sched);
   if Proc.others_ready st.sched then Effect.perform (Proc.Suspend (fun wake -> wake ()))
 
 (** Counts one call or loop step, and lets other processes run once the running one has made its
@@ -197,6 +259,16 @@ let catching rt f =
               calls = List.filteri (fun j _ -> j > i) calls;
             }
       | None -> Ice.fail "Rt.catching: the stack overflowed outside the program")
+
+(** {1 Reports} *)
+
+(** A span as a report writes it, in the program or in a running plugin's code: [file.mori:3:5]. *)
+let where st (at : Span.t) =
+  match List.find_opt (fun (src : Source.t) -> src.id = at.file) st.evaluated with
+  | Some src ->
+      let p = Source.position src at.start in
+      Printf.sprintf "%s:%d:%d" src.path p.line p.column
+  | None -> st.position at
 
 let input rt =
   match rt.st.input with

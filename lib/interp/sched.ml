@@ -46,8 +46,10 @@ let save (st : Rt.state) (p : Proc.process) =
   p.depth <- st.depth
 
 (* Makes [body] process [p]'s fiber, ready to start. When the fiber performs [Suspend], its
-   continuation waits until the waker it gives is called. *)
+   continuation waits until the waker it gives is called. A process whose plugin has ended
+   stops where it is (D0085). *)
 let start (s : Proc.t) (p : Proc.process) body =
+  let body () = try body () with V.Halted -> () in
   let open Effect.Deep in
   let handler : (unit, unit) handler =
     {
@@ -122,10 +124,15 @@ let expire (s : Proc.t) =
 
 (** {1 Running} *)
 
+(* What a plugin that can never finish fails with (D0085). *)
+let never_finishes =
+  "it waits for something that will never happen: every process that could wake it is waiting too"
+
 (* Runs ready processes until [finished] holds. When none is ready, the run's clock moves on
    to the next timer, and when no timer is left either, the processes waiting in [settle()]
-   wake, since every other process is idle. [Error ()] when nothing is ready and nothing will
-   be: every process waits for something only another process could do. *)
+   wake, since every other process is idle. When nothing else can happen, the newest plugin
+   still running fails, so that its caller can go on. [Error ()] when nothing is ready and
+   nothing will be: every process waits for something only another process could do. *)
 let rec drive (st : Rt.state) (s : Proc.t) ~finished =
   if finished () then Ok ()
   else begin
@@ -135,21 +142,27 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
     | Some task ->
         load st task.proc;
         s.running <- Some task.proc;
-        st.budget <- Proc.next_slice s;
+        Rt.start_slice st (Proc.next_slice s);
         task.run ();
+        Rt.end_slice st;
+        Option.iter (fun ((pl : Proc.plugin), why) -> pl.stop why) (Rt.exhausted st);
         s.running <- None;
         save st task.proc;
         drive st s ~finished
     | None -> (
-        match (s.timers, s.settling) with
-        | t :: _, _ ->
+        s.plugins <- List.filter (fun (pl : Proc.plugin) -> Option.is_none pl.ended) s.plugins;
+        match (s.timers, s.settling, s.plugins) with
+        | t :: _, _, _ ->
             wait_until s t.at;
             drive st s ~finished
-        | [], (_ :: _ as settling) ->
+        | [], (_ :: _ as settling), _ ->
             s.settling <- [];
             List.iter (fun wake -> wake ()) settling;
             drive st s ~finished
-        | [], [] -> Error ())
+        | [], [], pl :: _ ->
+            pl.stop (Crashed_with never_finishes);
+            drive st s ~finished
+        | [], [], [] -> Error ())
   end
 
 (* Why the main process [p] can never go on, as a crash where it waits. Waiting on a reply
@@ -181,13 +194,16 @@ let linked (s : Proc.t) (p : Proc.process) =
     its trace is [f]'s. *)
 let run_main (rt : Rt.t) mode (f : unit -> V.t) =
   let st = rt.st in
-  let outer = st.sched and budget = st.budget in
+  let outer = st.sched and budget = st.budget and given = st.given in
   st.last_run <- st.last_run + 1;
   let s = Proc.create ~run:st.last_run ~outer mode in
+  (* A run a plugin's code starts belongs to the plugin (D0085). *)
+  let plugin = Option.bind outer.running (fun (p : Proc.process) -> p.plugin) in
   let p =
-    Proc.process ~run:s.run ~pid:0 ~name:"main" ~sites:st.sites ~callees:st.callees ~depth:st.depth
-      ()
+    Proc.process ~run:s.run ~pid:0 ~name:"main" ?plugin ~sites:st.sites ~callees:st.callees
+      ~depth:st.depth ()
   in
+  Option.iter (fun pl -> Proc.join pl p) plugin;
   let result = ref None in
   start s p (fun () ->
       result :=
@@ -201,12 +217,19 @@ let run_main (rt : Rt.t) mode (f : unit -> V.t) =
     Fun.protect
       ~finally:(fun () ->
         st.sched <- outer;
-        st.budget <- budget)
+        st.budget <- budget;
+        st.given <- given)
       (fun () -> drive st s ~finished)
   in
   load st p;
+  let halted =
+    List.exists (fun (pl : Proc.plugin) -> Option.is_some pl.ended) (Proc.plugins plugin)
+  in
   match (!result, p.life, outcome) with
   | Some r, _, _ -> (r, s)
+  | None, Ended _, _ when halted ->
+      (* Its plugin ended, and the process that started the run stops too. *)
+      (Error (V.Halted, Printexc.get_callstack 0), s)
   | None, Ended _, _ ->
       (* A link ended it while it waited: its crash is where the link was made, below the calls
          the run was started in. *)

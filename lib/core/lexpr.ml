@@ -50,17 +50,38 @@ let eta (ctx : L.t) span name (param_types : Ty.t list) make =
   let params = List.mapi (fun i t -> L.fresh ctx (Printf.sprintf "%s%d" name i) t) param_types in
   mk span (Ir.Lam { params; body = make (List.map (L.var span) params); name })
 
+(** The primitive of `Mori.eval`, which takes the type [T] its code must give first (D0085). *)
+let eval_prim = "Mori.eval(_:caps:budget:)"
+
+(* The types a built-in needs at run time, before its values: `Mori.eval[T]`'s [T], read from
+   the type of the function where it is used, [Fn (_, Result[T, EvalError])]. *)
+let type_args (ctx : L.t) span (d : Def.t) ~(fn_type : Ty.t option) =
+  if not (L.built_in ctx.st d && L.prim_key ctx.st d = eval_prim) then []
+  else
+    let result =
+      match Option.map Ty.repr fn_type with
+      | Some (Fn (_, r)) -> (
+          match Ty.repr r with
+          | Con (_, t :: _) -> t
+          | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+              Ice.fail "Lexpr.type_args: `Mori.eval` gives no `Result`")
+      | Some (Con _ | Tuple _ | Var _ | Param _ | Error) | None ->
+          Ice.fail "Lexpr.type_args: `Mori.eval` at %s has no function type" (Lbasic.span_text span)
+    in
+    [ mk span (Ir.Lit (Type { ty = result; here = ctx.m.path })) ]
+
 (** A call of function [d] with [args], passing the dictionaries the evidence at [evidence] names.
-*)
-let call_fn (ctx : L.t) span ~evidence (d : Def.t) args =
+    [fn_type] is [d]'s type where it is used, which `Mori.eval` needs. *)
+let call_fn (ctx : L.t) span ~evidence ?fn_type (d : Def.t) args =
   let dicts = Dicts.for_use ctx evidence (scheme ctx d) in
-  if L.built_in ctx.st d then L.prim span (L.prim_key ctx.st d) (dicts @ args)
+  if L.built_in ctx.st d then
+    L.prim span (L.prim_key ctx.st d) (type_args ctx span d ~fn_type @ dicts @ args)
   else L.app span (mk span (Ir.Global (L.global ctx.st d))) (dicts @ args)
 
-let fn_value (ctx : L.t) span ~evidence (d : Def.t) =
+let fn_value (ctx : L.t) span ~evidence ?fn_type (d : Def.t) =
   let s = scheme ctx d in
   if L.built_in ctx.st d || Dicts.bounds ctx s <> [] then
-    eta ctx span d.name (params_of s.body) (call_fn ctx span ~evidence d)
+    eta ctx span d.name (params_of s.body) (call_fn ctx span ~evidence ?fn_type d)
   else mk span (Ir.Global (L.global ctx.st d))
 
 let construct (ctx : L.t) span (d : Def.t) args =
@@ -210,7 +231,7 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   match e.expr with
   | E_literal lit -> literal ctx span (L.expr_type ctx e) lit
   | E_string { parts; _ } -> interpolation ctx span parts
-  | E_name _ -> reference ctx span ~evidence:span (def_of ctx span)
+  | E_name _ -> reference ctx span ~evidence:span ~ty:(L.expr_type ctx e) (def_of ctx span)
   | E_self -> (
       match ctx.self with
       | Some v -> L.var span v
@@ -243,7 +264,7 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   | E_index { target; args } -> index ctx e target args
   | E_field { target; field; optional = false } -> (
       match L.def_at ctx field.span with
-      | Some d -> reference ctx field.span ~evidence:field.span d
+      | Some d -> reference ctx field.span ~evidence:field.span ~ty:(L.expr_type ctx e) d
       | None ->
           let value = read_field ctx span (L.expr_type ctx target) (expr ctx target) field in
           optional_capture ctx e value)
@@ -271,7 +292,7 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   | E_error -> Ice.fail "Lexpr.expr: a parse error reached lowering"
 
 (* A name in value position. *)
-and reference (ctx : L.t) span ~evidence (d : Def.t) =
+and reference (ctx : L.t) span ~evidence ?ty (d : Def.t) =
   match d.kind with
   | Local _ -> (
       match (L.actor_field ctx d, ctx.self) with
@@ -279,7 +300,7 @@ and reference (ctx : L.t) span ~evidence (d : Def.t) =
           mk span (Ir.Field { target = L.var span self; index; name = d.name })
       | Some _, None -> Ice.fail "Lexpr.reference: an actor's field outside its state"
       | None, _ -> L.var span (L.local ctx d))
-  | Fn _ -> fn_value ctx span ~evidence d
+  | Fn _ -> fn_value ctx span ~evidence ?fn_type:ty d
   | Const -> mk span (Ir.Global (L.global ctx.st d))
   | Constructor _ -> construct ctx span d []
   | Module _ | Type _ | Protocol | Actor _ | Type_param | Sigil | Field ->
@@ -431,7 +452,9 @@ and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
       call_fn ctx span ~evidence d (supplied ctx ~piped args trailing @ [ L.string span where ])
   | Fn _ when Hashtbl.mem ctx.st.env.actor_fns d.id ->
       actor_fn_call ctx span d (supplied ctx ~piped args trailing)
-  | Fn _ -> call_fn ctx span ~evidence d (supplied ctx ~piped args trailing)
+  | Fn _ ->
+      call_fn ctx span ~evidence ~fn_type:(L.expr_type ctx callee) d
+        (supplied ctx ~piped args trailing)
   | Constructor _ -> construct ctx span d (supplied ctx ~piped args trailing)
   | Local _ | Const ->
       let fn = reference ctx callee.span ~evidence d in
@@ -589,7 +612,7 @@ and index ctx (e : expr) target args =
       | E_message _ | E_binary _ | E_error ->
           def_of ctx target.span
     in
-    reference ctx span ~evidence:target.span d
+    reference ctx span ~evidence:target.span ~ty:(L.expr_type ctx e) d
   else
     match args with
     | [ a ] -> index_read ctx span (L.expr_type ctx target) (expr ctx target) (expr ctx a.value)

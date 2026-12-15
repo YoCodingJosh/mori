@@ -40,6 +40,9 @@ type lit =
   | String of string
   | Duration of int64  (** nanoseconds *)
   | Unit
+  | Type of { ty : Ty.t; here : string }
+      (** a type, only as the first argument of `Mori.eval`'s primitive, which checks its code's
+          result against it at run time (D0085); [here] is the module whose names write it *)
 
 type con = { con_name : string; tag : int; type_name : string }
 (** A constructor: its tag is its position in the type's declaration. *)

@@ -81,6 +81,9 @@ type t = {
       (** checks that wait until the item is done, newest first, such as a [match]'s coverage *)
   mutable comptime : comptime_site list;
       (** what the comptime phase runs once the program checks, newest first *)
+  mutable returns : Ty.t option;
+      (** for code that `Mori.eval` checks, the type its last statement must have, as the code's own
+          type (D0085) *)
   mutable diagnostics : Diagnostic.t list;
 }
 
@@ -113,6 +116,7 @@ let create prog =
     evidence = Hashtbl.create 256;
     later = [];
     comptime = [];
+    returns = None;
     diagnostics = [];
   }
 

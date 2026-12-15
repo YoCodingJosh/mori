@@ -78,9 +78,10 @@ let walk prog ~prelude ~script (m : P.module_) =
   List.iter (function Ast.Top_item i -> Items.item ctx i | Top_stmt _ -> ()) m.file.top
 
 (** Resolves the file [path], whose text is [text], with imports read through [read] relative to
-    [root] (D0037). Source ids start at [first_file], so several results can be shown together. *)
-let resolve ?(examples = false) ~read ~root ?(first_file = 0) ~path text =
-  let prog = P.create ~read ~root ~first_file in
+    [root] (D0037). Source ids start at [first_file], so several results can be shown together. With
+    [plugin], the file is code that `Mori.eval` checks, with what was granted to it (D0085). *)
+let resolve ?(examples = false) ?plugin ~read ~root ?(first_file = 0) ~path text =
+  let prog = P.create ?plugin ~read ~root ~first_file () in
   let src = Source.make ~id:(P.fresh_file prog) ~path text in
   let prelude = Load.load prog ~stack:[] "std/prelude" in
   let script = Load.load prog ~stack:[] "std/script" in

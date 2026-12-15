@@ -103,6 +103,7 @@ let literal : Ir.lit -> V.t = function
       match Decimal.of_string text with
       | Some d -> Decimal d
       | None -> Mori_diag.Ice.fail "Eval.literal: `%s` is not a decimal" text)
+  | Type _ -> Mori_diag.Ice.fail "Eval.literal: a type outside `Mori.eval`'s call"
 
 (* [e], with each [Return] in tail position replaced by the value it returns: leaving
    from there is the same as finishing, so it needs no exception. A call to the function
@@ -170,6 +171,11 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       | None -> Mori_diag.Ice.fail "Eval.compile: global `%s` was never defined" g.gname)
   | Lam { params; body; name } -> lambda ev sc e ~params ~body ~name
   | App { fn; args } -> call ev sc e.span fn args
+  | Prim { prim; args = { e = Lit (Type { ty; here }); _ } :: args } when prim = Lexpr.eval_prim ->
+      let interp =
+        { Sandbox.load; prepare = (fun rt program -> prepare rt program program.main) }
+      in
+      Sandbox.compile ev.rt e.span ~interp ~returns:ty ~here (List.map compile args)
   | Prim { prim; args } -> Prims.compile ev.rt prim e.span (List.map compile args)
   | Let { var; value; body } | Let_mut { var; value; body } ->
       let value = compile value in
@@ -582,12 +588,10 @@ and loop ev sc var collection body =
 
 (** {1 Running} *)
 
-(* Makes the program's globals ready, each computed the first time it is read, and gives
-   back a function that runs an expression among them. *)
-
-(** Compiles [program], and gives back a function that runs an expression among its globals as a
-    program's main process, with the actors it spawns (Sched). *)
-let load (rt : Rt.t) (program : Ir.program) =
+(** Compiles [program] in [rt], making its globals ready, each computed the first time it is read,
+    and gives back what compiles an expression among them, giving what runs it. `Mori.eval` runs a
+    plugin's code with it in a process of the plugin's own (Sandbox). *)
+and prepare (rt : Rt.t) (program : Ir.program) : Ir.expr -> unit -> V.t =
   let ev = { rt; index = Hashtbl.create 256; cells = [||]; behaviors = Hashtbl.create 8 } in
   (* Each actor's record exists before any code is compiled, so a spawn holds it. *)
   List.iter
@@ -624,6 +628,12 @@ let load (rt : Rt.t) (program : Ir.program) =
         (fun (h : Ir.handler) -> Hashtbl.replace b.handlers h.message (top h.code ()))
         a.handlers)
     program.actors;
+  fun e -> top e
+
+(** Compiles [program], and gives back a function that runs an expression among its globals as a
+    program's main process, with the actors it spawns (Sched). *)
+and load (rt : Rt.t) (program : Ir.program) =
+  let top = prepare rt program in
   fun e -> Sched.main rt (top e)
 
 (** Runs the program's [main]. *)

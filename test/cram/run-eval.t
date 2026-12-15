@@ -1,0 +1,435 @@
+`Mori.eval[T]` checks code as a script whose `env` holds only the capabilities its caller
+grants, runs it in a process of its own under a budget, and gives `Ok` with the value of its
+last statement or an `EvalError` (D0049, D0085). The M11 gate lists what these show;
+plugin-sandbox runs plugins as a host would (run-corpus.t).
+
+host.mori runs each plugin named on its command line, granted standard output only. A plugin
+that checks gives its value; one that does not is `Rejected` with every error, each by its
+line counted from the plugin's first; one that spends its budget is `OutOfBudget`, and one
+that crashes is `Failed` with the crash's message.
+
+  $ cat > host.mori <<'MORI'
+  > // Runs each plugin named on the command line with `Mori.eval[String]`, granted standard
+  > // output only, and prints what came of it.
+  > let dir = env.fs.dir(".").read_only()
+  > let budget = Budget { reductions: 100_000, bytes: 16_000_000 }
+  > for path in env.args {
+  >   match dir.read(path) {
+  >     Ok(code) -> print("#{path}: #{Mori.eval[String](code, caps: [Stdio(env.stdio)], budget)}")
+  >     Err(e)   -> print("#{path}: #{e}")
+  >   }
+  > }
+  > MORI
+  $ cat > answer.mori <<'MORI'
+  > print("computing")
+  > "#{6 * 7}"
+  > MORI
+  $ cat > typo.mori <<'MORI'
+  > let total: Int = "forty-two"
+  > let doubled = totl * 2
+  > "#{doubled}"
+  > MORI
+  $ cat > spin.mori <<'MORI'
+  > fn spin(n: Int) -> Int {
+  >   spin(n + 1)
+  > }
+  > "#{spin(0)}"
+  > MORI
+  $ cat > crash.mori <<'MORI'
+  > let primes = [2, 3, 5, 7]
+  > "the fifth prime is #{primes[4]}"
+  > MORI
+  $ cat > never.mori <<'MORI'
+  > panic("on purpose")
+  > MORI
+  $ mori run host.mori answer.mori typo.mori spin.mori crash.mori never.mori
+  computing
+  answer.mori: Ok("42")
+  typo.mori: Err(Rejected([Diagnostic { line: 2, message: "unknown name `totl`" }]))
+  spin.mori: Err(OutOfBudget(100000 reductions))
+  crash.mori: Err(Failed("index 4 is out of bounds for a list of length 4"))
+  never.mori: Err(Failed("on purpose"))
+
+Each grant puts one capability in the plugin's `env`, under the name `Env` gives it, and a
+`Dir` grant is `env.dir`. `print` and `stdin` come with `Stdio`. Without its grant, naming a
+capability is an error the check finds, so the plugin never runs. A granted directory reaches
+only itself (D0063).
+
+  $ cat > grants.mori <<'MORI'
+  > // Runs each plugin named on the command line granted every capability there is, and then
+  > // granted none.
+  > let dir = env.fs.dir(".")
+  > let budget = Budget { reductions: 100_000, bytes: 16_000_000 }
+  > let every = [
+  >   Stdio(env.stdio),
+  >   Clock(env.clock),
+  >   Random(env.random),
+  >   Net(env.net),
+  >   Dir(env.fs.dir("box")),
+  > ]
+  > for path in env.args {
+  >   let code = match dir.read(path) {
+  >     Ok(text) -> text
+  >     Err(e)   -> panic("#{e}")
+  >   }
+  >   print("#{path}: #{Mori.eval[String](code, caps: every, budget)}")
+  >   print("#{path} with nothing: #{Mori.eval[String](code, caps: [], budget)}")
+  > }
+  > MORI
+  $ mkdir box
+  $ cat > stdio.mori <<'MORI'
+  > print("first line of input: #{stdin.lines()[0]}")
+  > env.stdio.print("printed through env.stdio")
+  > "printed"
+  > MORI
+  $ cat > clock.mori <<'MORI'
+  > let start = env.clock.now()
+  > env.clock.sleep(for: 5ms)
+  > "slept"
+  > MORI
+  $ cat > random.mori <<'MORI'
+  > import std/random
+  > let code = env.random.string(length: 8, from: random.UrlSafe)
+  > "a code of #{code.length()} characters"
+  > MORI
+  $ cat > net.mori <<'MORI'
+  > let net = env.net
+  > "holds a Net"
+  > MORI
+  $ cat > dir.mori <<'MORI'
+  > let wrote = env.dir.write("note.txt", text: "kept")
+  > let read = env.dir.read("note.txt")
+  > let outside = env.dir.read("../grants.mori")
+  > "#{wrote}, #{read}, #{outside}"
+  > MORI
+  $ printf 'hello\n' | mori run grants.mori stdio.mori clock.mori random.mori net.mori dir.mori
+  first line of input: hello
+  printed through env.stdio
+  stdio.mori: Ok("printed")
+  stdio.mori with nothing: Err(Rejected([Diagnostic { line: 1, message: "`print` was not granted to this plugin" }, Diagnostic { line: 1, message: "`stdin` was not granted to this plugin" }]))
+  clock.mori: Ok("slept")
+  clock.mori with nothing: Err(Rejected([Diagnostic { line: 1, message: "`env.clock` was not granted to this plugin" }, Diagnostic { line: 2, message: "`env.clock` was not granted to this plugin" }]))
+  random.mori: Ok("a code of 8 characters")
+  random.mori with nothing: Err(Rejected([Diagnostic { line: 2, message: "`env.random` was not granted to this plugin" }]))
+  net.mori: Ok("holds a Net")
+  net.mori with nothing: Err(Rejected([Diagnostic { line: 1, message: "`env.net` was not granted to this plugin" }]))
+  dir.mori: Ok("Ok(()), Ok(\"kept\"), Err(../grants.mori is outside box)")
+  dir.mori with nothing: Err(Rejected([Diagnostic { line: 1, message: "`env.dir` was not granted to this plugin" }, Diagnostic { line: 2, message: "`env.dir` was not granted to this plugin" }, Diagnostic { line: 3, message: "`env.dir` was not granted to this plugin" }]))
+  $ cat box/note.txt
+  kept
+
+A budget counts reductions, the calls and loop steps a slice counts, and bytes, the memory
+the plugin's processes keep: garbage they drop young is free (D0085). A loop that keeps every
+value it makes runs out of bytes, one that drops them does not, and either runs out of
+reductions under a small enough budget. A constant computed while checking counts too, so a
+plugin cannot hide a loop in one.
+
+  $ cat > budgets.mori <<'MORI'
+  > // Runs each plugin named on the command line under a small budget of each kind.
+  > let dir = env.fs.dir(".")
+  > let budgets = [
+  >   Budget { reductions: 1_000, bytes: 16_000_000 },
+  >   Budget { reductions: 10_000_000, bytes: 1_000_000 },
+  > ]
+  > for path in env.args {
+  >   let code = match dir.read(path) {
+  >     Ok(text) -> text
+  >     Err(e)   -> panic("#{e}")
+  >   }
+  >   for budget in budgets {
+  >     print("#{path} with #{budget}: #{Mori.eval[String](code, caps: [], budget)}")
+  >   }
+  > }
+  > MORI
+  $ cat > count.mori <<'MORI'
+  > var total = 0
+  > for i in 1..=500 {
+  >   total += i
+  > }
+  > "#{total}"
+  > MORI
+  $ cat > hoard.mori <<'MORI'
+  > var kept: List[Int] = []
+  > for i in 0..<1_000_000 {
+  >   kept.append(i)
+  > }
+  > "kept #{kept.length()}"
+  > MORI
+  $ cat > churn.mori <<'MORI'
+  > var last = ""
+  > for i in 0..<20_000 {
+  >   last = "number #{i}"
+  > }
+  > last
+  > MORI
+  $ cat > constant.mori <<'MORI'
+  > const forever: Int = spin(0)
+  > fn spin(n: Int) -> Int {
+  >   spin(n + 1)
+  > }
+  > "#{forever}"
+  > MORI
+  $ mori run budgets.mori count.mori hoard.mori churn.mori constant.mori
+  count.mori with Budget { reductions: 1000, bytes: 16000000 }: Ok("125250")
+  count.mori with Budget { reductions: 10000000, bytes: 1000000 }: Ok("125250")
+  hoard.mori with Budget { reductions: 1000, bytes: 16000000 }: Err(OutOfBudget(1000 reductions))
+  hoard.mori with Budget { reductions: 10000000, bytes: 1000000 }: Err(OutOfBudget(1000000 bytes))
+  churn.mori with Budget { reductions: 1000, bytes: 16000000 }: Err(OutOfBudget(1000 reductions))
+  churn.mori with Budget { reductions: 10000000, bytes: 1000000 }: Ok("number 19999")
+  constant.mori with Budget { reductions: 1000, bytes: 16000000 }: Err(OutOfBudget(1000 reductions))
+  constant.mori with Budget { reductions: 10000000, bytes: 1000000 }: Err(OutOfBudget(10000000 reductions))
+
+A plugin may take exactly as many reductions as its budget allows: this loop takes 500.
+
+  $ cat > edge.mori <<'MORI'
+  > let code = "for i in 1..=500 {\n}\n\"done\""
+  > for n in [499, 500, 501] {
+  >   let budget = Budget { reductions: n, bytes: 16_000_000 }
+  >   print("#{n}: #{Mori.eval[String](code, caps: [], budget)}")
+  > }
+  > MORI
+  $ mori run edge.mori
+  499: Err(OutOfBudget(499 reductions))
+  500: Ok("done")
+  501: Ok("done")
+
+The actors a plugin spawns belong to it, spend its budget, and stop when it ends, whether it
+gives a value, runs out of budget or has an actor crash. A plugin can give its caller an
+actor's reference, but by then the actor has stopped. The crash report of a plugin's actor
+places it in the plugin's code, `plugin.mori`.
+
+  $ cat > actors.mori <<'MORI'
+  > // Each plugin spawns actors. Whatever its statements end with, its actors stop with it.
+  > import std/time
+  > 
+  > let dir = env.fs.dir(".")
+  > let budget = Budget { reductions: 100_000, bytes: 16_000_000 }
+  > for path in env.args {
+  >   let code = match dir.read(path) {
+  >     Ok(text) -> text
+  >     Err(e)   -> panic("#{e}")
+  >   }
+  >   match Mori.eval[Ref[time.ManualClock]](code, caps: [Stdio(env.stdio)], budget) {
+  >     Ok(clock) -> {
+  >       let now = match try clock.now() {
+  >         Ok(_)    -> "it answers"
+  >         Err(why) -> "its call fails: #{why}"
+  >       }
+  >       print("#{path}: gave #{clock}; #{now}")
+  >     }
+  >     Err(e)    -> print("#{path}: #{e}")
+  >   }
+  > }
+  > MORI
+  $ cat > gives.mori <<'MORI'
+  > import std/time
+  > let clock = spawn time.ManualClock()
+  > clock.advance(by: 5s)
+  > clock.advance(by: 1s)
+  > clock
+  > MORI
+  $ cat > busy.mori <<'MORI'
+  > import std/time
+  > actor Spinner {
+  >   on spin(n: Int) -> Int {
+  >     var total = 0
+  >     for i in 0..<n {
+  >       total += i
+  >     }
+  >     total
+  >   }
+  > }
+  > let s = spawn Spinner()
+  > print("spun #{s.spin(1_000)}")
+  > print("spun #{s.spin(1_000_000)}")
+  > spawn time.ManualClock()
+  > MORI
+  $ cat > broken.mori <<'MORI'
+  > import std/time
+  > actor Divider {
+  >   on divide(n: Int) -> Int {
+  >     100 / n
+  >   }
+  > }
+  > let d = spawn Divider()
+  > print("#{try d.divide(0)}")
+  > spawn time.ManualClock()
+  > MORI
+  $ mori run actors.mori gives.mori busy.mori broken.mori
+  gives.mori: gave ManualClock#2; its call fails: stopped
+  spun 499500
+  busy.mori: OutOfBudget(100000 reductions)
+  crash in Divider#6 handling divide(_:): division by zero
+    at plugin.mori:4:5 in Divider.divide(_:)
+  Err(crashed: division by zero)
+  broken.mori: gave ManualClock#7; its call fails: stopped
+
+A plugin also stops when the process that runs it ends. Here a crash linked to the actor that
+waits for a plugin ends that actor, and the plugin with it, so nothing more is spun while the
+main program's loop runs.
+
+  $ cat > spinner.mori <<'MORI'
+  > fn spin(_ n: Int, out: Stdio) -> Int {
+  >   if n % 1_000 == 0 {
+  >     out.print("spun #{n}")
+  >   }
+  >   spin(n + 1, out: out)
+  > }
+  > "#{spin(0, out: env.stdio)}"
+  > MORI
+  $ cat > caller.mori <<'MORI'
+  > // An actor runs a plugin that never ends, and a crash linked to the actor stops it while it
+  > // waits: the plugin stops with it.
+  > actor Runner(stdio: Stdio) {
+  >   on run(_ code: String) -> String {
+  >     let budget = Budget { reductions: 1_000_000_000, bytes: 16_000_000 }
+  >     "#{Mori.eval[String](code, caps: [Stdio(stdio)], budget)}"
+  >   }
+  >   on pair(with other: Ref[Breaker]) {
+  >     link(other)
+  >   }
+  > }
+  > 
+  > actor Breaker {
+  >   on fail() {
+  >     // Long enough for the plugin to start, since each process runs a slice at a time.
+  >     var n = 0
+  >     for i in 0..<5_000 {
+  >       n += i
+  >     }
+  >     panic("broken on purpose")
+  >   }
+  > }
+  > 
+  > let code = match env.fs.dir(".").read("spinner.mori") {
+  >   Ok(text) -> text
+  >   Err(e)   -> panic("#{e}")
+  > }
+  > let r = spawn Runner(stdio: env.stdio)
+  > let b = spawn Breaker()
+  > r.pair(with: b)
+  > send r.run(code)
+  > b.fail()
+  > print("#{try r.run("\"again\"")}")
+  > // Were the plugin still running, it would print here while this loop runs.
+  > var total = 0
+  > for i in 0..<20_000 {
+  >   total += i
+  > }
+  > print("done")
+  > MORI
+  $ mori run caller.mori
+  spun 0
+  spun 1000
+  spun 2000
+  spun 3000
+  crash in Breaker#2 handling fail(): broken on purpose
+    at caller.mori:20:5 in Breaker.fail()
+  crash in Runner#1: linked to Breaker#2, which crashed: broken on purpose
+    at caller.mori:9:5
+  Err(crashed: broken on purpose)
+  done
+
+A plugin's own `Mori.eval` spends its budget, however large a budget it grants. A plugin
+that waits for something that never happens fails, and its caller goes on. `T` is the
+caller's type: one the plugin cannot name, such as the caller's `Config`, fits only a value
+of every type, an integer literal takes the integer type asked for, and code with no
+statements gives `()`. A plugin imports standard modules only, since it reads no file it was
+not granted.
+
+  $ cat > nested.mori <<'MORI'
+  > let inner = Budget { reductions: 1_000_000_000, bytes: 16_000_000 }
+  > let spin = "fn spin(n: Int) -> Int {\n  spin(n + 1)\n}\n\"\#{spin(0)}\""
+  > "inner: #{Mori.eval[String](spin, caps: [], budget: inner)}"
+  > MORI
+  $ cat > stuck.mori <<'MORI'
+  > import std/time
+  > let clock = spawn time.ManualClock()
+  > clock.clock().sleep(for: 1s)
+  > "woke"
+  > MORI
+  $ cat > edges.mori <<'MORI'
+  > type Config = { name: String } derive(Show)
+  > 
+  > let dir = env.fs.dir(".")
+  > let budget = Budget { reductions: 100_000, bytes: 16_000_000 }
+  > let nested_code = match dir.read("nested.mori") {
+  >   Ok(text) -> text
+  >   Err(e)   -> panic("#{e}")
+  > }
+  > let stuck_code = match dir.read("stuck.mori") {
+  >   Ok(text) -> text
+  >   Err(e)   -> panic("#{e}")
+  > }
+  > 
+  > // A plugin's own `Mori.eval` counts against its budget, however much it grants the inner one.
+  > let nested = Mori.eval[String](nested_code, caps: [], budget)
+  > print("nested: #{nested}")
+  > 
+  > // A plugin that waits for something that never happens fails, and its caller goes on.
+  > let stuck = Mori.eval[String](stuck_code, caps: [], budget)
+  > print("stuck: #{stuck}")
+  > 
+  > // A type the plugin cannot name fits only a value of every type.
+  > let none = Mori.eval[Config?]("None", caps: [], budget)
+  > print("none: #{none}")
+  > let some = Mori.eval[Config?]("Some(1)", caps: [], budget)
+  > print("some: #{some}")
+  > let empty = Mori.eval[List[Config]]("[]", caps: [], budget)
+  > print("empty list: #{empty}")
+  > 
+  > // An integer literal takes the integer type asked for, and a statement gives `()`.
+  > let wide = Mori.eval[Int64]("40 + 2", caps: [], budget)
+  > print("Int64: #{wide}")
+  > let unit = Mori.eval[()]("let x = 1", caps: [], budget)
+  > print("(): #{unit}")
+  > let nothing = Mori.eval[String]("", caps: [], budget)
+  > print("no code: #{nothing}")
+  > 
+  > // Standard modules import; nothing else does, since a plugin reads no file it was not granted.
+  > let std = Mori.eval[String]("import std/json\njson.Null.show()", caps: [], budget)
+  > print("std: #{std}")
+  > let project = Mori.eval[String]("import lib/secrets\n\"read\"", caps: [], budget)
+  > print("project: #{project}")
+  > MORI
+  $ mori run edges.mori
+  nested: Err(OutOfBudget(100000 reductions))
+  stuck: Err(Failed("it waits for something that will never happen: every process that could wake it is waiting too"))
+  none: Ok(None)
+  some: Err(Rejected([Diagnostic { line: 1, message: "the plugin must end with a `Config?`, not an `Int?`" }]))
+  empty list: Ok([])
+  Int64: Ok(42)
+  (): Ok(())
+  no code: Err(Rejected([Diagnostic { line: 1, message: "the plugin must end with a `String`, not `()`" }]))
+  std: Ok("Null")
+  project: Err(Rejected([Diagnostic { line: 1, message: "there is no module `lib/secrets`" }]))
+
+`dbg` works in a plugin as anywhere, writing to standard error with the plugin's line.
+
+  $ cat > dbg.mori <<'MORI'
+  > let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > print("#{Mori.eval[Int]("dbg(6 * 7)", caps: [], budget)}")
+  > MORI
+  $ mori run dbg.mori
+  [plugin.mori:1] 6 * 7 = 42
+  Ok(42)
+
+A caller that grants one kind of capability twice, or gives a budget less than 1, crashes at
+its call.
+
+  $ cat > twice.mori <<'MORI'
+  > let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > print("#{Mori.eval[String]("\"ok\"", caps: [Stdio(env.stdio), Stdio(env.stdio)], budget)}")
+  > MORI
+  $ mori run twice.mori
+  crash: `Stdio` is granted twice, but a plugin's `env` holds one of each capability
+    at twice.mori:2:10
+  [101]
+  $ cat > zero.mori <<'MORI'
+  > let budget = Budget { reductions: 0, bytes: 1_000_000 }
+  > print("#{Mori.eval[String]("\"ok\"", caps: [], budget)}")
+  > MORI
+  $ mori run zero.mori
+  crash: a budget's `reductions` must be at least 1, not 0
+    at zero.mori:2:10
+  [101]

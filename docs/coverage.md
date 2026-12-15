@@ -314,7 +314,8 @@ to provide. Each entry names its first user.
   wraps instead. (frame-parser)
 - Tuples implement `Ord` lexicographically, so they work as sort keys. (word-count)
 - A `Range` (D0032) iterates in `for` and has the copying list methods, plus
-  `contains(_ n: Int) -> Bool`. (game-of-life, lib/inflect)
+  `contains(_ n: Int) -> Bool`. (game-of-life, lib/inflect) It folds as a list does.
+  (plugin-sandbox)
 - `min(_ a: T, _ b: T) -> T` and `max` for `T: Ord` are prelude functions. (rate-limiter)
 - `BigInt` has the arithmetic operators (D0045) and shows in decimal. An integer literal
   becomes a `BigInt` when the context asks for one (D0031), and
@@ -345,7 +346,7 @@ to provide. Each entry names its first user.
 ### Sandboxed evaluation
 
 - `Mori.eval`, `Grant`, `Budget`, `EvalError`, `Diagnostic` and `Limit` are described in
-  D0049. (plugin-sandbox)
+  D0049, and how a plugin is checked, run and budgeted in D0085. (plugin-sandbox)
 - A crash inside a plugin reads `index 4 is out of bounds for a list of length 4` for a bad
   list index. (plugin-sandbox)
 

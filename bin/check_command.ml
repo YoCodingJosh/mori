@@ -1,55 +1,74 @@
-(* `mori check`: resolves each file's names (M5), checks its types (M6), runs the code that
-   runs while compiling (M7, D0033) and reports the diagnostics, in the human form or with
-   --json as one JSON array. Each stage runs only when the one before found no errors,
-   since a name bound to nothing would only make the type errors about it longer. Each
-   file is its own program, whose imports are read relative to the file's directory
-   (D0037). *)
+(* `mori check`: checks each file (Pipeline) and reports the diagnostics, in the human form
+   or with --json as one JSON array. Each file is its own program, whose imports are read
+   relative to the file's directory (D0037). *)
 
 open Mori_diag
-open Mori_resolve
-open Mori_types
+module Pipeline = Mori_interp.Pipeline
 
 let read path =
   try Some (In_channel.with_open_bin path In_channel.input_all) with Sys_error _ -> None
 
-type checked = {
-  resolved : Resolver.result;
-  typed : Checker.result option;  (** [None] when resolution found errors *)
+type checked = Pipeline.checked = {
+  resolved : Mori_resolve.Resolver.result;
+  typed : Mori_types.Checker.result option;
   constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;
-      (** what the comptime phase computed; empty when an earlier stage found errors *)
-  diagnostics : Diagnostic.t list;  (** every stage's, in file order *)
+  diagnostics : Diagnostic.t list;
 }
 
-let check_one ?(examples = false) ~first_file path =
+type plugin = {
+  grants : string list;  (** the capabilities granted, by their [Grant] constructors' names *)
+  returns : (Mori_types.Ty.t * string) option;
+      (** the type its last statement must have, and the module whose names write it *)
+}
+(** Code checked as `Mori.eval` checks it (D0085). *)
+
+let load = Mori_interp.Eval.load
+
+(** Checks the file at [path], or with [plugin] checks it as `Mori.eval` checks code: it imports no
+    project module, since a plugin reads no file it was not granted. *)
+let check_one ?(examples = false) ?plugin ~first_file path =
   match Report.read ~command:"check" path with
   | None -> None
-  | Some text ->
-      let resolved =
-        Resolver.resolve ~examples ~read ~root:(Filename.dirname path) ~first_file ~path text
-      in
-      let typed =
-        if List.exists Diagnostic.is_error resolved.diagnostics then None
-        else Some (Checker.check resolved)
-      in
-      let comptime =
-        match typed with
-        | Some t when not (List.exists Diagnostic.is_error t.diagnostics) ->
-            Some (Mori_interp.Comptime.run t.env resolved.program resolved.main)
-        | Some _ | None -> None
-      in
-      (* A diagnostic inside a derive's copy moves to the `derive(P)` that asked (D0034). *)
-      let diagnostics =
-        Diagnostic.sort
-          (List.map
-             (Mori_resolve.Derive_expand.relocate resolved.program)
-             (resolved.diagnostics
-             @ (match typed with Some t -> t.diagnostics | None -> [])
-             @ match comptime with Some c -> c.diagnostics | None -> []))
-      in
-      let constants = match comptime with Some c -> c.constants | None -> Hashtbl.create 1 in
-      Some { resolved; typed; constants; diagnostics }
+  | Some text -> (
+      match plugin with
+      | None ->
+          Some
+            (Pipeline.check ~load ~examples ~read ~root:(Filename.dirname path) ~first_file ~path
+               text)
+      | Some p ->
+          Some
+            (Pipeline.check ~load
+               ~plugin:(Mori_resolve.Plugin.make p.grants)
+               ?returns:p.returns
+               ~read:(fun _ -> None)
+               ~root:"." ~first_file ~path text))
 
-let run ~json paths =
+(** The type [text] names, as a program that imports every std module reads it, or the first error
+    in it. *)
+let returns_type text =
+  let imports =
+    List.filter_map
+      (fun (name, _) ->
+        if name = "prelude" || name = "script" then None else Some ("import std/" ^ name))
+      Mori_resolve.Std_sources.all
+  in
+  let src = String.concat "\n" (imports @ [ ""; "fn returns(_ value: " ^ text ^ ") {}"; "" ]) in
+  let c = Pipeline.check ~load ~read ~root:"." ~first_file:0 ~path:"returns.mori" src in
+  match (List.find_opt Diagnostic.is_error c.diagnostics, c.typed) with
+  | Some d, _ -> Error d.message
+  | None, None -> Error "it does not check"
+  | None, Some typed -> (
+      let fn = Mori_resolve.Program.values_of c.resolved.main.values "returns" in
+      match
+        List.filter_map (fun (d : Mori_resolve.Def.t) -> Hashtbl.find_opt typed.env.values d.id) fn
+      with
+      | [ { body; _ } ] -> (
+          match Mori_types.Ty.repr body with
+          | Fn ([ t ], _) -> Ok (t, c.resolved.main.path)
+          | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> Error "it is not a type")
+      | _ -> Error "it is not a type")
+
+let run ~json ?plugin paths =
   if paths = [] then begin
     prerr_endline "mori check: give one or more files";
     1
@@ -60,7 +79,7 @@ let run ~json paths =
     let results =
       List.map
         (fun path ->
-          let c = check_one ~first_file:!first_file path in
+          let c = check_one ?plugin ~first_file:!first_file path in
           Option.iter (fun c -> first_file := !first_file + List.length c.resolved.sources) c;
           c)
         paths

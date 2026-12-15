@@ -150,6 +150,13 @@ let actor_fn_escapes =
 let deciding_pun =
   { id = "E0102"; title = "label left to a variable's name where it chooses an overload" }
 
+(* Evaluated code (M11, D0049, D0085). *)
+
+let not_granted = { id = "E0103"; title = "capability not granted to evaluated code" }
+
+let eval_result =
+  { id = "E0104"; title = "evaluated code that does not end with the type asked for" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -264,6 +271,8 @@ let all =
     written_builtin;
     actor_fn_escapes;
     deciding_pun;
+    not_granted;
+    eval_result;
     plain_string_braces;
     unreachable_arm;
     catch_all;

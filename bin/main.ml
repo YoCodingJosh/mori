@@ -39,9 +39,52 @@ let check_cmd =
       value & flag
       & info [ "json" ] ~doc:"Print the diagnostics as a JSON array on standard output.")
   in
+  let plugin =
+    Arg.(
+      value & flag
+      & info [ "plugin" ]
+          ~doc:
+            "Check each file as $(b,Mori.eval) checks code: a script whose $(b,env) holds only the \
+             capabilities $(b,--grant) names, which imports no project module.")
+  in
+  let grant =
+    let names =
+      List.map
+        (fun (c : Mori_resolve.Plugin.capability) -> c.grant)
+        Mori_resolve.Plugin.capabilities
+    in
+    Arg.(
+      value
+      & opt_all (enum (List.map (fun n -> (n, n)) names)) []
+      & info [ "grant" ] ~docv:"CAPABILITY"
+          ~doc:
+            (Printf.sprintf
+               "With $(b,--plugin), grant the capability, one of %s. Repeat it to grant several."
+               (String.concat ", " (List.map (Printf.sprintf "$(b,%s)") names))))
+  in
+  let returns =
+    Arg.(
+      value
+      & opt (some string) None
+      & info [ "returns" ] ~docv:"TYPE"
+          ~doc:"With $(b,--plugin), the type each file's last statement must have.")
+  in
   let paths = files ~doc:"The Mori source files to check." in
-  let run json paths = Check_command.run ~json paths in
-  Cmd.v (Cmd.info "check" ~doc ~exits:parse_exits) Term.(const run $ json $ paths)
+  let run json plugin grants returns paths =
+    let as_plugin returns = Check_command.run ~json ~plugin:{ grants; returns } paths in
+    match returns with
+    | _ when not (plugin || grants <> [] || Option.is_some returns) -> Check_command.run ~json paths
+    | None -> as_plugin None
+    | Some text -> (
+        match Check_command.returns_type text with
+        | Ok t -> as_plugin (Some t)
+        | Error message ->
+            Printf.eprintf "mori check: --returns %s: %s\n" text message;
+            exit_errors)
+  in
+  Cmd.v
+    (Cmd.info "check" ~doc ~exits:parse_exits)
+    Term.(const run $ json $ plugin $ grant $ returns $ paths)
 
 let query_cmd =
   let doc = "Answer questions about a program, as a language server would." in

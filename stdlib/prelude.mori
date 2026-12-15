@@ -317,6 +317,7 @@ pub fn Map.remove(var self, _ key: K) -> V?
 pub fn Range.contains(self, _ n: Int) -> Bool
 pub fn Range.map[U](self, _ transform: (Int) -> U) -> List[U]
 pub fn Range.filter(self, _ keep: (Int) -> Bool) -> List[Int]
+pub fn Range.fold[A](self, _ initial: A, _ step: (A, Int) -> A) -> A
 pub fn Range.to_list(self) -> List[Int]
 
 // Options and results (design: No null, no exceptions).

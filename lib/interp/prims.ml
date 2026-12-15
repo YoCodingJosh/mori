@@ -422,20 +422,24 @@ let entries : entry list =
       with_rt "script.env" (fun rt ->
           A0
             (fun () ->
-              V.Record
-                {
-                  type_name = "Env";
-                  fields =
-                    [|
-                      V.Handle Fs;
-                      V.Handle Net;
-                      V.Handle Clock;
-                      V.Handle Random;
-                      V.Handle Stdio;
-                      V.Handle Vars;
-                      V.of_list (List.map str rt.Rt.args);
-                    |];
-                }));
+              (* A plugin's holds only what was granted to it (D0085). *)
+              match rt.Rt.granted with
+              | Some env -> env
+              | None ->
+                  V.Record
+                    {
+                      type_name = "Env";
+                      fields =
+                        [|
+                          V.Handle Fs;
+                          V.Handle Net;
+                          V.Handle Clock;
+                          V.Handle Random;
+                          V.Handle Stdio;
+                          V.Handle Vars;
+                          V.of_list (List.map str rt.Rt.args);
+                        |];
+                    }));
       pure "main.failed"
         (A1
            (fun message ->
@@ -676,6 +680,8 @@ let entries : entry list =
             (fun r f ->
               V.of_list
                 (List.filter (fun x -> V.to_bool (call1 rt f x)) (Array.to_list (range_list r)))));
+      with_rt "Range.fold(_:_:)" (fun rt ->
+          A3 (fun r init f -> Array.fold_left (call2 rt f) init (range_list r)));
       pure "Range.to_list()" (A1 (fun r -> V.list (range_list r)));
       (* Maps. *)
       pure "Map.of"
@@ -720,7 +726,8 @@ let table =
     (fun m (name, make) -> Smap.add name make m)
     Smap.empty
     (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries
-   @ Prims_sigils.entries @ Prims_numbers.entries @ Prims_actors.entries @ Simulate.entries)
+   @ Prims_sigils.entries @ Prims_numbers.entries @ Prims_actors.entries @ Simulate.entries
+   @ Sandbox.entries)
 
 (** {1 Direct code}
 
@@ -889,5 +896,6 @@ let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
           Ice.fail "primitive `%s` takes another number of arguments than %d" name
             (List.length args))
 
-(** Whether the interpreter provides primitive [name]. *)
-let mem name = Smap.mem name table
+(** Whether the interpreter provides primitive [name]. `Mori.eval`'s takes a type before its values,
+    so the evaluator compiles it (Sandbox). *)
+let mem name = Smap.mem name table || name = Mori_core.Lexpr.eval_prim

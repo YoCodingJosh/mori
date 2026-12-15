@@ -1,4 +1,3 @@
-// requires: phase2
 // plugin-sandbox: runs untrusted plugins with `Mori.eval`. Each plugin is a script read from
 // standard input. It runs in its own process, sees only the capabilities granted to it, and
 // stops when it spends its budget, so a plugin that loops forever, crashes or reaches for

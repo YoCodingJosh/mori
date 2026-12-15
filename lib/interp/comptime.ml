@@ -68,17 +68,29 @@ let rejected (site : Env.comptime_site) (d : Mori_resolve.Def.t) message =
     ~label:(Printf.sprintf "`~%s` rejects this text" d.name)
     ~notes:[ "a sigil checks its literal while compiling, so a bad one fails the build (D0024)" ]
 
-(** Runs every site of the checked program whose main module is [m]. *)
-let run (env : Env.t) (prog : P.t) (m : P.module_) =
+type load = Rt.t -> Mori_core.Ir.program -> Mori_core.Ir.expr -> V.t
+(** What runs a Core program's code: [load rt program] compiles [program] in [rt] and gives what
+    runs an expression among its globals (Eval.load, which is passed in so the interpreter can check
+    the code `Mori.eval` runs). *)
+
+(** Runs every site of the checked program whose main module is [m], with [load]. They run in a new
+    run of their own, or in [rt]'s, as a plugin's do, so its budget bounds them (D0085). *)
+let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
   let constants = Hashtbl.create 16 in
   match distinct env.comptime with
   | [] -> { diagnostics = []; constants }
   | sites ->
       let program, lowered = Mori_core.Litems.comptime env prog m sites in
-      let rt = Rt.create ~position:(position prog) ~args:[] () in
-      (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
-      rt.st.input <- Some "";
-      let eval = Eval.load rt program in
+      let rt =
+        match rt with
+        | Some rt -> rt
+        | None ->
+            let rt = Rt.create ~position:(position prog) ~args:[] () in
+            (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
+            rt.st.input <- Some "";
+            rt
+      in
+      let eval = load rt program in
       let keep (site : Env.comptime_site) v =
         let span = site.site.span in
         match Reify.expr span v with

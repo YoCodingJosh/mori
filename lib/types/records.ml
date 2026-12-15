@@ -179,7 +179,9 @@ let read (ctx : Ctx.t) t (field : name) =
       match find fields field.text with
       | Some (_, ft) -> ft
       | None ->
-          unknown_field ctx ~owner:(Ctx.quoted ctx t) fields field;
+          let granted = List.map (fun ((d : Def.t), _) -> d.name) fields in
+          if not (Granted.not_granted ctx t field ~granted) then
+            unknown_field ctx ~owner:(Ctx.quoted ctx t) fields field;
           Ty.Error)
   | None -> (
       let k = Ctx.known ctx in

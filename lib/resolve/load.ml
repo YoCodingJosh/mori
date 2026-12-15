@@ -15,13 +15,21 @@ let std_name path = String.sub path 4 (String.length path - 4)
 let project_file prog path =
   if prog.P.root = "." then path ^ ".mori" else Filename.concat prog.P.root (path ^ ".mori")
 
-let read_source prog path =
+(* A std module's embedded text, or a project module's file. *)
+let read_file prog path =
   if String.starts_with ~prefix:std_prefix path then
     List.assoc_opt (std_name path) Std_sources.all
     |> Option.map (fun text -> (text, "stdlib/" ^ std_name path ^ ".mori", true))
   else
     let file = project_file prog path in
     prog.read file |> Option.map (fun text -> (text, file, false))
+
+(* Code that `Mori.eval` checks has a std/script of its own, whose `env` holds only what was
+   granted to it (D0085). *)
+let read_source prog path =
+  match prog.P.plugin with
+  | Some plugin when path = "std/script" -> Some (plugin.script, "stdlib/script.mori", true)
+  | Some _ | None -> read_file prog path
 
 (* The new module's tables are empty until [Collect] fills them. With [examples], its doc
    examples join it as tests (D0040). *)
@@ -76,6 +84,8 @@ let unknown_module prog (import : Ast.import) path =
                suggestion))
        ~notes:
          (if String.starts_with ~prefix:std_prefix path then []
+          else if Option.is_some prog.P.plugin then
+            [ "code that `Mori.eval` runs imports only `std/` modules, since it reads no file" ]
           else [ Printf.sprintf "looked for %s" (project_file prog path) ]))
 
 let cycle prog (import : Ast.import) ~stack path =

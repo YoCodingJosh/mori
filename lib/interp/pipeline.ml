@@ -1,0 +1,58 @@
+(* Checking a file's text: names (M5), then types (M6), then the code that runs while
+   compiling (M7, D0033). Each stage runs only when the one before found no errors, since a
+   name bound to nothing would only make the type errors about it longer. `mori check`,
+   `mori run` and `mori test` check files this way, and `Mori.eval` checks its code this way
+   too, with what was granted to it and the type it must give (D0085), which is why this
+   lives beside the interpreter the comptime phase needs. *)
+
+open Mori_diag
+open Mori_resolve
+module Checker = Mori_types.Checker
+
+type checked = {
+  resolved : Resolver.result;
+  typed : Checker.result option;  (** [None] when resolution found errors *)
+  constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;
+      (** what the comptime phase computed; empty when an earlier stage found errors *)
+  diagnostics : Diagnostic.t list;  (** every stage's, in file order *)
+}
+
+let has_errors = List.exists Diagnostic.is_error
+
+(** Checks [text], the file at [path], whose imports [read] reads relative to [root] (D0037). Source
+    ids start at [first_file]. With [examples], its doc examples are tests (D0040). With [plugin],
+    it is code `Mori.eval` checks, whose last statement must have the host's type [returns], written
+    as module [here] writes it. Its comptime phase runs with [load], in [rt]'s run if given
+    (Comptime). *)
+let check ~load ?rt ?(examples = false) ?plugin ?returns ~read ~root ~first_file ~path text =
+  let resolved = Resolver.resolve ~examples ?plugin ~read ~root ~first_file ~path text in
+  let typed =
+    if has_errors resolved.diagnostics then None else Some (Checker.check ?returns resolved)
+  in
+  let comptime =
+    match typed with
+    | Some t when not (has_errors t.diagnostics) ->
+        Some (Comptime.run ~load ?rt t.env resolved.program resolved.main)
+    | Some _ | None -> None
+  in
+  (* A diagnostic inside a derive's copy moves to the `derive(P)` that asked (D0034). *)
+  let diagnostics =
+    Diagnostic.sort
+      (List.map
+         (Derive_expand.relocate resolved.program)
+         (resolved.diagnostics
+         @ (match typed with Some t -> t.diagnostics | None -> [])
+         @ match comptime with Some c -> c.diagnostics | None -> []))
+  in
+  let constants = match comptime with Some c -> c.constants | None -> Hashtbl.create 1 in
+  { resolved; typed; constants; diagnostics }
+
+(** The Core program a check without errors makes: running it, or with [tests] its tests, or with
+    [script] its statements, as `Mori.eval` runs them (D0085). [None] when it has errors. *)
+let lower ?tests ?script c =
+  match c.typed with
+  | Some typed when not (has_errors c.diagnostics) ->
+      Some
+        (Mori_core.Litems.program ?tests ?script ~constants:c.constants typed.env c.resolved.program
+           c.resolved.main)
+  | Some _ | None -> None
