@@ -399,13 +399,14 @@ This milestone makes every interleaving of a test reproducible from a seed.
 
 **Gate:** a planted race (clients doing a read, then a write, through a counter actor) fails under some seed within 100 runs; its report names the seed; `mori test --seed S` replays it with identical output; the race-free version passes 1,000 runs; two runs of `mori test` print the same report; and the M8 programs' output is unchanged.
 
-**Gate passed locally 2026-12-14**; done once CI passes on the pushed commits. Deviations and notes:
+**Done 2026-12-14.** CI passed on the gate's commits. Deviations and notes:
 - D0083, which Josh approved at the gate, settles what D0048 left open. The seed chooses which ready process runs next and how long its slice lasts, half the time 1 to 8 steps. A message still reaches its mailbox when sent, so simulation varies the order processes run in and where they are preempted, not how long messages travel. Every clock but a manual one reads the run's clock, which starts at zero and jumps to the next timer when no process is ready; call deadlines use it too, so timeouts repeat. `settle()` returns once no other process is ready and no timer is pending.
 - `Sim` became the record `{ clock: Clock }`, since the prelude declared it with no fields and the design's `sim.clock` did not check.
 - `mori test --seed S` makes every `simulate` in the files run once with `S`; other tests run as usual. A failing run adds `in run 26 of 100 (seed …); mori test --seed … replays it` to the crash's message, and its actors' crash reports, held while it ran, go to standard error. A passing run's reports are dropped, so tests that crash actors on purpose stay quiet.
 - A `Ref` carries its run's number. Sending to an actor spawned outside a simulated run crashes the sender rather than hanging, and refs of different runs never compare equal.
 - The planted race is in `test/cram/simulate.t`. The plain scheduler's order hides it; under simulation about one seed in eleven exposes it, first at run 26 of 100.
 - SplitMix64 and the FNV-1a seed moved out of `Forall` into `Splitmix`, which both use.
+- CI's first run failed: it runs cram tests under dash, which has no `<(...)`, and its cmdliner words a usage error differently. The test now compares through files and checks only the seed error's own message.
 
 ### M10 · Links, monitors and supervisors
 
