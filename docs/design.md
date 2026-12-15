@@ -586,7 +586,7 @@ Mori gets built in five phases, and each starts only when the previous gate pass
    - Gate: all 26 programs type-check, format and run.
 3. **Phase 2 · Actors and capabilities.** Scheduler, typed protocols, links, monitors and supervisors. Capability checking, script mode and seeded simulation tests.
    - Gate: the URL shortener runs, and a planted race reproduces from its seed.
-4. **Phase 3 · Native backend.** Mori IR with Perceus reference counting, then C code generation. C FFI, bindgen, unsafe blocks and release builds.
+4. **Phase 3 · Native backend.** Mori IR with Perceus reference counting, then C code generation and the M:N scheduler. C FFI, bindgen, unsafe blocks and release builds.
    - Gate: a benchmark set runs within 3x of equivalent C (target).
 5. **Phase 4 · Ecosystem.** Package registry with enforced semver; standard library for http, json, regex and time. Tree-sitter grammar, language server, `mori query`, WASM target, docs site.
    - Gate: someone outside the project ships a package; tag version 1.0.

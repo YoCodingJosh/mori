@@ -1651,7 +1651,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0083 · How a simulated run chooses, keeps time and settles
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it at the M9 gate
 - **Context:** M9 builds D0048's simulation tests on the M8 scheduler (D0081). D0048 says
   a seed picks "the order of deliveries", that `sim.clock` moves only when every actor
   waits, and that `--seed S` replays a run, but leaves open what the seed chooses, what

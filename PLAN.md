@@ -16,7 +16,7 @@ The foundation is done when every corpus program parses, formats and type-checks
 
 ### Out of scope
 
-- Supervisors, links, monitors, simulation testing and the M:N scheduler (Phase 2).
+- Supervisors, links, monitors, simulation testing and the M:N scheduler (Phase 2; at the M9 gate Josh moved the M:N scheduler to Phase 3).
 - Perceus reference counting and C code generation (Phase 3). The interpreter relies on OCaml's garbage collector for now.
 - Package manager, registry, language server, tree-sitter grammar, WASM and a networking stdlib (Phase 4).
 
@@ -377,14 +377,14 @@ The design's Phase 2 is "scheduler, typed protocols, links, monitors and supervi
 
 The work stays in the interpreter. Core gains only what a feature needs, and stays backend-neutral for Phase 3.
 
-### Open questions for Josh
+### Scope Josh settled at the M9 gate
 
-These two conflict with what the foundation recorded, so they wait for Josh. Neither blocks M9 to M11.
+Two questions conflicted with what the foundation recorded. Josh answered both at the M9 gate.
 
-| Question | The conflict | Recommendation |
+| Question | The conflict | Josh's answer |
 | --- | --- | --- |
 | Does the URL shortener run in Phase 2? | The design's Phase 2 gate says so. The corpus marks url-shortener `requires: phase4`, and this plan's foundation scope puts the networking stdlib in Phase 4. | Yes, as M12: exactly D0050's surface over local sockets, which also runs http-retry. It is the first test of blocking IO inside cheap processes, the design's answer to function coloring. The full std/http design stays in Phase 4. |
-| Does the interpreter get the M:N scheduler? | The foundation scope names "the M:N scheduler (Phase 2)". The design's Phase 2 bullet says only "scheduler". | Defer it to Phase 3's native runtime, which must build work stealing in C anyway. A multicore interpreter means making every mutable runtime record domain-safe for code Phase 3 replaces, and simulation needs one thread regardless. `pick` stays the seam. |
+| Does the interpreter get the M:N scheduler? | The foundation scope names "the M:N scheduler (Phase 2)". The design's Phase 2 bullet says only "scheduler". | No. It moves to Phase 3's native runtime, which must build work stealing in C anyway. A multicore interpreter would mean making every mutable runtime record domain-safe in code Phase 3 replaces, and simulation needs one thread regardless. `pick` stays the seam. |
 
 ### M9 · Seeded scheduler and simulation tests
 
@@ -400,7 +400,7 @@ This milestone makes every interleaving of a test reproducible from a seed.
 **Gate:** a planted race (clients doing a read, then a write, through a counter actor) fails under some seed within 100 runs; its report names the seed; `mori test --seed S` replays it with identical output; the race-free version passes 1,000 runs; two runs of `mori test` print the same report; and the M8 programs' output is unchanged.
 
 **Gate passed locally 2026-12-14**; done once CI passes on the pushed commits. Deviations and notes:
-- D0083 (proposed, awaiting Josh) settles what D0048 left open. The seed chooses which ready process runs next and how long its slice lasts, half the time 1 to 8 steps. A message still reaches its mailbox when sent, so simulation varies the order processes run in and where they are preempted, not how long messages travel. Every clock but a manual one reads the run's clock, which starts at zero and jumps to the next timer when no process is ready; call deadlines use it too, so timeouts repeat. `settle()` returns once no other process is ready and no timer is pending.
+- D0083, which Josh approved at the gate, settles what D0048 left open. The seed chooses which ready process runs next and how long its slice lasts, half the time 1 to 8 steps. A message still reaches its mailbox when sent, so simulation varies the order processes run in and where they are preempted, not how long messages travel. Every clock but a manual one reads the run's clock, which starts at zero and jumps to the next timer when no process is ready; call deadlines use it too, so timeouts repeat. `settle()` returns once no other process is ready and no timer is pending.
 - `Sim` became the record `{ clock: Clock }`, since the prelude declared it with no fields and the design's `sim.clock` did not check.
 - `mori test --seed S` makes every `simulate` in the files run once with `S`; other tests run as usual. A failing run adds `in run 26 of 100 (seed …); mori test --seed … replays it` to the crash's message, and its actors' crash reports, held while it ran, go to standard error. A passing run's reports are dropped, so tests that crash actors on purpose stay quiet.
 - A `Ref` carries its run's number. Sending to an actor spawned outside a simulated run crashes the sender rather than hanging, and refs of different runs never compare equal.
@@ -430,8 +430,6 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 
 ### M12 · The HTTP surface and the URL shortener
 
-This milestone is planned only if Josh answers yes to the first open question.
-
 - `Net`, `Net.only(hosts:)`, and std/http's `Server` and `Client` as D0050 declares them, over Unix sockets in OCaml, with no TLS. The scheduler's idle wait becomes a `select` over the sockets processes wait on.
 - Each request runs its handler in a process of its own. `Url.parse`, `json.decode[T]` and the `IntoResponse` derive get the runtime they still lack.
 
@@ -439,7 +437,7 @@ This milestone is planned only if Josh answers yes to the first open question.
 
 ### Phase 2 gate
 
-Every corpus program but zlib-crc runs and matches its `.out`, a planted race reproduces from its seed, and CI is green. If M12 is not planned, url-shortener and http-retry stay in Phase 4.
+Every corpus program but zlib-crc runs and matches its `.out`, a planted race reproduces from its seed, and CI is green.
 
 ## Testing strategy
 
