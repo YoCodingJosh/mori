@@ -35,3 +35,16 @@ A value too large for its segment crashes, as overflow does.
   crash: 300 does not fit in a u8 segment
     at too-big.mori:2:7
   [101]
+
+`Bytes` show as the literal that builds them, in a list, a derived `Show` and `dbg` alike
+(D0082).
+
+  $ cat > show.mori <<'MORI'
+  > type Packet = { body: Bytes } derive(Show)
+  > let b = <<1, 2, 0xFF>>
+  > print("#{b} #{[b, <<7>>]} #{Packet { body: b }}")
+  > let same = dbg(b)
+  > MORI
+  $ mori run show.mori
+  <<1, 2, 255>> [<<1, 2, 255>>, <<7>>] Packet { body: <<1, 2, 255>> }
+  [show.mori:4] b = <<1, 2, 255>>

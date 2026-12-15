@@ -158,6 +158,15 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
         ]
     | Con _ | Tuple _ | Fn _ | Var _ | Error -> []
   in
+  let instant_note =
+    match Ty.repr lacking with
+    | Con (d, []) when Known.is d k.instant && Known.is protocol k.show ->
+        [
+          "an `Instant` counts from when its clock started, so it means something only beside \
+           another: show the `Duration` between them, such as `clock.now() - start` (D0082)";
+        ]
+    | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
+  in
   let key_note =
     if Known.is protocol k.json_key then
       [
@@ -170,7 +179,7 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
     (Diagnostic.error Codes.missing_impl w.span
        (Printf.sprintf "%s does not implement `%s`" (Ctx.quoted ctx lacking) protocol.name)
        ~label:w.because
-       ~notes:(inner @ key_note @ param_note)
+       ~notes:(inner @ instant_note @ key_note @ param_note)
        ~fixes)
 
 let unknown (ctx : Ctx.t) (w : Proto.wanted) =

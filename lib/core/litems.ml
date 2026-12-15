@@ -393,6 +393,27 @@ let built_in_dict (ctx : L.t) span (protocol : Def.t) target ~requires =
   if needs = [] then dict
   else mk span (Ir.Lam { params = needs; body = dict; name = protocol.name })
 
+(** The primitives the built-in types' impls call (D0064), which the checker's table promises and
+    the interpreter must provide. *)
+let built_in_impl_prims (st : L.state) =
+  let ctx =
+    L.context st
+      (match P.find_module st.prog st.main with Some m -> m | None -> Ice.fail "no main module")
+  in
+  Hashtbl.fold
+    (fun _ impls keys ->
+      List.fold_left
+        (fun keys (i : Proto.impl) ->
+          match i.source with
+          | Built_in ->
+              List.map
+                (fun (name, _) -> built_in_prim ctx i.protocol i.target name)
+                (Dicts.methods ctx i.protocol)
+              @ keys
+          | Written _ | Derived _ -> keys)
+        keys impls)
+    st.env.impls []
+
 (* An impl the program wrote: each method its own function, or the protocol's default
    given this dictionary. *)
 let written_dict (ctx : L.t) span (g : Ir.global) (protocol : Def.t) (i : Proto.impl) =

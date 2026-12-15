@@ -1170,7 +1170,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0064 · The protocols of the built-in types
 
-- **Status:** accepted (M6 default); D0076 makes `Map`'s `Json` need `JsonKey` of its keys
+- **Status:** accepted (M6 default); D0076 makes `Map`'s `Json` need `JsonKey` of its keys,
+  and D0082 takes `Show` from `Instant` and says how `Bytes` show
 - **Context:** Interpolation needs `Show` (D0017), `==` needs `Eq`, the orderings need `Ord`
   and arithmetic needs the operator protocols (D0045), so the checker must know which
   protocols `Int`, `String` or `List[T]` implement. A built-in type has no Mori source to
@@ -1621,3 +1622,29 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   have known was gone, `Stopped`. Calls stay deterministic because nothing depends on the
   real clock except timeouts and real sleeps. Phase 2's supervisors keep the mailbox across
   a restart (D0047), so queued calls then reach the new life instead of failing.
+
+## D0082 · `Instant` has no `Show`, and `Bytes` show as their literal
+
+- **Status:** accepted; Josh chose it after the M8 gate. It amends D0064.
+- **Context:** D0064 gives `Instant` and `Bytes` a `Show` but no format, and the interpreter
+  had neither, so a program that showed either was an internal error before it ran a line.
+  An `Instant` counts nanoseconds from when its clock started: the start of the run for
+  `env.clock`, zero for a `ManualClock`. Alone it means nothing, and on the real clock it
+  differs on every run. rate-limiter and traffic-light show `clock.now() - start`, a
+  `Duration`, never an `Instant`.
+- **Decision:**
+  - `Instant` implements `Eq` and `Ord` but not `Show`, as Rust's `Instant` has `Debug` only
+    to print. Showing one is E0075, with a note to show the `Duration` between two
+    instead. `dbg`, interpolation and `derive(Show)` on a type with an `Instant` field are
+    errors alike.
+  - `Bytes` show as the binary literal that builds them, each byte a decimal number:
+    `<<1, 2, 255>>`, and `<<>>` when empty. That is how a derived `Show` writes a value, as
+    the code that makes it, and it is what a failed assertion prints (D0039). `to_hex()`
+    stays the way to get hex.
+  - A test checks that every method of every built-in impl in D0064's table has a primitive,
+    so a gap between the checker's table and the interpreter fails the build rather than a
+    program.
+- **Consequences:** A program cannot print a meaningless or run-dependent `Instant` by
+  accident, and reaches for a `Duration`, which shows as `1500ms` (D0042). A record holding
+  an `Instant` cannot derive `Show` until it writes its own. If a later milestone gives
+  `Instant` a wall-clock reading, that type can have a `Show` of its own.

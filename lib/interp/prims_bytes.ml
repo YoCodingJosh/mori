@@ -233,6 +233,9 @@ let entries : entry list =
       pure "Bytes.from_hex(_:)"
         (A1 (fun t -> V.of_option (Option.map (fun s -> V.Bytes s) (from_hex (V.to_string t)))));
       pure "Bytes.to_hex()" (A1 (fun b -> str (to_hex (bytes b))));
+      (* Bytes show as the literal that builds them, as a derived `Show` writes a value (D0082). *)
+      pure "Bytes.show" (A1 (fun b -> str (Debug_text.bytes_literal (bytes b))));
+      pure "Bytes.debug" (A1 (fun b -> str (Debug_text.bytes_literal (bytes b))));
       pure "Bytes.length()" (A1 (fun b -> int (String.length (bytes b))));
       pure "Bytes.take(_:)"
         (A2

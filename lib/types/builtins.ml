@@ -18,15 +18,17 @@ let signed = [ "Int"; "Int8"; "Int16"; "Int32"; "Int64"; "BigInt"; "Float"; "Dec
 type args = No_args | By_self | By of string
 
 (* Each protocol, with the types that implement it. [Ref] compares by identity, so it needs
-   nothing of its argument; the other generic types need the protocol of each parameter. *)
+   nothing of its argument; the other generic types need the protocol of each parameter. An
+   [Instant] has no [Show]: it counts from when its clock started, so it means something only
+   beside another, and a program shows the [Duration] between them (D0082). *)
 let table : (string * args * string list) list =
-  let common = [ "Bool"; "String"; "Duration"; "Instant"; "Url"; "Version"; "Date" ] in
+  let common = [ "Bool"; "String"; "Duration"; "Url"; "Version"; "Date" ] in
   [
     ( "Eq",
       No_args,
       numbers @ common
-      @ [ "Bytes"; "Range"; "Ref"; "Monitor"; "List"; "Map"; "Limit"; "json.Error" ] );
-    ("Ord", No_args, numbers @ common @ [ "List" ]);
+      @ [ "Instant"; "Bytes"; "Range"; "Ref"; "Monitor"; "List"; "Map"; "Limit"; "json.Error" ] );
+    ("Ord", No_args, numbers @ common @ [ "Instant"; "List" ]);
     ( "Show",
       No_args,
       numbers @ common
@@ -35,6 +37,7 @@ let table : (string * args * string list) list =
           "Range";
           "Regex";
           "Ref";
+          "Monitor";
           "List";
           "Map";
           "UrlError";

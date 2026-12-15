@@ -23,6 +23,12 @@ let quoted s =
   Buffer.add_char b '"';
   Buffer.contents b
 
+(** Bytes as a binary literal writes them: [<<1, 2>>], each byte a number (D0030). *)
+let bytes_literal s =
+  "<<"
+  ^ String.concat ", " (List.init (String.length s) (fun i -> string_of_int (Char.code s.[i])))
+  ^ ">>"
+
 let rec value (v : V.t) =
   let list vs = String.concat ", " (List.map value vs) in
   match v with
@@ -35,10 +41,7 @@ let rec value (v : V.t) =
   | Decimal d -> Decimal.to_string d ^ "d"
   | Big n -> Z.to_string n
   | Str s -> quoted s
-  | Bytes s ->
-      "<<"
-      ^ String.concat ", " (List.init (String.length s) (fun i -> string_of_int (Char.code s.[i])))
-      ^ ">>"
+  | Bytes s -> bytes_literal s
   | Duration ns -> Int64.to_string ns ^ "ns"
   | Instant ns -> Printf.sprintf "Instant(%Ld)" ns
   | Con { name; args = [||]; _ } -> name

@@ -369,7 +369,7 @@ This milestone runs the four actor programs on a single-threaded scheduler, whic
 - `Clock.sleep` now waits only its own process. On a manual clock it waits until another process advances the clock, and a sleep nothing can end crashes rather than hangs.
 - Timeouts are real time, so the 5 s case is tested by a unit test that gives calls a shorter deadline (`Rt.create ~call_timeout`).
 - Not done: `link`, `monitor` and `demonitor`. M7's notes said they belonged to M8, but this plan's scope puts links and monitors in Phase 2 with supervisors, and only chat-room uses them; Josh agreed at the gate. D0077's idea of letting a block that stays inside a handler call a private function is not done either.
-- Found, not fixed: `Instant` has no `Show` primitive, so interpolating one is an internal error. D0064 says `Instant` implements `Show` but not how it reads.
+- Found after the gate: showing an `Instant` or `Bytes` was an internal error, since D0064 gave both a `Show` the interpreter lacked. D0082, which Josh chose, takes `Show` from `Instant` and shows `Bytes` as their literal, and the built-ins test now checks every built-in impl has its primitives.
 
 ## Testing strategy
 

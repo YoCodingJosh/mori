@@ -1,6 +1,7 @@
 (* Every function and actor handler the standard library declares without a body is a
-   primitive the interpreter provides (D0057). This lists the ones it does not provide yet,
-   so a gap is a test change rather than an internal error when a program first calls one. *)
+   primitive the interpreter provides (D0057), and so is each method of the built-in types'
+   impls (D0064). This lists the ones it does not provide yet, so a gap is a test change
+   rather than an internal error when a program first uses one. *)
 
 open Mori_resolve
 open Mori_syntax.Ast
@@ -44,10 +45,11 @@ let missing () =
             | Top_item _ | Top_stmt _ -> ())
           m.file.top)
     r.program.order;
+  keys := Mori_core.Litems.built_in_impl_prims st @ !keys;
   List.filter (fun k -> not (Mori_interp.Prims.mem k)) (List.sort_uniq compare !keys)
 
 (* What remains waits for later phases (PLAN.md): links, monitors, supervisors, `simulate`,
-   `Sim` and `Mori.eval` for Phase 2; the C types and `Bytes.ptr` for Phase 3's FFI; `Net`
+   `Sim`, and `Mori.eval` with the `Limit` its budget reports, for Phase 2; the C types and `Bytes.ptr` for Phase 3's FFI; `Net`
    and std/http for Phase 4. *)
 let%expect_test "built-ins without a primitive" =
   List.iter print_endline (missing ());
@@ -60,6 +62,10 @@ let%expect_test "built-ins without a primitive" =
     CUInt.from(_:)
     CULong.from(_:)
     CULong.to_int()
+    Limit.debug
+    Limit.show
+    Monitor.debug
+    Monitor.show
     Mori.eval(_:caps:budget:)
     Net.only(hosts:)
     Sim.settle()
