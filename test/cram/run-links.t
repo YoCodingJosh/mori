@@ -182,6 +182,52 @@ reports it at once. Monitors are numbered in the order the run makes them.
   0
   0
 
+Any process can cancel a monitor, not only its watcher, and the `down` is taken back all
+the same. Here the watcher sleeps on a manual clock while the worker crashes, the main
+program cancels the monitor, and only then does the watcher wake.
+
+  $ cat > cancelled-elsewhere.mori <<'MORI'
+  > import std/time.{ManualClock}
+  > 
+  > actor Worker {
+  >   on fail() -> Bool {
+  >     panic("worn out")
+  >   }
+  > }
+  > 
+  > actor Watcher {
+  >   state seen: Int = 0
+  > 
+  >   on watch(_ w: Ref[Worker]) -> Monitor {
+  >     monitor(w)
+  >   }
+  > 
+  >   on block(_ clock: Clock) {
+  >     clock.sleep(for: 1s)
+  >   }
+  > 
+  >   on down(watch: Monitor, reason: ExitReason) {
+  >     seen += 1
+  >   }
+  > 
+  >   on seen() -> Int {
+  >     seen
+  >   }
+  > }
+  > 
+  > let watcher = spawn Watcher()
+  > let worker = spawn Worker()
+  > let m = watcher.watch(worker)
+  > let time = spawn ManualClock()
+  > watcher.block(time.clock())
+  > let _ = try worker.fail()
+  > demonitor(m)
+  > time.advance(by: 1s)
+  > print("#{watcher.seen()}")
+  > MORI
+  $ mori run cancelled-elsewhere.mori 2> /dev/null
+  0
+
 Only an actor with a `down` handler can monitor; the main program takes no messages at all.
 
   $ cat > main-monitor.mori <<'MORI'

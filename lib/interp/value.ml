@@ -43,6 +43,9 @@ and proc_ref = { run : int; pid : int; actor : string }
 and monitor_ref = {
   made_in : int;  (** the run's number, so another run's monitors are told apart, as refs are *)
   number : int;  (** its number in that run *)
+  watcher : int;
+      (** the process that watches, by number, whose mailbox a `down` it sent waits in until it is
+          handled or the monitor cancelled *)
 }
 (** A monitor, by the run that made it and its number there. *)
 
