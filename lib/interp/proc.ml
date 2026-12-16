@@ -55,7 +55,9 @@ and process = {
   mutable links : link list;  (** the links its life has made or been given, newest first *)
   mutable supervisor : link option;  (** the supervisor that restarts it, in that one's life *)
   mutable supervision : supervision option;  (** a supervisor's children and restarts *)
-  mutable watched_by : int list;  (** the monitors on its life, by number, oldest first *)
+  mutable watched_by : int list;
+      (** the monitors on its life, by number, newest first, so making one costs the same however
+          many there are. A cancelled one leaves the list *)
   mutable cause : (string * Mori_diag.Span.t option) option;
       (** when a link ended its life: why, as its crash says, and where the link was made *)
   mutable receiving : (unit -> unit) option;  (** wakes it when it waits for a message *)
@@ -118,8 +120,14 @@ and supervision = {
   mutable recent : int64 list;  (** when it made the latest ones, on the run's clock, oldest first *)
 }
 
-type monitor = { watcher : process; watcher_gen : int }
-(** A monitor (D0047): the life that asked for `down`. *)
+type monitor = {
+  watcher : process;
+  watcher_gen : int;
+  watched : process option;
+      (** the actor whose end it waits for, or [None] when that actor is out of reach or has ended,
+          so it fires at once *)
+}
+(** A monitor (D0047): the life that asked for `down`, and the life it watches. *)
 
 type exit = { sup : process; sup_gen : int; child : process; gen : int; reason : V.exit_reason }
 (** The end of [child]'s life [gen], which the life [sup_gen] of its supervisor [sup] has yet to act

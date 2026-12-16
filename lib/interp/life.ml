@@ -154,7 +154,8 @@ and close rt (p : Proc.process) reason ~keep =
           if alive c && supervised_by p ~gen c then linked_end rt c ~from:p.self ~site:None reason)
         sv.children)
     supervision;
-  List.iter (down rt reason) watched;
+  (* Oldest first, the order they were made in. *)
+  List.iter (down rt reason) (List.rev watched);
   Option.iter (end_plugin p reason) p.plugin
 
 (* [p], which belongs to [pl], has ended with [reason]. When [p] was running [pl]'s statements
@@ -327,11 +328,20 @@ let monitor (rt : Rt.t) ~at ref_ =
   | None -> V.crash at "the main program takes no messages, so it cannot monitor an actor");
   let id = s.next_monitor in
   s.next_monitor <- id + 1;
-  Hashtbl.replace s.monitors id { watcher = me; watcher_gen = me.gen };
+  (* One on an actor that has ended fires at once, through the table like any other. *)
+  let watch watched =
+    Hashtbl.replace s.monitors id { watcher = me; watcher_gen = me.gen; watched }
+  in
   (match Sched.target s ~at ref_ with
-  | _, Some ({ life = Alive; _ } as p) -> p.watched_by <- p.watched_by @ [ id ]
-  | _, Some { life = Ended reason; _ } -> down rt reason id
-  | _, None -> down rt V.Stopped id);
+  | _, Some ({ life = Alive; _ } as p) ->
+      watch (Some p);
+      p.watched_by <- id :: p.watched_by
+  | _, Some { life = Ended reason; _ } ->
+      watch None;
+      down rt reason id
+  | _, None ->
+      watch None;
+      down rt V.Stopped id);
   V.Monitor { made_in = s.run; number = id; watcher = me.pid }
 
 (* Whether [env] is the `down` of monitor [m]. *)
@@ -356,7 +366,14 @@ let demonitor (rt : Rt.t) ~at (m : V.monitor_ref) =
     List.iter (fun env -> Queue.push env p.mailbox) (List.rev kept)
   in
   if m.made_in = s.run then begin
-    Hashtbl.remove s.monitors m.number;
+    (match Hashtbl.find_opt s.monitors m.number with
+    | Some watch ->
+        Hashtbl.remove s.monitors m.number;
+        Option.iter
+          (fun (p : Proc.process) ->
+            p.watched_by <- List.filter (fun n -> n <> m.number) p.watched_by)
+          watch.watched
+    | None -> ());
     (* A `down` already sent waits in the watcher's mailbox, and the monitor has left the table. *)
     match Hashtbl.find_opt s.procs m.watcher with
     | Some watcher -> unsend watcher
