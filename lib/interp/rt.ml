@@ -194,6 +194,15 @@ let end_slice st =
   if made > 0 then
     List.iter (fun (pl : Proc.plugin) -> pl.spent <- pl.spent + made) (running_plugins st)
 
+(** Ends the running process's slice at its next call or loop step, without counting the steps it
+    has not made: a plugin whose memory has just gone over its budget stops there, not where its
+    slice would have ended (Sampling, D0086). *)
+let cut_slice st =
+  if st.budget > 1 then begin
+    st.given <- st.given - st.budget + 1;
+    st.budget <- 1
+  end
+
 (** The outermost plugin the running process belongs to that has used up a budget, and which. *)
 let exhausted st =
   List.fold_left
@@ -212,6 +221,22 @@ let yield_slice st =
   | None -> ());
   start_slice st (Proc.next_slice st.sched);
   if Proc.others_ready st.sched then Effect.perform (Proc.Suspend (fun wake -> wake ()))
+
+(** Charges about [bytes] to the running process's plugins before a primitive builds a value whose
+    size comes from an argument, not from values the program holds, such as [String.repeat]'s. A
+    plugin that could not hold it ends now, out of bytes, before anything is built (D0086). *)
+let reserve st bytes =
+  let over (pl : Proc.plugin) =
+    (Float.of_int pl.samples *. bytes_per_sample) +. bytes > Float.of_int pl.bytes
+  in
+  match List.find_opt over (List.rev (running_plugins st)) with
+  | Some pl ->
+      pl.stop Out_of_bytes;
+      raise V.Halted
+  | None -> ()
+
+(** Words as bytes, for [reserve]. *)
+let words n = n *. Float.of_int (Sys.word_size / 8)
 
 (** Counts one call or loop step, and lets other processes run once the running one has made its
     slice of them. Small enough to be inlined where every call counts. *)

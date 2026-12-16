@@ -157,6 +157,8 @@ let not_granted = { id = "E0103"; title = "capability not granted to evaluated c
 let eval_result =
   { id = "E0104"; title = "evaluated code that does not end with the type asked for" }
 
+let eval_function = { id = "E0105"; title = "a function asked of evaluated code" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -273,6 +275,7 @@ let all =
     deciding_pun;
     not_granted;
     eval_result;
+    eval_function;
     plain_string_braces;
     unreachable_arm;
     catch_all;

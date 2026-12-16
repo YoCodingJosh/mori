@@ -168,6 +168,7 @@ and value_of ctx (d : Def.t) ~span =
   | Some s ->
       let t, fresh = Env.instantiate_with ctx.env ~level:ctx.level s in
       Solve.bounds ctx ~span ~name:d.name fresh;
+      if Eval_call.is_eval d then Eval_call.check ctx ~span t;
       t
   | None -> (
       match d.kind with

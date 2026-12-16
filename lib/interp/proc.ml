@@ -68,6 +68,9 @@ and process = {
       (** the innermost plugin it belongs to (D0085): one `Mori.eval` started it, or a process that
           belongs to one spawned it *)
   mutable evaluating : plugin option;  (** the plugin it waits for in `Mori.eval` *)
+  mutable compiling : bool;
+      (** whether it is a plugin's process checking and compiling the plugin's code, whose memory is
+          the compiler's rather than the plugin's (Sampling) *)
 }
 
 and plugin = {
@@ -76,8 +79,6 @@ and plugin = {
   mutable spent : int;  (** the calls and loop steps its processes have made *)
   mutable samples : int;
       (** how many of the words sampled while its processes ran are still held (Sampling) *)
-  mutable compiling : bool;
-      (** whether its process is checking and compiling its code, whose memory is not its own *)
   outer : plugin option;  (** the plugin whose code started it, whose budget it counts against *)
   mutable members : process list;  (** its processes and its inner plugins', newest first *)
   mutable inner : plugin list;  (** the plugins its code started *)
@@ -205,6 +206,7 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~
     depth;
     plugin;
     evaluating = None;
+    compiling = false;
   }
 
 (** {1 Plugins} *)

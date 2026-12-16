@@ -193,6 +193,81 @@ A plugin may take exactly as many reductions as its budget allows: this loop tak
   500: Ok("done")
   501: Ok("done")
 
+A primitive that builds a value whose size an argument gives, such as `String.repeat`, a
+range's `to_list`, `to_fixed`, a `BigInt` power or a random string, charges it before building
+it, so a plugin that could not hold it runs out of bytes at once (D0086). A value that grows
+from one the plugin holds, as a doubled string does, is stopped by the sample that takes the
+plugin over its budget, without waiting for its slice to end. A range's `fold` steps through
+its numbers without building their list, so it holds nothing.
+
+  $ cat > sizes.mori <<'MORI'
+  > // Runs each plugin named on the command line, granted randomness, under one budget.
+  > let dir = env.fs.dir(".")
+  > let budget = Budget { reductions: 10_000_000, bytes: 16_000_000 }
+  > for path in env.args {
+  >   match dir.read(path) {
+  >     Ok(code) -> print("#{path}: #{Mori.eval[String](code, caps: [Random(env.random)], budget)}")
+  >     Err(e)   -> print("#{path}: #{e}")
+  >   }
+  > }
+  > MORI
+  $ cat > doubles.mori <<'MORI'
+  > var text = "x"
+  > for i in 0..<40 {
+  >   text = "#{text}#{text}"
+  > }
+  > "#{text.length()}"
+  > MORI
+  $ cat > repeats.mori <<'MORI'
+  > "ab".repeat(1_000_000_000_000)
+  > MORI
+  $ cat > lists.mori <<'MORI'
+  > let numbers = (0..<1_000_000_000_000).to_list()
+  > "#{numbers.length()}"
+  > MORI
+  $ cat > places.mori <<'MORI'
+  > let pi = 3.14159
+  > "#{pi.to_fixed(1_000_000_000_000)}"
+  > MORI
+  $ cat > power.mori <<'MORI'
+  > let big = 2.to_big_int() ** 1_000_000
+  > let huge = big ** 1_000_000
+  > "done"
+  > MORI
+  $ cat > code.mori <<'MORI'
+  > import std/random
+  > env.random.string(length: 1_000_000_000_000, from: random.UrlSafe)
+  > MORI
+  $ cat > folds.mori <<'MORI'
+  > "#{(1..=1_000_000).fold(0, { total, n -> total + n })}"
+  > MORI
+  $ mori run sizes.mori doubles.mori repeats.mori lists.mori places.mori power.mori code.mori folds.mori
+  doubles.mori: Err(OutOfBudget(16000000 bytes))
+  repeats.mori: Err(OutOfBudget(16000000 bytes))
+  lists.mori: Err(OutOfBudget(16000000 bytes))
+  places.mori: Err(OutOfBudget(16000000 bytes))
+  power.mori: Err(OutOfBudget(16000000 bytes))
+  code.mori: Err(OutOfBudget(16000000 bytes))
+  folds.mori: Ok("500000500000")
+
+Compile-time code's memory is the plugin's, as its time is: this constant keeps a million
+numbers while it is computed, though it gives only their count. What the compiler allocates
+while checking the plugin is not counted.
+
+  $ cat > hoards.mori <<'MORI'
+  > const count: Int = hoard().length()
+  > fn hoard() -> List[Int] {
+  >   var kept: List[Int] = []
+  >   for i in 0..<1_000_000 {
+  >     kept.append(i)
+  >   }
+  >   kept
+  > }
+  > "kept #{count} while compiling"
+  > MORI
+  $ mori run sizes.mori hoards.mori
+  hoards.mori: Err(OutOfBudget(16000000 bytes))
+
 The actors a plugin spawns belong to it, spend its budget, and stop when it ends, whether it
 gives a value, runs out of budget or has an actor crash. A plugin can give its caller an
 actor's reference, but by then the actor has stopped. The crash report of a plugin's actor
@@ -433,3 +508,52 @@ its call.
   crash: a budget's `reductions` must be at least 1, not 0
     at zero.mori:2:10
   [101]
+
+`T` cannot be a function or hold one (E0105, D0086): a function a plugin gave would run in
+its caller's process, outside its budget, with the capabilities granted to it. A type the
+caller defines may hold one, since no plugin can build it, and so may a type parameter.
+
+  $ cat > asks.mori <<'MORI'
+  > type Handler = { run: (Int) -> Int }
+  > 
+  > let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > let double: Result[(Int) -> Int, EvalError] = Mori.eval("{ n -> n * 2 }", caps: [], budget)
+  > let steps: Result[List[(String, (Int) -> Bool)], EvalError] = Mori.eval("[]", caps: [], budget)
+  > let handler = Mori.eval[Handler]("None", caps: [], budget)
+  > let names = Mori.eval[List[String]]("[]", caps: [], budget)
+  > 
+  > fn run[T](code: String) -> Result[T, EvalError] {
+  >   Mori.eval[T](code, caps: [], budget: Budget { reductions: 1_000, bytes: 1_000_000 })
+  > }
+  > MORI
+  $ mori check asks.mori
+  error[E0105]: `Mori.eval` cannot give `(Int) -> Int`, which is a function
+   --> asks.mori:4:52
+    |
+  4 | let double: Result[(Int) -> Int, EvalError] = Mori.eval("{ n -> n * 2 }", caps: [], budget)
+    |                                                    ^^^^
+    = note: a function a plugin gave would run in this process, outside the plugin's budget and with the capabilities granted to it (D0086)
+  
+  error[E0105]: `Mori.eval` cannot give `List[(String, (Int) -> Bool)]`, which holds a function
+   --> asks.mori:5:68
+    |
+  5 | let steps: Result[List[(String, (Int) -> Bool)], EvalError] = Mori.eval("[]", caps: [], budget)
+    |                                                                    ^^^^
+    = note: a function a plugin gave would run in this process, outside the plugin's budget and with the capabilities granted to it (D0086)
+  
+  [1]
+
+`Mori.eval` named as a value takes its `T` where it is named. When nothing fixes it there,
+it is a type parameter, which no function fits either.
+
+  $ cat > later.mori <<'MORI'
+  > let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > let later = Mori.eval
+  > let f: Result[(Int) -> Int, EvalError] = later("{ n -> n }", caps: [], budget)
+  > match f {
+  >   Ok(_)  -> print("got a function")
+  >   Err(e) -> print("#{e}")
+  > }
+  > MORI
+  $ mori run later.mori
+  Rejected([Diagnostic { line: 1, message: "the plugin must end with an `A`, not a `(_) -> _`" }])

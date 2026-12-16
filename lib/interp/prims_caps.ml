@@ -91,10 +91,11 @@ let entries : entry list =
         A3
           (fun _ length _ ->
             let rng = Lazy.force rt.st.random in
+            let length = max 0 (Int64.to_int (V.to_int length)) in
+            Rt.reserve rt.st (Float.of_int length);
             str
-              (String.init
-                 (max 0 (Int64.to_int (V.to_int length)))
-                 (fun _ -> url_safe.[Random.State.int rng (String.length url_safe)]))));
+              (String.init length (fun _ ->
+                   url_safe.[Random.State.int rng (String.length url_safe)]))));
     pure "Fs.dir(_:)"
       (A2 (fun _ path -> V.Handle (Dir { path = V.to_string path; writable = true })));
     pure "fs.Dir[ReadWrite].create()"

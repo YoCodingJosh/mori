@@ -110,8 +110,8 @@ type interpreter = { load : Comptime.load; prepare : Rt.t -> Mori_core.Ir.progra
 
 (* The plugin's process: it checks the code, then runs it, and the plugin ends with what came
    of that. *)
-let plugin_body (rt : Rt.t) (pl : Proc.plugin) ~(interp : interpreter) ~sources ~returns ~here given
-    code () =
+let plugin_body (rt : Rt.t) (pl : Proc.plugin) (p : Proc.process) ~(interp : interpreter) ~sources
+    ~returns ~here given code () =
   let st = rt.st in
   let checked =
     Pipeline.check ~load:interp.load ~rt
@@ -130,7 +130,7 @@ let plugin_body (rt : Rt.t) (pl : Proc.plugin) ~(interp : interpreter) ~sources 
         Rejected_with (List.map (problem src) (List.filter Diagnostic.is_error checked.diagnostics))
     | Some program -> (
         let main = interp.prepare { rt with granted = Some (env_value given) } program in
-        pl.compiling <- false;
+        p.compiling <- false;
         match Rt.catching rt main with Ok v -> Gave v | Error c -> Crashed_with c.message)
   in
   finish rt pl ~sources ending
@@ -158,7 +158,6 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
       bytes;
       spent = 0;
       samples = 0;
-      compiling = true;
       outer = caller.plugin;
       members = [];
       inner = [];
@@ -181,8 +180,11 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
       ~callees:(Array.make 16 0) ~depth:0 ()
   in
   Proc.join pl p;
+  (* Its memory is the compiler's until its code is compiled; its compile-time code runs in
+     processes of its own, whose memory is the plugin's. *)
+  p.compiling <- true;
   Hashtbl.replace s.procs pid p;
-  Sched.start s p (plugin_body rt pl ~interp ~sources ~returns ~here given (V.to_string code));
+  Sched.start s p (plugin_body rt pl p ~interp ~sources ~returns ~here given (V.to_string code));
   match await caller pl with
   | Gave v -> V.ok v
   | Rejected_with problems -> V.err (rejected problems)

@@ -95,10 +95,13 @@ let entries : entry list =
              V.of_option
                (Option.map (fun d -> V.Decimal d) (Decimal.of_string (String.trim (V.to_string s))))));
       pure "Decimal.places()" (A1 (fun d -> int (decimal d).places));
-      pure "Decimal.to_fixed(_:)"
-        (A2
-           (fun d n ->
-             str (Decimal.to_string (Decimal.round (decimal d) (max 0 (Int64.to_int (V.to_int n)))))));
+      with_rt "Decimal.to_fixed(_:)" (fun rt ->
+          A2
+            (fun d n ->
+              let places = max 0 (Int64.to_int (V.to_int n)) in
+              (* Its digits, as a number and then as text (D0086). *)
+              Rt.reserve rt.st (2.0 *. Float.of_int places);
+              str (Decimal.to_string (Decimal.round (decimal d) places))));
       pure "List[Decimal].sum()"
         (A1
            (fun xs ->

@@ -442,7 +442,8 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 - Checking and lowering moved from `bin/` into `Pipeline`, which `mori check` and `Mori.eval` share. `Comptime.run` takes the evaluator's `load` as an argument, so `Eval` can reach the checker without a cycle.
 - `mori check --plugin`, with `--grant` and `--returns TYPE`, checks a file as `Mori.eval` would, so E0103 and E0104 have cram tests without a host. `Range.fold` joined the prelude, as `docs/coverage.md` already promised, for plugin-sandbox's factorial plugin.
 - `test/cram/run-eval.t` shows the gate's cases, and `test/cram/check-plugin.t` the two new errors.
-- Left open: `Grant`'s `Dir(fs.Dir)` takes a `Dir[ReadWrite]`, so a host cannot grant a read-only directory. Josh suggests explicit read and write directories, as separate grants and perhaps lists of each; that change to D0049 needs a decision record. D0085's consequences list the budget's gaps, which have no chosen fix yet.
+- Left open: `Grant`'s `Dir(fs.Dir)` takes a `Dir[ReadWrite]`, so a host cannot grant a read-only directory. Josh suggests explicit read and write directories, as separate grants and perhaps lists of each; that change to D0049 needs a decision record.
+- After the gate, D0086 closed three of the budget's gaps that D0085 names. Primitives whose size an argument gives charge it before building, a memory sample over budget ends the slice at once, compile-time code's memory counts, and `Mori.eval`'s `T` cannot hold a function (E0105).
 
 ### M12 · The HTTP surface and the URL shortener
 

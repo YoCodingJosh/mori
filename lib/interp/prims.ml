@@ -279,11 +279,13 @@ let neg at (v : V.t) : V.t =
   | Duration n -> Duration (Num.neg at n)
   | v -> V.wrong "a number" v
 
-let pow at (a : V.t) (b : V.t) : V.t =
+let pow (rt : Rt.t) at (a : V.t) (b : V.t) : V.t =
   match (a, b) with
   | (Int _ | Wide _), (Int _ | Wide _) -> V.int64 (Num.pow at (V.to_int a) (V.to_int b))
   | Float x, (Int _ | Wide _) -> Float (Float.pow x (Int64.to_float (V.to_int b)))
-  | Big x, Int n when n >= 0 && n <= 1_000_000 -> Big (Z.pow x n)
+  | Big x, Int n when n >= 0 && n <= 1_000_000 ->
+      Rt.reserve rt.st (Float.of_int (Z.numbits x) *. Float.of_int n /. 8.0);
+      Big (Z.pow x n)
   | Big _, (Int _ | Wide _) -> V.crash at "BigInt power %Ld is out of range" (V.to_int b)
   | a, _ -> V.wrong "a number" a
 
@@ -323,17 +325,33 @@ let map_set = Vmap.set
 let map_of_pairs = Vmap.of_list
 let to_map = function V.Map m -> m | v -> V.wrong "a Map" v
 
-let range_list (v : V.t) =
-  match v with
-  | Range _ -> (
-      match V.range_ends v with
-      | None -> [||]
-      | Some (first, last) ->
-          Array.init
-            (Int64.to_int (Int64.sub last first) + 1)
-            (fun i -> V.int64 (Int64.add first (Int64.of_int i))))
-  | List xs -> Pvec.to_array xs
-  | v -> V.wrong "a range or a list" v
+(* How many numbers range [r] holds, as a float, since the count of `Int.min..=Int.max` is no
+   [Int]. *)
+let range_count r =
+  match V.range_ends r with
+  | Some (first, last) -> Int64.to_float last -. Int64.to_float first +. 1.0
+  | None -> 0.0
+
+(* Calls [f] with each of range [r]'s numbers in turn, without building their list, as `for`
+   does: through the last, never past it, which may be [Int]'s largest. *)
+let range_iter r f =
+  match V.range_ends r with
+  | None -> ()
+  | Some (first, last) ->
+      let rec from n =
+        f (V.int64 n);
+        if n <> last then from (Int64.succ n)
+      in
+      from first
+
+(* [f] of each of range [r]'s numbers, in order, in an array built at once. *)
+let range_init r f =
+  match V.range_ends r with
+  | None -> [||]
+  | Some (first, last) ->
+      Array.init
+        (Int64.to_int (Int64.sub last first) + 1)
+        (fun i -> f (V.int64 (Int64.add first (Int64.of_int i))))
 
 (* A stable sort by [key], which a [Ord] compares. *)
 let sorted_by rt xs key =
@@ -377,7 +395,7 @@ let entries : entry list =
       at "*" (fun at -> A2 (arith at `Mul));
       at "/" (fun at -> A2 (arith at `Div));
       at "%" (fun at -> A2 (arith at `Rem));
-      at "**" (fun at -> A2 (pow at));
+      rt_at "**" (fun rt at -> A2 (pow rt at));
       at "neg" (fun at -> A1 (neg at));
       pure "not" (A1 (fun v -> bool (not (V.to_bool v))));
       pure "==" (A2 (fun a b -> bool (Compare.equal a b)));
@@ -461,12 +479,14 @@ let entries : entry list =
         (A2 (fun s p -> bool (String.starts_with ~prefix:(V.to_string p) (V.to_string s))));
       pure "String.ends_with(_:)"
         (A2 (fun s p -> bool (String.ends_with ~suffix:(V.to_string p) (V.to_string s))));
-      pure "String.repeat(_:)"
-        (A2
-           (fun s n ->
-             str
-               (String.concat ""
-                  (List.init (max 0 (Int64.to_int (V.to_int n))) (fun _ -> V.to_string s)))));
+      with_rt "String.repeat(_:)" (fun rt ->
+          A2
+            (fun s n ->
+              let s = V.to_string s and n = max 0 (Int64.to_int (V.to_int n)) in
+              Rt.reserve rt.st
+                ((Float.of_int (String.length s) *. Float.of_int n)
+                +. Rt.words (3.0 *. Float.of_int n));
+              str (String.concat "" (List.init n (fun _ -> s)))));
       pure "String.replace(_:with:)"
         (A3 (fun s t r -> str (replace_all (V.to_string s) (V.to_string t) (V.to_string r))));
       pure "String.chars()" (A1 (fun s -> V.of_list (List.map str (scalars (V.to_string s)))));
@@ -482,12 +502,15 @@ let entries : entry list =
       pure "Float.sqrt()"
         (A1 (function V.Float f -> V.Float (Float.sqrt f) | v -> V.wrong "a Float" v));
       (* C's `%.*f` rounds the exact binary value to nearest, ties to even (coverage.md). *)
-      pure "Float.to_fixed(_:)"
-        (A2
-           (fun f n ->
-             match f with
-             | V.Float f -> str (Printf.sprintf "%.*f" (max 0 (Int64.to_int (V.to_int n))) f)
-             | v -> V.wrong "a Float" v));
+      with_rt "Float.to_fixed(_:)" (fun rt ->
+          A2
+            (fun f n ->
+              match f with
+              | V.Float f ->
+                  let places = max 0 (Int64.to_int (V.to_int n)) in
+                  Rt.reserve rt.st (Float.of_int places);
+                  str (Printf.sprintf "%.*f" places f)
+              | v -> V.wrong "a Float" v));
       rt_at "forall" (fun rt at ->
           A3
             (fun names sources body ->
@@ -673,16 +696,31 @@ let entries : entry list =
              match V.range_ends r with
              | Some (first, last) -> bool (n >= first && n <= last)
              | None -> bool false));
+      (* A range's methods step through its numbers. The two that build a list as long as the
+         range charge it to a running plugin first: a slot each, and for `to_list` a boxed
+         number too (D0086). *)
       with_rt "Range.map(_:)" (fun rt ->
-          A2 (fun r f -> V.list (Array.map (call1 rt f) (range_list r))));
+          A2
+            (fun r f ->
+              Rt.reserve rt.st (Rt.words (range_count r));
+              V.list (range_init r (call1 rt f))));
       with_rt "Range.filter(_:)" (fun rt ->
           A2
             (fun r f ->
-              V.of_list
-                (List.filter (fun x -> V.to_bool (call1 rt f x)) (Array.to_list (range_list r)))));
+              let out = ref [] in
+              range_iter r (fun n -> if V.to_bool (call1 rt f n) then out := n :: !out);
+              V.of_list (List.rev !out)));
       with_rt "Range.fold(_:_:)" (fun rt ->
-          A3 (fun r init f -> Array.fold_left (call2 rt f) init (range_list r)));
-      pure "Range.to_list()" (A1 (fun r -> V.list (range_list r)));
+          A3
+            (fun r init f ->
+              let acc = ref init in
+              range_iter r (fun n -> acc := call2 rt f !acc n);
+              !acc));
+      with_rt "Range.to_list()" (fun rt ->
+          A1
+            (fun r ->
+              Rt.reserve rt.st (Rt.words (3.0 *. range_count r));
+              V.list (range_init r Fun.id)));
       (* Maps. *)
       pure "Map.of"
         (An

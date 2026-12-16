@@ -64,7 +64,11 @@ let returns_type text =
       with
       | [ { body; _ } ] -> (
           match Mori_types.Ty.repr body with
-          | Fn ([ t ], _) -> Ok (t, c.resolved.main.path)
+          | Fn ([ t ], _) -> (
+              let here = c.resolved.main.path in
+              match Mori_types.Eval_call.cannot_give ~here t with
+              | Some message -> Error message
+              | None -> Ok (t, here))
           | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> Error "it is not a type")
       | _ -> Error "it is not a type")
 

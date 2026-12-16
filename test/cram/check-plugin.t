@@ -118,3 +118,13 @@ at a type it cannot read.
   $ mori check --plugin --returns Config answer.mori
   mori check: --returns Config: unknown type `Config`
   [1]
+
+`--returns` refuses a type `Mori.eval` cannot give, a function or a type that holds one
+(E0105).
+
+  $ mori check --plugin --returns '(Int) -> Int' answer.mori
+  mori check: --returns (Int) -> Int: `Mori.eval` cannot give `(Int) -> Int`, which is a function
+  [1]
+  $ mori check --plugin --returns 'List[(String, () -> Int)]' answer.mori
+  mori check: --returns List[(String, () -> Int)]: `Mori.eval` cannot give `List[(String, () -> Int)]`, which holds a function
+  [1]

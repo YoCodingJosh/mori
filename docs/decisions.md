@@ -1762,7 +1762,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0085 · How `Mori.eval` checks, runs and budgets a plugin
 
-- **Status:** accepted; Josh approved it at the M11 gate
+- **Status:** accepted; Josh approved it at the M11 gate; D0086 closes three of the gaps its
+  consequences name
 - **Context:** M11 runs D0049's `Mori.eval`. D0049 says what a plugin may name and what
   comes back, but leaves open what code a plugin may import, how `T` from the caller's
   program meets the plugin's types, where the plugin's compile-time code runs, which of a
@@ -1817,3 +1818,40 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   A function a plugin returns runs in its caller's process, outside any budget, with the
   capabilities the plugin had, and an actor a plugin returns has already stopped. Each call
   checks the standard modules the plugin imports again, which costs milliseconds.
+
+## D0086 · Closing three gaps in a plugin's budget
+
+- **Status:** accepted; Josh chose these fixes after the M11 gate
+- **Context:** D0085's consequences name gaps in what a plugin's budget bounds. A primitive
+  that builds a huge value, such as `"ab".repeat(1_000_000_000_000)`, ran before any check,
+  since budgets were compared only where slices end; so did a loop that doubles a string,
+  reaching 2^40 bytes in 40 steps of one slice. Compile-time code's memory went uncounted,
+  because the sampler skipped everything the plugin's process did while it was being
+  checked. And a function a plugin gave back ran in its caller's process, outside any
+  budget, with the plugin's capabilities.
+- **Decision:**
+  - A primitive whose result's size comes from an argument, not from values the program
+    holds, charges that size to the running plugins before building it: `String.repeat`,
+    a range's `map` and `to_list`, `Float.to_fixed` and `Decimal.to_fixed`, `BigInt`'s
+    `**`, and `random.Random.string`. A plugin that could not hold it ends with
+    `OutOfBudget` in bytes before anything is built.
+  - A range's `filter` and `fold` step through its numbers without building their list, as
+    `for` does, so folding over a million numbers holds nothing.
+  - A memory sample that takes a plugin over its budget ends the running slice at its next
+    call or loop step, without counting the steps it skips, so the plugin stops within one
+    allocation of its budget.
+  - Only what the plugin's own process allocates while its code is checked and compiled is
+    the compiler's. Its compile-time code runs in processes of its own, and their memory is
+    the plugin's, like their time.
+  - `Mori.eval[T]`'s `T` cannot be a function type or hold one, through tuples and type
+    arguments: E0105, at the call, once the item's types settle. A type the caller defines
+    may hold one, since no plugin can build it, and so may a type parameter. Where
+    `Mori.eval` is named as a value and generalized, its `T` is a type parameter, which no
+    function fits, so the plugin's own check refuses one there. `mori check --plugin
+    --returns` refuses a function type too.
+- **Consequences:** A plugin's memory is bounded to within about one allocation, and its
+  compile-time code by both budgets. A primitive whose size an argument gives must charge it,
+  which a new primitive of that kind must remember to do. A host that wants to run a
+  plugin's code more than once calls `Mori.eval` again, with a budget each time. The
+  estimate stays an estimate until Phase 3's per-actor heaps, and each call still checks
+  the standard modules the plugin imports again.
