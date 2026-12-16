@@ -1,6 +1,6 @@
 // Memory, not time: plugins that each give back a one-megabyte string, which the host drops
 // at once. The runtime once kept every result, so 80 of them held 122 MiB. Measure the
-// peak resident memory from outside, as `/usr/bin/time -f '%M'` reports it.
+// peak resident memory with GNU time (`/usr/bin/time -f '%M'`) or macOS `/usr/bin/time -l`.
 
 module Retention
 

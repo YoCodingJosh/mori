@@ -11,6 +11,9 @@ The [milestone plan](PLAN.md) tracks native code generation.
 
 ## Build and run
 
+On macOS with Homebrew, install GMP and pkg-config for Zarith with
+`brew install gmp pkgconf`.
+
 With [opam](https://opam.ocaml.org/) initialized, run these commands from the repository
 root to create a local switch and install the [locked dependencies](mori.opam.locked).
 

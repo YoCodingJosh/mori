@@ -3,14 +3,17 @@
 Ports of the three CPU benchmarks in
 [bddicken/languages](https://github.com/bddicken/languages), written as its original
 ("legacy") Python versions are: the input comes as command-line arguments and the result
-is printed. Four more measure the runtime's own work, [below](#the-runtimes-own-work).
+is printed. Four more measure [the runtime's own work](#the-runtimes-own-work).
+The [macOS results](#macos-on-apple-silicon) cover both groups.
 
 - `fibonacci.mori N`: the sum of `fibonacci(i)` for `1 <= i < N`, by naive recursion.
 - `loops.mori U [OUTER] [INNER]`: `OUTER` times (10,000 by default), `INNER` updates
   (100,000) of one list element, plus a random offset. `Random` draws only strings, so the
   offset is made from a random string's bytes.
 - `levenshtein.mori WORD...`: the least edit distance between any two words, and the
-  number of pairs compared. The repository's `levenshtein/input.txt` holds the words.
+  number of pairs compared. Save the upstream
+  [word list](https://raw.githubusercontent.com/bddicken/languages/main/levenshtein/input.txt)
+  as `input.txt` for the command below.
 
 test/cram/bench.t runs each on a small input so they keep working.
 
@@ -20,6 +23,7 @@ test/cram/bench.t runs each on a small input so they keep working.
 dune build --profile release
 ./_build/default/bin/main.exe run bench/fibonacci.mori 37
 ./_build/default/bin/main.exe run bench/loops.mori 40 1000 10000
+./_build/default/bin/main.exe run bench/levenshtein.mori $(tr -s '[:space:]' '\n' < input.txt | head -n 60)
 ./_build/default/bin/main.exe run bench/levenshtein.mori $(cat input.txt)
 ```
 
@@ -83,7 +87,10 @@ arguments, print what they did, and are timed from outside, as the others are.
 ./_build/default/bin/main.exe run bench/supervise.mori 8000
 ./_build/default/bin/main.exe run bench/search.mori 100000 2000
 ./_build/default/bin/main.exe run bench/monitor-churn.mori 8000
+# Linux (GNU time), peak resident memory in KiB
 /usr/bin/time -f '%M KiB' ./_build/default/bin/main.exe run bench/retention.mori 80
+# macOS, maximum resident set size in bytes
+/usr/bin/time -l ./_build/default/bin/main.exe run bench/retention.mori 80
 ```
 
 Wall-clock seconds, the best of three, on the machine above. The first column is the build
@@ -108,3 +115,30 @@ nothing takes 0.007 s, so the second column is mostly start-up.
 - **A plugin's result** stayed reachable from the scheduler's records after its caller had
   it, through the plugin's root process, its actors and an outer plugin's members. The
   caller now takes the result, and the records keep only that it was taken.
+
+## macOS on Apple silicon
+
+These runs used an Apple M4 Pro with 24 GiB of memory on macOS 27.2.1. Mori at
+`b1eedad` was built for arm64 with OCaml 5.5.2 and Dune's release profile.
+The times below are the best of three wall-clock measurements, including startup.
+CPython ran the same legacy programs as above, with matching loop sizes. The Linux
+tables use earlier builds on different hardware, so compare Mori with Python on
+the same machine.
+
+| Benchmark   | Input                     | Mori (s) | CPython 3.15.2 (s) |
+| ----------- | ------------------------- | -------: | -----------------: |
+| fibonacci   | 37                        |     1.77 |               2.59 |
+| loops       | 40, 100 × 100,000         |     0.49 |               0.24 |
+| loops       | 40, 1,000 × 10,000        |     0.54 |               0.24 |
+| loops       | 40, 10,000 × 1,000        |     0.65 |               0.21 |
+| levenshtein | First 60 words            |     0.61 |               0.51 |
+| levenshtein | All 88 words              |    41.51 |              29.19 |
+
+Both implementations found a minimum distance of 7 over all 7,656 ordered pairs.
+Mori's three full runs took 41.58, 41.51 and 47.34 seconds.
+
+With the runtime inputs above, `supervise` took 17.6 ms, `search` 8.7 ms and
+`monitor-churn` 6.9 ms. The 80 plugins in `retention` returned 80 MB in 0.40 s.
+Peak resident memory stayed close to 16 MiB as the number of plugins increased.
+The highest reading across three runs was 16.9 MiB for 20 plugins, 16.0 MiB for
+80 and 16.1 MiB for 320.

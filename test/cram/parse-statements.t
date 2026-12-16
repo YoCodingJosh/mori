@@ -231,6 +231,7 @@ and one whose block spans lines, or that has no brace after it, is left to the u
 
 Each fix opens a parenthesis before the call and closes one after its block.
 
-  $ mori parse --json heads.mori | grep -o '"replacement": *"[()]"' | tr -d ' ' | sort | uniq -c
-        4 "replacement":"("
-        4 "replacement":")"
+  $ mori parse --json heads.mori | grep -o '"replacement": *"[()]"' |
+  >   tr -d ' ' | sort | uniq -c | sed 's/^ *//'
+  4 "replacement":"("
+  4 "replacement":")"
