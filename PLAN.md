@@ -454,7 +454,7 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 
 **Gate:** url-shortener and http-retry match their `.out` files with `requires: phase4` removed.
 
-**Gate passed locally 2026-12-16**; done once CI passes on the pushed commits. Deviations and notes:
+**Done 2026-12-16.** CI passed on the gate's commits. Deviations and notes:
 - D0092, which Josh approved at the gate, settles what D0050 left open. A server listens on the loopback address only, so its `Net` must reach `localhost`, and each connection gets a process of its own that answers one request over HTTP/1.1 without TLS. A handler that crashes ends only its request, and the client gets 500. `Response` gains its headers, `http.Error` gains `Failed(String)`, and `Status` and `Error` show through written impls. A request without a timeout waits as long as the server takes.
 - The scheduler's idle wait is a `select` over the sockets processes wait on, bounded by the next timer, and while any process waits on one it polls before each choice. A socket belongs to a process and closes when its life or its run ends, so a plugin's server stops with the plugin. Looking up a host blocks every process.
 - A simulated run cannot use the network, since real timing would break its replay: starting a server or sending a request there crashes.
