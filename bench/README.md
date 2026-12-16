@@ -3,7 +3,7 @@
 Ports of the three CPU benchmarks in
 [bddicken/languages](https://github.com/bddicken/languages), written as its original
 ("legacy") Python versions are: the input comes as command-line arguments and the result
-is printed.
+is printed. Four more measure the runtime's own work, [below](#the-runtimes-own-work).
 
 - `fibonacci.mori N`: the sum of `fibonacci(i)` for `1 <= i < N`, by naive recursion.
 - `loops.mori U [OUTER] [INNER]`: `OUTER` times (10,000 by default), `INNER` updates
@@ -65,3 +65,46 @@ the third, so its column is from then.
 - **Taking turns costs little.** Since M8 every call and loop step counts towards the
   running process's slice, so a busy actor lets the others run. On fibonacci 37 that
   measured within 2% of the tuned column, inside the run-to-run noise.
+
+## The runtime's own work
+
+The M11 review measured four costs that a plain program never meets, each of which grew
+with the size of something that should not have mattered. They take their sizes as
+arguments, print what they did, and are timed from outside, as the others are.
+
+- `supervise.mori N`: spawns `N` workers, then starts one supervisor over all of them.
+- `search.mori LENGTH [SEARCHES]`: `SEARCHES` (2,000) calls of `any` over a list of
+  `LENGTH` numbers, each matching at the first element.
+- `monitor-churn.mori N`: one actor monitors another and cancels the monitor, `N` times.
+- `retention.mori N`: `N` plugins each give back a one-megabyte string, which is dropped
+  at once. It measures memory rather than time.
+
+```sh
+./_build/default/bin/main.exe run bench/supervise.mori 8000
+./_build/default/bin/main.exe run bench/search.mori 100000 2000
+./_build/default/bin/main.exe run bench/monitor-churn.mori 8000
+/usr/bin/time -f '%M KiB' ./_build/default/bin/main.exe run bench/retention.mori 80
+```
+
+Wall-clock seconds, the best of three, on the machine above. The first column is the build
+the review measured, `f7f175b`; the second is after its follow-ups. A program that does
+nothing takes 0.007 s, so the second column is mostly start-up.
+
+| Benchmark     | Input          | Before                 | After                 |
+| ------------- | -------------- | ---------------------- | --------------------- |
+| supervise     | 8,000          | 0.171                  | 0.019                 |
+| search        | 100,000, 2,000 | 0.793                  | 0.009                 |
+| monitor-churn | 8,000          | 0.098                  | 0.007                 |
+| retention     | 80             | 0.36 s, 122.6 MiB peak | 0.36 s, 15.2 MiB peak |
+
+- **Supervising** compared each child with every child before it, to drop a repeated one.
+  One pass with a table of the children seen keeps the first of each, in order, as
+  `RestForOne` needs.
+- **Searching** copied the whole list into an array before looking at it. `any`, `all`,
+  `find`, `contains` and `index_of` now walk the list in place and stop at their answer.
+- **Cancelling a monitor** left it in the list of the actor it watched, so each new
+  monitor was appended after every one made before. It now leaves the list, and a new one
+  goes at the front.
+- **A plugin's result** stayed reachable from the scheduler's records after its caller had
+  it, through the plugin's root process, its actors and an outer plugin's members. The
+  caller now takes the result, and the records keep only that it was taken.

@@ -1,0 +1,24 @@
+// Starting a supervisor over many children at once. The workers are spawned first, so most
+// of the time is the supervisor's: it once compared each child with all those before it to
+// drop repeats, which made 8,000 children take 0.16 s.
+
+module Supervise
+
+import std/supervisor.{Supervisor, OneForOne}
+
+actor Worker {
+  on ok() -> Bool {
+    true
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(n) = env.args.get(0)?.to_int() else { return Err("give a number") }
+  var pool: List[Ref[Actor]] = []
+  for _ in 0..<n {
+    pool.append(spawn Worker())
+  }
+  let supervisor = Supervisor.start(strategy: OneForOne, children: pool)
+  env.stdio.print("supervising #{pool.length()} workers, #{supervisor.restarts()} restarts")
+  Ok(())
+}

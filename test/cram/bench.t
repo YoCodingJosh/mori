@@ -9,3 +9,14 @@ working. With one outer iteration, `loops` adds no random offset.
   $ mori run levenshtein.mori kitten sitting saturday sunday
   times: 12
   min_distance: 3
+
+The runtime's own benchmarks print what they did, never how long it took.
+
+  $ mori run supervise.mori 50
+  supervising 50 workers, 0 restarts
+  $ mori run search.mori 100 5
+  found: 5
+  $ mori run monitor-churn.mori 50
+  cancelled: 50
+  $ mori run retention.mori 2
+  results: 2, bytes: 2000000

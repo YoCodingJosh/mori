@@ -1,0 +1,31 @@
+// Monitors made and cancelled in turn, all on one live actor. A cancelled monitor once
+// stayed in the list of the actor it watched, so each new one cost as much as all those
+// before it.
+
+module MonitorChurn
+
+actor Worker {
+  on ok() -> Bool {
+    true
+  }
+}
+
+actor Watcher {
+  on churn(_ worker: Ref[Worker], _ n: Int) -> Int {
+    var cancelled = 0
+    for _ in 0..<n {
+      demonitor(monitor(worker))
+      cancelled += 1
+    }
+    cancelled
+  }
+
+  on down(watch: Monitor, reason: ExitReason) {}
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(n) = env.args.get(0)?.to_int() else { return Err("give a number") }
+  let watcher = spawn Watcher()
+  env.stdio.print("cancelled: #{watcher.churn(spawn Worker(), n)}")
+  Ok(())
+}

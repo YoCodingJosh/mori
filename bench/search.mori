@@ -1,0 +1,17 @@
+// Searches that stop early: `any` over a long list whose first element matches, again and
+// again. A search once copied the whole list before looking at it, so each cost as much as
+// the list was long, however soon it matched.
+
+module Search
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(length) = env.args.get(0)?.to_int() else { return Err("give a number") }
+  let searches = env.args.get(1)?.to_int() ?? 2_000
+  let values = (0..<length).to_list()
+  var found = 0
+  for _ in 0..<searches {
+    if (values.any { it == 0 }) { found += 1 }
+  }
+  env.stdio.print("found: #{found}")
+  Ok(())
+}
