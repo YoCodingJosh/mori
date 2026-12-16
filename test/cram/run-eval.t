@@ -268,6 +268,54 @@ while checking the plugin is not counted.
   $ mori run sizes.mori hoards.mori
   hoards.mori: Err(OutOfBudget(16000000 bytes))
 
+A plugin keeps nothing of what it gave once its caller has it, even when its actors' records
+outlive it. So a plugin that runs others and drops what they give holds none of it, and 160
+results of a megabyte each fit a budget of 16.
+
+  $ cat > megabyte.mori <<'MORI'
+  > "0123456789abcdef".repeat(62_500)
+  > MORI
+  $ cat > megabyte-actor.mori <<'MORI'
+  > actor Echo {
+  >   on ok() -> Bool {
+  >     true
+  >   }
+  > }
+  > let _ = (spawn Echo()).ok()
+  > "0123456789abcdef".repeat(62_500)
+  > MORI
+  $ cat > dropper.mori <<'MORI'
+  > // Runs each plugin 80 times and drops what it gives.
+  > let budget = Budget { reductions: 1_000, bytes: 16_000_000 }
+  > var given: List[String] = []
+  > for path in ["megabyte.mori", "megabyte-actor.mori"] {
+  >   let code = match env.dir.read(path) {
+  >     Ok(text) -> text
+  >     Err(e)   -> panic("#{e}")
+  >   }
+  >   var count = 0
+  >   for _ in 1..=80 {
+  >     count += match Mori.eval[String](code, caps: [], budget) {
+  >       Ok(_)  -> 1
+  >       Err(_) -> 0
+  >     }
+  >   }
+  >   given.append("#{path} gave #{count}")
+  > }
+  > given.join(", ")
+  > MORI
+  $ cat > drops.mori <<'MORI'
+  > let dir = env.fs.dir(".")
+  > let code = match dir.read("dropper.mori") {
+  >   Ok(text) -> text
+  >   Err(e)   -> panic("#{e}")
+  > }
+  > let budget = Budget { reductions: 1_000_000, bytes: 16_000_000 }
+  > print("#{Mori.eval[String](code, caps: [Dir(dir)], budget)}")
+  > MORI
+  $ mori run drops.mori
+  Ok("megabyte.mori gave 80, megabyte-actor.mori gave 80")
+
 The actors a plugin spawns belong to it, spend its budget, and stop when it ends, whether it
 gives a value, runs out of budget or has an actor crash. A plugin can give its caller an
 actor's reference, but by then the actor has stopped. The crash report of a plugin's actor

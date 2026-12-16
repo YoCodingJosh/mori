@@ -98,6 +98,10 @@ and ending =
   | Out_of_reductions
   | Out_of_bytes
   | Stopped_with_caller
+  | Taken
+      (** what is left once its caller has its ending (Sandbox.await). Its processes' records
+          outlive it, in the run's table and in outer plugins' members, and point back at it, so it
+          must not keep the value it gave *)
 
 and link = { other : process; gen : int; site : Mori_diag.Span.t option }
 (** A link to [other]'s life [gen] (D0047), made at [site] by a call to `link`, or by a supervisor.

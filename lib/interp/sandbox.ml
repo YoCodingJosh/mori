@@ -135,13 +135,17 @@ let plugin_body (rt : Rt.t) (pl : Proc.plugin) (p : Proc.process) ~(interp : int
   in
   finish rt pl ~sources ending
 
-(* Waits in the caller until [pl] ends, and gives how. *)
+(* Waits in the caller until [pl] ends, and takes how, leaving [Taken] in its place: the
+   records of the plugin's processes outlive it, so a value it kept would never be freed. *)
 let await (caller : Proc.process) (pl : Proc.plugin) =
   caller.evaluating <- Some pl;
   if Option.is_none pl.ended then Effect.perform (Proc.Suspend (fun wake -> pl.waiter <- Some wake));
   caller.evaluating <- None;
   match pl.ended with
-  | Some ending -> ending
+  | Some Taken -> Ice.fail "Sandbox.await: the plugin's ending was taken already"
+  | Some ending ->
+      pl.ended <- Some Taken;
+      ending
   | None -> Ice.fail "Sandbox.await: woken before the plugin ended"
 
 (** Checks and runs [code] as `Mori.eval[T]` does, where [returns] is [T] as module [here] writes
@@ -192,6 +196,7 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
   | Out_of_reductions -> V.err (out_of_budget (limit "Reductions" reductions))
   | Out_of_bytes -> V.err (out_of_budget (limit "Bytes" bytes))
   | Stopped_with_caller -> Ice.fail "Sandbox.evaluate: the caller saw its own end"
+  | Taken -> Ice.fail "Sandbox.evaluate: the plugin's ending was taken before its caller had it"
 
 (** The code of `Mori.eval`'s primitive at [at], whose values are the code, the grants and the
     budget. *)
