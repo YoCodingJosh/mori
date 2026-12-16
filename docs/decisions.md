@@ -1978,7 +1978,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0092 · How std/http runs over local sockets
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it at the M12 gate, and suggested a simulated
+  network for later, so that `simulate` can test servers and clients from a seed
 - **Context:** M12 runs D0050's surface, so url-shortener and http-retry match their
   `.out` files. D0050 names the functions and two errors, and leaves open where a server
   listens and who may serve, how a request reaches the scheduler without blocking the
