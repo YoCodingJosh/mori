@@ -311,4 +311,18 @@ so they keep showing the code as reviewed. Since then:
     exponent is exact within 1,000 places ([D0090](../../decisions.md)).
 - **Monitor churn.** `a5fbe27` removes a cancelled monitor from the watched actor's list. The
   [churn workload](perf/monitor-churn.mori) went from 86 ms to 0.8 ms.
-- The usability suggestions remain open.
+- **Usability.** The README and the corpus guide were already updated in `baf7345`. Since then:
+  - `db6fb6c`: a failing run prints a replay command with its file and arguments, and a
+    script's run suggests `mori run --seed`, which is new.
+  - `32f3577`: E0089 says a handler declared `-> ()` returns `()`, and offers a result
+    type as well as removing the keyword.
+  - `6627172`: a trailing block in a head is E0107, which teaches D0003 and offers to put
+    the call in parentheses, instead of two unrelated errors.
+  - `ecbea0e`: `query def` finds the method or handler a call chose.
+  - `2fc0d1f`: `mori run` says when a file has nothing to run, and how to run its tests.
+  - `d45befc`: D0048, `Sim.settle` and the README say that settling does not check actors
+    survived, and show a link and a monitor.
+  - `a22b4de`: a script that ends on a cast is warning W0005, which `send` silences
+    ([D0091](../../decisions.md), awaiting Josh).
+  - Not done: the corpus still casts without `send`. Its programs follow the design's
+    listings, so changing them is for Josh to decide.
