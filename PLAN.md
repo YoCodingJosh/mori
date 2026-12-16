@@ -1,6 +1,6 @@
 # Mori — Foundation Plan
 
-The foundation covers Phases 0 and 1 of the design: a corpus of 26 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check. Phase 2 follows in milestones M9 onward, after M8 below.
+The foundation covers Phases 0 and 1 of the design: a corpus of 26 real programs, then an OCaml front end and interpreter that runs them. Claude Code works through nine milestones, M0 to M8, and each one ends at a gate the test suite can check. Phase 2 follows in milestones M9 to M12, after M8 below, and Phase 3 in M13 onward.
 
 Read `docs/design.md` for the language itself and `CLAUDE.md` for the working rules.
 
@@ -468,6 +468,84 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 Every corpus program but zlib-crc runs and matches its `.out`, a planted race reproduces from its seed, and CI is green.
 
 **Passed 2026-12-16.** zlib-crc is the only program still marked `requires:`, and `test/cram/run-corpus.t` runs the other 25. M9's planted race in `test/cram/simulate.t` replays from its seed, and CI passed on `c8bb37a`. The design's own gate, "the URL shortener runs, and a planted race reproduces from its seed", is part of this one.
+
+## Phase 3: native backend
+
+The design's Phase 3 is "Mori IR with Perceus reference counting, then C code generation and the M:N scheduler. C FFI, bindgen, unsafe blocks and release builds", with the gate "a benchmark set runs within 3x of equivalent C". `mori build` lowers a program to C and compiles it with the system's C compiler, and the binary runs without OCaml.
+
+The interpreter stays. It is the design's dev tier without the bytecode, and it still runs `mori run`, `mori test` and every simulation. Both tiers start from Core, so a built binary must print what `mori run` prints, and a differential test checks that over the corpus and the benchmarks. Core stays backend-neutral: what only the C backend needs happens below it.
+
+A new stage, `lib/native`, sits beside `lib/interp` after `lib/core` and imports neither. It lifts closures to top-level functions, inserts reference counting and emits C. The runtime that the C links against is C11 in `runtime/`, and `mori` carries its sources inside the binary, as it carries the error pages for `mori explain`, so the toolchain stays one file.
+
+### Open questions for Josh
+
+These change what Phase 3 promises, so they wait for Josh. None blocks M13 or M14.
+
+| Question | The conflict | Recommendation |
+| --- | --- | --- |
+| How much of the corpus must run natively? | The design's gate names only benchmarks, but it also promises both tiers behave the same. 13 of the 26 programs use regex, and others need JSON, `Decimal`, `BigInt` or HTTP, which the interpreter takes from OCaml libraries. The design puts "standard library for http, json, regex and time" in Phase 4. | Every program but plugin-sandbox, as M15 to M18's gates. The corpus is the only broad check that the tiers agree, and porting what it uses is much less than Phase 4's standard library. Regexes are literals the checker already parses, so the backend compiles each to C and needs no regex library. |
+| Can a native binary call `Mori.eval`? | D0049 says the C backend must embed the checker and interpreter, and both are OCaml. | Not in Phase 3. `mori build` rejects a program that calls it and suggests `mori run`. Linking the front end in through OCaml's `-output-obj` would work, but it would put a tracing GC into binaries the design promises have none. |
+| Does the dev tier get a bytecode VM? | The design's dev tier is a bytecode VM with a REPL and hot reload. Phase 3's list does not name it. | No. The tree-walking interpreter stays the dev tier until hot reload needs more. |
+| Does native code run simulations? | `simulate` replays a seed only on one thread with simulated time. | No. `mori test` keeps running on the interpreter. The native scheduler keeps a `pick` seam, as the interpreter's does, so seeded native runs can come later. |
+| May the runtime be C? | CLAUDE.md allows C in `native/` only for standard-library performance or FFI, and only with a decision record. | Yes, with a record in M13. The runtime is the target's, not the compiler's, so it lives in `runtime/` and `native/` stays for the compiler's own stubs. Josh's M9 answer already puts work stealing in C. |
+
+### M13 · Reference counting and C for the pure core
+
+This milestone builds the backend end to end for programs with one process that need only numbers, strings, lists, ranges and the types they declare.
+
+- `lib/native` lifts each lambda to a top-level function of its captured values, turns join points into labels and self tail calls into jumps (D0020), and emits one C file.
+- Reference counting follows Perceus: each value is dropped right after its last use, a branch drops what it leaves unused, and a `var`'s old value is dropped when it is assigned. Reuse and borrowing wait for M14.
+- A value is one machine word. An `Int` that fits in 63 bits is tagged, as in the interpreter, and anything else points to a block whose header holds its count and tag. Records, tuples, constructors and closures are blocks of fields; a list is a counted array, which an update changes in place when nothing else holds it.
+- The runtime counts live blocks, and a test build checks that none is left when the program ends. CI builds the native tests with AddressSanitizer and UndefinedBehaviorSanitizer.
+- Overflow, division by zero and `panic` crash with the interpreter's message on standard error. With one process, a crash ends the program.
+- `mori build FILE` writes the C and the runtime to a temporary directory and compiles them with `$CC`, or `cc`. `--emit-c` prints the generated C. A program that uses something the backend lacks gets a diagnostic naming it, never a C compiler error.
+
+**Gate:** fibonacci, loops and levenshtein, and hello, shapes and game-of-life, print the same built as run; their binaries free every block; the sanitizers report nothing; and a program using a missing primitive gets the new diagnostic.
+
+### M14 · Reuse and the benchmark gate
+
+- Perceus reuse: a match that takes apart a value nothing else holds builds its result in the same memory. Drops are specialized by constructor, so freeing a cell does not ask its type.
+- Parameters a function only reads are borrowed, so passing a list down a recursion costs no count.
+- `bench/c/` holds a C version of each of the three CPU benchmarks, written as plainly as the Mori, and the bench README gains a column for `mori build`.
+
+**Gate:** each CPU benchmark's binary runs within 3× of its C version at `-O2`, on Linux, measured as the README measures; the M13 gate still holds.
+
+### M15 · The standard library in C
+
+- The prelude's primitives that single-process corpus programs use: strings and bytes, maps, `show` and the derives, `Decimal`, `BigInt`, JSON, files, `env` and standard input.
+- Each regex literal compiles to a C matcher at build time.
+- A crash prints the calls it was inside, shaped as D0073 shapes the interpreter's.
+
+**Gate:** every corpus program with one process gives its `.out` built as run.
+
+### M16 · FFI and release builds
+
+- `extern "C"` and `unsafe` as D0054 settles them: the C types, `Ptr[T]`, `bytes.ptr()`, and linking each `from` library. `mori run` on a program with `extern` says it needs `mori build`.
+- `mori bindgen header.h` writes declarations for the functions whose types it can map and lists those it skipped.
+- `mori build --release` optimizes and strips `dbg`; overflow checks stay.
+
+**Gate:** zlib-crc's binary gives its `.out` with `requires: phase3` removed, and `mori bindgen` on `zlib.h` writes the declaration zlib-crc shows.
+
+### M17 · Native actors on one thread
+
+- Each process runs on a stack of its own with a guard page, and switching between them is a few instructions of assembly for x86-64 and arm64. A process that waits parks; its thread runs another, so no function is colored.
+- The generated code counts reductions at calls and loop back edges, so a busy actor yields.
+- Each actor owns its heap, so counts stay non-atomic. A message moves when the sender holds it alone and is copied otherwise.
+- Mailboxes, calls and their deadlines, casts, tasks, links, monitors and supervisors behave as D0081, D0084 and D0087 settle them.
+
+**Gate:** rate-limiter, kv-store, job-queue and traffic-light give their `.out` built as run, and so do built versions of the cases in `run-actors.t` and `run-links.t`.
+
+### M18 · The M:N scheduler and sockets
+
+- One scheduler thread per core, each with its own run queue, stealing work when idle. Blocking FFI calls and name lookups run on a separate pool, as BEAM's dirty schedulers do.
+- `Bytes` and `String` values large enough to share between actors carry atomic counts.
+- Sockets wait in the platform's poller (epoll or kqueue), and std/http's server and client work as D0092 settles them.
+
+**Gate:** url-shortener and http-retry give their `.out` built; the actor programs give the same output on one thread and on all of them; and a stress test of 100,000 actors messaging across threads is clean under ThreadSanitizer.
+
+### Phase 3 gate
+
+The CPU benchmarks run within 3× of their C versions, every corpus program but plugin-sandbox gives its `.out` built as run, and CI is green.
 
 ## Testing strategy
 
