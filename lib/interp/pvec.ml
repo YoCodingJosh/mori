@@ -144,6 +144,13 @@ let iter f v =
   walk v.root;
   Array.iter f v.tail
 
+let exists f v =
+  let rec walk = function
+    | Leaf items -> Array.exists f items
+    | Branch children -> Array.exists walk children
+  in
+  walk v.root || Array.exists f v.tail
+
 let fold_left f init v =
   let acc = ref init in
   iter (fun x -> acc := f !acc x) v;

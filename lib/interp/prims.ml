@@ -616,7 +616,7 @@ let entries : entry list =
       with_rt "List.all(_:)" (fun rt ->
           A2 (fun xs f -> bool (Array.for_all (fun x -> V.to_bool (call1 rt f x)) (V.to_list xs))));
       with_rt "List.any(_:)" (fun rt ->
-          A2 (fun xs f -> bool (Array.exists (fun x -> V.to_bool (call1 rt f x)) (V.to_list xs))));
+          A2 (fun xs f -> bool (Pvec.exists (fun x -> V.to_bool (call1 rt f x)) (V.to_vec xs))));
       with_rt "List.fold(_:_:)" (fun rt ->
           A3 (fun xs init f -> Array.fold_left (call2 rt f) init (V.to_list xs)));
       pure "List.enumerate()"

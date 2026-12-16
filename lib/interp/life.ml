@@ -355,9 +355,15 @@ let supervise (rt : Rt.t) ~at (me : Proc.process) strategy children =
     | r, None -> V.crash at "%s belongs to a run that has ended" (V.ref_text r)
   in
   let children =
-    List.fold_left
-      (fun kept c -> if List.memq c kept then kept else kept @ [ c ])
-      [] (List.map check children)
+    let seen = Hashtbl.create 16 in
+    List.filter
+      (fun (c : Proc.process) ->
+        if Hashtbl.mem seen c.pid then false
+        else begin
+          Hashtbl.add seen c.pid ();
+          true
+        end)
+      (List.map check children)
   in
   let sv : Proc.supervision = { strategy; children; restarts = 0; recent = [] } in
   me.supervision <- Some sv;

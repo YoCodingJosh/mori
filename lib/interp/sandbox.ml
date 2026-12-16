@@ -183,7 +183,7 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
   (* Its memory is the compiler's until its code is compiled; its compile-time code runs in
      processes of its own, whose memory is the plugin's. *)
   p.compiling <- true;
-  Hashtbl.replace s.procs pid p;
+  (* Only actors have a Ref. The plugin root need not stay in the process table. *)
   Sched.start s p (plugin_body rt pl p ~interp ~sources ~returns ~here given (V.to_string code));
   match await caller pl with
   | Gave v -> V.ok v
