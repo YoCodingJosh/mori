@@ -12,12 +12,14 @@ message of the protocols it declares, and `down` when it monitors (D0047).
   >   state items: Map[String, String] = %{}
   >   on get(_ key: String) -> String? { items.get(key) }
   >   on put(_ key: String, value: String) { items[key] = value }
+  >   on clear() -> () { items = %{} }
   > }
   > actor Room {
   >   on join(_ member: Ref[Actor]) { monitor(member) }
   > }
   > let store = spawn Store()
   > let saved = try store.put("a", value: "b")
+  > let cleared = async store.clear()
   > let size = try "forest".length()
   > MORI
   $ mori check actors.mori
@@ -30,27 +32,39 @@ message of the protocols it declares, and `down` when it monitors (D0047).
     = help: add the handlers
   
   error[E0092]: `Room` monitors an actor, but has no `down` handler
-    --> actors.mori:12:35
+    --> actors.mori:13:35
      |
-  12 |   on join(_ member: Ref[Actor]) { monitor(member) }
+  13 |   on join(_ member: Ref[Actor]) { monitor(member) }
      |                                   ^^^^^^^ monitored here
      = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it (D0047)
      = help: add the handler
   
   error[E0089]: `put` returns nothing, so `try` has no reply to wait for
-    --> actors.mori:15:13
+    --> actors.mori:16:13
      |
    9 |   on put(_ key: String, value: String) { items[key] = value }
      |      --- declared without `->`
-  15 | let saved = try store.put("a", value: "b")
+  16 | let saved = try store.put("a", value: "b")
      |             ^^^^
      = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
+     = note: to wait until `put` is handled, give it a result, such as `-> Bool`, and keep `try`
      = help: remove `try`
   
-  error[E0090]: `try` needs a message to an actor
-    --> actors.mori:16:16
+  error[E0089]: `clear` returns nothing, so `async` has no reply to wait for
+    --> actors.mori:17:15
      |
-  16 | let size = try "forest".length()
+  10 |   on clear() -> () { items = %{} }
+     |                 -- returns `()`
+  17 | let cleared = async store.clear()
+     |               ^^^^^^
+     = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
+     = note: to wait until `clear` is handled, give it a result, such as `-> Bool`, and keep `async`
+     = help: remove `async`
+  
+  error[E0090]: `try` needs a message to an actor
+    --> actors.mori:18:16
+     |
+  18 | let size = try "forest".length()
      |                ^^^^^^^^^^^^^^^^^ not a message
      = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)` (D0041)
      = help: remove `try`

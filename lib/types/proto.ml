@@ -29,6 +29,7 @@ type handler = {
   params : Ty.t list;
   result : Ty.t;  (** [()] for a handler that returns nothing, which a send casts to *)
   site : Span.t;  (** its name *)
+  result_site : Span.t option;  (** its result type, if written after [->] *)
 }
 (** A handler, or a protocol's message: what a [Ref] accepts (D0041). *)
 

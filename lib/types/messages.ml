@@ -120,9 +120,19 @@ let result (ctx : Ctx.t) ~(op : Ast.message_op option) ~(span : Span.t) ~(operan
         (Diagnostic.error Codes.no_reply keyword_span
            (Printf.sprintf "`%s` returns nothing, so `%s` has no reply to wait for" h.name
               (keyword op))
-           ~labels:[ Diagnostic.label h.site "declared without `->`" ]
+           ~labels:
+             [
+               (match h.result_site with
+               | Some written -> Diagnostic.label written "returns `()`"
+               | None -> Diagnostic.label h.site "declared without `->`");
+             ]
            ~notes:
-             [ "a handler that returns nothing is sent to as a cast, which never replies (D0041)" ]
+             [
+               "a handler that returns nothing is sent to as a cast, which never replies (D0041)";
+               Printf.sprintf
+                 "to wait until `%s` is handled, give it a result, such as `-> Bool`, and keep `%s`"
+                 h.name (keyword op);
+             ]
            ~fixes:
              [
                Diagnostic.fix

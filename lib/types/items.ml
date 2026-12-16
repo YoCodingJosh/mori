@@ -196,6 +196,7 @@ let handler_of (env : Env.t) (h : handler) : Proto.handler =
         h.params;
     result = (match h.result with Some t -> Annot.type_expr env t | None -> Ty.unit);
     site = h.handler_name.span;
+    result_site = Option.map (fun (t : type_expr) -> t.span) h.result;
   }
 
 let member_handlers (ms : member list) =

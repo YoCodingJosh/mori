@@ -1989,6 +1989,7 @@ let g = f.get("k")
     10 | let c = async s.put("k", value: "v")
        |         ^^^^^^
        = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
+       = note: to wait until `put` is handled, give it a result, such as `-> Bool`, and keep `async`
        = help: remove `async`
 
     error[E0090]: `send` needs a message to an actor

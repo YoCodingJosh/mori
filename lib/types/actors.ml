@@ -128,6 +128,7 @@ let down_handler (env : Env.t) ~(site : Span.t) : Proto.handler =
     names = [ "watch"; "reason" ];
     params = [ prelude "Monitor"; prelude "ExitReason" ];
     result = Ty.unit;
+    result_site = None;
     site;
   }
 
