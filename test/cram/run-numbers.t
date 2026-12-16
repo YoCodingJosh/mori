@@ -60,13 +60,16 @@ when the context asks (D0031).
 
 `json.decode` keeps each number's digits until it knows the type: a `Decimal` keeps its
 places, a `BigInt` every digit, and a `UInt64` its whole range. A sized integer that does
-not fit is an error, never a wrapped value.
+not fit is an error, never a wrapped value. A `Decimal`'s exponent moves its point, every
+digit kept, by at most 1,000 places (D0090).
 
   $ cat > exact.mori <<'MORI'
   > import std/json
   > let amount = 1000000000000000.01d
   > print("#{json.decode[Decimal](json.encode(amount))} #{json.decode[Decimal]("0.10")}")
-  > print("#{json.decode[Decimal]("1.5e2")}")
+  > for text in ["1.5e2", "1000000000000000.01e0", "1e-9", "-2.50E-3", "1e1001"] {
+  >   print("#{text} -> #{json.decode[Decimal](text)}")
+  > }
   > print("#{json.decode[BigInt]("123456789012345678901234567890")}")
   > let max: UInt64 = 18446744073709551615
   > print("#{json.decode[UInt64](json.encode(max))}")
@@ -78,7 +81,11 @@ not fit is an error, never a wrapped value.
   > MORI
   $ mori run exact.mori
   Ok(1000000000000000.01) Ok(0.10)
-  Ok(150.0)
+  1.5e2 -> Ok(150)
+  1000000000000000.01e0 -> Ok(1000000000000000.01)
+  1e-9 -> Ok(0.000000001)
+  -2.50E-3 -> Ok(-0.00250)
+  1e1001 -> Err(expected a Decimal, found a number whose exponent is outside -1000 to 1000)
   Ok(123456789012345678901234567890)
   Ok(18446744073709551615)
   -1 -> Err(expected UInt64, found a number outside it)

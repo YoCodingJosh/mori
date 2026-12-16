@@ -391,7 +391,8 @@ to provide. Each entry names its first user.
   written. (csv-to-json, inventory) A tuple is an array of its elements, in order, and `()`
   is `[]`; decoding one checks the array's length first. A map is an object whose members
   its keys name, in the map's order; its keys must be `JsonKey`, which `String` and the
-  integer types are, an integer key named by its digits (D0076).
+  integer types are, an integer key named by its digits (D0076). Decoding fails when two
+  member names spell one key, as `"1"` and `"01"` do, naming both (D0090).
 - `json.from_value[T: Json](_ value: Value) -> Result[T, Error]`. It checks record fields in
   declaration order and reports the first problem as `year: expected an integer, found a
   string` or `year: missing`. A `Float` field accepts an integer; unknown fields are
@@ -400,9 +401,10 @@ to provide. Each entry names its first user.
 - `json.decode[T: Json](_ text: String) -> Result[T, Error]` parses, then converts as
   `from_value` does. (url-shortener) It keeps each number's digits until it knows the type,
   so a `Decimal` keeps its places, a `BigInt` every digit, and a `UInt64` its whole range;
-  `from_value` gets the `Int` or `Float` that `parse` made. A `Decimal` written with an
-  exponent, as `1.5e2`, is read through a `Float`. A sized integer that does not fit fails
-  with `expected UInt8, found a number outside it`.
+  `from_value` gets the `Int` or `Float` that `parse` made. A `Decimal`'s exponent moves
+  its point, every digit kept, so `1.5e2` is `150` and `1e-9` is `0.000000001`, and fails
+  beyond 1,000 places (D0090). A sized integer that does not fit fails with
+  `expected UInt8, found a number outside it`.
 
 ### Other capabilities
 

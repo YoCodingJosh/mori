@@ -213,3 +213,22 @@ key's name is its digits, and decoding reads it back with the key type's own che
   {"300": true} -> Err(300: expected UInt8, found a number outside it)
   {"seven": true} -> Err(seven: expected an integer as the member's name)
   {"7": 1} -> Err(7: expected a boolean, found an integer)
+
+Two member names can spell one integer key, as "1" and "01" do. Neither is dropped in
+silence: the second is an error that names both (D0090). A name written twice is one member
+of the object `json.parse` reads, and the last value written is the member's.
+
+  $ cat > respelled.mori <<'MORI'
+  > import std/json
+  > for text in ["{\"1\": \"oak\", \"2\": \"ash\", \"01\": \"elm\"}", "{\"1\": \"oak\", \"1\": \"elm\"}"] {
+  >   let trees: Result[Map[Int, String], json.Error] = json.decode(text)
+  >   print("#{text} -> #{trees}")
+  > }
+  > let nested: Result[Map[String, Map[Int64, Bool]], json.Error] =
+  >   json.decode("{\"a\": {\"7\": true, \"-0\": true, \"0\": false}}")
+  > print("#{nested}")
+  > MORI
+  $ mori run respelled.mori
+  {"1": "oak", "2": "ash", "01": "elm"} -> Err(01: expected each key once, found the same key as "1")
+  {"1": "oak", "1": "elm"} -> Ok({1: "elm"})
+  Err(a.0: expected each key once, found the same key as "-0")

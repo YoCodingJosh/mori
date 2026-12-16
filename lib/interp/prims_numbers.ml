@@ -14,21 +14,42 @@ let number_text = function
   | V.Con { tag = 3; args = [| Str raw |]; _ } -> Some raw
   | _ -> None
 
+(* How far an exponent may move a [Decimal]'s point, so a short text such as [1e999999999]
+   cannot ask for a billion digits (D0090). Floats reach about 10^308. *)
+let max_shift = 1_000
+
+(* A JSON number's text as a [Decimal], every digit kept. An exponent moves the point, so
+   [1.5e2] is [150] and [1e-9] is [0.000000001]. A text that is not a finite number, which a
+   [Float] in a `json.Value` can give, is [Error] with what was found; an exponent beyond
+   [max_shift] is [Error] saying so. *)
+let decimal_of_json text =
+  let not_finite () = Error (Printf.sprintf "expected a finite number, found %s" text) in
+  let beyond () =
+    Error
+      (Printf.sprintf "expected a Decimal, found a number whose exponent is outside -%d to %d"
+         max_shift max_shift)
+  in
+  let exponent e =
+    let digits = match e.[0] with '-' | '+' -> String.sub e 1 (String.length e - 1) | _ -> e in
+    if digits = "" || not (String.for_all (fun c -> c >= '0' && c <= '9') digits) then None
+    else
+      (* Digits too many for an int are beyond any shift allowed. *)
+      Some (Option.value (int_of_string_opt e) ~default:max_int)
+  in
+  match String.index_from_opt (String.lowercase_ascii text) 0 'e' with
+  | None -> ( match Decimal.of_string text with Some d -> Ok d | None -> not_finite ())
+  | Some i -> (
+      let mantissa = String.sub text 0 i
+      and e = String.sub text (i + 1) (String.length text - i - 1) in
+      match (Decimal.of_string mantissa, if e = "" then None else exponent e) with
+      | Some d, Some n when -max_shift <= n && n <= max_shift -> Ok (Decimal.shift d n)
+      | Some _, Some _ -> beyond ()
+      | Some _, None | None, (Some _ | None) -> not_finite ())
+
 (* A JSON integer as the sized integer [s], called [name] in errors. The range is checked on
    the number as written: [Num.fits] takes any bit pattern for a [UInt64], whose values
    above [Int]'s range are negative [int64]s, so [-1] must not reach it. A [UInt64] above
    that range arrives as a raw number (Json_rt.of_raw). *)
-(* A JSON number's text as a [Decimal], every digit kept. One written with an exponent, as
-   [1.5e2], goes through a [Float], since an exponent such as [1e999999999] would ask for a
-   billion digits. *)
-let decimal_of_json text =
-  match Decimal.of_string text with
-  | Some d -> Some d
-  | None -> (
-      match float_of_string_opt text with
-      | Some f when Float.is_finite f -> Decimal.of_string (Num.float_text f)
-      | Some _ | None -> None)
-
 let sized_of_json name (s : Mori_core.Ir.sized) j =
   let outside () = Json_rt.outside name in
   match (s, j) with
@@ -113,8 +134,11 @@ let entries : entry list =
       pure "Decimal.from_json"
         (A1
            (fun j ->
-             match Option.bind (number_text j) decimal_of_json with
-             | Some d -> V.ok (V.Decimal d)
+             match number_text j with
+             | Some text -> (
+                 match decimal_of_json text with
+                 | Ok d -> V.ok (V.Decimal d)
+                 | Error message -> V.err (Json_rt.error message))
              | None -> Json_rt.expected "a number" j));
       pure "BigInt.to_json" (A1 big_int_to_json);
       pure "BigInt.from_json" (A1 big_int_of_json);

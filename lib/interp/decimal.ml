@@ -41,6 +41,12 @@ let round d n =
 
 let max_places = 20
 
+(** [d] times [10^n], every digit kept: the point moves [n] places right, or left when [n] is
+    negative, and a whole number keeps no places. *)
+let shift d n =
+  if n <= d.places then { d with places = d.places - n }
+  else { units = Z.mul d.units (scale (n - d.places)); places = 0 }
+
 (** [a / b]: the larger count of places, or more if the exact quotient needs them, up to
     [max_places]; [None] when [b] is zero. *)
 let div a b =

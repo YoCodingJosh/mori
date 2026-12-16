@@ -1926,3 +1926,27 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Nothing a simulated run does changes the run that started it, except
   through values it returns. A test that wants an outer actor's answer inside a
   simulation awaits it before the simulation starts.
+
+## D0090 · Respelled JSON keys fail, and a Decimal's exponent is exact
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** D0076 reads an integer key from its member's name, but left open what
+  happens when two names give one key. `{"1": "oak", "01": "elm"}` decoded as a
+  `Map[Int, String]` gave `{1: "elm"}`, dropping one member in silence. Separately, a
+  `Decimal` written with an exponent was read through a `Float`, so
+  `1000000000000000.01e0` lost its cents, and `1e-9` failed with "expected a number, found
+  a number", because the `Float`'s own text had an exponent too. JavaScript writes small
+  numbers such as `1e-7` that way. The M11 review found both (docs/reviews/m11, finding 8).
+- **Decision:**
+  - When a member's name gives a key that an earlier member's name gave, decoding fails
+    at the second, naming the first: `01: expected each key once, found the same key as
+    "1"`. A name written twice in the text is still one member of the object that
+    `json.parse` reads, whose value is the last written, as in JavaScript and Python.
+  - A `Decimal`'s exponent moves its point, and every digit is kept: `1.5e2` is `150`,
+    `1.50e1` is `15.0` and `1e-9` is `0.000000001`. An exponent outside -1,000 to 1,000
+    fails with `expected a Decimal, found a number whose exponent is outside -1000 to
+    1000`, so a short text such as `1e999999999` cannot ask for a billion digits. A
+    `Float` reaches about 10^308, well inside the bound.
+- **Consequences:** No member of a JSON object is dropped in silence by decoding to a map.
+  Every finite number a `Float` can write decodes as the `Decimal` it means, without a
+  `Float`'s rounding. `json.decode[Decimal]("1.5e2")` gives `150`, not `150.0`.

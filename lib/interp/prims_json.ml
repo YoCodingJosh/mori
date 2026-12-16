@@ -96,12 +96,24 @@ let entries : entry list =
             match v with
             | V.Con { tag = 6; args = [| Map m |]; _ } -> (
                 let entries = Vmap.to_list m in
+                (* Each key's member name so far, since two names can spell one key, as "1"
+                   and "01" do; the second is an error rather than a silent overwrite (D0090). *)
+                let named = ref Vmap.empty in
                 let entry (name, value) =
                   match key_of_member rt kd name with
                   | V.Con { tag = 0; args = [| key |]; _ } -> (
-                      match from_json rt vd value with
-                      | V.Con { tag = 0; args = [| value |]; _ } -> V.ok (V.Tuple [| key; value |])
-                      | e -> e)
+                      match Vmap.find !named key with
+                      | Some first ->
+                          V.err
+                            (J.error
+                               (Printf.sprintf "expected each key once, found the same key as %S"
+                                  (V.to_string first)))
+                      | None -> (
+                          named := Vmap.set !named key name;
+                          match from_json rt vd value with
+                          | V.Con { tag = 0; args = [| value |]; _ } ->
+                              V.ok (V.Tuple [| key; value |])
+                          | e -> e))
                   | e -> e
                 in
                 let names = List.map (fun (k, _) -> V.to_string k) entries in
