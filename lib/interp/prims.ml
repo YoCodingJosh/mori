@@ -450,7 +450,7 @@ let entries : entry list =
                       fields =
                         [|
                           V.Handle Fs;
-                          V.Handle Net;
+                          V.Handle (Net { hosts = None });
                           V.Handle Clock;
                           V.Handle Random;
                           V.Handle Stdio;
@@ -760,7 +760,7 @@ let table =
     Smap.empty
     (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries
    @ Prims_sigils.entries @ Prims_numbers.entries @ Prims_actors.entries @ Simulate.entries
-   @ Sandbox.entries)
+   @ Sandbox.entries @ Prims_http.entries)
 
 (** {1 Direct code}
 

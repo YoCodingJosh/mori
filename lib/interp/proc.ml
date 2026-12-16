@@ -149,6 +149,23 @@ type sleeper = {
 }
 (** A process asleep on a manual clock until the clock reaches [until]. *)
 
+type socket = {
+  fd : Unix.file_descr;
+  holder : process;  (** the process whose end closes it, if nothing has closed it before *)
+  mutable closed : bool;
+}
+(** A socket a process holds open (D0092). The record, not the descriptor, names it, since the
+    system gives a closed descriptor's number to the next socket it opens. *)
+
+type io_wait = {
+  socket : socket;
+  writing : bool;  (** whether it waits to write; otherwise to read, or to accept *)
+  ready : unit -> unit;  (** wakes the process *)
+  waiter : process;
+  waiter_gen : int;
+}
+(** A process waiting until a socket is ready, in life [waiter_gen]. *)
+
 (** How a run chooses and keeps time. *)
 type mode =
   | Plain of { started : float }
@@ -178,6 +195,8 @@ type t = {
       (** a simulated run's crash reports, newest first, shown only if the run fails *)
   mutable running : process option;  (** the process running now *)
   mutable plugins : plugin list;  (** the plugins started in the run, newest first *)
+  mutable io : io_wait list;  (** the processes waiting for a socket, newest first *)
+  mutable sockets : socket list;  (** the sockets its processes hold open, newest first *)
 }
 
 let create ~run ?outer mode =
@@ -198,6 +217,8 @@ let create ~run ?outer mode =
     held = [];
     running = None;
     plugins = [];
+    io = [];
+    sockets = [];
   }
 
 let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~depth () =

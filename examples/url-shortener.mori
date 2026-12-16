@@ -1,4 +1,3 @@
-// requires: phase4
 // url-shortener: the design's example, end to end. A store actor holds the links, each
 // request runs in its own process, and `route` cannot touch files or stdout because it is
 // never handed them. Given the argument `demo`, `main` serves on a port the system picks

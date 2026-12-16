@@ -1,4 +1,5 @@
-// The HTTP surface the corpus uses (D0050). Phase 4 designs the full module.
+// The HTTP surface the corpus uses (D0050, D0092), over plain sockets with no TLS. Phase 4
+// designs the full module.
 
 module Http
 
@@ -18,21 +19,51 @@ pub type Method =
 pub type Request = { method: Method, path: String, body: String } derive(Eq, Show)
 
 /// A status code, which shows as `404 Not Found`.
-pub type Status = { code: Int } derive(Eq, Show)
+pub type Status = { code: Int } derive(Eq)
 
-pub type Response = { status: Status, body: String } derive(Eq, Show)
+/// Shows the code and its reason phrase, or only the code when it has no standard phrase.
+impl Show for Status {
+  fn show(self) -> String {
+    match reason(self.code) {
+      Some(phrase) -> "#{self.code} #{phrase}"
+      None         -> "#{self.code}"
+    }
+  }
+}
 
-/// Why a request failed. Shows as `timed out after 250ms` or `not allowed: example.com`.
+/// The standard reason phrase for a status code, such as `Not Found` for 404.
+fn reason(_ code: Int) -> String?
+
+/// A response, with its headers in order. A server adds `Content-Length` and
+/// `Connection` when it sends one.
+pub type Response = { status: Status, headers: List[(String, String)], body: String } derive(
+  Eq,
+  Show,
+)
+
+/// Why a request failed. Shows as `timed out after 250ms`, `not allowed: example.com`, or
+/// what `Failed` says, such as `could not connect to localhost:9: connection refused`.
 pub type Error =
   | TimedOut(Duration)
   | NotAllowed(String)
-  derive(Eq, Show)
+  | Failed(String)
+  derive(Eq)
+
+impl Show for Error {
+  fn show(self) -> String {
+    match self {
+      TimedOut(after)  -> "timed out after #{after}"
+      NotAllowed(host) -> "not allowed: #{host}"
+      Failed(why)      -> why
+    }
+  }
+}
 
 pub type Server
 pub type Client
 
-/// Serves in the background, each request in its own process. Port 0 asks the system for
-/// a free one.
+/// Serves on `localhost` in the background, each request in its own process. Port 0 asks
+/// the system for a free one. `net` must reach `localhost`.
 pub fn Server.start(_ net: Net, port: Int, handler: (Request) -> Response) -> Result[Server, Error]
 
 /// Serves until the program ends.
@@ -75,5 +106,11 @@ pub fn Client.post(self, _ url: String, json: Map[String, String]) -> Result[Res
 
 pub fn Client.post(self, _ url: String, body: String) -> Result[Response, Error]
 
-/// The value of the header `name`, in any case.
-pub fn Response.header(self, _ name: String) -> String?
+/// The value of the first header called `name`, in any case.
+pub fn Response.header(self, _ name: String) -> String? {
+  let wanted = name.lower()
+  for (key, value) in self.headers {
+    return Some(value) if key.lower() == wanted
+  }
+  None
+}

@@ -407,7 +407,8 @@ let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~member
       | Some _ | None -> ())
   | Some d -> not_protocol env d protocol_span ~where:"`impl P for T` implements a protocol `P`"
 
-(* `derive(P)` on a type: the type implements [P] when its parameters do (D0034). Step 6
+(* `derive(P)` on a type: the type implements [P] when its parameters do (D0034), except that
+   `derive(IntoResponse)` needs only what it shows its fields with, `Show` (D0050). Step 6
    checks the fields. *)
 let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name list) =
   match Hashtbl.find_opt m.types type_name.text with
@@ -423,13 +424,17 @@ let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name lis
                   (* The impl the derive expanded into registers itself (D0034). *)
                   ()
               | Some ({ kind = Protocol; _ } as p) ->
+                  let needed =
+                    if p.name = "IntoResponse" && p.module_path = "std/prelude" then env.known.show
+                    else p
+                  in
                   let impl : Proto.impl =
                     {
                       protocol = p;
                       params = decl.params;
                       target = Decl.self_type decl;
                       args = [];
-                      requires = List.map (fun q -> (q, p)) decl.params;
+                      requires = List.map (fun q -> (q, needed)) decl.params;
                       source = Derived n.span;
                       package_std = m.std;
                     }

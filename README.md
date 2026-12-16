@@ -5,8 +5,9 @@ It combines ML-style values and pattern matching with isolated actors. Code gets
 access to IO through capabilities passed to it, such as a clock or a directory handle.
 
 The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
-run and test Mori programs today. Actors run on a single-threaded scheduler. The
-[milestone plan](PLAN.md) tracks HTTP support and native code generation.
+run and test Mori programs today. Actors run on a single-threaded scheduler, and
+std/http serves and sends requests over plain HTTP, each request in a process of its own.
+The [milestone plan](PLAN.md) tracks native code generation.
 
 ## Build and run
 
@@ -98,6 +99,8 @@ the behavior under test.
 - [rate-limiter](examples/rate-limiter.mori) uses a manual clock to control time.
 - [plugin-sandbox](examples/plugin-sandbox.mori) runs scripts with `Mori.eval`, explicit
   capabilities and resource budgets.
+- [url-shortener](examples/url-shortener.mori) is the design's web service. Run it with
+  `demo` to play a client against its own server, or without to serve on port 8080.
 - The [design](docs/design.md), [grammar](docs/grammar.md) and [decision records](docs/decisions.md)
   explain the language. See the [benchmarks](bench/README.md) for performance measurements.
 

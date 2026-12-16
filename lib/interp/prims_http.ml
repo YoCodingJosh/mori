@@ -1,0 +1,321 @@
+(* std/http's primitives (D0050, D0092), and `Net.only`.
+
+   A server listens on the loopback address, so its `Net` must reach `localhost`. Its own
+   process accepts connections, and each connection gets a process of its own, which reads
+   one request, calls the handler, sends the answer and closes the connection. A handler
+   that crashes ends only its request's process: the crash is reported as an actor's is,
+   and the client gets 500 Internal Server Error.
+
+   A client is the `Net` it was made from. Its request runs in the caller's process, which
+   waits while others run, and fails with `NotAllowed` before anything is sent to a host the
+   `Net` does not reach. A timeout covers the whole exchange, from looking up the host to
+   the last byte of the answer.
+
+   The network's timing is real, so a simulated run, which must replay exactly from its seed,
+   cannot use it (D0083). *)
+
+open Prim
+module V = Value
+module W = Http_wire
+
+(** {1 Values} *)
+
+let status code = V.Record { type_name = "Status"; fields = [| V.Int code |] }
+
+let response ~code ~headers body =
+  V.Record
+    {
+      type_name = "Response";
+      fields =
+        [|
+          status code;
+          V.of_list (List.map (fun (k, v) -> V.Tuple [| V.Str k; V.Str v |]) headers);
+          V.Str body;
+        |];
+    }
+
+let text_type = ("Content-Type", "text/plain; charset=utf-8")
+let json_type = ("Content-Type", "application/json")
+
+(* A text answer whose body is its reason phrase, as the runtime's own answers are. *)
+let plain code = response ~code ~headers:[ text_type ] (Option.value (W.reason code) ~default:"")
+
+let wire_of_plain code =
+  { W.code; fields = [ text_type ]; text = Option.value (W.reason code) ~default:"" }
+
+(* std/http's Error, numbered as std/http declares it. *)
+let timed_out ns = V.Con { tag = 0; name = "TimedOut"; args = [| V.Duration ns |] }
+let not_allowed host = V.Con { tag = 1; name = "NotAllowed"; args = [| V.Str host |] }
+let failed why = V.Con { tag = 2; name = "Failed"; args = [| V.Str why |] }
+
+(* std/http's Method, numbered as std/http declares it. A server receives whatever method a
+   client sends; one outside the list is `Other`, in capitals (D0050). *)
+let method_value name =
+  let name = String.uppercase_ascii name in
+  let known = [ "GET"; "POST"; "PUT"; "PATCH"; "DELETE"; "HEAD"; "OPTIONS" ] in
+  match List.find_index (String.equal name) known with
+  | Some tag ->
+      V.Con { tag; name = String.capitalize_ascii (String.lowercase_ascii name); args = [||] }
+  | None -> V.Con { tag = 7; name = "Other"; args = [| V.Str name |] }
+
+let request_value (r : W.request) =
+  V.Record { type_name = "Request"; fields = [| method_value r.meth; V.Str r.path; V.Str r.body |] }
+
+(* A handler's [Response] as the wire carries it, or why it cannot go. *)
+let wire_of_response = function
+  | V.Record
+      { type_name = "Response"; fields = [| Record { fields = [| code |]; _ }; headers; body |] } ->
+      let code = Int64.to_int (V.to_int code) in
+      let headers =
+        Array.to_list
+          (Array.map
+             (fun h ->
+               match V.elements 2 h with
+               | [| k; v |] -> (V.to_string k, V.to_string v)
+               | _ -> Mori_diag.Ice.fail "Prims_http: a header is not a pair")
+             (V.to_list headers))
+      in
+      if W.valid_status code then Ok { W.code; fields = headers; text = V.to_string body }
+      else
+        Error
+          (Printf.sprintf "the handler's answer has status %d, but statuses run from 100 to 599"
+             code)
+  | v -> V.wrong "a Response" v
+
+let response_of_wire (r : W.response) = response ~code:r.code ~headers:r.fields r.text
+
+(** {1 Reach} *)
+
+let net_of = function V.Handle (Net n) -> n | v -> V.wrong "a Net" v
+
+let reaches (n : V.net) host =
+  match n.hosts with None -> true | Some hosts -> List.mem (String.lowercase_ascii host) hosts
+
+(* A `Net` that reaches only [hosts], and only those [n] reached already. *)
+let only (n : V.net) hosts =
+  let hosts = List.map String.lowercase_ascii hosts in
+  V.Handle (Net { hosts = Some (List.filter (reaches n) hosts) })
+
+let refuse_simulated (rt : Rt.t) ~at what =
+  if Proc.simulated rt.st.sched then
+    V.crash at
+      "%s cannot run in a simulated run: the network's timing is real, so a seed could not replay \
+       it"
+      what
+
+(** {1 Serving} *)
+
+type server = {
+  listener : Proc.socket;
+  port : int;
+  mutable failure : string option;  (** why it stopped serving, if it was not stopped *)
+  mutable waiting : (unit -> unit) list;  (** what wakes the processes in `Server.listen` *)
+}
+
+(* The answer to one request, from the handler, or 500 if it crashed. *)
+let handle (rt : Rt.t) handler (r : W.request) =
+  let report message =
+    Life.report rt (Printf.sprintf "crash handling %s %s: %s\n" r.meth r.path message)
+  in
+  match Rt.catching rt (fun () -> Rt.call rt handler [| request_value r |]) with
+  | Error c ->
+      report (Trace.report ~position:(Rt.where rt.st) ~bottom:Main c);
+      wire_of_plain 500
+  | Ok v -> (
+      match wire_of_response v with
+      | Ok w -> w
+      | Error why ->
+          report why;
+          wire_of_plain 500)
+
+(* A request's process: reads the request on [socket], answers it, and closes the connection. A
+   client that goes away gets nothing. *)
+let answer (rt : Rt.t) handler socket =
+  let s = rt.st.sched in
+  let complete text ~ended:_ =
+    match W.read_request text with
+    | Ok r -> Ok (Option.map (fun r -> `Request r) r)
+    | Error code -> Ok (Some (`Refuse code))
+  in
+  let send w = ignore (Sockets.send s socket (W.response_text w) ~deadline:None) in
+  Fun.protect
+    ~finally:(fun () -> Sched.close_socket s socket)
+    (fun () ->
+      match Sockets.receive s socket ~deadline:None ~complete with
+      | Error _ -> ()
+      | Ok (`Refuse code) -> send (wire_of_plain code)
+      | Ok (`Request r) -> send (handle rt handler r))
+
+(* The server's process: accepts each connection and starts a process to answer it, until the
+   server stops or the system refuses to accept. *)
+let serve (rt : Rt.t) (sv : server) handler =
+  let s = rt.st.sched in
+  let rec loop () =
+    match Sockets.accept s sv.listener with
+    | Ok None -> ()
+    | Ok (Some fd) ->
+        let socket = ref None in
+        let p =
+          Life.start_process rt ~name:"request" (fun () -> Option.iter (answer rt handler) !socket)
+        in
+        socket := Some (Sched.hold s p fd);
+        loop ()
+    | Error why ->
+        sv.failure <-
+          Some
+            (Printf.sprintf "the server on port %d stopped accepting connections: %s" sv.port why);
+        Sched.close_socket s sv.listener
+  in
+  loop ();
+  let waiting = sv.waiting in
+  sv.waiting <- [];
+  List.iter (fun wake -> wake ()) waiting
+
+(* Starts serving [handler] on [port], or says why it cannot. *)
+let start (rt : Rt.t) ~at net port handler =
+  refuse_simulated rt ~at "a server";
+  let s = rt.st.sched in
+  let port = V.to_int port in
+  if not (reaches (net_of net) "localhost") then Error (not_allowed "localhost")
+  else if Int64.compare port 0L < 0 || Int64.compare port 65535L > 0 then
+    Error (failed (Printf.sprintf "%Ld is not a port: ports run from 0 to 65535" port))
+  else
+    let server = ref None in
+    let acceptor =
+      Life.start_process rt ~name:"server" (fun () ->
+          Option.iter (fun sv -> serve rt sv handler) !server)
+    in
+    match Sockets.listen s ~holder:acceptor (Int64.to_int port) with
+    | Error why -> Error (failed why)
+    | Ok (listener, port) ->
+        let sv = { listener; port; failure = None; waiting = [] } in
+        server := Some sv;
+        let stop () = Sched.close_socket s listener in
+        Ok (sv, V.Handle (Server { serving = acceptor.self; port; stop }))
+
+let server_of = function V.Handle (Server sv) -> sv | v -> V.wrong "a Server" v
+
+(* Serves until the server can serve no more, which only the system's refusal causes. *)
+let listen (rt : Rt.t) ~at net port handler =
+  match start rt ~at net port handler with
+  | Error e -> V.err e
+  | Ok (sv, _) -> (
+      Effect.perform (Proc.Suspend (fun wake -> sv.waiting <- wake :: sv.waiting));
+      match sv.failure with Some why -> V.err (failed why) | None -> V.ok V.Unit)
+
+(** {1 Requests} *)
+
+(* Sends one request and reads its answer, within [timeout] nanoseconds if one is given. *)
+let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
+  refuse_simulated rt ~at "a request";
+  let s = rt.st.sched in
+  let url = V.to_string url in
+  match W.target url with
+  | Error why -> V.err (failed (Printf.sprintf "`%s` %s" url why))
+  | Ok t when not (reaches (net_of client) t.host) -> V.err (not_allowed t.host)
+  | Ok t -> (
+      let place = Printf.sprintf "%s:%d" t.host t.port in
+      let deadline = Option.map (fun ns -> Int64.add (Sched.now s) ns) timeout in
+      let exchange socket =
+        match Sockets.send s socket (W.request_text ~meth t ~headers ~body) ~deadline with
+        | Error (Failed why) ->
+            Error (Sockets.Failed (Printf.sprintf "could not send to %s: %s" place why))
+        | Error Timed_out -> Error Timed_out
+        | Ok () -> (
+            match Sockets.receive s socket ~deadline ~complete:W.read_response with
+            | Error (Failed why) ->
+                Error (Sockets.Failed (Printf.sprintf "the answer from %s %s" place why))
+            | (Error Timed_out | Ok _) as r -> r)
+      in
+      let outcome =
+        match Sockets.connect s ~host:t.host ~port:t.port ~deadline with
+        | Error e -> Error e
+        | Ok socket ->
+            Fun.protect ~finally:(fun () -> Sched.close_socket s socket) (fun () -> exchange socket)
+      in
+      match (outcome, timeout) with
+      | Ok r, _ -> V.ok (response_of_wire r)
+      | Error Timed_out, Some ns -> V.err (timed_out ns)
+      | Error Timed_out, None -> Mori_diag.Ice.fail "Prims_http.fetch: timed out with no deadline"
+      | Error (Failed why), _ -> V.err (failed why))
+
+let duration = function V.Duration ns -> ns | v -> V.wrong "a Duration" v
+
+(* The body `post(json:)` sends: a JSON object of the map's strings. *)
+let json_body m =
+  match m with
+  | V.Map m ->
+      Json_rt.to_text
+        (Prims_json.object_of
+           (List.map (fun (k, v) -> (k, Json_rt.con 4 "String" v)) (Vmap.to_list m)))
+  | v -> V.wrong "a Map" v
+
+let result = function Ok v -> V.ok v | Error e -> V.err e
+
+let entries : entry list =
+  [
+    pure "Net.only(hosts:)"
+      (A2 (fun n hosts -> only (net_of n) (Array.to_list (Array.map V.to_string (V.to_list hosts)))));
+    pure "http.reason(_:)"
+      (A1 (fun code -> V.of_option (Option.map str (W.reason (Int64.to_int (V.to_int code))))));
+    (* Responses. *)
+    with_rt "http.Response.created(json:)" (fun rt ->
+        A2
+          (fun d v ->
+            response ~code:201 ~headers:[ json_type ] (Json_rt.to_text (Prims_json.to_json rt d v))));
+    pure "http.Response.redirect(_:)"
+      (A1 (fun url -> response ~code:302 ~headers:[ ("Location", Prims_sigils.text_of url) ] ""));
+    pure "http.Response.not_found()" (A0 (fun () -> plain 404));
+    pure "http.Response.text(_:)"
+      (A1 (fun body -> response ~code:200 ~headers:[ text_type ] (V.to_string body)));
+    at "http.Response.text(_:status:)" (fun at ->
+        A2
+          (fun body code ->
+            let code = V.to_int code in
+            if Int64.compare code 100L < 0 || Int64.compare code 599L > 0 then
+              V.crash at "%Ld is not an HTTP status: statuses run from 100 to 599" code;
+            response ~code:(Int64.to_int code) ~headers:[ text_type ] (V.to_string body)));
+    with_rt "http.Response.from_result(_:)" (fun rt ->
+        A2
+          (fun d r ->
+            match (r, d) with
+            | V.Con { tag = 0; args = [| ok |]; _ }, _ -> ok
+            | V.Con { tag = 1; args = [| e |]; _ }, V.Tuple [| into_response |] ->
+                Rt.call rt into_response [| e |]
+            | V.Con _, _ -> V.wrong "an IntoResponse dictionary" d
+            | _ -> V.wrong "a Result" r));
+    (* `derive(IntoResponse)`'s answer, given its text (Derive). *)
+    pure "http.bad_request"
+      (A1 (fun text -> response ~code:400 ~headers:[ text_type ] (V.to_string text)));
+    (* Servers. *)
+    rt_at "http.Server.start(_:port:handler:)" (fun rt at ->
+        A3 (fun net port handler -> result (Result.map snd (start rt ~at net port handler))));
+    rt_at "http.Server.listen(_:port:handler:)" (fun rt at -> A3 (listen rt ~at));
+    pure "http.Server.port()" (A1 (fun sv -> int (server_of sv).port));
+    pure "http.Server.stop()"
+      (A1
+         (fun sv ->
+           (server_of sv).stop ();
+           V.Unit));
+    (* Clients. *)
+    pure "http.Client.new(_:)"
+      (A1
+         (fun n ->
+           ignore (net_of n);
+           n));
+    rt_at "http.Client.get(_:)" (fun rt at ->
+        A2 (fun c url -> fetch rt ~at c ~meth:"GET" url ~headers:[] ~body:"" ~timeout:None));
+    rt_at "http.Client.get(_:timeout:)" (fun rt at ->
+        A3
+          (fun c url t ->
+            fetch rt ~at c ~meth:"GET" url ~headers:[] ~body:"" ~timeout:(Some (duration t))));
+    rt_at "http.Client.post(_:json:)" (fun rt at ->
+        A3
+          (fun c url m ->
+            fetch rt ~at c ~meth:"POST" url ~headers:[ json_type ] ~body:(json_body m) ~timeout:None));
+    rt_at "http.Client.post(_:body:)" (fun rt at ->
+        A3
+          (fun c url body ->
+            fetch rt ~at c ~meth:"POST" url ~headers:[ text_type ] ~body:(V.to_string body)
+              ~timeout:None));
+  ]

@@ -63,6 +63,13 @@ under a budget (D0049, D0085).
 
   $ run plugin-sandbox
 
+The M12 gate: url-shortener and http-retry each serve on a port the system picks, and act as
+clients of their own server over local sockets, each request in a process of its own (D0050,
+D0092). http-retry's timeouts are real, so it takes about two seconds.
+
+  $ run url-shortener
+  $ run http-retry
+
 bank-transfer defaults the count of payments only when the request has none. A count too
 large for an `Int` stops the run with an error rather than sending one payment.
 

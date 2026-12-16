@@ -122,6 +122,83 @@ let expire (s : Proc.t) =
     go ()
   end
 
+(** {1 Sockets} *)
+
+(* A socket wait whose process is still in the life that started it. *)
+let live_io (w : Proc.io_wait) = w.waiter.gen = w.waiter_gen
+
+(* Wakes each process whose socket is ready, oldest wait first, after waiting up to [timeout]
+   seconds for one, or until one is when [timeout] is negative. A wait whose process has gone
+   on to another life is dropped first, as a timer is. *)
+let poll (s : Proc.t) timeout =
+  s.io <- List.filter live_io s.io;
+  if s.io <> [] then begin
+    let fds writing =
+      List.filter_map
+        (fun (w : Proc.io_wait) -> if w.writing = writing then Some w.socket.fd else None)
+        s.io
+    in
+    match Unix.select (fds false) (fds true) [] timeout with
+    | readable, writable, _ ->
+        let is_ready (w : Proc.io_wait) =
+          List.mem w.socket.fd (if w.writing then writable else readable)
+        in
+        let ready, waiting = List.partition is_ready s.io in
+        s.io <- waiting;
+        List.iter (fun (w : Proc.io_wait) -> w.ready ()) (List.rev ready)
+    | exception Unix.Unix_error (EINTR, _, _) -> ()
+    | exception Unix.Unix_error (EBADF, _, _) ->
+        Ice.fail "Sched.poll: a process waits on a socket that was closed under it"
+  end
+
+(** What a socket wait ended with. *)
+type readiness = Ready | Timed_out
+
+(** Waits until [socket] can be read, or written when [writing], while other processes run, or until
+    the run's clock reaches [deadline]. A socket closed while its process waits wakes it as ready,
+    so the next read or write says it is closed. *)
+let wait_socket (s : Proc.t) (socket : Proc.socket) ~writing ~deadline =
+  let p = running s in
+  let outcome = ref None and waker = ref ignore in
+  let settle result () =
+    if Option.is_none !outcome then begin
+      outcome := Some result;
+      !waker ()
+    end
+  in
+  let w : Proc.io_wait =
+    { socket; writing; ready = settle Ready; waiter = p; waiter_gen = p.gen }
+  in
+  s.io <- w :: s.io;
+  let timer = Option.map (fun at -> add_timer s at (settle Timed_out)) deadline in
+  Effect.perform (Proc.Suspend (fun wake -> waker := wake));
+  s.io <- List.filter (fun x -> x != w) s.io;
+  Option.iter (cancel s) timer;
+  match !outcome with
+  | Some result -> result
+  | None -> Ice.fail "Sched.wait_socket: woken before its socket was ready or its time was up"
+
+(** Keeps [fd] open for [holder], whose end closes it unless something closes it first. *)
+let hold (s : Proc.t) holder fd =
+  let socket : Proc.socket = { fd; holder; closed = false } in
+  s.sockets <- socket :: s.sockets;
+  socket
+
+(** Closes [socket], waking any process waiting on it. Closing it twice does nothing. *)
+let close_socket (s : Proc.t) (socket : Proc.socket) =
+  if not socket.closed then begin
+    socket.closed <- true;
+    s.sockets <- List.filter (fun x -> x != socket) s.sockets;
+    let waiting, others = List.partition (fun (w : Proc.io_wait) -> w.socket == socket) s.io in
+    s.io <- others;
+    (try Unix.close socket.fd with Unix.Unix_error _ -> ());
+    List.iter (fun (w : Proc.io_wait) -> if live_io w then w.ready ()) waiting
+  end
+
+(** Closes the sockets [p] holds, as its life ends. *)
+let close_held (s : Proc.t) (p : Proc.process) =
+  List.iter (fun (x : Proc.socket) -> if x.holder == p then close_socket s x) s.sockets
+
 (** {1 Running} *)
 
 (* What a plugin that can never finish fails with (D0085). *)
@@ -137,6 +214,8 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
   if finished () then Ok ()
   else begin
     expire s;
+    (* A process whose socket is ready takes its turn among the others. *)
+    if s.io <> [] then poll s 0.;
     match pick s with
     | Some task when task.gen <> task.proc.gen -> drive st s ~finished
     | Some task ->
@@ -151,7 +230,17 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
         drive st s ~finished
     | None -> (
         s.plugins <- List.filter (fun (pl : Proc.plugin) -> Option.is_none pl.ended) s.plugins;
+        s.io <- List.filter live_io s.io;
         match (s.timers, s.settling, s.plugins) with
+        | timers, _, _ when s.io <> [] ->
+            (* Only a plain run uses sockets (D0092), so its clock is the real one. *)
+            let timeout =
+              match timers with
+              | t :: _ -> Float.max 0. (Int64.to_float (Int64.sub t.at (now s)) /. 1e9)
+              | [] -> -1.
+            in
+            poll s timeout;
+            drive st s ~finished
         | t :: _, _, _ ->
             wait_until s t.at;
             drive st s ~finished
@@ -219,6 +308,8 @@ let run_main (rt : Rt.t) mode (f : unit -> V.t) =
   let outcome =
     Fun.protect
       ~finally:(fun () ->
+        (* The run's processes stop with it, and so their sockets close. *)
+        List.iter (close_socket s) s.sockets;
         st.sched <- outer;
         Rt.start_slice st budget)
       (fun () -> drive st s ~finished)

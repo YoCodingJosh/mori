@@ -1975,3 +1975,67 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   since their last statement is not where the program ends.
 - **Consequences:** No corpus program gets the warning. A script that casts as its last
   action, on purpose, says so with `send`.
+
+## D0092 · How std/http runs over local sockets
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** M12 runs D0050's surface, so url-shortener and http-retry match their
+  `.out` files. D0050 names the functions and two errors, and leaves open where a server
+  listens and who may serve, how a request reaches the scheduler without blocking the
+  other processes, what a `Response` holds for `header` to read, how `Status` and
+  `http.Error` show, what fails besides a timeout and a refused host, and what happens
+  under simulation. Each answer stays a stand-in until Phase 4 designs std/http.
+- **Decision:**
+  - The wire is HTTP/1.1 without TLS, one request per connection: a client sends
+    `Connection: close`, and a server closes after its answer. Bodies are framed by
+    `Content-Length`; a client reads an answer without one to the end of the connection.
+    Chunked bodies are refused: a server answers 501, and a client fails.
+  - A server listens on the loopback address only, so its `Net` must reach `localhost`,
+    or `start` and `listen` give `NotAllowed("localhost")`. A port outside 0 to 65535, or
+    one in use, is `Failed`. `listen` serves until the program ends.
+  - Each connection gets a process of its own, in the server's plugin if it has one. It
+    reads one request, calls the handler and sends the answer. A request's `path` is the
+    target as sent, query included, and its method is matched in capitals. A head over
+    64 KiB is answered 431, a body over 16 MiB 413, and anything malformed 400. A handler
+    that crashes ends only its request: the crash is reported as an actor's is, `crash
+    handling GET /path: ...`, and the client gets 500. So does a handler whose answer has
+    a status outside 100 to 599.
+  - `Response` is `{ status, headers: List[(String, String)], body }`. The builders set
+    the headers their bodies need: `Content-Type`, and `Location` for `redirect`. A server
+    sets `Content-Length` and `Connection` itself, in place of any the handler gave. The
+    client's `Response` has every header the server sent, in order, and `header` returns
+    the first with the name, in any case. It is written in Mori.
+  - `Status` shows as its code and RFC 9110's reason phrase, `404 Not Found`, or as the
+    code alone when it has none. `Response.text(_:status:)` crashes on a status outside 100
+    to 599. The runtime's own answers, `not_found()` and the server's refusals, have their
+    reason phrase as their body.
+  - `http.Error` gains `Failed(String)` for every other failure: a URL that is not
+    `http://`, a host that cannot be found or reached, a port that cannot be listened on,
+    and an answer that is not HTTP. It shows as its message, as in `could not connect to
+    localhost:9: connection refused`.
+  - A `Client` is the `Net` it was made from. `only(hosts:)` keeps the hosts, in
+    lowercase, that the `Net` already reaches, so narrowing twice keeps what both lists
+    name. A host is compared whole, without its port. A request to a host outside the
+    list fails before anything is looked up or sent.
+  - A timeout counts from the call and covers connecting, sending and reading the answer.
+    A request without one waits as long as the server takes, as `get(_:)` promises nothing
+    else. Looking up a host's address blocks every process until it returns, and is not
+    cut short.
+  - Sockets are non-blocking. An operation that would block suspends only its process,
+    which waits on the socket. While any process waits on one, the scheduler polls with
+    `select` before each choice, so a ready socket's process takes its turn among the
+    others, and when no process is ready it waits in `select` until a socket is ready or
+    the next timer is due. A socket belongs to a process, and closes when that process's
+    life ends, or when its run does.
+  - A simulated run cannot use the network, since real timing would break its replay
+    (D0083): starting a server or sending a request there crashes.
+  - `derive(IntoResponse)` answers as D0050 says. A record or an opaque type names the
+    type rather than a variant, a labelled field shows its label, and a type parameter
+    needs only `Show`, which the answer shows it with.
+- **Consequences:** Both corpus programs run in CI without the internet, and http-retry
+  takes about 1.7 seconds. The design's server on port 8080 is reachable only from the
+  same machine until Phase 4 gives `listen` a host. A slow client holds a request's process
+  and socket for as long as it takes, since a server sets no timeout of its own. `select`
+  limits a program to about a thousand open sockets, and a slow name lookup stalls every
+  process; Phase 3's runtime can poll properly and look names up off the scheduler's
+  thread.

@@ -95,7 +95,8 @@ and code = { mutable run : frame -> t }
 and frame = { locals : t array; free : t array }
 
 (** What a capability reaches (design: Capabilities). A manual clock is std/time's [ManualClock]'s
-    time, which its [Clock]s read and only the actor moves. *)
+    time, which its [Clock]s read and only the actor moves. A std/http [Client] is the [Net] it was
+    made from, and a [Server] the means to stop one (D0092). *)
 and handle =
   | Stdio
   | Clock
@@ -103,10 +104,22 @@ and handle =
   | Random
   | Vars
   | Fs
-  | Net
+  | Net of net
   | Dir of { path : string; writable : bool }
+  | Server of server
 
 and manual = { mutable now : int64  (** nanoseconds since the clock started *) }
+
+and net = {
+  hosts : string list option;
+      (** the hosts it reaches, in lowercase, after `only`; [None] for every host *)
+}
+
+and server = {
+  serving : proc_ref;  (** the process that accepts its connections, which tells two apart *)
+  port : int;
+  stop : unit -> unit;  (** stops it serving; a second call does nothing *)
+}
 
 (** {1 Control} *)
 

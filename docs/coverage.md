@@ -417,11 +417,13 @@ to provide. Each entry names its first user.
 
 ### std/http
 
-D0050 explains why the corpus needs these; Phase 4 designs the full module.
+D0050 explains why the corpus needs these, and D0092 how they run over local sockets;
+Phase 4 designs the full module.
 
 - `Server.start(_ net: Net, port: Int, handler: (Request) -> Response)
-  -> Result[Server, Error]` serves in the background, with each request in its own process;
-  port 0 asks the system for a free one. `server.port() -> Int` and `server.stop()`.
+  -> Result[Server, Error]` serves on `localhost` in the background, with each request in
+  its own process; port 0 asks the system for a free one, and `net` must reach `localhost`.
+  `server.port() -> Int` and `server.stop()`.
   `Server.listen` takes the same arguments and serves until the program ends.
   (url-shortener, http-retry)
 - `Client.new(_ net: Net) -> Client`. `client.get(_ url: String) -> Result[Response, Error]`
@@ -430,12 +432,12 @@ D0050 explains why the corpus needs these; Phase 4 designs the full module.
   follow redirects. (url-shortener, http-retry)
 - A `Request` has `method` (`Get`, `Post` and the rest), `path` and `body: String`.
   (url-shortener)
-- A `Response` has `status: Status`, `body: String` and `header(_ name: String) ->
-  String?`. A `Status` has `code: Int` and shows as `404 Not Found`. (url-shortener,
-  http-retry)
+- A `Response` has `status: Status`, `headers: List[(String, String)]`, `body: String` and
+  `header(_ name: String) -> String?`, which finds a header in any case. A `Status` has
+  `code: Int` and shows as `404 Not Found`. (url-shortener, http-retry)
 - `Response.created(json:)`, `Response.redirect(_ url: Url)`, `Response.not_found()`,
   `Response.text(_ body: String)` and `Response.text(_ body: String, status: Int)`, and
   `Response.from_result(_ result: Result[Response, E])` for an `E: IntoResponse`.
   (url-shortener, http-retry)
-- `http.Error` includes `TimedOut(Duration)` and `NotAllowed(String)` (D0050).
-  (http-retry)
+- `http.Error` is `TimedOut(Duration)`, `NotAllowed(String)` (D0050) or `Failed(String)`
+  for any other failure (D0092). (http-retry)

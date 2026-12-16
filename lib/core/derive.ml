@@ -1,9 +1,10 @@
 (* Dictionaries for the built-in derives (design: Protocols and generics). `Eq` and `Ord`
    compare structurally at run time, so their dictionaries are empty (D0071). `Show` writes
    the code that builds the value: `Ship("TEA-01", count: 9)` or `Point { x: 1, y: 2 }`,
-   with each field in its `debug` form, so a string field is quoted (coverage.md). A
-   derive's requirements, such as `T: Show` for `Option[T]`, are the dictionary's
-   parameters. *)
+   with each field in its `debug` form, so a string field is quoted (coverage.md).
+   `IntoResponse` answers 400 Bad Request with a text body that names the variant and shows
+   its fields in their `show` form: "BadUrl: `forest` has no scheme" (D0050). A derive's
+   requirements, such as `T: Show` for `Option[T]`, are the dictionary's parameters. *)
 
 open Mori_diag
 module Def = Mori_resolve.Def
@@ -16,8 +17,9 @@ module L = Lctx
 let mk = Ir.mk
 
 (* The parts of [value], a [con]'s fields or a record's, shown with their own dictionaries'
-   [debug]. *)
-let debug_fields (ctx : L.t) span (value : Ir.expr) (fields : (string option * Ty.t) list) ~record =
+   [debug], or [show] when [method_] says so. *)
+let debug_fields ?(method_ = "debug") (ctx : L.t) span (value : Ir.expr)
+    (fields : (string option * Ty.t) list) ~record =
   let k = L.known ctx in
   List.mapi
     (fun i (label, ty) ->
@@ -26,7 +28,7 @@ let debug_fields (ctx : L.t) span (value : Ir.expr) (fields : (string option * T
           mk span (Ir.Field { target = value; index = i; name = Option.value label ~default:"" })
         else mk span (Ir.Proj { target = value; index = i })
       in
-      let shown = Dicts.call ctx span k.show (Dicts.for_type ctx span k.show ty) "debug" [ part ] in
+      let shown = Dicts.call ctx span k.show (Dicts.for_type ctx span k.show ty) method_ [ part ] in
       match label with Some l -> [ L.string span (l ^ ": "); shown ] | None -> [ shown ])
     fields
 
@@ -79,6 +81,47 @@ let show_body (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
           L.string span ")";
         ]
   | Built_in | Other -> Ice.fail "Derive.show_body: `%s` cannot derive `Show`" decl.def.name
+
+(* The body of the answer `IntoResponse` gives for one value of the type [decl] declares:
+   the variant's name, or the type's for a record or an opaque type, then after a colon each
+   field's `show`, labelled as the type declares it. *)
+let answer_text (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
+  let subst t = Ty.subst (List.map2 (fun (p : Ty.param) a -> (p.pid, a)) decl.params args) t in
+  let text name fields ~record =
+    match fields with
+    | [] -> L.string span name
+    | _ ->
+        concat span
+          (L.string span (name ^ ": ")
+          :: join span ", " (debug_fields ~method_:"show" ctx span value fields ~record))
+  in
+  match decl.body with
+  | Variants vs ->
+      let case ((c : Def.t), tys) =
+        let labels =
+          match c.kind with
+          | Constructor { labels; _ } -> labels
+          | Module _ | Type _ | Protocol | Actor _ | Type_param | Fn _ | Const | Sigil | Local _
+          | Field ->
+              List.map (fun _ -> None) tys
+        in
+        ( Ir.Tag (L.con_info ctx.st c).con,
+          text c.name (List.combine labels (List.map subst tys)) ~record:false )
+      in
+      mk span (Ir.Switch { scrutinee = value; cases = List.map case vs; default = None })
+  | Record fields ->
+      text decl.def.name
+        (List.map (fun ((f : Def.t), t) -> (Some f.name, subst t)) fields)
+        ~record:true
+  | Opaque t ->
+      let k = L.known ctx in
+      concat span
+        [
+          L.string span (decl.def.name ^ ": ");
+          Dicts.call ctx span k.show (Dicts.for_type ctx span k.show (subst t)) "show" [ value ];
+        ]
+  | Built_in | Other ->
+      Ice.fail "Derive.answer_text: `%s` cannot derive `IntoResponse`" decl.def.name
 
 (* `Json` for a record: an object of its fields, and back, checking them in declaration
    order (coverage.md, std/json). An option is its value or `null`. *)
@@ -211,6 +254,21 @@ let dict (ctx : L.t) span (i : Proto.impl) =
               }))
         (mk span (Ir.Tuple [ L.var span f; L.var span f ]))
     else if Known.is i.protocol k.json then json_dict ctx span decl args ~needs
+    else if Dicts.is_into_response i.protocol then
+      let x = L.fresh ctx "value" i.target in
+      mk span
+        (Ir.Tuple
+           [
+             mk span
+               (Ir.Lam
+                  {
+                    params = [ x ];
+                    body =
+                      L.prim span "http.bad_request"
+                        [ answer_text ctx span decl args (L.var span x) ];
+                    name = "IntoResponse for " ^ decl.def.name;
+                  });
+           ])
     else Lbasic.unsupported span ("deriving `" ^ i.protocol.name ^ "`")
   in
   match needs with

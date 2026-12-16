@@ -1,4 +1,3 @@
-// requires: phase4
 // http-retry: fetches over HTTP with a timeout on every attempt, retrying timeouts and
 // server errors after a wait that doubles each time. The client gets a `Net` narrowed to one
 // host, so it cannot reach anything else. The program brings its own server, which follows a

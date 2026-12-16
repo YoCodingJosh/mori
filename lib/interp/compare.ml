@@ -55,6 +55,10 @@ let rec order ~keys (a : V.t) (b : V.t) =
              (Ptree.to_list m.index))
       in
       arrays ~keys (sorted x) (sorted y)
+  | Handle (Server x), Handle (Server y) -> (
+      match Int.compare x.serving.run y.serving.run with
+      | 0 -> Int.compare x.serving.pid y.serving.pid
+      | order -> order)
   | Handle x, Handle y -> Stdlib.compare x y
   | Ref x, Ref y -> (
       match Int.compare x.run y.run with 0 -> Int.compare x.pid y.pid | order -> order)

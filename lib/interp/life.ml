@@ -121,7 +121,7 @@ and end_life rt (p : Proc.process) reason =
    monitors fire. The main program's end is the run's, which stops every actor without
    signals, so its links carry nothing. A plugin it was waiting for ends too, since nothing
    waits for its value any more, and so does a plugin whose statements it was running, since
-   nothing else will finish them (D0085). *)
+   nothing else will finish them (D0085). The sockets it holds close (D0092). *)
 and close rt (p : Proc.process) reason ~keep =
   let links = match p.behavior with Some _ -> p.links | None -> [] in
   let watched = p.watched_by and supervision = p.supervision in
@@ -156,6 +156,7 @@ and close rt (p : Proc.process) reason ~keep =
     supervision;
   (* Oldest first, the order they were made in. *)
   List.iter (down rt reason) (List.rev watched);
+  Sched.close_held rt.st.sched p;
   Option.iter (end_plugin p reason) p.plugin
 
 (* [p], which belongs to [pl], has ended with [reason]. When [p] was running [pl]'s statements
@@ -293,6 +294,22 @@ let spawn (rt : Rt.t) (b : Proc.behavior) header =
           close rt p (V.Crashed message) ~keep:false;
           raise e));
   V.Ref p.self
+
+(** Starts a process that runs [body] and takes no messages, as a server's and each request's do
+    (D0092), and gives it before it runs. It belongs to the running process's plugin, as an actor it
+    spawned would. *)
+let start_process (rt : Rt.t) ~name (body : unit -> unit) =
+  let s = rt.st.sched in
+  let pid = s.next_pid in
+  s.next_pid <- pid + 1;
+  let plugin = Option.bind s.running (fun (q : Proc.process) -> q.plugin) in
+  let p =
+    Proc.process ~run:s.run ~pid ~name ?plugin ~sites:(Array.make 16 Rt.no_site)
+      ~callees:(Array.make 16 0) ~depth:0 ()
+  in
+  Option.iter (fun pl -> Proc.join pl p) plugin;
+  Sched.start s p body;
+  p
 
 (** {1 Links and monitors} *)
 
