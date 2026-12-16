@@ -166,6 +166,29 @@ let%expect_test "comments stay with their code" =
       | B
     |}]
 
+(* A comment before a segment of a broken chain stays at the end of the line above it,
+   rather than moving down a segment each time the chain is formatted. *)
+let%expect_test "comments in a broken chain keep their lines" =
+  let text =
+    "fn f() {\n\
+    \  text.replace(matches: /a/) { \"<strong>#{it.text()}</strong>\" }\n\
+     // own line\n\
+    \    .replace(matches: /b/) { \"<em>#{it.text()}</em>\" } // after b\n\
+    \    .replace(matches: /c/) { link -> \"<a>#{link.text()}</a>\" }\n\
+     }"
+  in
+  let once = format text in
+  print_string once;
+  if format once <> once then print_endline "formatting again changes it";
+  [%expect
+    {|
+    fn f() {
+      text.replace(matches: /a/) { "<strong>#{it.text()}</strong>" } // own line
+        .replace(matches: /b/) { "<em>#{it.text()}</em>" } // after b
+        .replace(matches: /c/) { link -> "<a>#{link.text()}</a>" }
+    }
+    |}]
+
 let%expect_test "a triple-quoted string moves with its line" =
   show
     "fn f() {\n      print(\"\"\"\n        <p>\n          #{x}\n\n        </p>\n        \"\"\")\n}";

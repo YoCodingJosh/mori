@@ -344,8 +344,24 @@ and chain ctx (e : expr) =
       in
       fill_item ?hug doc
     in
-    let items = List.map item segs in
-    head_doc ^^ fill ~indent:2 items
+    (* The comments before a segment's `.` end the line before it, where they were written.
+       Taken with the segment, they would follow the line break that starts it, and move a
+       line down each time the chain is formatted. *)
+    let comments_before = function
+      | Field { name; _ } :: _ -> L.inline_comments ctx name.span.start
+      | (Call _ | Index _ | Try) :: _ | [] -> empty
+    in
+    let rec items = function
+      | [] -> []
+      | seg :: rest ->
+          let it = item seg in
+          let after = match rest with next :: _ -> comments_before next | [] -> empty in
+          { it with doc = it.doc ^^ after } :: items rest
+    in
+    let head_doc =
+      match segs with first :: _ -> head_doc ^^ comments_before first | [] -> head_doc
+    in
+    head_doc ^^ fill ~indent:2 (items segs)
 
 (** {2 Binary operators} *)
 
