@@ -180,7 +180,10 @@ let running_plugins st = match st.sched.running with Some p -> Proc.plugins p.pl
 let start_slice st n =
   let n =
     List.fold_left
-      (fun n (pl : Proc.plugin) -> Int.min n (pl.reductions - pl.spent + 1))
+      (fun n (pl : Proc.plugin) ->
+        (* Compared before adding one, so a budget of [max_int] cannot overflow. *)
+        let left = pl.reductions - pl.spent in
+        if left < n then left + 1 else n)
       n (running_plugins st)
   in
   let n = Int.max n 1 in

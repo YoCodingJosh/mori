@@ -21,9 +21,10 @@ let rejected problems = V.Con { tag = 0; name = "Rejected"; args = [| V.of_list 
 let out_of_budget limit = V.Con { tag = 1; name = "OutOfBudget"; args = [| limit |] }
 let failed reason = V.Con { tag = 2; name = "Failed"; args = [| V.Str reason |] }
 
-(* A [Limit]: the budget a plugin ran out of, which shows as its size and its unit. *)
+(* A [Limit]: the budget a plugin ran out of, which shows as its size, as the caller wrote it,
+   and its unit. *)
 let limit name n =
-  V.Con { tag = (if name = "Reductions" then 0 else 1); name; args = [| V.Int n |] }
+  V.Con { tag = (if name = "Reductions" then 0 else 1); name; args = [| V.int64 n |] }
 
 let limit_text = function
   | V.Con { name = "Reductions"; args = [| n |]; _ } -> Printf.sprintf "%Ld reductions" (V.to_int n)
@@ -70,12 +71,15 @@ let env_value given =
              (Plugin.granted (List.map fst given)));
     }
 
-(* A [Budget]'s limits, each at least 1. *)
+(* A [Budget]'s limits, each at least 1, as the caller wrote them and as the runtime counts
+   them. An [Int] can be larger than OCaml's [int], but no plugin could reach such a limit, so
+   it counts as the largest [int]. *)
 let limits ~at budget =
   let field name v =
     let n = V.to_int v in
     if Int64.compare n 1L < 0 then V.crash at "a budget's `%s` must be at least 1, not %Ld" name n
-    else Int64.to_int n
+    else if Int64.compare n (Int64.of_int max_int) > 0 then (n, max_int)
+    else (n, Int64.to_int n)
   in
   match budget with
   | V.Record { fields = [| reductions; bytes |]; _ } ->
@@ -133,6 +137,16 @@ let plugin_body (rt : Rt.t) (pl : Proc.plugin) (p : Proc.process) ~(interp : int
         p.compiling <- false;
         match Rt.catching rt main with Ok v -> Gave v | Error c -> Crashed_with c.message)
   in
+  (* The steps and memory that made the value count before it is given, so the last slice
+     cannot go over the budget unseen. Running out ends the plugin, or the outer one whose
+     budget ran out, and [finish] then finds it ended. *)
+  (match ending with
+  | Gave _ ->
+      Rt.end_slice st;
+      Option.iter (fun ((q : Proc.plugin), why) -> q.stop why) (Rt.exhausted st)
+  | Rejected_with _ | Crashed_with _ | Out_of_reductions | Out_of_bytes | Stopped_with_caller
+  | Taken ->
+      ());
   finish rt pl ~sources ending
 
 (* Waits in the caller until [pl] ends, and takes how, leaving [Taken] in its place: the
@@ -154,7 +168,7 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
   let st = rt.st in
   let s = st.sched in
   let given = grants ~at caps in
-  let reductions, bytes = limits ~at budget in
+  let (written_reductions, reductions), (written_bytes, bytes) = limits ~at budget in
   let caller = Sched.running s in
   let pl : Proc.plugin =
     {
@@ -195,8 +209,8 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
   | Gave v -> V.ok v
   | Rejected_with problems -> V.err (rejected problems)
   | Crashed_with reason -> V.err (failed reason)
-  | Out_of_reductions -> V.err (out_of_budget (limit "Reductions" reductions))
-  | Out_of_bytes -> V.err (out_of_budget (limit "Bytes" bytes))
+  | Out_of_reductions -> V.err (out_of_budget (limit "Reductions" written_reductions))
+  | Out_of_bytes -> V.err (out_of_budget (limit "Bytes" written_bytes))
   | Stopped_with_caller -> Ice.fail "Sandbox.evaluate: the caller saw its own end"
   | Taken -> Ice.fail "Sandbox.evaluate: the plugin's ending was taken before its caller had it"
 

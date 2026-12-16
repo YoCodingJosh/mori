@@ -207,6 +207,50 @@ A plugin may take exactly as many reductions as its budget allows: this loop tak
   500: Ok("done")
   501: Ok("done")
 
+The steps a plugin makes count against its budget however they are run. Before a
+simulation starts, the steps already made are charged, so its loop sees only what is left,
+and the plugin's slice starts again after it. Here five loop steps run in the plugin's
+process, then five in a simulation and one call to its block: eleven in all.
+
+  $ cat > nested.mori <<'MORI'
+  > let code = "for i in 1..=5 {\n}\nsimulate(runs: 1) { sim -> for j in 1..=5 {\n} }\n42"
+  > for n in [10, 11] {
+  >   let budget = Budget { reductions: n, bytes: 16_000_000 }
+  >   print("#{n}: #{Mori.eval[Int](code, caps: [], budget)}")
+  > }
+  > MORI
+  $ mori run nested.mori
+  10: Err(OutOfBudget(10 reductions))
+  11: Ok(42)
+
+The value a plugin ends with counts too, so one that ends right after building a string
+too large for its budget runs out of bytes, as it would one loop step later.
+
+  $ cat > final.mori <<'MORI'
+  > let small = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > let prefix = "let x = \"0123456789abcdef\".repeat(15_000)\n"
+  > let join = "[x, x, x, x, x, x, x, x].join(\"\")"
+  > for code in ["#{prefix}#{join}", "#{prefix}let out = #{join}\nfor _ in 1..=1 { }\nout"] {
+  >   match Mori.eval[String](code, caps: [], budget: small) {
+  >     Ok(s)  -> print("gave #{s.length()} bytes")
+  >     Err(e) -> print("#{e}")
+  >   }
+  > }
+  > MORI
+  $ mori run final.mori
+  OutOfBudget(1000000 bytes)
+  OutOfBudget(1000000 bytes)
+
+A limit can be as large as an `Int` goes, beyond what the runtime counts to. No plugin could
+reach it, so it simply never runs out.
+
+  $ cat > largest.mori <<'MORI'
+  > let budget = Budget { reductions: 9_223_372_036_854_775_807, bytes: 9_223_372_036_854_775_807 }
+  > print("#{Mori.eval[Int]("for i in 1..=10_000 {\n}\n1", caps: [], budget)}")
+  > MORI
+  $ mori run largest.mori
+  Ok(1)
+
 A primitive that builds a value whose size an argument gives, such as `String.repeat`, a
 range's `to_list`, `to_fixed`, a `BigInt` power or a random string, charges it before building
 it, so a plugin that could not hold it runs out of bytes at once (D0086). A value that grows

@@ -194,7 +194,10 @@ let linked (s : Proc.t) (p : Proc.process) =
     its trace is [f]'s. *)
 let run_main (rt : Rt.t) mode (f : unit -> V.t) =
   let st = rt.st in
-  let outer = st.sched and budget = st.budget and given = st.given in
+  (* The steps the running process has made count now, so the run's slices see only what its
+     plugins have left. It starts a new slice when the run ends, against what is left then. *)
+  Rt.end_slice st;
+  let outer = st.sched and budget = st.budget in
   st.last_run <- st.last_run + 1;
   let s = Proc.create ~run:st.last_run ~outer mode in
   (* A run a plugin's code starts belongs to the plugin (D0085). *)
@@ -217,8 +220,7 @@ let run_main (rt : Rt.t) mode (f : unit -> V.t) =
     Fun.protect
       ~finally:(fun () ->
         st.sched <- outer;
-        st.budget <- budget;
-        st.given <- given)
+        Rt.start_slice st budget)
       (fun () -> drive st s ~finished)
   in
   load st p;
