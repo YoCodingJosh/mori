@@ -1959,7 +1959,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0091 · A script that ends on a cast is a warning
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the M11 review
 - **Context:** A send to a handler that returns nothing is a cast, and a program stops its
   actors when its script ends (D0041). A script whose last line is
   `logger.log("done")`, with `on log(_ message: String)`, exits before the logger prints,

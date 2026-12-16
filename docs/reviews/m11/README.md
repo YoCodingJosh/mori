@@ -323,6 +323,6 @@ so they keep showing the code as reviewed. Since then:
   - `d45befc`: D0048, `Sim.settle` and the README say that settling does not check actors
     survived, and show a link and a monitor.
   - `a22b4de`: a script that ends on a cast is warning W0005, which `send` silences
-    ([D0091](../../decisions.md), awaiting Josh).
+    ([D0091](../../decisions.md), which Josh approved).
   - Not done: the corpus still casts without `send`. Its programs follow the design's
     listings, so changing them is for Josh to decide.
