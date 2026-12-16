@@ -1,0 +1,27 @@
+// A linked crash should wake the caller before an unrelated timer fires.
+actor Timer(clock: Clock) {
+  on start() {
+    clock.sleep(for: 1h)
+  }
+}
+
+let code = """
+  actor A {
+    on fail() -> Int {
+      panic("broken")
+    }
+  }
+  let a = link(spawn A())
+  let _ = try a.fail()
+  0
+  """
+
+let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
+simulate(runs: 1) { sim ->
+  let start = sim.clock.now()
+  let timer = spawn Timer(clock: sim.clock)
+  timer.start()
+  let result = Mori.eval[Int](code, caps: [], budget)
+  let _ = dbg(result)
+  dbg(sim.clock.now() - start)
+}

@@ -1,18 +1,41 @@
 # Mori
 
-Mori (森) is a statically typed, actor-based language. Its data is ML-style
-values, every stateful object is an isolated actor, and all IO goes through
-capabilities that code must be handed. This repo holds the bootstrap compiler
-and interpreter, written in OCaml 5.
+Mori (森) is a statically typed language for scripts and concurrent programs.
+It combines ML-style values and pattern matching with isolated actors. Code gets
+access to IO through capabilities passed to it, such as a clock or a directory handle.
 
-Nothing compiles Mori yet. The work runs in milestones, listed in
-[`PLAN.md`](PLAN.md); the language itself is in [`docs/design.md`](docs/design.md).
+The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
+run and test Mori programs today. Actors run on a single-threaded scheduler. The
+[milestone plan](PLAN.md) tracks HTTP support and native code generation.
 
-## A small example
+## Build and run
+
+With [opam](https://opam.ocaml.org/) initialized, run these commands from the repository
+root to create a local switch and install the [locked dependencies](mori.opam.locked).
+
+```sh
+opam switch create . ocaml-base-compiler.5.5.2 --no-install
+opam install . --deps-only --with-test --with-dev-setup --locked
+eval "$(opam env)"
+dune build
+```
+
+Try a script, a pool of worker actors and a simulated chat room.
+
+```sh
+dune exec mori -- run examples/hello.mori
+dune exec mori -- run examples/job-queue.mori < examples/job-queue.in
+dune exec mori -- test examples/chat-room.mori
+```
+
+Use `run` for a script or a program with `main`. Use `test` for files like
+[chat-room.mori](examples/chat-room.mori) that define tests without a script to run.
+The [examples guide](examples/README.md) explains the inputs and expected outputs.
+
+## Values and actors
 
 This script defines a sum type, matches on it, and keeps a running total in an actor.
-`tally.add(shape)` reads like a method call, but it sends a message to the `Tally` process
-and waits for the reply.
+Save it as `tally.mori` and run `dune exec mori -- run tally.mori`.
 
 ```mori
 type Shape =
@@ -42,12 +65,53 @@ for shape in [Circle(1.0), Rect(2.0, height: 3.0)] {
 }
 ```
 
-It will print:
-
-```
+```text
 running total: 3.14
 running total: 9.14
 ```
+
+`tally.add(shape)` sends a message. Because `add` returns a `Float`, the caller waits
+for the reply. A handler returning `()` receives a **cast** instead. The caller continues
+immediately, and a script can end before the actor handles its last cast.
+
+Use `try tally.add(shape)` to handle a failed call as a `Result`. A call times out after
+five seconds. Its handler can still finish, so a retry could count the same shape twice.
+
+## Simulating concurrent tests
+
+Each chat room test runs under 200 schedules. A simulation advances its clock when
+all processes are waiting. A failing simulation prints a seed. To replay a schedule,
+replace the example seed below with the one from the failure and name the test file.
+
+```sh
+dune exec mori -- test --seed 1234567890abcdef examples/chat-room.mori
+```
+
+In a test, `sim.settle()` waits for the other processes to become idle. Use
+`link(spawn Worker())` when a worker crash should also fail the test.
+
+## Exploring Mori
+
+- [grep-lite](examples/grep-lite.mori) turns named regex captures into typed fields.
+- [rate-limiter](examples/rate-limiter.mori) uses a manual clock to control time.
+- [plugin-sandbox](examples/plugin-sandbox.mori) runs scripts with `Mori.eval`, explicit
+  capabilities and resource budgets. The [M11 review](docs/reviews/m11/README.md)
+  documents limitations of the current interpreter.
+- The [design](docs/design.md), [grammar](docs/grammar.md) and [decision records](docs/decisions.md)
+  explain the language. See the [benchmarks](bench/README.md) for performance measurements.
+
+## Working on the compiler
+
+```sh
+dune runtest
+dune build @fmt
+dune exec mori -- fmt --check examples/ stdlib/ bench/
+dune exec mori -- check examples/*.mori examples/lib/*.mori
+```
+
+`dune fmt` formats OCaml sources. `mori fmt` formats Mori sources.
+The `todo` in [traffic-light.mori](examples/traffic-light.mori) is intentional.
+It shows how the checker reports the expected type and suggests values in scope.
 
 ## Influences
 
@@ -56,22 +120,9 @@ it fail the way Erlang does. OCaml gives it type inference, algebraic data types
 exhaustive `match`. Erlang and Elixir give it lightweight processes, supervisors and the
 pipe operator, and Smalltalk's message-passing objects become those processes. Pony pairs
 actors with capabilities, Rust supplies `Result`, `?` and errors that carry fixes, and
-Koka's Perceus reference counting replaces a tracing garbage collector. The
+Koka's Perceus reference counting inspires the planned native runtime. The
 [design doc](docs/design.md#what-mori-takes-from-each-language) lists every influence and
 what Mori leaves behind from each.
-
-## Build
-
-Create a local opam switch from the lockfile, then build and test with dune:
-
-```sh
-opam switch create . --deps-only --with-test --with-dev-setup --locked
-dune build
-dune runtest
-dune exec mori -- --help
-```
-
-`dune fmt` formats the OCaml sources, and CI fails if they are not formatted.
 
 ## License
 

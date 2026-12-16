@@ -198,6 +198,25 @@ changed receiver (D0029).
   $ mori run places.mori
   tea: [1, 20, 8, 4]
 
+`List.any` searches the vector's leaves and tail in order. A match at the first
+element must stop the search before the predicate reaches the zero at the end.
+
+  $ cat > any.mori <<'MORI'
+  > test "any stops at the first match and reaches the tail when needed" {
+  >   for n in [0, 1, 31, 32, 33, 1_024, 1_025, 1_057, 32_770] {
+  >     let values = (0..<n).to_list()
+  >     assert values.any { it == 0 } == (n > 0)
+  >     assert values.any { it == n / 2 } == (n > 0)
+  >     assert values.any { it == n - 1 } == (n > 0)
+  >     assert values.any { it == n } == false
+  >   }
+  >   assert (0..<65).to_list().reversed().any { 64 / it > 0 }
+  > }
+  > MORI
+  $ mori test any.mori
+  test "any stops at the first match and reaches the tail when needed" ... ok
+  1 passed, 0 failed
+
 A body that returns `()`, a block whose type returns `()`, and an `if` or `match` whose
 type is `()`, as one without `else`, give `()` even when they end in a value (D0062). An
 `if` or `match` used for its value still gives it.

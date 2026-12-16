@@ -1,0 +1,26 @@
+// Stopping a sibling during a restart can stop the supervisor through a link.
+import std/supervisor.{Supervisor, OneForAll}
+
+actor Worker {
+  on fail() -> Bool {
+    panic("gone")
+  }
+
+  on pair(with other: Ref[Supervisor]) -> Bool {
+    link(other)
+    true
+  }
+
+  on ping() -> Bool {
+    true
+  }
+}
+
+let a = spawn Worker()
+let b = spawn Worker()
+let s = Supervisor.start(strategy: OneForAll, children: [a, b])
+b.pair(with: s)
+let _ = try a.fail()
+print("#{try s.restarts()}")
+print("#{try a.ping()}")
+print("#{try b.ping()}")

@@ -177,6 +177,37 @@ actor that sleeps less is answered.
   test "a call times out on the run's clock" ... ok (50 runs)
   2 passed, 0 failed
 
+The caller stops waiting after 5 s (D0081). The store still finishes the write
+at 6 s, so retrying on a timeout could write twice.
+
+  $ cat > store.mori <<'MORI'
+  > actor Store(clock: Clock) {
+  >   state writes: Int = 0
+  >   on put() -> Int {
+  >     clock.sleep(for: 6s)
+  >     writes += 1
+  >     writes
+  >   }
+  >   on count() -> Int {
+  >     writes
+  >   }
+  > }
+  > test "a timeout leaves the write in flight" {
+  >   simulate(runs: 50) { sim ->
+  >     let store = spawn Store(clock: sim.clock)
+  >     let start = sim.clock.now()
+  >     assert (try store.put()) == Err(Timeout)
+  >     assert sim.clock.now() - start == 5s
+  >     sim.settle()
+  >     assert sim.clock.now() - start == 6s
+  >     assert store.count() == 1
+  >   }
+  > }
+  > MORI
+  $ mori test store.mori
+  test "a timeout leaves the write in flight" ... ok (50 runs)
+  1 passed, 0 failed
+
 `sim.settle()` returns once every other process is idle: none has a message to handle,
 and none waits for time. Here the relay passes the line on as a cast, so nothing tells the
 test when the log has it, and the relay's echo waits a second first.

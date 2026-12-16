@@ -1,0 +1,47 @@
+// The first monitor in one run should be independent of the first in another.
+actor Worker {
+  on die() {
+    panic("boom")
+  }
+}
+
+actor Watcher {
+  state count: Int = 0
+
+  on watch(_ w: Ref[Worker]) -> Monitor {
+    monitor(w)
+  }
+
+  on down(watch: Monitor, reason: ExitReason) {
+    count += 1
+  }
+
+  on seen() -> Int {
+    count
+  }
+}
+
+test "distinct monitors" {
+  let outer = spawn Watcher()
+  let first = outer.watch(spawn Worker())
+  simulate(runs: 1) { s ->
+    let watcher = spawn Watcher()
+    let child = spawn Worker()
+    let second = watcher.watch(child)
+    assert first != second
+  }
+}
+
+test "distinct cancellation" {
+  let outer = spawn Watcher()
+  let first = outer.watch(spawn Worker())
+  simulate(runs: 1) { s ->
+    let watcher = spawn Watcher()
+    let child = spawn Worker()
+    let second = watcher.watch(child)
+    demonitor(first)
+    child.die()
+    s.settle()
+    assert watcher.seen() == 1
+  }
+}

@@ -1,0 +1,22 @@
+// The same failed assertion in an unlinked worker and in a linked one.
+actor Worker {
+  on check() {
+    assert 1 == 2
+  }
+}
+
+test "an unlinked worker" {
+  simulate(runs: 1) { sim ->
+    let worker = spawn Worker()
+    worker.check()
+    sim.settle()
+  }
+}
+
+test "a linked worker" {
+  simulate(runs: 1) { sim ->
+    let worker = link(spawn Worker())
+    worker.check()
+    sim.settle()
+  }
+}

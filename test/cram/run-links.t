@@ -200,8 +200,9 @@ Only an actor with a `down` handler can monitor; the main program takes no messa
 
 A supervisor restarts a crashed child in place: the same `Ref` and mailbox, with its state
 made again. `OneForOne` restarts the child that crashed, `OneForAll` every child, and
-`RestForOne` the crashed child and those listed after it. Each `bump()` here is sent after
-the crash, so it reaches the restarted counter, which counts from one again.
+`RestForOne` the crashed child and those listed after it. The first occurrence of each
+child sets its position. Here `c` comes before `b` despite being spawned last and listed
+again at the end, so `RestForOne` leaves its count intact.
 
   $ cat > strategies.mori <<'MORI'
   > import std/supervisor.{Supervisor, Strategy, OneForOne, OneForAll, RestForOne}
@@ -223,7 +224,7 @@ the crash, so it reaches the restarted counter, which counts from one again.
   >   let a = spawn Counter(name: "a")
   >   let b = spawn Counter(name: "b")
   >   let c = spawn Counter(name: "c")
-  >   let app = Supervisor.start(strategy, children: [a, b, c])
+  >   let app = Supervisor.start(strategy, children: [c, b, a, c])
   >   for counter in [a, b, c] {
   >     counter.bump()
   >   }
@@ -246,7 +247,7 @@ the crash, so it reaches the restarted counter, which counts from one again.
   OneForAll: [1, 1, 1], 1 restart
   crash in Counter#10 handling fail(): b failed
     at strategies.mori:12:5 in Counter.fail()
-  RestForOne: [2, 1, 1], 1 restart
+  RestForOne: [1, 1, 2], 1 restart
 
 A sibling that `OneForAll` stops and restarts has not crashed: the call it was handling fails
 with `stopped`, and so does its monitor's `down`.

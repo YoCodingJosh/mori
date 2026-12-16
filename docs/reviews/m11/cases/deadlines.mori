@@ -1,0 +1,22 @@
+// Each call has a five-second deadline from when the message was sent.
+actor Worker(clock: Clock) {
+  on answer(after delay: Duration) -> Int {
+    clock.sleep(for: delay)
+    42
+  }
+}
+
+fn read(clock: Clock, reply_after: Duration, await_after: Duration) -> Int {
+  let worker = spawn Worker(clock)
+  let task = async worker.answer(after: reply_after)
+  clock.sleep(for: await_after)
+  task.await()
+}
+
+simulate(runs: 1) { sim ->
+  // Only the first call should succeed. Run the immediate wait last so the
+  // program shows both late reads before the timeout ends the simulation.
+  dbg(read(sim.clock, reply_after: 4s, await_after: 7s))
+  dbg(read(sim.clock, reply_after: 6s, await_after: 7s))
+  dbg(read(sim.clock, reply_after: 6s, await_after: 0s))
+}

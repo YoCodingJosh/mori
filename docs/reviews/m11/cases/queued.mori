@@ -1,0 +1,38 @@
+// Keep the watcher asleep until the caller has cancelled the queued notification.
+import std/time.{ManualClock}
+
+actor Worker {
+  on fail() -> Bool {
+    panic("gone")
+  }
+}
+
+actor Watcher {
+  on block(_ clock: Clock) {
+    clock.sleep(for: 1s)
+  }
+
+  state seen: Int = 0
+
+  on watch(_ w: Ref[Worker]) -> Monitor {
+    monitor(w)
+  }
+
+  on down(watch: Monitor, reason: ExitReason) {
+    seen += 1
+  }
+
+  on seen() -> Int {
+    seen
+  }
+}
+
+let a = spawn Watcher()
+let b = spawn Worker()
+let m = a.watch(b)
+let time = spawn ManualClock()
+a.block(time.clock())
+let _ = try b.fail()
+demonitor(m)
+time.advance(by: 1s)
+print("#{a.seen()}")
