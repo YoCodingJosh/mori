@@ -337,6 +337,66 @@ with `stopped`, and so does its monitor's `down`.
   true
   ["crashed: worn out", "stopped"]
 
+Stopping a sibling can end the supervisor itself, when the sibling is linked to it. The
+supervisor then restarts no one, and the calls queued for its children fail at once rather
+than wait for a life that will not come. When the supervisor has a supervisor of its own,
+that one restarts it, and the new life takes the children again and restarts them.
+
+  $ cat > workers.mori <<'MORI'
+  > module Workers
+  > 
+  > pub actor Worker {
+  >   on fail() -> Bool {
+  >     panic("gone")
+  >   }
+  > 
+  >   on pair(with other: Ref[Actor]) -> Bool {
+  >     link(other)
+  >     true
+  >   }
+  > 
+  >   on ping() -> Bool {
+  >     true
+  >   }
+  > }
+  > MORI
+  $ cat > unsupervised.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForAll}
+  > import workers.{Worker}
+  > 
+  > let a = spawn Worker()
+  > let b = spawn Worker()
+  > let team = Supervisor.start(strategy: OneForAll, children: [a, b])
+  > b.pair(with: team)
+  > let failing = async a.fail()
+  > let queued = async a.ping()
+  > print("#{try team.restarts()} #{try a.ping()} #{try b.ping()}")
+  > queued.await()
+  > MORI
+  $ mori run unsupervised.mori
+  crash in Worker#1 handling fail(): gone
+    at workers.mori:5:5 in Worker.fail()
+  Err(stopped) Err(stopped) Err(stopped)
+  crash: the call to Worker#1's ping() failed: crashed: gone
+    at unsupervised.mori:11:1
+  [101]
+  $ cat > supervised.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForAll, OneForOne}
+  > import workers.{Worker}
+  > 
+  > let a = spawn Worker()
+  > let b = spawn Worker()
+  > let team = Supervisor.start(strategy: OneForAll, children: [a, b])
+  > let top = Supervisor.start(strategy: OneForOne, children: [team])
+  > b.pair(with: team)
+  > let _ = try a.fail()
+  > print("#{try top.restarts()} #{try team.restarts()} #{try a.ping()} #{try b.ping()}")
+  > MORI
+  $ mori run supervised.mori
+  crash in Worker#1 handling fail(): gone
+    at workers.mori:5:5 in Worker.fail()
+  Ok(1) Ok(2) Ok(true) Ok(true)
+
 A supervisor makes at most 3 restarts within 5 seconds. The fourth crash ends it instead, and
 the child is not restarted.
 

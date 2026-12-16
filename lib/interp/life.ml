@@ -197,7 +197,11 @@ and restart_for rt ({ sup; sup_gen; child; gen; reason } : Proc.exit) =
       if note_restart rt sv then begin
         let again = chosen sv child in
         List.iter (fun c -> if c != child && alive c then close rt c V.Stopped ~keep:true) again;
-        List.iter (restart rt sup) again
+        (* Stopping a sibling can end the supervisor, through a link to it. Then only a restart
+           of the supervisor, whose next life takes its children again, gives them another. *)
+        if sup.gen = sup_gen && alive sup then List.iter (restart rt sup) again
+        else if not (restarts_later rt sup) then
+          List.iter (fun c -> give_up c (if c == child then reason else V.Stopped)) again
       end
       else begin
         give_up child reason;
@@ -248,6 +252,10 @@ and note_restart rt (sv : Proc.supervision) =
   let within = List.length sv.recent <= 3 in
   if within then sv.restarts <- sv.restarts + 1;
   within
+
+(* Whether [sup]'s own supervisor has yet to act on its end, and may restart it. *)
+and restarts_later rt (sup : Proc.process) =
+  Queue.fold (fun later (e : Proc.exit) -> later || e.child == sup) false rt.st.sched.exits
 
 (* A child its supervisor will not restart: the calls waiting for its next life fail. *)
 and give_up (child : Proc.process) reason =
