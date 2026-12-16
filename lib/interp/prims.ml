@@ -605,7 +605,7 @@ let entries : entry list =
       with_rt "List.find(_:)" (fun rt ->
           A2
             (fun xs f ->
-              V.of_option (Array.find_opt (fun x -> V.to_bool (call1 rt f x)) (V.to_list xs))));
+              V.of_option (Pvec.find_opt (fun x -> V.to_bool (call1 rt f x)) (V.to_vec xs))));
       with_rt "List.count(_:)" (fun rt ->
           A2
             (fun xs f ->
@@ -614,7 +614,7 @@ let entries : entry list =
                    (fun n x -> if V.to_bool (call1 rt f x) then n + 1 else n)
                    0 (V.to_list xs))));
       with_rt "List.all(_:)" (fun rt ->
-          A2 (fun xs f -> bool (Array.for_all (fun x -> V.to_bool (call1 rt f x)) (V.to_list xs))));
+          A2 (fun xs f -> bool (Pvec.for_all (fun x -> V.to_bool (call1 rt f x)) (V.to_vec xs))));
       with_rt "List.any(_:)" (fun rt ->
           A2 (fun xs f -> bool (Pvec.exists (fun x -> V.to_bool (call1 rt f x)) (V.to_vec xs))));
       with_rt "List.fold(_:_:)" (fun rt ->
@@ -645,17 +645,12 @@ let entries : entry list =
               in
               V.Map groups));
       pure "List.contains(_:)"
-        (A3 (fun _ xs x -> bool (Array.exists (Compare.equal x) (V.to_list xs))));
+        (A3 (fun _ xs x -> bool (Pvec.exists (Compare.equal x) (V.to_vec xs))));
       pure "List.index_of(_:)"
         (A3
            (fun _ xs x ->
-             let xs = V.to_list xs in
-             let rec go i =
-               if i = Array.length xs then V.none
-               else if Compare.equal xs.(i) x then V.some (int i)
-               else go (i + 1)
-             in
-             go 0));
+             V.of_option
+               (Option.map int (Pvec.find_index (fun y -> Compare.equal y x) (V.to_vec xs)))));
       pure "List.max()"
         (A2
            (fun _ xs ->

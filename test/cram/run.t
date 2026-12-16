@@ -198,23 +198,35 @@ changed receiver (D0029).
   $ mori run places.mori
   tea: [1, 20, 8, 4]
 
-`List.any` searches the vector's leaves and tail in order. A match at the first
-element must stop the search before the predicate reaches the zero at the end.
+`List.any`, `all`, `find`, `contains` and `index_of` search the vector's leaves and tail in
+order, without copying it first. Each stops at the first element that settles it, so here
+the predicate never reaches the zero at the end.
 
   $ cat > any.mori <<'MORI'
-  > test "any stops at the first match and reaches the tail when needed" {
+  > test "searches stop at the first match and reach the tail when needed" {
   >   for n in [0, 1, 31, 32, 33, 1_024, 1_025, 1_057, 32_770] {
   >     let values = (0..<n).to_list()
-  >     assert values.any { it == 0 } == (n > 0)
-  >     assert values.any { it == n / 2 } == (n > 0)
-  >     assert values.any { it == n - 1 } == (n > 0)
+  >     for target in [0, n / 2, n - 1] {
+  >       let found: Int? = if n > 0 { Some(target) } else { None }
+  >       assert values.any { it == target } == (n > 0)
+  >       assert values.all { it != target } == (n == 0)
+  >       assert values.find { it == target } == found
+  >       assert values.contains(target) == (n > 0)
+  >       assert values.index_of(target) == found
+  >     }
   >     assert values.any { it == n } == false
+  >     assert values.all { it < n }
+  >     assert values.find { it == n } == None
+  >     assert values.index_of(n) == None
   >   }
-  >   assert (0..<65).to_list().reversed().any { 64 / it > 0 }
+  >   let down = (0..<65).to_list().reversed()
+  >   assert down.any { 64 / it > 0 }
+  >   assert down.all { 64 / it == 0 } == false
+  >   assert down.find { 64 / it > 0 } == Some(64)
   > }
   > MORI
   $ mori test any.mori
-  test "any stops at the first match and reaches the tail when needed" ... ok
+  test "searches stop at the first match and reach the tail when needed" ... ok
   1 passed, 0 failed
 
 A body that returns `()`, a block whose type returns `()`, and an `if` or `match` whose

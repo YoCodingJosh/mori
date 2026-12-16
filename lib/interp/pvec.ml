@@ -144,12 +144,26 @@ let iter f v =
   walk v.root;
   Array.iter f v.tail
 
-let exists f v =
+(* The index of the first element [f] holds for. The searches walk the tree in place and stop
+   at the first match, rather than copying every element out first (to_array). *)
+let find_index f v =
+  let before = ref 0 in
   let rec walk = function
-    | Leaf items -> Array.exists f items
-    | Branch children -> Array.exists walk children
+    | Leaf items -> (
+        match Array.find_index f items with
+        | Some i -> Some (!before + i)
+        | None ->
+            before := !before + Array.length items;
+            None)
+    | Branch children -> Array.find_map walk children
   in
-  walk v.root || Array.exists f v.tail
+  match walk v.root with
+  | Some _ as found -> found
+  | None -> Option.map (fun i -> !before + i) (Array.find_index f v.tail)
+
+let find_opt f v = Option.map (get v) (find_index f v)
+let exists f v = Option.is_some (find_index f v)
+let for_all f v = not (exists (fun x -> not (f x)) v)
 
 let fold_left f init v =
   let acc = ref init in
