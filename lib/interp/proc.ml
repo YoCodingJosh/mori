@@ -38,6 +38,7 @@ type behavior = {
   handlers : (string, V.t) Hashtbl.t;
       (** each handler, by its message: a function of the state, the header's values and the
           message's, giving the new state and the result *)
+  takes_down : bool;  (** whether it handles `down` as the runtime sends it (D0047) *)
 }
 (** What an actor does, made from its Core once per run, or by the runtime for a supervisor. *)
 

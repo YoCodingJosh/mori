@@ -597,7 +597,13 @@ and prepare (rt : Rt.t) (program : Ir.program) : Ir.expr -> unit -> V.t =
   List.iter
     (fun ((g : Ir.global), (a : Ir.actor)) ->
       Hashtbl.replace ev.behaviors g.gid
-        { Proc.name = a.actor_name; init = V.Unit; at_once = None; handlers = Hashtbl.create 8 })
+        {
+          Proc.name = a.actor_name;
+          init = V.Unit;
+          at_once = None;
+          handlers = Hashtbl.create 8;
+          takes_down = a.takes_down;
+        })
     program.actors;
   rt.st.apply <- apply rt.st;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;

@@ -306,7 +306,11 @@ let monitor (rt : Rt.t) ~at ref_ =
   let s = rt.st.sched in
   let me = Sched.running s in
   (match me.behavior with
-  | Some b when Hashtbl.mem b.handlers down_message -> ()
+  | Some b when b.takes_down -> ()
+  | Some b when Hashtbl.mem b.handlers down_message ->
+      V.crash at
+        "%s's `down` does not take a `Monitor` and an `ExitReason`, so it cannot monitor an actor"
+        b.name
   | Some b -> V.crash at "%s has no `down` handler, so it cannot monitor an actor" b.name
   | None -> V.crash at "the main program takes no messages, so it cannot monitor an actor");
   let id = s.next_monitor in
@@ -410,7 +414,7 @@ let supervisor_behavior (rt : Rt.t) ~at : Proc.behavior =
     supervise rt ~at me (strategy_of header.(0)) (Array.to_list (V.to_list header.(1)));
     V.Unit
   in
-  { name = "Supervisor"; init = V.Unit; at_once = Some take; handlers }
+  { name = "Supervisor"; init = V.Unit; at_once = Some take; handlers; takes_down = false }
 
 (** Starts a supervisor of the actors [children] name, by [strategy], called at [at], and gives its
     [Ref] once it has taken them, so a child that crashes from then on is restarted in place. *)

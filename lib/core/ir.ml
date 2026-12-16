@@ -108,6 +108,9 @@ type actor = {
   actor_name : string;
   init : expr;  (** a function of the header's values that gives the first state *)
   handlers : handler list;  (** in declaration order *)
+  takes_down : bool;
+      (** whether it handles `down` as the runtime sends it, so it can monitor (D0047). A helper
+          function can call `monitor` for it, where the checker cannot tell, so the runtime asks *)
 }
 
 type test_case = { test_name : string; example : bool; test_span : Span.t; test_body : expr }

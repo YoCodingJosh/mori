@@ -315,6 +315,7 @@ let actor (st : L.state) (d : Def.t) : Ir.actor =
         actor_name = d.name;
         init = actor_init st m code ~built_in;
         handlers = List.map handler handlers;
+        takes_down = Mori_types.Actors.takes_down st.env d;
       }
   | Some (Fn_src _ | Const_src _ | Actor_fn_src _) | None ->
       Ice.fail "Litems.actor: `%s` is not an actor" d.name

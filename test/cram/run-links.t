@@ -198,6 +198,37 @@ Only an actor with a `down` handler can monitor; the main program takes no messa
     at main-monitor.mori:7:9
   [101]
 
+The checker sees a `monitor` call inside an actor, but not one in a function the actor
+calls. So the runtime checks that the actor's `down` takes what it sends, and a `down` of
+other types crashes the actor at `monitor`, rather than receiving a `Monitor` as an `Int`.
+
+  $ cat > helper-monitor.mori <<'MORI'
+  > actor Worker {
+  >   on ping() -> Bool {
+  >     true
+  >   }
+  > }
+  > fn watch(_ w: Ref[Worker]) -> Monitor {
+  >   monitor(w)
+  > }
+  > actor Tally {
+  >   state total: Int = 0
+  >   on start(_ w: Ref[Worker]) -> Monitor {
+  >     watch(w)
+  >   }
+  >   on down(watch: Int, reason: String) {
+  >     total += watch
+  >   }
+  > }
+  > let tally = spawn Tally()
+  > print("#{try tally.start(spawn Worker())}")
+  > MORI
+  $ mori run helper-monitor.mori
+  crash in Tally#1 handling start(_:): Tally's `down` does not take a `Monitor` and an `ExitReason`, so it cannot monitor an actor
+    at helper-monitor.mori:7:3 in watch(_:)
+    at helper-monitor.mori:12:5 in Tally.start(_:)
+  Err(crashed: Tally's `down` does not take a `Monitor` and an `ExitReason`, so it cannot monitor an actor)
+
 A supervisor restarts a crashed child in place: the same `Ref` and mailbox, with its state
 made again. `OneForOne` restarts the child that crashed, `OneForAll` every child, and
 `RestForOne` the crashed child and those listed after it. Each `bump()` here is sent after

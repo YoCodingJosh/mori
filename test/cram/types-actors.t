@@ -57,6 +57,39 @@ message of the protocols it declares, and `down` when it monitors (D0047).
   
   [1]
 
+The runtime sends `down(_:reason:)`, so a `down` handler has those labels as well as a
+`Monitor`, an `ExitReason` and no result. Its local names are free: the fix keeps `why`
+and labels it `reason`.
+
+  $ cat > downs.mori <<'MORI'
+  > actor Pool {
+  >   on watch(_ worker: Ref[Actor]) { monitor(worker) }
+  >   on down(m: Monitor, why: ExitReason) {}
+  > }
+  > actor Tally {
+  >   state total: Int = 0
+  >   on watch(_ worker: Ref[Actor]) { monitor(worker) }
+  >   on down(watch: Int, reason: String) { total += watch }
+  > }
+  > MORI
+  $ mori check downs.mori
+  error[E0092]: this `down` is `down(_:why:)`, but the runtime sends `down(_:reason:)`
+   --> downs.mori:3:6
+    |
+  3 |   on down(m: Monitor, why: ExitReason) {}
+    |      ^^^^ this is `on down(m: Monitor, why: ExitReason)`
+    = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)` (D0047)
+    = help: label it as the runtime sends it
+  
+  error[E0092]: `down` takes the monitor and the reason its actor ended
+   --> downs.mori:8:6
+    |
+  8 |   on down(watch: Int, reason: String) { total += watch }
+    |      ^^^^ this is `on down(watch: Int, reason: String)`
+    = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)` (D0047)
+  
+  [1]
+
 An actor's private function runs inside the actor, so its own code only calls it, and not
 from inside a block (D0077): a function value or a block can leave the actor, and calling
 it there would reach the actor's state from outside.

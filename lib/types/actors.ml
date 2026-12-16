@@ -131,14 +131,69 @@ let down_handler (env : Env.t) ~(site : Span.t) : Proto.handler =
     site;
   }
 
+(* Whether [h] is the `down` the runtime sends: its labels, a monitor and an exit reason, and no
+   result. *)
+let is_down (env : Env.t) (h : Proto.handler) =
+  let expected = down_handler env ~site:h.site in
+  h.name = expected.name && h.labels = expected.labels
+  && List.length h.params = List.length expected.params
+  && same h expected
+
+(** Whether actor [a] handles `down` as the runtime sends it, so it can monitor another (D0047). The
+    runtime checks this when an actor calls `monitor`, since a helper function can make the call on
+    an actor's behalf, where no check of the actor sees it. *)
+let takes_down (env : Env.t) (a : Def.t) =
+  List.exists (is_down env) (Option.value (Hashtbl.find_opt env.handlers a.id) ~default:[])
+
+(* The edits that give handler [h] of [actor] the labels `down(_:reason:)` needs: none on the
+   first parameter and `reason` on the second, keeping their names. *)
+let relabel (actor : item) (h : Proto.handler) =
+  let params =
+    match actor.item with
+    | I_actor { members; _ } ->
+        List.find_map
+          (fun (mem : member) ->
+            match mem.member with
+            | M_handler d when d.handler_name.span = h.site -> Some d.params
+            | M_handler _ | M_fn _ | M_state _ | M_error -> None)
+          members
+    | I_fn _ | I_type _ | I_protocol _ | I_impl _ | I_derive _ | I_extend _ | I_test _ | I_const _
+    | I_extern _ | I_error ->
+        None
+  in
+  let at (s : Span.t) = Span.make ~file:s.file ~start:s.start ~stop:s.start in
+  let label_span = function Label (l : name) -> l.span | No_label span -> span in
+  let edit i (p : param) =
+    match (i, p.param) with
+    | 0, Param { label = Some l; name; _ } ->
+        [
+          Diagnostic.replace
+            (Span.make ~file:name.span.file ~start:(label_span l).start ~stop:name.span.start)
+            "";
+        ]
+    | 1, Param { label = Some (Label l); _ } when l.text = "reason" -> []
+    | 1, Param { label = Some l; _ } -> [ Diagnostic.replace (label_span l) "reason" ]
+    | 1, Param { label = None; name; _ } when name.text = "reason" -> []
+    | 1, Param { label = None; name; _ } -> [ Diagnostic.replace (at name.span) "reason " ]
+    | _, (Param _ | Self_param _) -> []
+  in
+  match params with
+  | Some ps when List.length ps = 2 -> List.concat (List.mapi edit ps)
+  | Some _ | None -> []
+
 let down (env : Env.t) (m : P.module_) (actor : item) (a : Def.t) =
   match monitors env actor with
   | None -> ()
   | Some call -> (
       let expected = down_handler env ~site:call in
+      let here = m.path in
       let own = Option.value (Hashtbl.find_opt env.handlers a.id) ~default:[] in
-      match List.find_opt (fun (h : Proto.handler) -> h.name = "down") own with
-      | None ->
+      let downs = List.filter (fun (h : Proto.handler) -> h.name = "down") own in
+      let sends = Printf.sprintf "the runtime sends `%s` (D0047)" (written ~here expected) in
+      match
+        (downs, List.find_opt (fun (h : Proto.handler) -> h.labels = expected.labels) downs)
+      with
+      | [], _ ->
           Env.report env
             (Diagnostic.error Codes.no_down_handler call
                (Printf.sprintf "`%s` monitors an actor, but has no `down` handler" a.name)
@@ -149,18 +204,26 @@ let down (env : Env.t) (m : P.module_) (actor : item) (a : Def.t) =
                     monitors handles it (D0047)";
                  ]
                ~fixes:
-                 [
-                   Diagnostic.fix "add the handler"
-                     [ stubs m actor [ written ~here:m.path expected ] ];
-                 ])
-      | Some h when not (List.length h.params = 2 && same h expected) ->
+                 [ Diagnostic.fix "add the handler" [ stubs m actor [ written ~here expected ] ] ])
+      | h :: _, None ->
+          let fixes =
+            match relabel actor h with
+            | [] -> []
+            | edits -> [ Diagnostic.fix "label it as the runtime sends it" edits ]
+          in
+          Env.report env
+            (Diagnostic.error Codes.no_down_handler h.site
+               (Printf.sprintf "this `down` is `%s`, but the runtime sends `%s`"
+                  (Messages.signature h) (Messages.signature expected))
+               ~label:(Printf.sprintf "this is `%s`" (written ~here h))
+               ~notes:[ sends ] ~fixes)
+      | _ :: _, Some h when not (is_down env h) ->
           Env.report env
             (Diagnostic.error Codes.no_down_handler h.site
                "`down` takes the monitor and the reason its actor ended"
-               ~label:(Printf.sprintf "this is `%s`" (written ~here:m.path h))
-               ~notes:
-                 [ Printf.sprintf "the runtime sends `%s` (D0047)" (written ~here:m.path expected) ])
-      | Some _ -> ())
+               ~label:(Printf.sprintf "this is `%s`" (written ~here h))
+               ~notes:[ sends ])
+      | _ :: _, Some _ -> ())
 
 (** Checks every actor in [m]. *)
 let check (env : Env.t) (m : P.module_) =
