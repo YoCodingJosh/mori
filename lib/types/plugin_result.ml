@@ -89,7 +89,7 @@ let wrong_end (ctx : Ctx.t) ~(span : Span.t) ~expected ~found (last : stmt optio
 let statements (ctx : Ctx.t) (ss : stmt list) ~(span : Span.t) expected =
   let rec go = function
     | [] -> (Ty.unit, None)
-    | [ last ] -> (Stmts.last_stmt ctx last Infer, Some last)
+    | [ last ] -> (Stmts.last_stmt ctx last Infer ~ends_script:true, Some last)
     | s :: rest ->
         Stmts.stmt ctx s;
         go rest

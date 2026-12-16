@@ -29,7 +29,9 @@ and no_value ctx span expect =
       t
   | Infer | Discard -> Ty.unit
 
-and last_stmt ctx (s : stmt) expect =
+(* [ends_script] says that [s] is a script's last statement, after which the script ends
+   anyway, so a `return` there can simply go. *)
+and last_stmt ?(ends_script = false) ctx (s : stmt) expect =
   match (s.stmt, expect) with
   | S_expr e, Discard ->
       discard ctx e ~statement:true;
@@ -40,7 +42,7 @@ and last_stmt ctx (s : stmt) expect =
   | S_expr e, Infer -> Ctx.infer ctx e
   | S_jump { jump = j; guard = None }, _ -> (
       (* A body that ends in a jump never ends normally, so it fits any type (D0015). *)
-      jump ctx j;
+      jump ctx j ~ends_script;
       match expect with Check t -> t | Infer -> Ctx.fresh ctx | Discard -> Ty.unit)
   | (S_let _ | S_var _ | S_assign _ | S_for _ | S_jump _ | S_assert _ | S_forall _ | S_error), _ ->
       stmt ctx s;
@@ -218,14 +220,15 @@ and drawable ctx t =
   | Error -> true
   | Fn _ | Var _ | Param _ -> false
 
-and jump ctx (j : jump) =
+and jump ?(ends_script = false) ctx (j : jump) =
   match j.jump with
   | J_return value -> (
       match (ctx.result, value) with
       | Some r, Some e -> Ctx.check ctx e r
       | Some r, None -> Errors.expect ctx j.span ~expected:r ~found:Ty.unit
-      | None, Some e -> ignore (Ctx.infer ctx e)
-      | None, None -> ())
+      | None, _ ->
+          Option.iter (fun e -> ignore (Ctx.infer ctx e)) value;
+          return_outside ctx j value ~ends_script)
   | J_break | J_continue ->
       if not ctx.in_loop then
         let keyword =
@@ -243,6 +246,39 @@ and jump ctx (j : jump) =
                   block, and cannot leave a block (D0036)";
                ])
   | J_panic e -> Ctx.check ctx e (string ctx)
+
+(* A `return` in a script's statements or a constant's value, which no function or block
+   encloses, so it has nothing to return from (D0088). *)
+and return_outside ctx (j : jump) value ~ends_script =
+  let plugin = Option.is_some ctx.env.returns in
+  let fixes =
+    match (ends_script, value) with
+    | false, _ -> []
+    | true, Some (e : expr) ->
+        [
+          Diagnostic.fix "remove `return`, so the value ends the script"
+            [
+              Diagnostic.replace
+                (Span.make ~file:j.span.file ~start:j.span.start ~stop:e.span.start)
+                "";
+            ];
+        ]
+    | true, None ->
+        [
+          Diagnostic.fix "remove `return`, since the script ends here"
+            [ Diagnostic.replace j.span "" ];
+        ]
+  in
+  Ctx.report ctx
+    (Diagnostic.error Codes.return_outside j.span "`return` is not inside a function or block"
+       ~notes:
+         [
+           "`return` leaves the nearest function or block, and a script's statements are in \
+            neither (D0088)";
+           (if plugin then "a plugin's value is its last expression"
+            else "a script ends after its last statement");
+         ]
+       ~fixes)
 
 (** {1 Branches} *)
 

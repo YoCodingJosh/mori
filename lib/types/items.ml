@@ -402,5 +402,11 @@ let bodies (env : Env.t) (m : P.module_) =
       Infer.within_item ctx (fun () ->
           Plugin_result.statements ctx statements ~span:m.file.span expected)
   | Some _ | None ->
-      if statements <> [] then
-        Infer.within_item ctx (fun () -> List.iter (Stmts.stmt ctx) statements)
+      let rec go = function
+        | [] -> ()
+        | [ last ] -> ignore (Stmts.last_stmt ctx last Discard ~ends_script:true)
+        | s :: rest ->
+            Stmts.stmt ctx s;
+            go rest
+      in
+      if statements <> [] then Infer.within_item ctx (fun () -> go statements)

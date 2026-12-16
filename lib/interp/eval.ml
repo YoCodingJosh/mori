@@ -617,7 +617,11 @@ and prepare (rt : Rt.t) (program : Ir.program) : Ir.expr -> unit -> V.t =
           _ ) ->
           compile ev sc e
     in
-    fun () -> code { V.locals = Locals.make (Int.max sc.size 1); free = [||] }
+    fun () ->
+      try code { V.locals = Locals.make (Int.max sc.size 1); free = [||] }
+      with V.Return _ ->
+        Mori_diag.Ice.fail
+          "Eval.prepare: a `return` left a top-level expression, which E0106 rules out"
   in
   List.iteri (fun i (g, e) -> ev.cells.(i).state <- Waiting (top ~defines:g e)) program.defs;
   List.iter

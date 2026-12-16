@@ -98,6 +98,22 @@ literal is quoted as the `Int` it becomes.
   
   [1]
 
+A plugin's value is its last expression, so it cannot `return` one (D0088). The fix removes
+the `return`.
+
+  $ printf 'let parts = ["a", "b"]\nreturn parts.join(",")\n' > returns.mori
+  $ mori check --plugin --returns String returns.mori
+  error[E0106]: `return` is not inside a function or block
+   --> returns.mori:2:1
+    |
+  2 | return parts.join(",")
+    | ^^^^^^^^^^^^^^^^^^^^^^
+    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
+    = note: a plugin's value is its last expression
+    = help: remove `return`, so the value ends the script
+  
+  [1]
+
 A plugin imports standard modules only, since it reads no file it was not granted.
 
   $ printf 'import lib/secrets\n"x"\n' > imports.mori

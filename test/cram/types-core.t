@@ -151,6 +151,47 @@ fixes bind with `var`, or take `var self` (D0029).
   
   [1]
 
+A script's statements are not a function, so a `return` among them, however deeply nested,
+has nothing to leave (D0088). One that ends the script can simply go.
+
+  $ cat > early.mori <<'MORI'
+  > let lines = stdin.lines()
+  > if lines.is_empty() {
+  >   return
+  > }
+  > for line in lines {
+  >   return line.length() if line == "stop"
+  > }
+  > return lines.length()
+  > MORI
+  $ mori check early.mori
+  error[E0106]: `return` is not inside a function or block
+   --> early.mori:3:3
+    |
+  3 |   return
+    |   ^^^^^^
+    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
+    = note: a script ends after its last statement
+  
+  error[E0106]: `return` is not inside a function or block
+   --> early.mori:6:3
+    |
+  6 |   return line.length() if line == "stop"
+    |   ^^^^^^^^^^^^^^^^^^^^
+    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
+    = note: a script ends after its last statement
+  
+  error[E0106]: `return` is not inside a function or block
+   --> early.mori:8:1
+    |
+  8 | return lines.length()
+    | ^^^^^^^^^^^^^^^^^^^^^
+    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
+    = note: a script ends after its last statement
+    = help: remove `return`, so the value ends the script
+  
+  [1]
+
 A `pub const` writes its type, and constants cannot need each other's values (D0052).
 
   $ cat > consts.mori <<'MORI'

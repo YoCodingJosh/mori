@@ -1880,3 +1880,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   caller looked, so moving an `await` cannot turn a timeout into a value. A timeout still
   means only that the caller stopped waiting: the handler may finish after it, so retrying a
   call that writes can write twice. Each answer reads the run's clock once.
+
+## D0088 · `return` outside a function or block is an error
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The grammar allows `return` anywhere a statement goes, and a function's or
+  block's `return` leaves it. Nothing said what a `return` among a script's statements
+  means, and the checker accepted one with any value. At run time it escaped the script
+  as an exception, so a checked script, or a plugin that `Mori.eval` had checked, crashed
+  the interpreter. The M11 review found this (docs/reviews/m11, finding 2).
+- **Decision:**
+  - A `return` that no function or block encloses is E0106: one among a script's
+    statements, at any depth of `if`, `match` or `for`, or in a constant's value.
+  - When it is the script's last statement, the fix removes it, since the script ends
+    there anyway and a plugin's value is its last expression.
+  - A script still has no early exit. One that needs to stop early puts the rest in an
+    `if`, or its statements in a function.
+- **Consequences:** No checked program raises a `return` outside a function, so the
+  interpreter treats one as a compiler bug. Allowing an early exit later, with a plugin's
+  `return` typed against `Mori.eval`'s `T`, would add to the language rather than change
+  it.

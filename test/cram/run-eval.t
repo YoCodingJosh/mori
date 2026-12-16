@@ -50,6 +50,13 @@ that crashes is `Failed` with the crash's message.
   crash.mori: Err(Failed("index 4 is out of bounds for a list of length 4"))
   never.mori: Err(Failed("on purpose"))
 
+A `return` in a plugin's statements, here inside an `if`, is `Rejected` as well, rather than
+ending its host (D0088).
+
+  $ printf 'if true {\n  return "early"\n}\n"late"\n' > exits.mori
+  $ mori run host.mori exits.mori
+  exits.mori: Err(Rejected([Diagnostic { line: 2, message: "`return` is not inside a function or block" }]))
+
 Each grant puts one capability in the plugin's `env`, under the name `Env` gives it, and a
 `Dir` grant is `env.dir`. `print` and `stdin` come with `Stdio`. Without its grant, naming a
 capability is an error the check finds, so the plugin never runs. A granted directory reaches
