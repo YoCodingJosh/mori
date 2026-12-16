@@ -171,3 +171,66 @@ A `for` without `in`, and a conditional expression written with `?` and `:`.
     = note: `?` passes an error up; a conditional is written `if c { a } else { b }`
   
   [1]
+
+A trailing block in a head, with the body's brace after it on the same line. The first
+brace would open the body (D0003), so the block is read as the call's and reported, and
+the fix puts the call in parentheses. A head whose block is already in parentheses is fine,
+and one whose block spans lines, or that has no brace after it, is left to the usual rule.
+
+  $ cat > heads.mori <<'EOF'
+  > if values.any { it == 1 } {
+  >   print("one")
+  > }
+  > for v in values.filter { it > 1 } {
+  >   print(v)
+  > }
+  > match ready && values.find { it == 2 } {
+  >   _ -> ()
+  > }
+  > if xs.fold(0) { a, b -> a + b } {
+  > }
+  > if (values.any { it == 1 }) {
+  > }
+  > for v in values.filter({ it > 1 }) {
+  > }
+  > EOF
+  $ mori parse heads.mori > /dev/null
+  error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
+   --> heads.mori:1:15
+    |
+  1 | if values.any { it == 1 } {
+    |               ^ this `{` would open the body
+    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+    = help: put the call in parentheses
+  
+  error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
+   --> heads.mori:4:24
+    |
+  4 | for v in values.filter { it > 1 } {
+    |                        ^ this `{` would open the body
+    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+    = help: put the call in parentheses
+  
+  error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
+   --> heads.mori:7:28
+    |
+  7 | match ready && values.find { it == 2 } {
+    |                            ^ this `{` would open the body
+    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+    = help: put the call in parentheses
+  
+  error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
+    --> heads.mori:10:15
+     |
+  10 | if xs.fold(0) { a, b -> a + b } {
+     |               ^ this `{` would open the body
+     = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+     = help: put the call in parentheses
+  
+  [1]
+
+Each fix opens a parenthesis before the call and closes one after its block.
+
+  $ mori parse --json heads.mori | grep -o '"replacement": *"[()]"' | tr -d ' ' | sort | uniq -c
+        4 "replacement":"("
+        4 "replacement":")"

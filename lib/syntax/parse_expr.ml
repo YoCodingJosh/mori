@@ -297,7 +297,7 @@ and postfix_loop p start e =
   | Punct Lparen when P.continues p ->
       let opener = (P.advance p).span in
       let args = arguments p ~opener ~close:Token.Rparen in
-      let trailing = trailing_block p in
+      let trailing = trailing_block p ~call_start:start in
       continue_with (E_call { callee = e; args = Some args; trailing })
   | Punct Lbracket when P.continues p ->
       let opener = (P.advance p).span in
@@ -309,6 +309,8 @@ and postfix_loop p start e =
       continue_with (E_try e)
   | Punct Lbrace when P.continues p && (not p.P.head) && takes_trailing e ->
       continue_with (E_call { callee = e; args = None; trailing = Some (block p) })
+  | Punct Lbrace when P.continues p && p.P.head && takes_trailing e && P.block_then_brace p ->
+      continue_with (E_call { callee = e; args = None; trailing = Some (head_block p start) })
   | _ -> e
 
 and field p target ~optional =
@@ -318,8 +320,36 @@ and field p target ~optional =
     (C.lower_name p ~what:"a field or method name")
 
 (* A call's trailing block, which must start on the callee's line (D0004). *)
-and trailing_block p =
-  if P.at p Lbrace && P.continues p && not p.P.head then Some (block p) else None
+and trailing_block p ~call_start =
+  if P.at p Lbrace && P.continues p && not p.P.head then Some (block p)
+  else if p.P.head && P.continues p && P.block_then_brace p then Some (head_block p call_start)
+  else None
+
+(* A block in a head, which D0003 rules out, read as the trailing block it was meant to be, so
+   the body after it parses too. The call it ends, from [call_start], gains parentheses in the
+   fix, which lift the rule. *)
+and head_block p call_start =
+  let opener = (P.peek p).span in
+  let b = block p in
+  let call = P.span_from p call_start in
+  P.report p
+    (Diagnostic.error Codes.head_block opener
+       "a trailing block in the head of an `if`, `for` or `match` needs parentheses"
+       ~label:"this `{` would open the body"
+       ~notes:
+         [
+           "the first `{` at the top level of a head opens the body, so a block there must be \
+            inside parentheses (D0003)";
+         ]
+       ~fixes:
+         [
+           Diagnostic.fix "put the call in parentheses"
+             [
+               Diagnostic.replace (P.span p call.start call.start) "(";
+               Diagnostic.replace (P.span p call.stop call.stop) ")";
+             ];
+         ]);
+  b
 
 and arguments p ~opener ~close = fst (C.delimited p ~opener ~close argument)
 

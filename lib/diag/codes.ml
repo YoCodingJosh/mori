@@ -163,6 +163,9 @@ let eval_function = { id = "E0105"; title = "a function asked of evaluated code"
 
 let return_outside = { id = "E0106"; title = "`return` outside a function or block" }
 
+(* After the M11 review's usability suggestions. *)
+let head_block = { id = "E0107"; title = "a trailing block in the head of `if`, `for` or `match`" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -281,6 +284,7 @@ let all =
     eval_result;
     eval_function;
     return_outside;
+    head_block;
     plain_string_braces;
     unreachable_arm;
     catch_all;

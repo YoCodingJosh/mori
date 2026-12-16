@@ -219,6 +219,29 @@ let in_body p f = with_flags p ~newlines:true ~head:false f
 (** In the head of an [if], [for] or [match] (D0003). *)
 let in_head p f = with_flags p ~newlines:p.newlines ~head:true f
 
+(** Whether the [{] at the cursor closes on its own line, and another [{] follows on that line: in a
+    head, where the first [{] should open the body, a block that was meant for the head (D0003). It
+    looks no further than the line, so it costs no more than the line does, and it leaves the cursor
+    where it was. *)
+let block_then_brace p =
+  let brace i punct = match (entry_at p i).token.kind with Punct q -> q = punct | _ -> false in
+  let saved_looks = p.looks in
+  let rec scan i depth =
+    let t = (entry_at p i).token in
+    if i > p.pos && t.newline_before then false
+    else if is_eof (entry_at p i) then false
+    else if brace i Lbrace then scan (i + 1) (depth + 1)
+    else if brace i Rbrace then
+      if depth = 1 then
+        let next = (entry_at p (i + 1)).token in
+        (not next.newline_before) && brace (i + 1) Lbrace
+      else scan (i + 1) (depth - 1)
+    else scan (i + 1) depth
+  in
+  let found = at p Lbrace && scan p.pos 0 in
+  p.looks <- saved_looks;
+  found
+
 (** {1 Speculation} *)
 
 type mark = {
