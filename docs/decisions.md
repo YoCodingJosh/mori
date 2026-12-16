@@ -1883,7 +1883,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0088 · `return` outside a function or block is an error
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the M11 review
 - **Context:** The grammar allows `return` anywhere a statement goes, and a function's or
   block's `return` leaves it. Nothing said what a `return` among a script's statements
   means, and the checker accepted one with any value. At run time it escaped the script
@@ -1903,7 +1903,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0089 · Tasks and monitors belong to their run
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the M11 review
 - **Context:** D0083 gives every `Ref` its run, so a simulated run cannot reach an actor
   outside it and refs of different runs never compare equal. Tasks and monitors had no
   such rule. A task from the outer run, awaited inside a simulation, got a timer on the
@@ -1929,7 +1929,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0090 · Respelled JSON keys fail, and a Decimal's exponent is exact
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the M11 review
 - **Context:** D0076 reads an integer key from its member's name, but left open what
   happens when two names give one key. `{"1": "oak", "01": "elm"}` decoded as a
   `Map[Int, String]` gave `{1: "elm"}`, dropping one member in silence. Separately, a

@@ -292,8 +292,8 @@ so they keep showing the code as reviewed. Since then:
 - **Budget, third row.** The narrowed limit is negative, so the plugin is refused at once. The
   message shows the wrong limit, but no work escapes the budget, unlike the other two rows.
 - **Findings 2 to 8 are fixed.** Every case in [cases/](cases/) now gives the behavior the
-  finding asks for. Three fixes change the language or the library, so their decision records
-  await Josh:
+  finding asks for. Three fixes change the language or the library, so each has a decision record,
+  which Josh approved:
   - Finding 2, `637b5dc`: `return` outside a function or block is E0106, with a fix that
     removes it where it ends a script ([D0088](../../decisions.md)).
   - Finding 3, `ec0cc43`: a written `Regex` no longer counts as a type error, so `match`
