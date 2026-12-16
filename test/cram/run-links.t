@@ -200,9 +200,10 @@ Only an actor with a `down` handler can monitor; the main program takes no messa
 
 A supervisor restarts a crashed child in place: the same `Ref` and mailbox, with its state
 made again. `OneForOne` restarts the child that crashed, `OneForAll` every child, and
-`RestForOne` the crashed child and those listed after it. The first occurrence of each
-child sets its position. Here `c` comes before `b` despite being spawned last and listed
-again at the end, so `RestForOne` leaves its count intact.
+`RestForOne` the crashed child and those listed after it. Each `bump()` here is sent after
+the crash, so it reaches the restarted counter, which counts from one again. A child listed
+twice keeps its first place: in `c, b, a, c`, `c` comes before `b`, so `RestForOne` leaves
+its count alone.
 
   $ cat > strategies.mori <<'MORI'
   > import std/supervisor.{Supervisor, Strategy, OneForOne, OneForAll, RestForOne}
@@ -220,34 +221,40 @@ again at the end, so `RestForOne` leaves its count intact.
   >   }
   > }
   > 
-  > fn trial(_ strategy: Strategy) -> String {
+  > fn trial(_ strategy: Strategy, repeated: Bool) -> String {
   >   let a = spawn Counter(name: "a")
   >   let b = spawn Counter(name: "b")
   >   let c = spawn Counter(name: "c")
-  >   let app = Supervisor.start(strategy, children: [c, b, a, c])
+  >   let children: List[Ref[Actor]] = if repeated { [c, b, a, c] } else { [a, b, c] }
+  >   let order = if repeated { "c, b, a, c" } else { "a, b, c" }
+  >   let app = Supervisor.start(strategy, children: children)
   >   for counter in [a, b, c] {
   >     counter.bump()
   >   }
   >   b.fail()
   >   // Sent after the crash, but reaches the restarted counter.
   >   let counts = [a.bump(), b.bump(), c.bump()]
-  >   "#{strategy}: #{counts}, #{app.restarts()} restart"
+  >   "#{strategy} over #{order}: #{counts}, #{app.restarts()} restart"
   > }
   > 
-  > print(trial(OneForOne))
-  > print(trial(OneForAll))
-  > print(trial(RestForOne))
+  > print(trial(OneForOne, repeated: false))
+  > print(trial(OneForAll, repeated: false))
+  > print(trial(RestForOne, repeated: false))
+  > print(trial(RestForOne, repeated: true))
   > MORI
   $ mori run strategies.mori
   crash in Counter#2 handling fail(): b failed
     at strategies.mori:12:5 in Counter.fail()
-  OneForOne: [2, 1, 2], 1 restart
+  OneForOne over a, b, c: [2, 1, 2], 1 restart
   crash in Counter#6 handling fail(): b failed
     at strategies.mori:12:5 in Counter.fail()
-  OneForAll: [1, 1, 1], 1 restart
+  OneForAll over a, b, c: [1, 1, 1], 1 restart
   crash in Counter#10 handling fail(): b failed
     at strategies.mori:12:5 in Counter.fail()
-  RestForOne: [1, 1, 2], 1 restart
+  RestForOne over a, b, c: [2, 1, 1], 1 restart
+  crash in Counter#14 handling fail(): b failed
+    at strategies.mori:12:5 in Counter.fail()
+  RestForOne over c, b, a, c: [1, 1, 2], 1 restart
 
 A sibling that `OneForAll` stops and restarts has not crashed: the call it was handling fails
 with `stopped`, and so does its monitor's `down`.

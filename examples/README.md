@@ -26,5 +26,6 @@ dune exec mori -- test examples/list-props.mori
   every run, and with no environment variables set (D0050).
 - A `// requires:` comment on the first line marks a program that needs a later phase.
   The compiler checks it, and the corpus runner skips execution.
-- Programs use the features in the [design](../docs/design.md) as specified by the
-  [decision records](../docs/decisions.md).
+- Programs use only features in the [design](../docs/design.md), read as the
+  [decision records](../docs/decisions.md) settle it. Library functions they call are
+  listed in the [coverage guide](../docs/coverage.md), so the prelude knows what to provide.
