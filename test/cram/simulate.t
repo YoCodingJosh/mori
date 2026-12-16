@@ -325,6 +325,75 @@ test when the log has it, and the relay's echo waits a second first.
   test "settle waits for casts and sleeps" ... ok (100 runs)
   1 passed, 0 failed
 
+A crashed actor is idle too, so settling does not check that actors survived. A failed
+`assert` in an actor crashes that actor alone, and the test fails only when the crash
+reaches it: here through a link. A test that expects the crash monitors the actor instead.
+
+  $ cat > survived.mori <<'MORI'
+  > actor Worker {
+  >   on check() {
+  >     assert 1 == 2
+  >   }
+  > }
+  > 
+  > actor Watcher {
+  >   state downs: Int = 0
+  > 
+  >   on watch(_ w: Ref[Worker]) {
+  >     let _ = monitor(w)
+  >   }
+  > 
+  >   on down(watch: Monitor, reason: ExitReason) {
+  >     downs += 1
+  >   }
+  > 
+  >   on downs() -> Int {
+  >     downs
+  >   }
+  > }
+  > 
+  > test "an unlinked worker's crash passes unseen" {
+  >   simulate(runs: 1) { sim ->
+  >     spawn Worker().check()
+  >     sim.settle()
+  >   }
+  > }
+  > 
+  > test "a linked worker's crash fails the test" {
+  >   simulate(runs: 1) { sim ->
+  >     link(spawn Worker()).check()
+  >     sim.settle()
+  >   }
+  > }
+  > 
+  > test "a monitored worker's crash is the behavior checked" {
+  >   simulate(runs: 1) { sim ->
+  >     let worker = spawn Worker()
+  >     let watcher = spawn Watcher()
+  >     watcher.watch(worker)
+  >     sim.settle()
+  >     worker.check()
+  >     sim.settle()
+  >     assert watcher.downs() == 1
+  >   }
+  > }
+  > MORI
+  $ mori test survived.mori
+  test "an unlinked worker's crash passes unseen" ... ok (1 run)
+  crash in Worker#1 handling check(): assertion failed: 1 == 2
+    left:  1
+    right: 2
+    at survived.mori:3:12 in Worker.check()
+  test "a linked worker's crash fails the test" ... FAILED
+    linked to Worker#1, which crashed: assertion failed: 1 == 2
+    left:  1
+    right: 2
+    in run 1 of 1 (seed 131315c26dd7b358); `mori test --seed 131315c26dd7b358 survived.mori` replays it
+    at survived.mori:32:5
+  test "a monitored worker's crash is the behavior checked" ... ok (1 run)
+  2 passed, 1 failed
+  [1]
+
 An actor's crash report waits until its run is over, and goes to standard error only if
 the run failed, so runs that crash an actor on purpose stay quiet. Here every run crashes
 the actor, and the call queued behind the crash fails with its reason (D0081), as the

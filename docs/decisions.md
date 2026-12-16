@@ -830,7 +830,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - `sim.clock` is a `Clock` that moves only when every actor is waiting on it, and
     `sim.settle()` returns once every other actor in the run is idle with an empty mailbox.
   - An `assert` that fails in any run fails the test, and the report prints that run's
-    seed. `mori test --seed S` replays it alone.
+    seed. `mori test --seed S` replays it alone. D0083 settles which asserts these are: a
+    failed `assert` crashes the process it runs in, so one in the run's block fails the
+    test, and one in an actor crashes that actor alone. The test fails only if the crash
+    reaches it, through a link or a call.
   - The report line counts runs: `test "name" ... ok (200 runs)`.
 - **Consequences:** A test states what must hold under every interleaving, and the corpus
   output stays fixed. Seeds are per test, so adding a test never changes another's runs.

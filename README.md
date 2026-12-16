@@ -87,8 +87,10 @@ replays that schedule, such as:
 dune exec mori -- test --seed 1234567890abcdef examples/chat-room.mori
 ```
 
-In a test, `sim.settle()` waits for the other processes to become idle. Use
-`link(spawn Worker())` when a worker crash should also fail the test.
+In a test, `sim.settle()` waits for the other processes to become idle. A crashed
+worker is idle too, so settling alone does not fail the test. Use `link(spawn Worker())`
+when a worker crash should also fail the test, and a monitor or `try` when the crash is
+the behavior under test.
 
 ## Exploring Mori
 
