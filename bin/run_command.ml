@@ -28,7 +28,27 @@ let position (sources : Source.t list) (at : Span.t) =
       Printf.sprintf "%s:%d:%d" src.path p.line p.column
   | None -> "an unknown place"
 
-let run = function
+(* [word] as one word of a shell command: as it is when the shell reads it so, else quoted. *)
+let shell_word word =
+  let plain = function
+    | 'a' .. 'z'
+    | 'A' .. 'Z'
+    | '0' .. '9'
+    | '.' | '/' | '_' | '-' | '+' | ':' | '@' | '%' | ',' | '=' ->
+        true
+    | _ -> false
+  in
+  if word <> "" && String.for_all plain word then word else Filename.quote word
+
+(* How a failing simulated run says to replay itself: [command] with its seed, then [words],
+   after `--` when one of them would otherwise read as an option. *)
+let rerun command words seed =
+  let options_end = if List.exists (String.starts_with ~prefix:"-") words then [ "--" ] else [] in
+  String.concat " "
+    ((Printf.sprintf "mori %s --seed %016Lx" command seed :: options_end)
+    @ List.map shell_word words)
+
+let run ?replay = function
   | [] ->
       prerr_endline "mori run: give the program to run";
       1
@@ -36,7 +56,11 @@ let run = function
       match checked ~command:"run" path with
       | Error code -> code
       | Ok (program, sources) -> (
-          let rt = Mori_interp.Rt.create ~position:(position sources) ~args () in
+          let rt =
+            Mori_interp.Rt.create ~position:(position sources) ?replay
+              ~rerun:(rerun "run" (path :: args))
+              ~args ()
+          in
           match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
           | Ok () ->
               flush stdout;
@@ -60,7 +84,10 @@ let test ?replay paths =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
       | Ok (program, sources) ->
-          let rt = Mori_interp.Rt.create ~position:(position sources) ?replay ~args:[] () in
+          let rt =
+            Mori_interp.Rt.create ~position:(position sources) ?replay
+              ~rerun:(rerun "test" [ path ]) ~args:[] ()
+          in
           Mori_interp.Test_runner.run rt program ~position:(position sources)
     in
     if List.for_all Fun.id (List.map ok paths) then 0 else 1

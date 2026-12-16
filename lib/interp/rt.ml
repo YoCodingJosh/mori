@@ -21,7 +21,9 @@ type state = {
       (** the test running, whose name seeds its `forall`s and `simulate`s (D0039, D0048) *)
   mutable cases : int;  (** how many cases the running test's `forall`s have run *)
   mutable runs : int;  (** how many runs the running test's `simulate`s have made (D0048) *)
-  replay : int64 option;  (** the seed `mori test --seed` gives, which every `simulate` runs once *)
+  replay : int64 option;  (** the seed `--seed` gives, which every `simulate` runs once *)
+  rerun : int64 -> string;
+      (** the command that runs the program again with a seed, as a failing run suggests it *)
   mutable last_run : int;  (** the number of the latest run made; the program's own is 0 *)
   (* The calls the program is inside, outermost first: two arrays of numbers rather than
      one of records, so a call allocates nothing. *)
@@ -61,7 +63,11 @@ let unknown_position (at : Span.t) = Printf.sprintf "file %d, offset %d" at.file
 (* Source ids of code `Mori.eval` checks start here, so a span says whose code it is in. *)
 let first_evaluated_file = 1_000_000
 
-let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ~args () =
+(* A command for a seed when the caller knows no better, as in unit tests. *)
+let any_rerun seed = Printf.sprintf "mori test --seed %016Lx" seed
+
+let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ~args
+    () =
   let started = Unix.gettimeofday () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
@@ -77,6 +83,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ~args ()
         cases = 0;
         runs = 0;
         replay;
+        rerun;
         last_run = 0;
         sites = Array.make 64 no_site;
         callees = Array.make 64 0;

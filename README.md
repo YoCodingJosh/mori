@@ -80,8 +80,8 @@ five seconds. Its handler can still finish, so a retry could count the same shap
 ## Simulating concurrent tests
 
 Each chat room test runs under 200 schedules. A simulation advances its clock when
-all processes are waiting. A failing simulation prints a seed. To replay a schedule,
-replace the example seed below with the one from the failure and name the test file.
+all processes are waiting. A failing simulation prints its seed and the command that
+replays that schedule, such as:
 
 ```sh
 dune exec mori -- test --seed 1234567890abcdef examples/chat-room.mori

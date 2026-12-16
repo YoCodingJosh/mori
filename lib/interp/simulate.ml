@@ -15,10 +15,10 @@ let seeds (rt : Rt.t) runs =
       let r = Splitmix.make (Splitmix.seed_of rt.st.test_name) in
       List.init runs (fun _ -> Splitmix.next r)
 
-(* What a run's crash says after its own message: which run it was, and how to replay it. *)
-let replay_note ~run ~total seed =
-  Printf.sprintf "in run %d of %d (seed %016Lx); `mori test --seed %016Lx` replays it" run total
-    seed seed
+(* What a run's crash says after its own message: which run it was, and the command that
+   replays it, with the file and arguments it was run with. *)
+let replay_note (rt : Rt.t) ~run ~total seed =
+  Printf.sprintf "in run %d of %d (seed %016Lx); `%s` replays it" run total seed (rt.st.rerun seed)
 
 (* Runs [body] once, with [seed], and gives the crash that ended it, if one did. *)
 let run_once (rt : Rt.t) body seed =
@@ -45,7 +45,7 @@ let run (rt : Rt.t) ~at runs body =
       match run_once rt body seed with
       | None -> ()
       | Some (message, at, inner) ->
-          let message = message ^ "\n" ^ replay_note ~run:(i + 1) ~total seed in
+          let message = message ^ "\n" ^ replay_note rt ~run:(i + 1) ~total seed in
           raise (V.Crash { message; at; inner }))
     seeds;
   V.Unit

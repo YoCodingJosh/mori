@@ -145,6 +145,27 @@ let fmt_cmd =
   let run check paths = Fmt_command.run ~check paths in
   Cmd.v (Cmd.info "fmt" ~doc ~exits:fmt_exits) Term.(const run $ check $ paths)
 
+(* A seed as a failing simulated run prints it: 16 hex digits, maybe after 0x (D0083). *)
+let seed_conv =
+  let parse text =
+    let digits =
+      if String.starts_with ~prefix:"0x" text then String.sub text 2 (String.length text - 2)
+      else text
+    in
+    match Int64.of_string_opt ("0x" ^ digits) with
+    | Some seed when digits <> "" && String.length digits <= 16 -> Ok seed
+    | Some _ | None ->
+        Error (`Msg (Printf.sprintf "`%s` is not a seed: give up to 16 hex digits" text))
+  in
+  Arg.conv (parse, fun ppf seed -> Format.fprintf ppf "%016Lx" seed)
+
+let seed =
+  Arg.(
+    value
+    & opt (some seed_conv) None
+    & info [ "seed" ] ~docv:"SEED"
+        ~doc:"Run each $(b,simulate) once, with the seed a failing run printed, to replay that run.")
+
 let run_cmd =
   let doc = "Run a program or script." in
   let run_exits =
@@ -157,7 +178,9 @@ let run_cmd =
       value & pos_all string []
       & info [] ~docv:"FILE" ~doc:"The program to run, then its arguments.")
   in
-  Cmd.v (Cmd.info "run" ~doc ~exits:run_exits) Term.(const Run_command.run $ args)
+  Cmd.v
+    (Cmd.info "run" ~doc ~exits:run_exits)
+    Term.(const (fun replay args -> Run_command.run ?replay args) $ seed $ args)
 
 let dump_cmd =
   let doc = "Print what the compiler makes of a program, for tests." in
@@ -174,28 +197,6 @@ let test_cmd =
   let doc = "Run test blocks, property tests and doc examples." in
   let test_exits =
     Cmd.Exit.info exit_errors ~doc:"when a test fails or a file has errors." :: Cmd.Exit.defaults
-  in
-  (* A seed as a failing simulated run prints it: 16 hex digits, maybe after 0x (D0083). *)
-  let seed_conv =
-    let parse text =
-      let digits =
-        if String.starts_with ~prefix:"0x" text then String.sub text 2 (String.length text - 2)
-        else text
-      in
-      match Int64.of_string_opt ("0x" ^ digits) with
-      | Some seed when digits <> "" && String.length digits <= 16 -> Ok seed
-      | Some _ | None ->
-          Error (`Msg (Printf.sprintf "`%s` is not a seed: give up to 16 hex digits" text))
-    in
-    Arg.conv (parse, fun ppf seed -> Format.fprintf ppf "%016Lx" seed)
-  in
-  let seed =
-    Arg.(
-      value
-      & opt (some seed_conv) None
-      & info [ "seed" ] ~docv:"SEED"
-          ~doc:
-            "Run each $(b,simulate) once, with the seed a failing run printed, to replay that run.")
   in
   Cmd.v
     (Cmd.info "test" ~doc ~exits:test_exits)

@@ -1686,6 +1686,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A run that crashes, by a failed `assert` or otherwise, fails the test, and the rest of
     its runs are skipped. The failure adds a line after the crash's message: `in run 26 of
     100 (seed b9c770958d86303f); `mori test --seed b9c770958d86303f` replays it`.
+    After the M11 review the command names the file, and the arguments a program was run
+    with. A `simulate` in a script, outside any test, suggests `mori run --seed`, which
+    replays it the same way.
   - An actor's crash report (D0081) in a simulated run is held until the run ends, and is
     written to standard error only if the run failed.
   - A run's actors stop when its block returns. Sending to an actor spawned outside the run

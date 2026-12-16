@@ -65,7 +65,7 @@ to finish before the second starts, so a plain run never shows the race.
     assertion failed: race() == 2
     left:  1
     right: 2
-    in run 26 of 100 (seed b9c770958d86303f); `mori test --seed b9c770958d86303f` replays it
+    in run 26 of 100 (seed b9c770958d86303f); `mori test --seed b9c770958d86303f race.mori` replays it
     at race.mori:47:12 in a block
     at race.mori:46:3
   1 passed, 1 failed
@@ -84,7 +84,7 @@ the same way. `--seed` takes the 16 hex digits the report prints, with or withou
     assertion failed: race() == 2
     left:  1
     right: 2
-    in run 1 of 1 (seed b9c770958d86303f); `mori test --seed b9c770958d86303f` replays it
+    in run 1 of 1 (seed b9c770958d86303f); `mori test --seed b9c770958d86303f race.mori` replays it
     at race.mori:47:12 in a block
     at race.mori:46:3
   1 passed, 1 failed
@@ -97,6 +97,25 @@ the same way. `--seed` takes the 16 hex digits the report prints, with or withou
   exits with 124
   $ grep -o '`12345678901234567` is not a seed' error.txt
   `12345678901234567` is not a seed
+
+A script's `simulate` runs under `mori run`, so its report suggests `mori run --seed`, with
+the file and the arguments it was given, each quoted when the shell would split it, and
+after `--` when one would read as an option. The command it prints replays that run.
+
+  $ cat > 'script race.mori' <<'MORI'
+  > let flags = env.args.length()
+  > simulate(runs: 100) { sim ->
+  >   assert flags == 0
+  > }
+  > MORI
+  $ mori run 'script race.mori' -- --verbose 'two words' 2> report.txt; echo "exits with $?"
+  exits with 101
+  $ grep -o '`mori run.*` replays' report.txt
+  `mori run --seed c3817c016ba4ff30 -- 'script race.mori' --verbose 'two words'` replays
+  $ sh -c "$(sed -n 's/.*`\(mori run[^`]*\)` replays.*/\1/p' report.txt)" 2> replay.txt; echo "exits with $?"
+  exits with 101
+  $ grep -o 'in run [0-9]* of [0-9]*' replay.txt
+  in run 1 of 1
 
 Reading and writing in one message has no race, and passes every run. Two runs of `mori
 test` make the same runs, so they print the same report.
@@ -234,7 +253,7 @@ at 7 s, and one at 6 s does not, though it too came before the await.
   $ mori run late.mori
   answered at 4 s, awaited at 7 s: 42
   crash: the call to Worker#2's answer(after:) failed: timed out
-    in run 1 of 1 (seed c3817c016ba4ff30); `mori test --seed c3817c016ba4ff30` replays it
+    in run 1 of 1 (seed c3817c016ba4ff30); `mori run --seed c3817c016ba4ff30 late.mori` replays it
     at late.mori:12:3 in read(_:reply_after:await_after:)
     at late.mori:16:45 in a block
     at late.mori:14:1
@@ -262,7 +281,7 @@ second was sent at 0 s, so its answer, also at 6 s, comes a second too late.
   > MORI
   $ mori run batch.mori
   crash: the call to Worker#1's answer(after:) failed: timed out
-    in run 1 of 1 (seed c3817c016ba4ff30); `mori test --seed c3817c016ba4ff30` replays it
+    in run 1 of 1 (seed c3817c016ba4ff30); `mori run --seed c3817c016ba4ff30 batch.mori` replays it
     at batch.mori:13:12 in a block
     at batch.mori:7:1
   [101]
@@ -345,7 +364,7 @@ fails, and that run's report shows.
     at crashes.mori:3:5 in Fragile.poke()
   test "a crash the test does not expect" ... FAILED
     the call to Fragile#1's alive() failed: crashed: poked
-    in run 1 of 20 (seed 89205283be529f37); `mori test --seed 89205283be529f37` replays it
+    in run 1 of 20 (seed 89205283be529f37); `mori test --seed 89205283be529f37 crashes.mori` replays it
     at crashes.mori:23:12 in a block
     at crashes.mori:20:3
   1 passed, 1 failed
@@ -375,7 +394,7 @@ since its own run waits for this one to finish. A run count below one is a mista
   $ mori test outside.mori
   test "an actor from outside the run" ... FAILED
     Store#1 was spawned outside this simulated run, so nothing in the run can reach it
-    in run 1 of 10 (seed fb4c69fc0d2b344f); `mori test --seed fb4c69fc0d2b344f` replays it
+    in run 1 of 10 (seed fb4c69fc0d2b344f); `mori test --seed fb4c69fc0d2b344f outside.mori` replays it
     at outside.mori:10:12 in a block
     at outside.mori:9:3
   test "no runs" ... FAILED
@@ -437,13 +456,13 @@ outside it.
   $ mori test across.mori
   test "a task from outside the run" ... FAILED
     Counter#1's tick() was called outside this simulated run, so its reply cannot come until the run ends
-    in run 1 of 1 (seed bc198007a8d5d72c); `mori test --seed bc198007a8d5d72c` replays it
+    in run 1 of 1 (seed bc198007a8d5d72c); `mori test --seed bc198007a8d5d72c across.mori` replays it
     at across.mori:23:13 in a block
     at across.mori:22:3
   test "the task is left for its own run" ... ok (1 run)
   test "monitors of different runs" ... FAILED
     Monitor#1 was made outside this simulated run, so nothing in the run can cancel it
-    in run 1 of 1 (seed 6e6e74536c45cfe5); `mori test --seed 6e6e74536c45cfe5` replays it
+    in run 1 of 1 (seed 6e6e74536c45cfe5); `mori test --seed 6e6e74536c45cfe5 across.mori` replays it
     at across.mori:40:5 in a block
     at across.mori:38:3
   1 passed, 2 failed
