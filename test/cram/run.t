@@ -65,6 +65,38 @@ Arguments after the program reach it as `env.args`.
   got one
   got two words
 
+A file with no `main` and no statements runs nothing. `mori run` says so on standard error,
+with the command that runs the file's tests when it has any, rather than exit in silence.
+
+  $ cat > 'only tests.mori' <<'MORI'
+  > fn double(_ n: Int) -> Int {
+  >   n * 2
+  > }
+  > 
+  > test "doubles" {
+  >   assert double(2) == 4
+  > }
+  > 
+  > test "doubles zero" {
+  >   assert double(0) == 0
+  > }
+  > MORI
+  $ mori run 'only tests.mori'
+  mori run: only tests.mori has no `main` and no statements, so nothing ran; its 2 tests run with `mori test 'only tests.mori'`
+  $ mori test 'only tests.mori'
+  test "doubles" ... ok
+  test "doubles zero" ... ok
+  2 passed, 0 failed
+  $ cat > library.mori <<'MORI'
+  > module Library
+  > 
+  > pub fn double(_ n: Int) -> Int {
+  >   n * 2
+  > }
+  > MORI
+  $ mori run library.mori 2>&1 >/dev/null
+  mori run: library.mori has no `main` and no statements, so nothing ran
+
 `mori dump core` prints the Core a program lowers to: interpolation shows each value and
 concatenates, and a method call is a call with its receiver first.
 

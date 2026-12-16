@@ -16,17 +16,10 @@ let checked ?(tests = false) ~command path =
       let sources = c.resolved.sources in
       Report.print Human ~sources c.diagnostics;
       match Mori_interp.Pipeline.lower ~tests c with
-      | Some program -> Ok (program, sources)
+      | Some program -> Ok (program, sources, c.resolved.main)
       | None ->
           ignore command;
           Error 1)
-
-let position (sources : Source.t list) (at : Span.t) =
-  match List.find_opt (fun (s : Source.t) -> s.id = at.file) sources with
-  | Some src ->
-      let p = Source.position src at.start in
-      Printf.sprintf "%s:%d:%d" src.path p.line p.column
-  | None -> "an unknown place"
 
 (* [word] as one word of a shell command: as it is when the shell reads it so, else quoted. *)
 let shell_word word =
@@ -39,6 +32,40 @@ let shell_word word =
     | _ -> false
   in
   if word <> "" && String.for_all plain word then word else Filename.quote word
+
+(* How many tests [m] has, when running it does nothing: it has no statements and no `main`. *)
+let idle (m : Mori_resolve.Program.module_) =
+  let count (statements, tests) = function
+    | Mori_syntax.Ast.Top_stmt _ -> (statements + 1, tests)
+    | Top_item { item; _ } -> (
+        match item with
+        | I_test _ -> (statements, tests + 1)
+        | I_fn _ | I_type _ | I_protocol _ | I_impl _ | I_derive _ | I_extend _ | I_actor _
+        | I_const _ | I_extern _ | I_error ->
+            (statements, tests))
+  in
+  match List.fold_left count (0, 0) m.file.top with
+  | 0, tests when Mori_resolve.Program.values_of m.values "main" = [] -> Some tests
+  | _ -> None
+
+(* Says on standard error that [path] has nothing to run, and how to run its tests if it has
+   any, since a silent exit leaves a reader guessing. *)
+let say_idle path tests =
+  let file = Filename.basename path in
+  let how =
+    match tests with
+    | 0 -> ""
+    | 1 -> Printf.sprintf "; its test runs with `mori test %s`" (shell_word path)
+    | n -> Printf.sprintf "; its %d tests run with `mori test %s`" n (shell_word path)
+  in
+  Printf.eprintf "mori run: %s has no `main` and no statements, so nothing ran%s\n%!" file how
+
+let position (sources : Source.t list) (at : Span.t) =
+  match List.find_opt (fun (s : Source.t) -> s.id = at.file) sources with
+  | Some src ->
+      let p = Source.position src at.start in
+      Printf.sprintf "%s:%d:%d" src.path p.line p.column
+  | None -> "an unknown place"
 
 (* How a failing simulated run says to replay itself: [command] with its seed, then [words],
    after `--` when one of them would otherwise read as an option. *)
@@ -55,7 +82,7 @@ let run ?replay = function
   | path :: args -> (
       match checked ~command:"run" path with
       | Error code -> code
-      | Ok (program, sources) -> (
+      | Ok (program, sources, m) -> (
           let rt =
             Mori_interp.Rt.create ~position:(position sources) ?replay
               ~rerun:(rerun "run" (path :: args))
@@ -64,6 +91,7 @@ let run ?replay = function
           match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
           | Ok () ->
               flush stdout;
+              Option.iter (say_idle path) (idle m);
               0
           | Error c ->
               flush stdout;
@@ -83,7 +111,7 @@ let test ?replay paths =
     let ok path =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
-      | Ok (program, sources) ->
+      | Ok (program, sources, _) ->
           let rt =
             Mori_interp.Rt.create ~position:(position sources) ?replay
               ~rerun:(rerun "test" [ path ]) ~args:[] ()
@@ -95,7 +123,7 @@ let test ?replay paths =
 let dump_core path =
   match checked ~command:"dump core" path with
   | Error code -> code
-  | Ok (program, _) ->
+  | Ok (program, _, _) ->
       let here = Filename.remove_extension (Filename.basename path) in
       print_string (Mori_core.Core_dump.program ~here program);
       0
