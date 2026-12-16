@@ -467,6 +467,8 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 
 Every corpus program but zlib-crc runs and matches its `.out`, a planted race reproduces from its seed, and CI is green.
 
+**Passed 2026-12-16.** zlib-crc is the only program still marked `requires:`, and `test/cram/run-corpus.t` runs the other 25. M9's planted race in `test/cram/simulate.t` replays from its seed, and CI passed on `c8bb37a`. The design's own gate, "the URL shortener runs, and a planted race reproduces from its seed", is part of this one.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.
