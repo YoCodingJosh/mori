@@ -33,9 +33,9 @@ let offset_of (src : Source.t) ~line ~col =
     in
     walk start (col - 1)
 
-let describe (r : Resolver.result) (d : Def.t) =
-  let what = Printf.sprintf "%s `%s`" (Def.describe d) (Def.signature d) in
-  match d.site with
+(* [what], after the position of [site] when it has one. *)
+let placed (r : Resolver.result) site what =
+  match site with
   | None -> what
   | Some span -> (
       match Resolver.source_of r span with
@@ -43,6 +43,41 @@ let describe (r : Resolver.result) (d : Def.t) =
       | Some src ->
           let p = Source.position src span.start in
           Printf.sprintf "%s:%d:%d: %s" src.path p.line p.column what)
+
+let describe (r : Resolver.result) (d : Def.t) =
+  placed r d.site (Printf.sprintf "%s `%s`" (Def.describe d) (Def.signature d))
+
+(* A message's handler, as `handler `Room.join(_:as:)``, or a protocol's message. *)
+let describe_handler (r : Resolver.result) (h : Proto.handler) =
+  let signature = Messages.signature h in
+  let what =
+    match h.owner with
+    | Some ({ kind = Protocol; _ } as p) -> Printf.sprintf "message `%s.%s`" p.name signature
+    | Some a -> Printf.sprintf "handler `%s.%s`" a.name signature
+    | None -> Printf.sprintf "handler `%s`" signature
+  in
+  placed r (Some h.site) what
+
+(* The start of the name around [offset], so a position anywhere in it finds what the checker
+   recorded at its start. *)
+let name_start (src : Source.t) offset =
+  let rec back i =
+    if i > 0 && Mori_syntax.Chars.is_ident_char src.text.[i - 1] then back (i - 1) else i
+  in
+  back offset
+
+(* What the method call or message at [offset] chose, which needs the program's types. *)
+let chosen (c : Check_command.checked) offset =
+  match c.typed with
+  | None -> None
+  | Some typed -> (
+      let src = c.resolved.main.src in
+      match Checker.chosen_at typed ~file:src.id ~start:(name_start src offset) with
+      | Some (Method d) -> Some [ describe c.resolved d ]
+      | Some (Protocol_method (p, name)) ->
+          Some [ placed c.resolved p.site (Printf.sprintf "method `%s.%s`" p.name name) ]
+      | Some (Handler h) -> Some [ describe_handler c.resolved h ]
+      | None -> None)
 
 (* Checks the file at [position] and runs [answer] on the offset there. *)
 let at ~query position answer =
@@ -62,9 +97,14 @@ let at ~query position answer =
 
 let def position =
   at ~query:"def" position (fun c offset ->
-      match Resolver.definition_at c.resolved ~offset with
-      | Some defs ->
-          List.iter (fun d -> print_endline (describe c.resolved d)) defs;
+      let lines =
+        match Resolver.definition_at c.resolved ~offset with
+        | Some defs -> Some (List.map (describe c.resolved) defs)
+        | None -> chosen c offset
+      in
+      match lines with
+      | Some lines ->
+          List.iter print_endline lines;
           0
       | None ->
           Printf.eprintf "mori query def: no name at %s\n%!" position;

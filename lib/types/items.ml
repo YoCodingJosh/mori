@@ -178,8 +178,9 @@ let member_fns (ms : member list) =
     ms
 
 (** A handler's parameters and result, as a [Ref] sends to it; no [->] returns [()] (D0062). *)
-let handler_of (env : Env.t) (h : handler) : Proto.handler =
+let handler_of (env : Env.t) ~owner (h : handler) : Proto.handler =
   {
+    owner = Some owner;
     name = h.handler_name.text;
     labels = Def.param_labels h.params;
     names =
@@ -240,7 +241,7 @@ let actor_signature (env : Env.t) (a : Def.t) ~header (members : member list) =
     (fun (state : Def.t) ->
       Hashtbl.replace env.decls state.id { def = state; params = []; body = Record fields })
     (Hashtbl.find_opt env.prog.states a.id);
-  Hashtbl.replace env.handlers a.id (List.map (handler_of env) (member_handlers members))
+  Hashtbl.replace env.handlers a.id (List.map (handler_of env ~owner:a) (member_handlers members))
 
 let signatures (env : Env.t) (m : P.module_) =
   List.iter
@@ -266,7 +267,7 @@ let signatures (env : Env.t) (m : P.module_) =
           Option.iter
             (fun (d : Def.t) ->
               Hashtbl.replace env.handlers d.id
-                (List.map (handler_of env) (member_handlers members)))
+                (List.map (handler_of env ~owner:d) (member_handlers members)))
             (type_def m protocol_name)
       | I_const { const_name; annot; value; const_owner = _ } -> (
           match Env.def_at env const_name.span with

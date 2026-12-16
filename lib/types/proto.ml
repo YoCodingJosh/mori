@@ -23,6 +23,7 @@ type protocol = {
 }
 
 type handler = {
+  owner : Def.t option;  (** the actor that handles it or the protocol that declares it *)
   name : string;
   labels : string option list;  (** each parameter's label; [None] for [_] *)
   names : string list;  (** each parameter's name, for messages and fixes *)

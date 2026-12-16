@@ -89,3 +89,45 @@ file itself, in an imported module or in the standard library.
   $ mori query def query.mori
   mori query def: expected FILE:LINE:COL, got query.mori
   [1]
+
+A method or a message names what the receiver's type chose, which only the checker knows:
+the method's own definition, a protocol's method, an actor's handler, or the message a
+protocol declares. A position anywhere in the name finds it.
+
+  $ cat > chosen.mori <<'MORI'
+  > type Tree = { name: String } derive(Show)
+  > fn Tree.label(self) -> String {
+  >   self.name
+  > }
+  > 
+  > protocol Greeter {
+  >   on greet(_ name: String) -> String
+  > }
+  > 
+  > actor Host: Greeter {
+  >   on greet(_ name: String) -> String {
+  >     "hello, #{name}"
+  >   }
+  >   on join(_ tree: Tree, as name: String) -> Bool {
+  >     true
+  >   }
+  > }
+  > 
+  > let tree = Tree { name: "oak" }
+  > let host = spawn Host()
+  > let greeter: Ref[Greeter] = host
+  > print("#{tree.label()} #{tree.show()} #{"oak".length()}")
+  > print("#{host.join(tree, as: "ash")} #{host.greet("elm")} #{greeter.greet("fir")}")
+  > MORI
+  $ mori query def chosen.mori:22:15
+  chosen.mori:2:9: method `Tree.label()`
+  $ mori query def chosen.mori:22:31
+  stdlib/prelude.mori:384:14: method `Show.show`
+  $ mori query def chosen.mori:22:47
+  stdlib/prelude.mori:97:15: method `String.length()`
+  $ mori query def chosen.mori:23:15
+  chosen.mori:14:6: handler `Host.join(_:as:)`
+  $ mori query def chosen.mori:23:47
+  chosen.mori:11:6: handler `Host.greet(_:)`
+  $ mori query def chosen.mori:23:72
+  chosen.mori:7:6: message `Greeter.greet(_:)`

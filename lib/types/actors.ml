@@ -123,6 +123,7 @@ let down_handler (env : Env.t) ~(site : Span.t) : Proto.handler =
     | None -> Ty.Error
   in
   {
+    owner = None;
     name = "down";
     labels = [ None; Some "reason" ];
     names = [ "watch"; "reason" ];
