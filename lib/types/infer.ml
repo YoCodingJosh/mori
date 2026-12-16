@@ -233,7 +233,7 @@ and const_item (env : Env.t) (d : Def.t) (item : Env.const_item) =
   if not (Hashtbl.mem env.values d.id) then Hashtbl.replace env.values d.id (Ty.mono t);
   if item.pub && Option.is_none item.annot then
     let fixes =
-      if Ty.has_error t then []
+      if Known.has_error env.known t then []
       else
         [
           Diagnostic.fix

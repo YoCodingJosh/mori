@@ -102,3 +102,25 @@ variant type would hide a new variant (D0019). Both are warnings.
     = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
   
   [1]
+
+A written `Regex` or `Match` does not track its captures, but that is no error, so a
+`match` over a value that holds one is still checked for coverage.
+
+  $ cat > written.mori <<'MORI'
+  > fn describe(strict: Bool) -> String {
+  >   let r: Regex = /a+/
+  >   match (r, strict) {
+  >     (_, true) -> "strict"
+  >   }
+  > }
+  > MORI
+  $ mori check written.mori
+  error[E0073]: `match` does not cover `(_, false)`
+   --> written.mori:3:9
+    |
+  3 |   match (r, strict) {
+    |         ^^^^^^^^^^^ not every value has an arm
+    = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+    = help: add an arm for each
+  
+  [1]

@@ -52,15 +52,6 @@ let is_unit t =
 let is_error t =
   match repr t with Error -> true | Con _ | Tuple _ | Fn _ | Var _ | Param _ -> false
 
-(** Whether [t] still holds an unbound variable or an error, so a message about it would say less
-    than the one that caused it. *)
-let rec has_error t =
-  match repr t with
-  | Error -> true
-  | Con (_, args) | Tuple args -> List.exists has_error args
-  | Fn (params, result) -> List.exists has_error params || has_error result
-  | Var _ | Param _ -> false
-
 (** Replaces each parameter that [pairs] names. *)
 let rec subst pairs t =
   match repr t with

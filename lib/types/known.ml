@@ -98,6 +98,19 @@ let make (prog : P.t) =
   }
 
 let is (d : Def.t) (k : Def.t) = d.id = k.id
+
+(** Whether [t] holds an error, so a message about it would say less than the one that caused it,
+    and a check of it could stop short. A written `Regex` or `Match` leaves its captures untracked
+    with the same [Error] (Annot.named), but that is no mistake, so it does not count: otherwise a
+    wrong type would pass a check that nothing else reports. *)
+let rec has_error k t =
+  match Ty.repr t with
+  | Error -> true
+  | Con (d, [ captures ]) when (is d k.regex || is d k.match_) && Ty.is_error captures -> false
+  | Con (_, args) | Tuple args -> List.exists (has_error k) args
+  | Fn (params, result) -> List.exists (has_error k) params || has_error k result
+  | Var _ | Param _ -> false
+
 let is_integer k (d : Def.t) = List.exists (is d) k.integers
 
 (** The integer type named [name], such as [UInt16]. *)

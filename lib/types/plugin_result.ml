@@ -97,7 +97,7 @@ let statements (ctx : Ctx.t) (ss : stmt list) ~(span : Span.t) expected =
   let found, last = go ss in
   match Unify.unify (Ctx.known ctx) found expected with
   | Ok () -> ()
-  | Error _ when Ty.has_error found -> ()
+  | Error _ when Known.has_error (Ctx.known ctx) found -> ()
   | Error _ ->
       let span =
         match last with Some s -> s.span | None -> Span.point ~file:span.file span.stop

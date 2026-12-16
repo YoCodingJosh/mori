@@ -224,7 +224,7 @@ let catch_all (ctx : Ctx.t) ty (arms : arm list) rows =
 
 (** Checks a [match] over a value of type [ty], once the item's types are settled. *)
 let match_ (ctx : Ctx.t) ~(span : Span.t) ty (arms : arm list) =
-  if not (Ty.has_error ty) then
+  if not (Known.has_error (Ctx.known ctx) ty) then
     match all ctx (List.map (fun (a : arm) -> a.pattern) arms) with
     | None -> ()
     | Some pats ->
@@ -248,7 +248,7 @@ let match_ (ctx : Ctx.t) ~(span : Span.t) ty (arms : arm list) =
 type site = Let_site of { value : expr } | Var_site | For_site | Param_site
 
 let refutable (ctx : Ctx.t) site (p : pattern) ty =
-  if not (Ty.has_error ty) then
+  if not (Known.has_error (Ctx.known ctx) ty) then
     match of_pattern ctx p with
     | None -> ()
     | Some pat -> (

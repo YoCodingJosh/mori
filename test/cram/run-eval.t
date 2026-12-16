@@ -57,6 +57,13 @@ ending its host (D0088).
   $ mori run host.mori exits.mori
   exits.mori: Err(Rejected([Diagnostic { line: 2, message: "`return` is not inside a function or block" }]))
 
+So is a value of another type that holds an annotation's untracked captures, such as a
+written `Regex`, which the host would otherwise read as its `String`.
+
+  $ printf 'let r: Regex = /abc/\nr\n' > pattern.mori
+  $ mori run host.mori pattern.mori
+  pattern.mori: Err(Rejected([Diagnostic { line: 2, message: "the plugin must end with a `String`, not a `Regex`" }]))
+
 Each grant puts one capability in the plugin's `env`, under the name `Env` gives it, and a
 `Dir` grant is `env.dir`. `print` and `stdin` come with `Stdio`. Without its grant, naming a
 capability is an error the check finds, so the plugin never runs. A granted directory reaches

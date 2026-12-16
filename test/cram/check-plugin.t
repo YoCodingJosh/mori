@@ -114,6 +114,20 @@ the `return`.
   
   [1]
 
+A written `Regex` leaves its captures untracked, but it is still a `Regex`, never the
+`String` asked for.
+
+  $ printf 'let r: Regex = /abc/\nr\n' > pattern.mori
+  $ mori check --plugin --returns String pattern.mori
+  error[E0104]: the plugin must end with a `String`, not a `Regex`
+   --> pattern.mori:2:1
+    |
+  2 | r
+    | ^
+  
+  [1]
+  $ mori check --plugin --returns Regex pattern.mori
+
 A plugin imports standard modules only, since it reads no file it was not granted.
 
   $ printf 'import lib/secrets\n"x"\n' > imports.mori
