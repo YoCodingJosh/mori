@@ -151,3 +151,65 @@ it there would reach the actor's state from outside.
      = note: use a `for` loop, or call `add` outside the block
   
   [1]
+
+A script whose last statement casts ends before the actor handles the message, so W0005
+warns, and its fix writes `send`, which casts on purpose. A call, a `send` or a cast before
+the last statement draws no warning (D0091).
+
+  $ cat > ends.mori <<'MORI'
+  > actor Logger(out: Stdio) {
+  >   on log(_ message: String) {
+  >     out.print(message)
+  >   }
+  > 
+  >   on flush() -> Bool {
+  >     true
+  >   }
+  > }
+  > 
+  > let logger = spawn Logger(out: env.stdio)
+  > logger.log("first")
+  > logger.log("done")
+  > MORI
+  $ mori check ends.mori
+  warning[W0005]: the script ends right after this cast, so `log` may never run
+    --> ends.mori:13:1
+     |
+  13 | logger.log("done")
+     | ^^^^^^^^^^^^^^^^^^ returns at once, without waiting for the actor
+     = note: a handler that returns nothing is sent to as a cast, and the actors still running when a script ends are stopped (D0041)
+     = note: to wait until `log` is handled, give it a result, such as `-> Bool` (D0091)
+     = help: write `send` to cast it on purpose
+  
+  $ mori run ends.mori
+  warning[W0005]: the script ends right after this cast, so `log` may never run
+    --> ends.mori:13:1
+     |
+  13 | logger.log("done")
+     | ^^^^^^^^^^^^^^^^^^ returns at once, without waiting for the actor
+     = note: a handler that returns nothing is sent to as a cast, and the actors still running when a script ends are stopped (D0041)
+     = note: to wait until `log` is handled, give it a result, such as `-> Bool` (D0091)
+     = help: write `send` to cast it on purpose
+  
+  $ cat > waits.mori <<'MORI'
+  > actor Logger(out: Stdio) {
+  >   on log(_ message: String) {
+  >     out.print(message)
+  >   }
+  > 
+  >   on flush() -> Bool {
+  >     true
+  >   }
+  > }
+  > 
+  > let logger = spawn Logger(out: env.stdio)
+  > logger.log("first")
+  > if logger.flush() {
+  >   send logger.log("done")
+  > }
+  > logger.flush()
+  > MORI
+  $ mori check waits.mori
+  $ mori run waits.mori
+  first
+  done

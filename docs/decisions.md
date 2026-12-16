@@ -1956,3 +1956,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** No member of a JSON object is dropped in silence by decoding to a map.
   Every finite number a `Float` can write decodes as the `Decimal` it means, without a
   `Float`'s rounding. `json.decode[Decimal]("1.5e2")` gives `150`, not `150.0`.
+
+## D0091 · A script that ends on a cast is a warning
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** A send to a handler that returns nothing is a cast, and a program stops its
+  actors when its script ends (D0041). A script whose last line is
+  `logger.log("done")`, with `on log(_ message: String)`, exits before the logger prints,
+  and nothing says why. Changing the handler to return `Bool` makes the same line a call,
+  which waits, so it prints. The M11 review found that one signature decides whether the
+  last line runs, and suggested a warning that `send` silences.
+- **Decision:** A plain send to a handler that returns nothing, as a script's last
+  statement, is warning W0005, which names the handler. The fix writes `send`, which
+  casts on purpose (D0041) and silences the warning. A note says that giving the handler
+  a result makes the send a call that waits. Only the last statement is checked: casts
+  before it may also go unhandled, but the warning on the last explains them too. A
+  function's statements, `main`'s included, and code that `Mori.eval` checks are left out,
+  since their last statement is not where the program ends.
+- **Consequences:** No corpus program gets the warning. A script that casts as its last
+  action, on purpose, says so with `send`.

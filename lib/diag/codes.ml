@@ -172,6 +172,7 @@ let plain_string_braces = { id = "W0001"; title = "braces that look like interpo
 let unreachable_arm = { id = "W0002"; title = "`match` arm that never matches" }
 let catch_all = { id = "W0003"; title = "catch-all arm over a variant type" }
 let unused_result = { id = "W0004"; title = "`Result` that nothing uses" }
+let cast_at_end = { id = "W0005"; title = "a script that ends on a cast" }
 
 (* Holes are numbered apart from errors and warnings: a hole is a report, not a mistake. *)
 let hole = { id = "H0001"; title = "typed hole" }
@@ -289,5 +290,6 @@ let all =
     unreachable_arm;
     catch_all;
     unused_result;
+    cast_at_end;
     hole;
   ]
