@@ -291,4 +291,24 @@ so they keep showing the code as reviewed. Since then:
   elements. `d503782` removes the copy from `all`, `find`, `contains` and `index_of` too.
 - **Budget, third row.** The narrowed limit is negative, so the plugin is refused at once. The
   message shows the wrong limit, but no work escapes the budget, unlike the other two rows.
-- Findings 2 to 8, monitor churn and the usability suggestions remain open.
+- **Findings 2 to 8 are fixed.** Every case in [cases/](cases/) now gives the behavior the
+  finding asks for. Three fixes change the language or the library, so their decision records
+  await Josh:
+  - Finding 2, `637b5dc`: `return` outside a function or block is E0106, with a fix that
+    removes it where it ends a script ([D0088](../../decisions.md)).
+  - Finding 3, `ec0cc43`: a written `Regex` no longer counts as a type error, so `match`
+    coverage and E0104 see it.
+  - Finding 4, `6036925`: a plugin ends as soon as a link ends the process running it.
+  - Finding 5, `96d1c50`: a simulation charges the steps made before it, the last slice is
+    counted before the value is given, and the largest `Int` budget no longer wraps. The
+    third row now gives `Ok(1)`.
+  - Finding 6, `d851bce`: monitors carry their run, and a simulation crashes on an outer
+    task or monitor, as it does on an outer actor ([D0089](../../decisions.md)).
+  - Finding 7, `d2d354d`, `138e474` and `5208b75`: `down` is checked by label and by type,
+    where `monitor` runs too; a supervisor stopped mid-restart restarts no one; and any
+    process's `demonitor` takes back a queued `down`.
+  - Finding 8, `433dc8b`: a key spelled twice fails naming both spellings, and a `Decimal`'s
+    exponent is exact within 1,000 places ([D0090](../../decisions.md)).
+- **Monitor churn.** `a5fbe27` removes a cancelled monitor from the watched actor's list. The
+  [churn workload](perf/monitor-churn.mori) went from 86 ms to 0.8 ms.
+- The usability suggestions remain open.
