@@ -62,7 +62,7 @@ let down (rt : Rt.t) reason id =
         Sched.deliver m.watcher
           {
             message = down_message;
-            args = [| V.Monitor id; V.exit_reason_value reason |];
+            args = [| V.Monitor { made_in = s.run; number = id }; V.exit_reason_value reason |];
             reply = None;
           }
 
@@ -320,29 +320,39 @@ let monitor (rt : Rt.t) ~at ref_ =
   | _, Some ({ life = Alive; _ } as p) -> p.watched_by <- p.watched_by @ [ id ]
   | _, Some { life = Ended reason; _ } -> down rt reason id
   | _, None -> down rt V.Stopped id);
-  V.Monitor id
+  V.Monitor { made_in = s.run; number = id }
 
-(* Whether [env] is the `down` of monitor [id]. *)
-let is_down id (env : Proc.envelope) =
-  env.message = down_message && match env.args with [| V.Monitor n; _ |] -> n = id | _ -> false
+(* Whether [env] is the `down` of monitor [m]. *)
+let is_down (m : V.monitor_ref) (env : Proc.envelope) =
+  env.message = down_message
+  &&
+  match env.args with
+  | [| V.Monitor sent; _ |] -> sent.made_in = m.made_in && sent.number = m.number
+  | _ -> false
 
-(** Cancels monitor [id], and takes back the `down` it sent, if its watcher has not handled it yet.
-*)
-let demonitor (rt : Rt.t) id =
+(** Cancels monitor [m], and takes back the `down` it sent, if its watcher has not handled it yet.
+    One made outside a simulated run cannot be cancelled inside it, since its run waits for this
+    one, and one whose run has ended has nothing left to cancel (D0083). *)
+let demonitor (rt : Rt.t) ~at (m : V.monitor_ref) =
   let s = rt.st.sched in
   let unsend (p : Proc.process) =
     let kept =
-      Queue.fold (fun kept env -> if is_down id env then kept else env :: kept) [] p.mailbox
+      Queue.fold (fun kept env -> if is_down m env then kept else env :: kept) [] p.mailbox
     in
     Queue.clear p.mailbox;
     List.iter (fun env -> Queue.push env p.mailbox) (List.rev kept)
   in
-  (match Hashtbl.find_opt s.monitors id with
-  | Some m ->
-      Hashtbl.remove s.monitors id;
-      unsend m.watcher
-  | None -> ());
-  unsend (Sched.running s)
+  if m.made_in = s.run then begin
+    (match Hashtbl.find_opt s.monitors m.number with
+    | Some watch ->
+        Hashtbl.remove s.monitors m.number;
+        unsend watch.watcher
+    | None -> ());
+    unsend (Sched.running s)
+  end
+  else if Proc.inside s m.made_in then
+    V.crash at "%s was made outside this simulated run, so nothing in the run can cancel it"
+      (V.monitor_text m)
 
 (** {1 Supervisors} *)
 

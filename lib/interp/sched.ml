@@ -325,11 +325,20 @@ let call (rt : Rt.t) ~at ref_ message args : V.reply =
   | Some { life = Ended _; _ } | None -> reply.answer <- Failed (Ended Stopped));
   reply
 
-(** Waits for [reply]: the handler's result, or why the call failed. *)
-let await (rt : Rt.t) (reply : V.reply) =
+(** Waits for [reply]: the handler's result, or why the call failed. A reply from a run this one is
+    inside cannot come until this run ends, so waiting for one crashes, as sending to that run's
+    actors does (D0083). A reply from a run that has ended never comes: its actors stopped. *)
+let await (rt : Rt.t) ~at (reply : V.reply) =
+  let s = rt.st.sched in
   (match reply.answer with
+  | Pending _ when reply.callee.run <> s.run ->
+      if Proc.inside s reply.callee.run then
+        V.crash at
+          "%s's %s was called outside this simulated run, so its reply cannot come until the run \
+           ends"
+          (V.ref_text reply.callee) reply.message
+      else answer (Some reply) (Failed (Ended Stopped))
   | Pending _ ->
-      let s = rt.st.sched in
       let timer = add_timer s reply.deadline (fun () -> answer (Some reply) (Failed Timeout)) in
       Effect.perform
         (Proc.Suspend

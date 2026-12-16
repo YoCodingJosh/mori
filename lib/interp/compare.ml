@@ -59,7 +59,10 @@ let rec order ~keys (a : V.t) (b : V.t) =
   | Ref x, Ref y -> (
       match Int.compare x.run y.run with 0 -> Int.compare x.pid y.pid | order -> order)
   | Task x, Task y -> if x == y then 0 else Stdlib.compare x.deadline y.deadline
-  | Monitor x, Monitor y -> Int.compare x y
+  | Monitor x, Monitor y -> (
+      match Int.compare x.made_in y.made_in with
+      | 0 -> Int.compare x.number y.number
+      | order -> order)
   | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
       | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
       | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ ),

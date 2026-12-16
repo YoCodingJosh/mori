@@ -383,3 +383,68 @@ since its own run waits for this one to finish. A run count below one is a mista
     at outside.mori:15:3
   0 passed, 2 failed
   [1]
+
+Tasks and monitors belong to their run as well. Waiting inside a run for a task whose call
+went to an actor outside it crashes, since that actor cannot answer until the run ends, and
+the task is left as it was for its own run to await. Monitors made by different runs never
+compare equal, though each run numbers its own from one, and a run cannot cancel one made
+outside it.
+
+  $ cat > across.mori <<'MORI'
+  > actor Counter {
+  >   on tick() -> Int {
+  >     1
+  >   }
+  > }
+  > 
+  > actor Reader {
+  >   on read(_ task: Task[Int]) {
+  >     let _ = task.await()
+  >   }
+  > }
+  > 
+  > actor Watcher {
+  >   on watch(_ c: Ref[Counter]) -> Monitor {
+  >     monitor(c)
+  >   }
+  >   on down(watch: Monitor, reason: ExitReason) {}
+  > }
+  > 
+  > test "a task from outside the run" {
+  >   let task = async spawn Counter().tick()
+  >   simulate(runs: 1) { sim ->
+  >     let _ = task.await()
+  >   }
+  > }
+  > 
+  > test "the task is left for its own run" {
+  >   let task = async spawn Counter().tick()
+  >   simulate(runs: 1) { sim ->
+  >     spawn Reader().read(task)
+  >     sim.settle()
+  >   }
+  >   assert task.await() == 1
+  > }
+  > 
+  > test "monitors of different runs" {
+  >   let first = spawn Watcher().watch(spawn Counter())
+  >   simulate(runs: 1) { sim ->
+  >     assert spawn Watcher().watch(spawn Counter()) != first
+  >     demonitor(first)
+  >   }
+  > }
+  > MORI
+  $ mori test across.mori
+  test "a task from outside the run" ... FAILED
+    Counter#1's tick() was called outside this simulated run, so its reply cannot come until the run ends
+    in run 1 of 1 (seed bc198007a8d5d72c); `mori test --seed bc198007a8d5d72c` replays it
+    at across.mori:23:13 in a block
+    at across.mori:22:3
+  test "the task is left for its own run" ... ok (1 run)
+  test "monitors of different runs" ... FAILED
+    Monitor#1 was made outside this simulated run, so nothing in the run can cancel it
+    in run 1 of 1 (seed 6e6e74536c45cfe5); `mori test --seed 6e6e74536c45cfe5` replays it
+    at across.mori:40:5 in a block
+    at across.mori:38:3
+  1 passed, 2 failed
+  [1]

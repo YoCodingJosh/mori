@@ -34,11 +34,17 @@ type t =
   | Match of { groups : Re.Group.t; regex : regex }
   | Ref of proc_ref  (** an actor, which takes messages (D0041) *)
   | Task of reply  (** a call whose reply is awaited later (D0041) *)
-  | Monitor of int  (** a monitor, by its number in its run (D0047) *)
+  | Monitor of monitor_ref  (** a monitor (D0047) *)
 
 and proc_ref = { run : int; pid : int; actor : string }
 (** An actor, by its run's number and its process's, which the scheduler looks up, and its name for
     reports. Only a simulated run (D0048) has a run of its own. *)
+
+and monitor_ref = {
+  made_in : int;  (** the run's number, so another run's monitors are told apart, as refs are *)
+  number : int;  (** its number in that run *)
+}
+(** A monitor, by the run that made it and its number there. *)
 
 and reply = {
   mutable answer : answer;
@@ -223,4 +229,4 @@ let call_error_text = function Timeout -> "timed out" | Ended reason -> exit_rea
 let ref_text (r : proc_ref) = Printf.sprintf "%s#%d" r.actor r.pid
 
 (** A [Monitor] as its [Show] writes it, numbered from 1 in the order its run made them. *)
-let monitor_text n = Printf.sprintf "Monitor#%d" n
+let monitor_text (m : monitor_ref) = Printf.sprintf "Monitor#%d" m.number

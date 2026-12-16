@@ -11,10 +11,12 @@ let task = function V.Task r -> r | v -> V.wrong "a Task" v
 (* The task's result, or a crash saying which call failed and why. *)
 let await rt at t =
   let reply = task t in
-  match Sched.await rt reply with Ok v -> v | Error e -> V.crash at "%s" (Sched.failure reply e)
+  match Sched.await rt ~at reply with
+  | Ok v -> v
+  | Error e -> V.crash at "%s" (Sched.failure reply e)
 
 let ref_text = function V.Ref r -> str (V.ref_text r) | v -> V.wrong "a Ref" v
-let monitor = function V.Monitor n -> n | v -> V.wrong "a Monitor" v
+let monitor = function V.Monitor m -> m | v -> V.wrong "a Monitor" v
 let manual = function V.Handle (Manual_clock m) -> m | v -> V.wrong "a manual clock" v
 
 let advance rt at clock step =
@@ -41,10 +43,10 @@ let entries : entry list =
             Life.link rt ~at r;
             r));
     rt_at "monitor(_:)" (fun rt at -> A1 (Life.monitor rt ~at));
-    with_rt "demonitor(_:)" (fun rt ->
+    rt_at "demonitor(_:)" (fun rt at ->
         A1
           (fun m ->
-            Life.demonitor rt (monitor m);
+            Life.demonitor rt ~at (monitor m);
             V.Unit));
     pure "Monitor.show" (A1 (fun m -> str (V.monitor_text (monitor m))));
     pure "Monitor.debug" (A1 (fun m -> str (V.monitor_text (monitor m))));

@@ -1900,3 +1900,29 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   interpreter treats one as a compiler bug. Allowing an early exit later, with a plugin's
   `return` typed against `Mori.eval`'s `T`, would add to the language rather than change
   it.
+
+## D0089 · Tasks and monitors belong to their run
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** D0083 gives every `Ref` its run, so a simulated run cannot reach an actor
+  outside it and refs of different runs never compare equal. Tasks and monitors had no
+  such rule. A task from the outer run, awaited inside a simulation, got a timer on the
+  simulation's clock, which timed the outer call out while its actor could not run. Each
+  run numbers its monitors from one, so the first monitors of two runs compared equal,
+  and `demonitor` of the outer one, inside a simulation, cancelled the inner one. The M11
+  review found both (docs/reviews/m11, finding 6).
+- **Decision:**
+  - A monitor carries the run that made it. Monitors of different runs never compare
+    equal. It still shows as `Monitor#1`, numbered in its run.
+  - Inside a simulated run, awaiting a task whose call went outside the run, and has not
+    been answered, crashes: that actor's run waits for this one, so the reply cannot come
+    until the run ends. The task is left as it was. A task answered already gives its
+    answer anywhere.
+  - Inside a simulated run, `demonitor` of a monitor made outside it crashes, as a send
+    to an actor outside it does.
+  - A task whose run has ended, and whose call was never answered, fails with
+    `Ended(Stopped)`, since the run's actors stopped with it. `demonitor` of a monitor
+    whose run has ended does nothing.
+- **Consequences:** Nothing a simulated run does changes the run that started it, except
+  through values it returns. A test that wants an outer actor's answer inside a
+  simulation awaits it before the simulation starts.
