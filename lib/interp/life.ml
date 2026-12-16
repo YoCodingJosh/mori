@@ -116,7 +116,8 @@ and end_life rt (p : Proc.process) reason =
    mailbox. Then its links end their other ends, a supervisor's children end with it, and its
    monitors fire. The main program's end is the run's, which stops every actor without
    signals, so its links carry nothing. A plugin it was waiting for ends too, since nothing
-   waits for its value any more (D0085). *)
+   waits for its value any more, and so does a plugin whose statements it was running, since
+   nothing else will finish them (D0085). *)
 and close rt (p : Proc.process) reason ~keep =
   let links = match p.behavior with Some _ -> p.links | None -> [] in
   let watched = p.watched_by and supervision = p.supervision in
@@ -149,7 +150,18 @@ and close rt (p : Proc.process) reason ~keep =
           if alive c && supervised_by p ~gen c then linked_end rt c ~from:p.self ~site:None reason)
         sv.children)
     supervision;
-  List.iter (down rt reason) watched
+  List.iter (down rt reason) watched;
+  Option.iter (end_plugin p reason) p.plugin
+
+(* [p], which belongs to [pl], has ended with [reason]. When [p] was running [pl]'s statements
+   and [pl] has not ended, a link ended [p]: its continuation is gone, so [pl] ends now with
+   the link's crash, rather than when nothing else is left to run. *)
+and end_plugin (p : Proc.process) reason (pl : Proc.plugin) =
+  match (pl.root, pl.ended) with
+  | Some root, None when root == p ->
+      let why = match p.cause with Some (why, _) -> why | None -> V.exit_reason_text reason in
+      pl.stop (Crashed_with why)
+  | (Some _ | None), (Some _ | None) -> ()
 
 (* A link to [from], made at [site], ends [q]'s life with [from]'s reason. *)
 and linked_end rt (q : Proc.process) ~from ~site reason =

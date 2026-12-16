@@ -163,6 +163,7 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
       spent = 0;
       samples = 0;
       outer = caller.plugin;
+      root = None;
       members = [];
       inner = [];
       ended = None;
@@ -184,6 +185,7 @@ let evaluate (rt : Rt.t) ~at ~interp ~returns ~here code caps budget =
       ~callees:(Array.make 16 0) ~depth:0 ()
   in
   Proc.join pl p;
+  pl.root <- Some p;
   (* Its memory is the compiler's until its code is compiled; its compile-time code runs in
      processes of its own, whose memory is the plugin's. *)
   p.compiling <- true;

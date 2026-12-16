@@ -401,6 +401,37 @@ places it in the plugin's code, `plugin.mori`.
   Err(crashed: division by zero)
   broken.mori: gave ManualClock#7; its call fails: stopped
 
+A crash linked to the process that runs a plugin's statements ends the plugin at once, with
+the link's crash as its `Failed`. Another process's timer, an hour away here, does not
+delay it.
+
+  $ cat > linked.mori <<'MORI'
+  > actor Timer(clock: Clock) {
+  >   on start() {
+  >     clock.sleep(for: 1h)
+  >   }
+  > }
+  > let code = """
+  >   actor Part {
+  >     on fail() -> Int {
+  >       panic("broken")
+  >     }
+  >   }
+  >   let part = link(spawn Part())
+  >   let _ = try part.fail()
+  >   0
+  >   """
+  > let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > simulate(runs: 1) { sim ->
+  >   let start = sim.clock.now()
+  >   let timer = spawn Timer(clock: sim.clock)
+  >   timer.start()
+  >   print("#{Mori.eval[Int](code, caps: [], budget)} after #{sim.clock.now() - start}")
+  > }
+  > MORI
+  $ mori run linked.mori
+  Err(Failed("linked to Part#3, which crashed: broken")) after 0s
+
 A plugin also stops when the process that runs it ends. Here a crash linked to the actor that
 waits for a plugin ends that actor, and the plugin with it, so nothing more is spun while the
 main program's loop runs.

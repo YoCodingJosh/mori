@@ -80,6 +80,9 @@ and plugin = {
   mutable samples : int;
       (** how many of the words sampled while its processes ran are still held (Sampling) *)
   outer : plugin option;  (** the plugin whose code started it, whose budget it counts against *)
+  mutable root : process option;
+      (** the process that runs its statements, once it is made. A link can end that process, and
+          the plugin with it (Life.close) *)
   mutable members : process list;  (** its processes and its inner plugins', newest first *)
   mutable inner : plugin list;  (** the plugins its code started *)
   mutable ended : ending option;  (** how it ended, once it has *)
