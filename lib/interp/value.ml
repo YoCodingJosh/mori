@@ -42,12 +42,15 @@ and proc_ref = { run : int; pid : int; actor : string }
 
 and reply = {
   mutable answer : answer;
-  deadline : int64;  (** when the caller stops waiting, in nanoseconds on its run's clock *)
+  deadline : int64;  (** when the call times out, in nanoseconds on its run's clock *)
+  clock : unit -> int64;
+      (** reads the clock of the run that sent the call. Whoever answers may be running in another
+          run, whose clock is not the deadline's *)
   callee : proc_ref;
   message : string;  (** the handler's name and labels: [get(_:)] *)
 }
-(** The reply to a call, which the caller waits for. A late reply, after the caller stopped waiting,
-    is dropped. *)
+(** The reply to a call, which the caller waits for. One that comes once the deadline has passed is
+    dropped, and the call times out, however late the caller awaits it (D0087). *)
 
 and answer =
   | Pending of (unit -> unit) list  (** and what wakes each process waiting for it *)

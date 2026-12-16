@@ -252,14 +252,20 @@ let settle (rt : Rt.t) =
 
 (** {1 Messages} *)
 
-(* Gives the waiting caller its answer, unless it has stopped waiting. *)
+(* Whether [r]'s deadline has passed. At the deadline itself the call has timed out, as the
+   timer an awaiting caller sets would have said. *)
+let late (r : V.reply) = Int64.compare (r.clock ()) r.deadline >= 0
+
+(* Gives the caller its answer, unless the call has failed or timed out already. An answer
+   that comes once the deadline has passed is dropped, and the call times out, so whether a
+   reply counts never depends on when the caller awaits it (D0087). *)
 let answer (reply : V.reply option) outcome =
   match reply with
   | None -> ()
   | Some r -> (
       match r.answer with
       | Pending wakers ->
-          r.answer <- outcome;
+          r.answer <- (if late r then Failed Timeout else outcome);
           List.iter (fun wake -> wake ()) wakers
       | Replied _ | Failed _ -> ())
 
@@ -307,6 +313,7 @@ let call (rt : Rt.t) ~at ref_ message args : V.reply =
     {
       answer = Pending [];
       deadline = Int64.add (now s) (Int64.of_float (rt.st.call_timeout *. 1e9));
+      clock = (fun () -> now s);
       callee = r;
       message;
     }

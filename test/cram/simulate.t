@@ -208,6 +208,65 @@ at 6 s, so retrying on a timeout could write twice.
   test "a timeout leaves the write in flight" ... ok (50 runs)
   1 passed, 0 failed
 
+A task from `async` keeps its call's deadline, and a reply that comes after it is dropped,
+however late the task is awaited (D0087). So a reply at 4 s counts when the task is awaited
+at 7 s, and one at 6 s does not, though it too came before the await.
+
+  $ cat > late.mori <<'MORI'
+  > actor Worker(clock: Clock) {
+  >   on answer(after delay: Duration) -> Int {
+  >     clock.sleep(for: delay)
+  >     42
+  >   }
+  > }
+  > // Sends a call answered after `reply_after`, and awaits it after `await_after`.
+  > fn read(clock: Clock, reply_after: Duration, await_after: Duration) -> Int {
+  >   let worker = spawn Worker(clock)
+  >   let task = async worker.answer(after: reply_after)
+  >   clock.sleep(for: await_after)
+  >   task.await()
+  > }
+  > simulate(runs: 1) { sim ->
+  >   print("answered at 4 s, awaited at 7 s: #{read(sim.clock, reply_after: 4s, await_after: 7s)}")
+  >   print("answered at 6 s, awaited at 7 s: #{read(sim.clock, reply_after: 6s, await_after: 7s)}")
+  > }
+  > MORI
+  $ mori run late.mori
+  answered at 4 s, awaited at 7 s: 42
+  crash: the call to Worker#2's answer(after:) failed: timed out
+    in run 1 of 1 (seed c3817c016ba4ff30); `mori test --seed c3817c016ba4ff30` replays it
+    at late.mori:12:3 in read(_:reply_after:await_after:)
+    at late.mori:16:45 in a block
+    at late.mori:14:1
+  [101]
+
+`Task.await_all` awaits its tasks in order, but waiting for one gives the others no more
+time. Here the first task is sent at 2 s and answered at 6 s, within its deadline. The
+second was sent at 0 s, so its answer, also at 6 s, comes a second too late.
+
+  $ cat > batch.mori <<'MORI'
+  > actor Worker(clock: Clock) {
+  >   on answer(after delay: Duration) -> Int {
+  >     clock.sleep(for: delay)
+  >     42
+  >   }
+  > }
+  > simulate(runs: 1) { sim ->
+  >   let early = spawn Worker(clock: sim.clock)
+  >   let later = spawn Worker(clock: sim.clock)
+  >   let missed = async early.answer(after: 6s)
+  >   sim.clock.sleep(for: 2s)
+  >   let kept = async later.answer(after: 4s)
+  >   print("#{Task.await_all([kept, missed])}")
+  > }
+  > MORI
+  $ mori run batch.mori
+  crash: the call to Worker#1's answer(after:) failed: timed out
+    in run 1 of 1 (seed c3817c016ba4ff30); `mori test --seed c3817c016ba4ff30` replays it
+    at batch.mori:13:12 in a block
+    at batch.mori:7:1
+  [101]
+
 `sim.settle()` returns once every other process is idle: none has a message to handle,
 and none waits for time. Here the relay passes the line on as a cast, so nothing tells the
 test when the log has it, and the relay's echo waits a second first.

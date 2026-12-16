@@ -322,6 +322,8 @@ A handler's return type decides how a send behaves. Function signatures never sa
 | `try limiter.try_acquire()` | The same call, with failure as a value: `Result[Bool, CallError]`. | `catch gen_server:call(...)` |
 | `async limiter.try_acquire()` | Returns a `Task[Bool]` to await later, for fanning out. | spawn, then receive |
 
+A call's 5 s start when it is sent, and a task from `async` keeps that deadline. A reply that comes after the deadline is dropped, and the call fails with `Timeout` however late the caller awaits it (D0087). A timeout means only that the caller stopped waiting. The handler may still finish, so retrying a call that writes can write twice.
+
 ### Typed protocols
 
 A `Ref[RateLimiter]` accepts only RateLimiter's messages, which fixes Erlang's untyped mailboxes. Callers can depend on a protocol of messages instead of a concrete actor, so a test can swap in a fake.

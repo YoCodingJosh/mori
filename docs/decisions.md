@@ -1585,7 +1585,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0081 · How the M8 scheduler runs actors
 
-- **Status:** accepted; Josh approved it at the M8 gate
+- **Status:** accepted; Josh approved it at the M8 gate; D0087 drops a reply that comes after
+  its deadline, even when the caller had not yet awaited it
 - **Context:** M8 runs rate-limiter, kv-store, job-queue and traffic-light on a
   single-threaded scheduler. D0041 gives the shape of sends and crashes, but leaves open
   what happens to calls still in a crashed actor's mailbox, when an actor's state is made,
@@ -1855,3 +1856,27 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   plugin's code more than once calls `Mori.eval` again, with a budget each time. The
   estimate stays an estimate until Phase 3's per-actor heaps, and each call still checks
   the standard modules the plugin imports again.
+
+## D0087 · A reply that comes after its deadline is dropped
+
+- **Status:** accepted; Josh approved it after the M11 review
+- **Context:** D0081 starts a call's 5 s when it is sent, and says that awaiting a task more
+  than 5 s after the send fails with `Timeout` "unless the reply came". The scheduler set
+  the deadline's timer only when the caller awaited, and took any answer that came before
+  then. So a call's outcome depended on when its caller awaited it: a reply at 6 s gave
+  `Timeout` to a caller that awaited at once, and the value to one that awaited at 7 s.
+  `Task.await_all` awaits in order, so a task later in the list got extra time while the
+  caller waited for an earlier one. The M11 review found this (docs/reviews/m11, finding 1).
+- **Decision:**
+  - A call's reply or failure counts only if it comes before the deadline. One that comes at
+    the deadline or after it is dropped, and the call fails with `Timeout`, whether or not
+    the caller was waiting yet. A handler that crashes after the deadline gives `Timeout`
+    too, not `Ended`.
+  - A reply that came in time counts however late the caller awaits it: a task answered at
+    4 s gives its value when awaited at 7 s.
+  - The deadline is on the clock of the run that sent the call, whichever run is running
+    when the answer comes.
+- **Consequences:** A call's outcome depends on when its handler answered, not on when the
+  caller looked, so moving an `await` cannot turn a timeout into a value. A timeout still
+  means only that the caller stopped waiting: the handler may finish after it, so retrying a
+  call that writes can write twice. Each answer reads the run's clock once.

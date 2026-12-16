@@ -444,6 +444,7 @@ This milestone runs untrusted scripts with only the capabilities granted to them
 - `test/cram/run-eval.t` shows the gate's cases, and `test/cram/check-plugin.t` the two new errors.
 - Left open: `Grant`'s `Dir(fs.Dir)` takes a `Dir[ReadWrite]`, so a host cannot grant a read-only directory. Josh suggests explicit read and write directories, as separate grants and perhaps lists of each; that change to D0049 needs a decision record.
 - After the gate, D0086 closed three of the budget's gaps that D0085 names. Primitives whose size an argument gives charge it before building, a memory sample over budget ends the slice at once, compile-time code's memory counts, and `Mori.eval`'s `T` cannot hold a function (E0105).
+- After the M11 review, D0087, which Josh approved, settles a call's reply against its deadline when it comes. A reply after the deadline is dropped even if the caller has not awaited yet, so a call's outcome no longer depends on when its task is awaited.
 
 ### M12 · The HTTP surface and the URL shortener
 
