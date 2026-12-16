@@ -1,4 +1,0 @@
-// A top-level return in a plugin should never terminate its host.
-let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
-print("#{Mori.eval[String]("return 42", caps: [], budget)}")
-print("host continued")

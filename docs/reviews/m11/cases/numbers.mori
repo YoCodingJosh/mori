@@ -1,6 +1,0 @@
-// Try colliding numeric map keys and decimal numbers written with exponents.
-import std/json
-print("#{json.decode[Map[Int, String]]("{\"1\":\"oak\",\"01\":\"elm\"}")}")
-print("#{json.decode[Decimal]("1000000000000000.01e0")}")
-print("#{json.decode[Decimal]("1000000000000000.01")}")
-print("#{json.decode[Decimal]("1e-9")}")

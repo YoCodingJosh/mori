@@ -1872,7 +1872,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   then. So a call's outcome depended on when its caller awaited it: a reply at 6 s gave
   `Timeout` to a caller that awaited at once, and the value to one that awaited at 7 s.
   `Task.await_all` awaits in order, so a task later in the list got extra time while the
-  caller waited for an earlier one. The M11 review found this (docs/reviews/m11, finding 1).
+  caller waited for an earlier one. The M11 review found this (its finding 1).
 - **Decision:**
   - A call's reply or failure counts only if it comes before the deadline. One that comes at
     the deadline or after it is dropped, and the call fails with `Timeout`, whether or not
@@ -1894,7 +1894,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   block's `return` leaves it. Nothing said what a `return` among a script's statements
   means, and the checker accepted one with any value. At run time it escaped the script
   as an exception, so a checked script, or a plugin that `Mori.eval` had checked, crashed
-  the interpreter. The M11 review found this (docs/reviews/m11, finding 2).
+  the interpreter. The M11 review found this (its finding 2).
 - **Decision:**
   - A `return` that no function or block encloses is E0106: one among a script's
     statements, at any depth of `if`, `match` or `for`, or in a constant's value.
@@ -1916,7 +1916,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   simulation's clock, which timed the outer call out while its actor could not run. Each
   run numbers its monitors from one, so the first monitors of two runs compared equal,
   and `demonitor` of the outer one, inside a simulation, cancelled the inner one. The M11
-  review found both (docs/reviews/m11, finding 6).
+  review found both (its finding 6).
 - **Decision:**
   - A monitor carries the run that made it. Monitors of different runs never compare
     equal. It still shows as `Monitor#1`, numbered in its run.
@@ -1942,7 +1942,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   `Decimal` written with an exponent was read through a `Float`, so
   `1000000000000000.01e0` lost its cents, and `1e-9` failed with "expected a number, found
   a number", because the `Float`'s own text had an exponent too. JavaScript writes small
-  numbers such as `1e-7` that way. The M11 review found both (docs/reviews/m11, finding 8).
+  numbers such as `1e-7` that way. The M11 review found both (its finding 8).
 - **Decision:**
   - When a member's name gives a key that an earlier member's name gave, decoding fails
     at the second, naming the first: `01: expected each key once, found the same key as

@@ -1,8 +1,0 @@
-// Measure peak RSS externally. The host discards each one-megabyte result.
-let budget = Budget { reductions: 1_000, bytes: 16_000_000 }
-for i in 1..=80 {
-  match Mori.eval[String]("\"0123456789abcdef\".repeat(62_500)", caps: [], budget) {
-    Ok(s)  -> ()
-    Err(e) -> panic("#{e}")
-  }
-}

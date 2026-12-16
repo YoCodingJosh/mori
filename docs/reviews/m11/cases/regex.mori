@@ -1,7 +1,0 @@
-// The plugin result should be rejected before the host reads it as a String.
-let budget = Budget { reductions: 1_000, bytes: 1_000_000 }
-let code = "let r: Regex = /abc/\nr"
-match Mori.eval[String](code, caps: [], budget) {
-  Ok(text) -> print("#{text.length()}")
-  Err(e)   -> print("#{e}")
-}

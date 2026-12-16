@@ -97,8 +97,7 @@ the behavior under test.
 - [grep-lite](examples/grep-lite.mori) turns named regex captures into typed fields.
 - [rate-limiter](examples/rate-limiter.mori) uses a manual clock to control time.
 - [plugin-sandbox](examples/plugin-sandbox.mori) runs scripts with `Mori.eval`, explicit
-  capabilities and resource budgets. The [M11 review](docs/reviews/m11/README.md)
-  documents limitations of the current interpreter.
+  capabilities and resource budgets.
 - The [design](docs/design.md), [grammar](docs/grammar.md) and [decision records](docs/decisions.md)
   explain the language. See the [benchmarks](bench/README.md) for performance measurements.
 
