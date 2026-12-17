@@ -192,7 +192,7 @@ static void release(mori_block *b) {
   switch ((enum mori_kind)b->kind) {
   case MK_LIST:
     /* A long list of Ints is common, and a pass that finds no block is cheap. */
-    if (mori_none_are_blocks((mv *)(b + 1), b->n)) break;
+    if (b->aux == MORI_FLAT || mori_none_are_blocks((mv *)(b + 1), b->n)) break;
     for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
     break;
   case MK_CON:

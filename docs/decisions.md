@@ -2162,6 +2162,12 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Copying or freeing a list first checks, in one pass without a branch per element,
     whether any element is a block. When none is, as in a list of `Int`s, the copy is a
     plain copy and freeing counts nothing.
+  - Added at the M14 gate, after Josh accepted this record, and invisible to programs: a
+    list's header records when it is known to hold no block, `aux` set to `MORI_FLAT`.
+    A copy learns it from the pass above, and `map` over a list or a range as it builds
+    the list. Such a list is copied with `memcpy` and freed without that pass, and
+    writing into it drops nothing. Writing a block into it, by `xs[i] = x` or `append`,
+    clears it. It made levenshtein about 5% faster.
   - `mori build` compiles its C at `-O3`, not D0093's `-O2`. Building takes about 15%
     longer, and checked recursion runs about twice as fast.
 - **Consequences:** The C for arithmetic reads like C, and `mori dump native` marks each

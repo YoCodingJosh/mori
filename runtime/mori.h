@@ -35,7 +35,8 @@ enum mori_kind {
   MK_CON = 1,   /* a constructor's fields; `tag` is its place in its type */
   MK_RECORD,    /* a record's fields, in declaration order */
   MK_TUPLE,     /* a tuple's elements */
-  MK_LIST,      /* a list's elements; `cap` is how many fit before it must grow */
+  MK_LIST,      /* a list's elements; `cap` is how many fit before it must grow, and `aux`
+                   is MORI_FLAT when it is known that no element is a block */
   MK_CLOSURE,   /* fields[0] is the code, the rest are the values it captured */
   MK_STRING,    /* UTF-8 text */
   MK_BYTES,     /* bytes */
@@ -423,6 +424,26 @@ mv mori_show_i(int64_t n);
 
 static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
 
+/* A list whose `aux` is MORI_FLAT holds no block, as a list of Ints nearly always does, so
+   copying it counts nothing, freeing it drops nothing, and writing into it drops nothing.
+   A list starts unknown, 0. Copying it learns whether it is flat, as the copy scans its
+   elements anyway; anything that writes a block into a list makes it unknown again. */
+#define MORI_FLAT 1
+static inline void mori_list_wrote(mv xs, mv x) {
+  if (mori_is_ptr(x)) MORI_BLOCK(xs)->aux = 0;
+}
+/* Puts [x] at [k] of a unique list in place, dropping what was there. */
+static inline void mori_list_put(mv xs, uint32_t k, mv x) {
+  if (MORI_LIKELY(MORI_BLOCK(xs)->aux == MORI_FLAT)) {
+    MORI_FIELDS(xs)[k] = x;
+    mori_list_wrote(xs, x);
+  } else {
+    mv old = MORI_FIELDS(xs)[k];
+    MORI_FIELDS(xs)[k] = x;
+    mori_drop(old);
+  }
+}
+
 mv mori_list_index(mv xs, mv i, const char *site);
 
 static inline mv mori_list_index_fast(mv xs, mv i, const char *site) {
@@ -475,9 +496,7 @@ static inline mv mori_list_set(mv xs, mv i, mv x, const char *site) {
   if (mori_is_small(i) && mori_unique(xs)) {
     int64_t k = mori_small_value(i);
     if (k >= 0 && (uint64_t)k < MORI_BLOCK(xs)->n) {
-      mv old = MORI_FIELDS(xs)[k];
-      MORI_FIELDS(xs)[k] = x;
-      mori_drop(old);
+      mori_list_put(xs, (uint32_t)k, x);
       return xs;
     }
   }
@@ -486,9 +505,7 @@ static inline mv mori_list_set(mv xs, mv i, mv x, const char *site) {
 static inline mv mori_list_set_i(mv xs, int64_t k, mv x, const char *site) {
   mori_list_check(xs, k, site);
   if (MORI_LIKELY(mori_unique(xs))) {
-    mv old = MORI_FIELDS(xs)[k];
-    MORI_FIELDS(xs)[k] = x;
-    mori_drop(old);
+    mori_list_put(xs, (uint32_t)k, x);
     return xs;
   }
   return mori_list_set_slow(xs, mori_small(k), x, site);

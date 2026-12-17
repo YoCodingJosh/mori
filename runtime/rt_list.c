@@ -24,8 +24,14 @@ static mv reserve(mv xs, uint32_t want) {
   }
   mv copy = mori_list_alloc(want);
   MORI_BLOCK(copy)->n = b->n;
-  if (!mori_copy_values(MORI_FIELDS(copy), MORI_FIELDS(xs), b->n))
+  bool flat = b->aux == MORI_FLAT;
+  if (flat)
+    memcpy(MORI_FIELDS(copy), MORI_FIELDS(xs), (size_t)b->n * sizeof(mv));
+  else if (mori_copy_values(MORI_FIELDS(copy), MORI_FIELDS(xs), b->n))
+    flat = true;
+  else
     for (uint32_t i = 0; i < b->n; i++) mori_dup(MORI_FIELDS(xs)[i]);
+  MORI_BLOCK(copy)->aux = flat ? MORI_FLAT : 0;
   mori_drop(xs);
   return copy;
 }
@@ -35,6 +41,7 @@ mv mori_list_push(mv xs, mv x) {
   xs = reserve(xs, n + 1);
   MORI_FIELDS(xs)[n] = x;
   MORI_BLOCK(xs)->n = n + 1;
+  mori_list_wrote(xs, x);
   return xs;
 }
 
@@ -70,8 +77,7 @@ mv mori_list_set_slow(mv xs, mv i, mv x, const char *site) {
   int64_t k = position(xs, i);
   if (k < 0) out_of_bounds(xs, i, site);
   if (!mori_unique(xs)) xs = reserve(xs, mori_length(xs));
-  mori_drop(MORI_FIELDS(xs)[k]);
-  MORI_FIELDS(xs)[k] = x;
+  mori_list_put(xs, (uint32_t)k, x);
   return xs;
 }
 
@@ -123,12 +129,16 @@ mv mori_p_list_map(mv xs, mv f) {
   mv out = mori_list_alloc(n);
   /* Filled as it goes, so a crash inside `f` leaves no element unset. */
   MORI_BLOCK(out)->n = 0;
+  mv flat = 1;
   for (uint32_t i = 0; i < n; i++) {
     mv x = MORI_FIELDS(xs)[i];
     mori_dup(x);
-    MORI_FIELDS(out)[i] = mori_apply1(f, x);
+    mv y = mori_apply1(f, x);
+    MORI_FIELDS(out)[i] = y;
     MORI_BLOCK(out)->n = i + 1;
+    flat &= y | (y >> 1);
   }
+  if (flat & 1) MORI_BLOCK(out)->aux = MORI_FLAT;
   return out;
 }
 
@@ -219,10 +229,14 @@ mv mori_p_range_map(mv r, mv f) {
   if (count == 0 || count > UINT32_MAX) mori_crash(NULL, "out of memory");
   mv out = mori_list_alloc((uint32_t)count);
   MORI_BLOCK(out)->n = 0;
+  mv flat = 1;
   for (uint64_t i = 0; i < count; i++) {
-    MORI_FIELDS(out)[i] = mori_apply1(f, mori_int(first + (int64_t)i));
+    mv y = mori_apply1(f, mori_int(first + (int64_t)i));
+    MORI_FIELDS(out)[i] = y;
     MORI_BLOCK(out)->n = (uint32_t)(i + 1);
+    flat &= y | (y >> 1);
   }
+  if (flat & 1) MORI_BLOCK(out)->aux = MORI_FLAT;
   return out;
 }
 

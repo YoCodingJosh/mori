@@ -86,20 +86,21 @@ cc -O2 -o fibonacci-c bench/c/fibonacci.c
 
 Wall-clock seconds, the best of three, on the Linux machine above at M14 (`gcc` 16.2).
 `mori build` compiles its C at `-O3` (D0095); the last column is the same program built
-with `CFLAGS=-O2`, as M13 built it. The 60-word row is short enough that three runs
-vary by a third: the best of thirty is 19.3 ms against 6.2 ms, 3.1×.
+with `CFLAGS=-O2`, as M13 built it. The 60-word row is short enough that three runs vary
+by a third: the best of thirty is 18.4 to 20.0 ms against 6.2 to 6.4 ms, 3.0 to 3.1×.
 
 | Benchmark   | Input                             | C at `-O2` | `mori build` | Ratio | At `-O2` |
 | ----------- | --------------------------------- | ---------- | ------------ | ----- | -------- |
-| fibonacci   | 37                                | 0.037      | 0.055        | 1.5×  | 0.128    |
+| fibonacci   | 37                                | 0.037      | 0.055        | 1.5×  | 0.127    |
 | loops       | 40, 100 × 100,000                 | 0.014      | 0.016        | 1.1×  | 0.016    |
-| loops       | 40, 1,000 × 10,000                | 0.015      | 0.018        | 1.2×  | 0.016    |
-| loops       | 40, 10,000 × 1,000                | 0.015      | 0.018        | 1.2×  | 0.016    |
-| levenshtein | the first 60 words of `input.txt` | 0.007      | 0.022        | 3.1×  | 0.020    |
-| levenshtein | all 88 words of `input.txt`       | 0.362      | 1.074        | 3.0×  | 1.064    |
+| loops       | 40, 1,000 × 10,000                | 0.014      | 0.016        | 1.1×  | 0.016    |
+| loops       | 40, 10,000 × 1,000                | 0.014      | 0.017        | 1.2×  | 0.016    |
+| levenshtein | the first 60 words of `input.txt` | 0.007      | 0.020        | 2.9×  | 0.020    |
+| levenshtein | all 88 words of `input.txt`       | 0.360      | 1.008        | 2.8×  | 1.007    |
 
 - **An `Int` is a plain integer in the C** (D0095), and a list of them is copied and freed
-  without counting its elements. Before that, fibonacci ran at 4.4× and levenshtein at 20×.
+  without counting its elements; once a list is known to hold none, without even looking.
+  Before that, fibonacci ran at 4.4× and levenshtein at 20×.
 - **fibonacci's C version is fast because its `+` may overflow.** gcc turns one of the two
   recursive calls into a loop with an accumulator, which is sound only when `+` cannot
   fail. Mori checks every `+`, as the interpreter does, so its recursion stays a recursion:
@@ -108,13 +109,14 @@ vary by a third: the best of thirty is 19.3 ms against 6.2 ms, 3.1×.
   which is why `mori build` uses it.
 - **levenshtein's inner loop waits on memory where the C's does not.** Each cell reads
   `curr[j - 1]`, which the cell before wrote. For the C, gcc's predictive commoning keeps
-  that value in a register. It gives up on a loop that contains a call, and Mori's has
-  calls on paths it rarely takes: comparing strings longer than a byte, freeing the element
-  a write replaces, copying a shared list, and boxing a wide `Int`. So each cell waits for
-  the last one's write to come back from memory. With those calls taken out of the C by
-  hand the run takes 14.8 ms, 2.4×. The bounds checks themselves cost about 5%.
+  that value in a register. It gives up when the loop has a call in it, or anything that
+  can leave the loop between that read and the write: a bounds check, a check that the
+  result fits in 63 bits, or the path that reads an `Int` beyond 63 bits. Mori's loop has
+  all of these, so each cell waits for the last one's write to come back from memory.
+  With them taken out of the C by hand the run takes 14.8 ms, 2.4×, though the checks
+  themselves cost only about 5%.
 - **levenshtein's Mori copies a row where the C swaps two.** `prev = curr` shares the row,
-  so the next `curr[0] = i` copies it. That and freeing the old row are about a fifth of
+  so the next `curr[0] = i` copies it. That and freeing the old row are about a tenth of
   the time.
 
 ## The runtime's own work

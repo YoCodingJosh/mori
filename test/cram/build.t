@@ -284,6 +284,41 @@ tagged, and the checked arithmetic crashes where the interpreter's does.
     at ints.mori:13:17 in total(_:)
   $ head -7 run.txt | diff - built.txt
 
+A list known to hold no block is copied and freed without counting its elements (D0095).
+Writing a block into one, here an `Int` beyond 63 bits, in place or into a shared copy, by
+`xs[i] = x` or `append`, makes it a list like any other again, so nothing leaks and
+nothing is freed twice.
+
+  $ cat > flat.mori <<'MORI'
+  > let big = 4611686018427387904
+  > var xs = (0..<5).map { it }
+  > let kept = xs
+  > xs[0] = big
+  > let again = xs
+  > xs[1] = big + 1
+  > xs[2] = 7
+  > var ws = (0..<3).map { it * 2 }
+  > ws.append(big + 2)
+  > let held = ws
+  > ws[0] = 9
+  > var vs = [10, 20, 30]
+  > vs[1] = big + 3
+  > vs[2] = 31
+  > let wide = (0..<4).map { big + it }
+  > var ms = wide.map { it - big }
+  > let before = ms
+  > ms[3] = big
+  > print("#{kept} #{again} #{xs}")
+  > print("#{held} #{ws} #{vs}")
+  > print("#{wide} #{before} #{ms}")
+  > MORI
+  $ mori run flat.mori > run.txt
+  $ mori build --check-leaks flat.mori && ./flat > built.txt && cat built.txt
+  [0, 1, 2, 3, 4] [4611686018427387904, 1, 2, 3, 4] [4611686018427387904, 4611686018427387905, 7, 3, 4]
+  [0, 2, 4, 4611686018427387906] [9, 2, 4, 4611686018427387906] [10, 4611686018427387907, 31]
+  [4611686018427387904, 4611686018427387905, 4611686018427387906, 4611686018427387907] [0, 1, 2, 3] [0, 1, 2, 4611686018427387904]
+  $ diff run.txt built.txt
+
 A match that takes apart a value nothing else holds builds its result in the same memory
 (Reuse, D0096). `bump` reads the fields of `c` without counting them, and resets `c`: if
 nothing else holds it, its other fields are dropped and the new link is built in its cell; if
