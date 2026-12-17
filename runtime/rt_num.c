@@ -277,6 +277,12 @@ bool mori_equal(mv a, mv b) {
   if (mori_is_small(a) || mori_is_small(b)) return a == b;
   if (!mori_is_ptr(a) || !mori_is_ptr(b)) return a == b;
   mori_block *x = MORI_BLOCK(a), *y = MORI_BLOCK(b);
+  /* Text first, as the commonest blocks compared: a string is equal to itself, and to a
+     string of other bytes only when their lengths agree. */
+  if (x->kind == MK_STRING && y->kind == MK_STRING) {
+    size_t n = mori_text_len(a);
+    return x == y || (n == mori_text_len(b) && memcmp(mori_text(a), mori_text(b), n) == 0);
+  }
   switch ((enum mori_kind)x->kind) {
   case MK_CON:
     if (x->tag != y->tag) return false;

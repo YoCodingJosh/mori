@@ -25,6 +25,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef uint64_t mv;
 
@@ -221,12 +222,27 @@ static inline mv mori_mul(mv a, mv b, const char *site) {
 bool mori_equal(mv a, mv b);
 int mori_compare(mv a, mv b);
 
+/* Two strings, as `==` compares them: the same block, or the same bytes. A character of
+   ASCII is one static block (rt_text.c), so two of them are equal only as the same block. */
+static inline bool mori_strings_equal(mv a, mv b) {
+  const mori_string *x = (const mori_string *)MORI_BLOCK(a), *y = (const mori_string *)MORI_BLOCK(b);
+  if (a == b) return true;
+  if (x->len != y->len) return false;
+  if (x->len == 1) return x->data[0] == y->data[0];
+  return memcmp(x->data, y->data, x->len) == 0;
+}
+static inline bool mori_both_strings(mv a, mv b) {
+  return mori_is_ptr(a) && mori_is_ptr(b) && MORI_BLOCK(a)->kind == MK_STRING &&
+         MORI_BLOCK(b)->kind == MK_STRING;
+}
 static inline mv mori_eq(mv a, mv b) {
   if (a & b & 1) return MORI_BOOL(a == b);
+  if (mori_both_strings(a, b)) return MORI_BOOL(mori_strings_equal(a, b));
   return MORI_BOOL(mori_equal(a, b));
 }
 static inline mv mori_ne(mv a, mv b) {
   if (a & b & 1) return MORI_BOOL(a != b);
+  if (mori_both_strings(a, b)) return MORI_BOOL(!mori_strings_equal(a, b));
   return MORI_BOOL(!mori_equal(a, b));
 }
 static inline mv mori_lt(mv a, mv b) {
@@ -247,6 +263,19 @@ static inline mv mori_ge(mv a, mv b) {
 }
 static inline mv mori_not(mv a) { return a == MORI_TRUE ? MORI_FALSE : MORI_TRUE; }
 
+/* `min` and `max`, which order by structure as `Ord` always does, so their dictionary goes
+   unread. The smaller or larger comes back as a new reference; two small Ints need none. */
+mv mori_p_min(mv dict, mv a, mv b);
+mv mori_p_max(mv dict, mv a, mv b);
+static inline mv mori_min(mv dict, mv a, mv b) {
+  if (a & b & 1) return (int64_t)b < (int64_t)a ? b : a;
+  return mori_p_min(dict, a, b);
+}
+static inline mv mori_max(mv dict, mv a, mv b) {
+  if (a & b & 1) return (int64_t)b > (int64_t)a ? b : a;
+  return mori_p_max(dict, a, b);
+}
+
 /* {1 Lists, ranges and loops} */
 
 static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
@@ -265,7 +294,31 @@ static inline mv mori_list_index_fast(mv xs, mv i, const char *site) {
   return mori_list_index(xs, i, site);
 }
 
-mv mori_list_set(mv xs, mv i, mv x, const char *site);
+/* `xs[i] = x`, consuming `xs` and `x`: in place when nothing else holds `xs`. */
+/* `xs[i]` without counting the element, for a caller that looks at it only while it holds
+   `xs` (lib/native/borrow.ml). */
+static inline mv mori_list_index_borrow(mv xs, mv i, const char *site) {
+  if (mori_is_small(i)) {
+    int64_t k = mori_small_value(i);
+    if (k >= 0 && (uint64_t)k < MORI_BLOCK(xs)->n) return MORI_FIELDS(xs)[k];
+  }
+  /* Out of bounds, as every index too wide to be small is: this crashes. */
+  return mori_list_index(xs, i, site);
+}
+
+mv mori_list_set_slow(mv xs, mv i, mv x, const char *site);
+static inline mv mori_list_set(mv xs, mv i, mv x, const char *site) {
+  if (mori_is_small(i) && mori_unique(xs)) {
+    int64_t k = mori_small_value(i);
+    if (k >= 0 && (uint64_t)k < MORI_BLOCK(xs)->n) {
+      mv old = MORI_FIELDS(xs)[k];
+      MORI_FIELDS(xs)[k] = x;
+      mori_drop(old);
+      return xs;
+    }
+  }
+  return mori_list_set_slow(xs, i, x, site);
+}
 
 /* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's
    entries, or a range's own numbers, from first to last without stepping past the last,

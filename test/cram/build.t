@@ -146,7 +146,8 @@ A library has no `main` and no statements, so there is nothing to build.
 `mori dump native` prints the program as the backend's Nir, with the reference counts that
 Rc added. `map` borrows `xs`, so `xs` lives on to `length()`, its last use, and is dropped
 there; each value is dropped after its last use, and none is counted up, as no value here is
-used twice.
+used twice. `ys[0]` is only shown while `ys` is held, so Borrow reads it without counting it,
+and drops `ys` once it has been shown.
 
   $ cat > rc.mori <<'MORI'
   > let xs = [1, 2]
@@ -167,11 +168,10 @@ used twice.
     dec p/9
     let lit/11 = " "
     let lit/12 = 0
-    let p/13 = (%List.index p/8 lit/12)
+    let p/13 = (%List.index (borrowed) p/8 lit/12)
     dec lit/12
-    dec p/8
     let p/14 = (%Int.show p/13)
-    dec p/13
+    dec p/8
     let p/15 = (%String.concat p/10 lit/11 p/14)
     dec p/14
     dec lit/11
@@ -186,6 +186,59 @@ used twice.
     dec lit/5
     dec it/4
     return p/6
+
+A value read out of a list or a record without counting it is still there when it is used,
+even when the container is read out of another one, is updated, or is let go (Borrow).
+
+  $ cat > reads.mori <<'MORI'
+  > type Cell = { label: String, value: Int }
+  > type Grid = { rows: List[List[Cell]] }
+  > fn total(_ g: Grid) -> Int {
+  >   var sum = 0
+  >   for r in 0..<g.rows.length() {
+  >     for c in 0..<g.rows[r].length() {
+  >       sum += g.rows[r][c].value
+  >     }
+  >   }
+  >   sum
+  > }
+  > fn first_label(_ g: Grid) -> String {
+  >   let row = g.rows[0]
+  >   let cell = row[0]
+  >   cell.label
+  > }
+  > fn relabel(_ g: Grid) -> Grid {
+  >   var rows = g.rows
+  >   let keep = rows[0][0]
+  >   rows[0] = [Cell { label: "new", value: 100 }]
+  >   { rows: [rows[0], [keep]] }
+  > }
+  > fn swap_first(_ xs: List[String]) -> List[String] {
+  >   var ys = xs
+  >   let a = ys[0]
+  >   let b = ys[1]
+  >   ys[0] = b
+  >   ys[1] = a
+  >   ys
+  > }
+  > let g = Grid { rows: [[Cell { label: "a", value: 1 }, Cell { label: "b", value: 2 }], [Cell { label: "c", value: 3 }]] }
+  > print("#{total(g)} #{first_label(g)}")
+  > let h = relabel(g)
+  > print("#{total(h)} #{first_label(h)} #{h.rows[1][0].label} #{first_label(g)}")
+  > let words = ["x", "y", "z"]
+  > print("#{swap_first(words).join(",")} #{words.join(",")}")
+  > var names = ["p", "q"]
+  > let first = names[0]
+  > names[0] = "r"
+  > print("#{first} #{names[0]} #{"é".chars() == ["é"]} #{"ab".chars() == ["a", "b"]}")
+  > MORI
+  $ mori run reads.mori > run.txt
+  $ mori build --check-leaks reads.mori && ./reads > built.txt && cat built.txt
+  6 a
+  101 new a a
+  y,x,z x,y,z
+  p r true true
+  $ diff run.txt built.txt
 
 When the C compiler fails, its own messages come first, then the command that failed.
 

@@ -6,8 +6,9 @@
    replaces it is updated in place.
 
    A few variables are borrowed rather than owned: a closure's own value, and the values
-   it captured, which its caller keeps alive for the call. A borrowed variable is never
-   decremented, and is incremented wherever it is consumed.
+   it captured, which its caller keeps alive for the call, and a global's value, which its
+   cell keeps until the program ends. A borrowed variable is never decremented, and is
+   incremented wherever it is consumed.
 
    The pass works bottom-up. Visiting a node gives back the node with its counting and
    the variables live at its start, each of which it owns (or borrows) on entry and
@@ -168,9 +169,8 @@ let rec collect ctx (b : Nir.body) =
   | Let (x, e, rest) ->
       note x;
       (match e with
-      | Captured _ -> Hashtbl.replace ctx.borrowed x.id ()
-      | Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
-      | Global _ ->
+      | Captured _ | Global _ -> Hashtbl.replace ctx.borrowed x.id ()
+      | Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ ->
           ());
       List.iter note (Nir.expr_vars e);
       collect ctx rest

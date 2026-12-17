@@ -85,6 +85,24 @@ mv mori_p_string_length(mv s) {
   return mori_int(n);
 }
 
+/* Each ASCII character as a static String, so the characters of text need no memory of their
+   own and are never counted: words split into characters and compared one by one, as
+   levenshtein does, then compare by address. */
+static struct {
+  mori_block h;
+  size_t len;
+  char data[2];
+} ascii[128];
+
+static mv ascii_string(unsigned char c) {
+  if (ascii[c].len == 0) {
+    ascii[c].h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
+    ascii[c].data[0] = (char)c;
+    ascii[c].len = 1;
+  }
+  return MORI_VALUE(&ascii[c]);
+}
+
 mv mori_p_string_chars(mv s) {
   const char *t = mori_text(s);
   size_t len = mori_text_len(s);
@@ -95,7 +113,8 @@ mv mori_p_string_chars(mv s) {
   for (uint32_t k = 0; k < count; k++) {
     size_t stop = start + 1;
     while (stop < len && !scalar_start(t[stop])) stop++;
-    MORI_FIELDS(xs)[k] = mori_string_new(t + start, stop - start);
+    unsigned char c = (unsigned char)t[start];
+    MORI_FIELDS(xs)[k] = stop - start == 1 && c < 128 ? ascii_string(c) : mori_string_new(t + start, stop - start);
     start = stop;
   }
   return xs;

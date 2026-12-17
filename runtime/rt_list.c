@@ -63,7 +63,7 @@ mv mori_list_index(mv xs, mv i, const char *site) {
 }
 
 /* Consumes `xs` and `x`. */
-mv mori_list_set(mv xs, mv i, mv x, const char *site) {
+mv mori_list_set_slow(mv xs, mv i, mv x, const char *site) {
   int64_t k = position(xs, i);
   if (k < 0) out_of_bounds(xs, i, site);
   if (!mori_unique(xs)) xs = reserve(xs, mori_length(xs));

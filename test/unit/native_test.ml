@@ -12,7 +12,8 @@ let contains text pattern =
   let rec from i = i + n <= String.length text && (String.sub text i n = pattern || from (i + 1)) in
   from 0
 
-let steps = [ P.iter_empty; P.iter_first; P.iter_last; P.iter_at; P.iter_succ; P.equal ]
+let steps =
+  [ P.iter_empty; P.iter_first; P.iter_last; P.iter_at; P.iter_succ; P.equal; P.index_borrowed ]
 
 let%expect_test "every primitive is one the interpreter has" =
   List.iter

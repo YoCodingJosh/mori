@@ -14,8 +14,6 @@ mv mori_p_sized_to_int(mv v, const char *site);
 mv mori_p_float_sqrt(mv f);
 mv mori_p_float_to_fixed(mv f, mv places);
 mv mori_p_int_to_float(mv n);
-mv mori_p_min(mv dict, mv a, mv b);
-mv mori_p_max(mv dict, mv a, mv b);
 
 /* Text, input and output, and capabilities (rt_text.c). */
 mv mori_p_string_show(mv s);

@@ -28,7 +28,9 @@ type shape = Con of int  (** a constructor, by its tag *) | Record | Tuple
 type expr =
   | Lit of lit
   | Make of { shape : shape; args : var list }  (** consumes [args] *)
-  | Proj of { target : var; index : int }  (** borrows [target]; gives its own reference *)
+  | Proj of { target : var; index : int; borrow : bool }
+      (** borrows [target], and gives its own reference to the field unless [borrow], when the field
+          is only looked at while [target] is still held (Borrow) *)
   | Update of { target : var; index : int; value : var }  (** consumes both *)
   | Call of { fn : int; args : var list }  (** a known function, by its index; consumes [args] *)
   | Apply of { closure : var; args : var list }  (** borrows [closure]; consumes [args] *)
@@ -115,7 +117,8 @@ let expr_text (e : expr) =
   match e with
   | Lit l -> lit_text l
   | Make { shape; args } -> form (shape_text shape) args
-  | Proj { target; index } -> Printf.sprintf "%s.%d" (var_name target) index
+  | Proj { target; index; borrow } ->
+      Printf.sprintf "%s%s.%d" (if borrow then "borrow " else "") (var_name target) index
   | Update { target; index; value } ->
       Printf.sprintf "(update %s.%d %s)" (var_name target) index (var_name value)
   | Call { fn; args } -> form (Printf.sprintf "call f%d" fn) args

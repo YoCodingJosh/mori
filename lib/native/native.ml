@@ -1,5 +1,8 @@
 (* `mori build`'s compiler: a Core program to C, through Nir (Lower), reference counting
-   (Rc) and C (Emit). The C links against the runtime in runtime/ (D0093, D0094). *)
+   (Rc), borrowed reads (Borrow) and C (Emit). The C links against the runtime in runtime/
+   (D0093, D0094). *)
+
+let counted nir = Borrow.program (Rc.program nir)
 
 (** The C for [program], whose source is [file], or why it cannot be compiled yet (E0108).
     [position] writes a span as a crash shows it, [file.mori:3:5], and [written] says whether a span
@@ -7,10 +10,10 @@
 let compile ~position ~written ~file program =
   match Lower.program ~position ~written program with
   | Error diagnostics -> Error diagnostics
-  | Ok nir -> Ok (Emit.program ~file (Rc.program nir))
+  | Ok nir -> Ok (Emit.program ~file (counted nir))
 
 (** The program's Nir once its reference counting is explicit, for `mori dump native`. *)
 let dump ~position ~written program =
   match Lower.program ~position ~written program with
   | Error diagnostics -> Error diagnostics
-  | Ok nir -> Ok (Nir.program_text (Rc.program nir))
+  | Ok nir -> Ok (Nir.program_text (counted nir))

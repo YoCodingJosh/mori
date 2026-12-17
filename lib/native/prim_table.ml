@@ -47,8 +47,8 @@ let entries =
       prim "<=" "mori_le";
       prim ">" "mori_gt";
       prim ">=" "mori_ge";
-      prim "min(_:_:)" "mori_p_min";
-      prim "max(_:_:)" "mori_p_max";
+      prim "min(_:_:)" "mori_min";
+      prim "max(_:_:)" "mori_max";
       (* Numbers. *)
       prim "Float.sqrt()" "mori_p_float_sqrt";
       prim "Float.to_fixed(_:)" "mori_p_float_to_fixed";
@@ -108,3 +108,7 @@ let iter_last = prim "iter.last" "mori_iter_last"
 let iter_at = prim "iter.at" "mori_iter_at"
 let iter_succ = prim "iter.succ" "mori_iter_succ"
 let equal = prim "==" "mori_eq"
+
+(** `List.index` whose element is only looked at while the list is still held, so it is not counted
+    (Borrow). *)
+let index_borrowed = prim ~site:true "List.index (borrowed)" "mori_list_index_borrow"

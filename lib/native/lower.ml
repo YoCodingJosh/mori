@@ -283,7 +283,8 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
   | Record { fields; type_name = _ } -> make ctx env Nir.Record fields k
   | Tuple es -> make ctx env Nir.Tuple es k
   | Field { target; index; name = _ } | Proj { target; index } ->
-      conv ctx env target (K (fun env t -> let_ ctx env "field" (Proj { target = t; index }) k))
+      conv ctx env target
+        (K (fun env t -> let_ ctx env "field" (Proj { target = t; index; borrow = false }) k))
   | Update { target; index; value; name = _ } ->
       conv ctx env target
         (K

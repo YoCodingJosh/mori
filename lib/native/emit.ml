@@ -158,8 +158,9 @@ let expr ctx (self : Nir.var option) x (e : Nir.expr) =
       in
       pr ctx "  %s = mori_make(%s, %d, %d);\n" x kind tag (List.length vs);
       List.iteri (fun i v -> pr ctx "  MORI_FIELDS(%s)[%d] = %s;\n" x i (var v)) vs
-  | Proj { target; index } ->
-      pr ctx "  %s = MORI_FIELDS(%s)[%d];\n  mori_dup(%s);\n" x (var target) index x
+  | Proj { target; index; borrow } ->
+      pr ctx "  %s = MORI_FIELDS(%s)[%d];\n" x (var target) index;
+      if not borrow then pr ctx "  mori_dup(%s);\n" x
   | Update { target; index; value } ->
       pr ctx "  %s = mori_update(%s, %d, %s);\n" x (var target) index (var value)
   | Call { fn; args = vs } -> pr ctx "  %s = %s(%s);\n" x (fn_name (find_fn ctx fn)) (args vs)
@@ -185,8 +186,8 @@ let expr ctx (self : Nir.var option) x (e : Nir.expr) =
       pr ctx "  %s = %s(%s);\n" x prim.c (String.concat ", " given)
   | Global g ->
       let name = (Hashtbl.find ctx.globals g).gname in
-      pr ctx "  %s = mori_global_get(&global%d, init%d, %s);\n  mori_dup(%s);\n" x g g
-        (c_string name) x
+      (* Borrowed (Rc): the global's cell holds its value until the program ends. *)
+      pr ctx "  %s = mori_global_get(&global%d, init%d, %s);\n" x g g (c_string name)
   | Captured i -> (
       match self with
       | Some s -> pr ctx "  %s = MORI_FIELDS(%s)[%d];\n" x (var s) (i + 1)
