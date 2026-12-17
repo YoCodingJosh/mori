@@ -1,50 +1,13 @@
 # Mori
 
 Mori (森) is a statically typed language for scripts and concurrent programs.
-It combines ML-style values and pattern matching with isolated actors. Code gets
-access to IO through capabilities passed to it, such as a clock or a directory handle.
+The goal is to write it like Ruby, type-check it like OCaml, run it like C, and
+let it crash like Erlang.
 
-The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
-run and test Mori programs today. Actors run on a single-threaded scheduler, and
-std/http serves and sends requests over plain HTTP, each request in a process of its own.
-`mori build` compiles the pure core of the language to a native binary through C, and the
-[milestone plan](PLAN.md) tracks the rest of native code generation.
-
-## Build and run
-
-On macOS with Homebrew, install GMP and pkg-config for Zarith with
-`brew install gmp pkgconf`.
-
-With [opam](https://opam.ocaml.org/) initialized, run these commands from the repository
-root to create a local switch and install the [locked dependencies](mori.opam.locked).
-
-```sh
-opam switch create . ocaml-base-compiler.5.5.2 --no-install
-opam install . --deps-only --with-test --with-dev-setup --locked
-eval "$(opam env)"
-dune build
-```
-
-Try a script, a pool of worker actors and a simulated chat room.
-
-```sh
-dune exec mori -- run examples/hello.mori
-dune exec mori -- run examples/job-queue.mori < examples/job-queue.in
-dune exec mori -- test examples/chat-room.mori
-```
-
-Use `run` for a script or a program with `main`. Use `test` for files like
-[chat-room.mori](examples/chat-room.mori) that define tests without a script to run.
-The [examples guide](examples/README.md) explains the inputs and expected outputs.
-
-`build` compiles a program to a binary with the system's C compiler, `$CC` or `cc`. It
-compiles programs with one process that use numbers, text, lists and their own types, such
-as the benchmarks, and gives error E0108 for anything else, which `run` still runs.
-
-```sh
-dune exec mori -- build bench/fibonacci.mori -o fibonacci
-./fibonacci 37
-```
+After `let snapshot = items`, changing the list in `items` leaves `snapshot`
+alone. After `let other = tally`, both names send messages to the same actor.
+Code gets access to IO through capabilities passed to it, such as a clock or
+a directory handle.
 
 ## Values and actors
 
@@ -91,6 +54,48 @@ immediately, and a script can end before the actor handles its last cast.
 Use `try tally.add(shape)` to handle a failed call as a `Result`. A call times out after
 five seconds. Its handler can still finish, so a retry could count the same shape twice.
 
+## Build and run
+
+The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
+run and test Mori programs today. Actors run on a single-threaded scheduler, and
+std/http serves and sends requests over plain HTTP, each request in a process of its own.
+`mori build` compiles the pure core of the language to a native binary through C, and the
+[milestone plan](PLAN.md) tracks the rest of native code generation.
+
+On macOS with Homebrew, install GMP and pkg-config for Zarith with
+`brew install gmp pkgconf`.
+
+With [opam](https://opam.ocaml.org/) initialized, run these commands from the repository
+root to create a local switch and install the [locked dependencies](mori.opam.locked).
+
+```sh
+opam switch create . ocaml-base-compiler.5.5.2 --no-install
+opam install . --deps-only --with-test --with-dev-setup --locked
+eval "$(opam env)"
+dune build
+```
+
+Try a script, a pool of worker actors and a simulated chat room.
+
+```sh
+dune exec mori -- run examples/hello.mori
+dune exec mori -- run examples/job-queue.mori < examples/job-queue.in
+dune exec mori -- test examples/chat-room.mori
+```
+
+Use `run` for a script or a program with `main`. Use `test` for files like
+[chat-room.mori](examples/chat-room.mori) that define tests without a script to run.
+The [examples guide](examples/README.md) explains the inputs and expected outputs.
+
+`build` compiles a program to a binary with the system's C compiler, `$CC` or `cc`. It
+compiles programs with one process that use numbers, text, lists and their own types, such
+as the benchmarks, and gives error E0108 for anything else, which `run` still runs.
+
+```sh
+dune exec mori -- build bench/fibonacci.mori -o fibonacci
+./fibonacci 37
+```
+
 ## Simulating concurrent tests
 
 Each chat room test runs under 200 schedules. A simulation advances its clock when
@@ -132,14 +137,16 @@ It shows how the checker reports the expected type and suggests values in scope.
 
 ## Influences
 
-Mori's one-line goal is to write it like Ruby, type it like OCaml, run it like C, and have
-it fail the way Erlang does. OCaml gives it type inference, algebraic data types and
-exhaustive `match`. Erlang and Elixir give it lightweight processes, supervisors and the
-pipe operator, and Smalltalk's message-passing objects become those processes. Pony pairs
-actors with capabilities, Rust supplies `Result`, `?` and errors that carry fixes, and
-Koka's Perceus reference counting inspires the native runtime. The
-[design doc](docs/design.md#what-mori-takes-from-each-language) lists every influence and
-what Mori leaves behind from each.
+OCaml supplies type inference, algebraic data types and exhaustive `match`.
+Mori combines Swift's value semantics with Smalltalk's message-passing objects.
+Each object is a process with a mailbox, links and supervision in the Erlang
+tradition. Elixir contributes the pipe operator, Ruby the trailing blocks,
+Pony the pairing of actors and capabilities, and Rust `Result` and `?`.
+
+The native compiler models [Nir](lib/native/nir.ml) on Lean's λRC and uses
+[Perceus reference counting](lib/native/rc.ml) from Koka. The
+[design doc](docs/design.md#what-mori-takes-from-each-language) covers the
+other influences and the trade-offs behind them.
 
 ## License
 
