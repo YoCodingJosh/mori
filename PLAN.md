@@ -505,7 +505,7 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** fibonacci, loops and levenshtein, and hello, shapes and game-of-life, print the same built as run; their binaries free every block; the sanitizers report nothing; and a program using a missing primitive gets the new diagnostic.
 
-**Gate passed locally 2026-12-16**; done once CI passes on the pushed commits. Deviations and notes:
+**Done 2026-12-16.** CI passed on `570b3d2`, the sanitizer pass included. Deviations and notes:
 - D0093 and D0094 are proposed, for Josh at the gate. D0093 puts the runtime in `runtime/`, C11 with GNU extensions, which CLAUDE.md's rule on native code does not yet allow; `mori` carries its sources and writes them beside the program's C. D0094 records Nir, the value representation, the counting, crashes, the stack, E0108 and the build command's options.
 - `test/cram/build.t` builds the six gate programs with `--check-leaks`, so a block left at the end fails it, and CI runs it a second time with AddressSanitizer and UBSan in `$CFLAGS`. Three larger differential programs, covering records, variants, protocols, closures, `var`s in loops, early returns and `?`, matched under the sanitizers too, but are not committed.
 - Within a closure's code the closure and its captured values are borrowed, and the prim table says which arguments a primitive consumes. Both were needed to keep `a[i] += x` in place. Inferred borrowing of parameters still waits for M14.
