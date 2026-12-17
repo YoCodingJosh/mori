@@ -106,10 +106,16 @@ vary by a third: the best of thirty is 19.3 ms against 6.2 ms, 3.1×.
   plain C recursion runs in about 0.12 s, and C built with `-ftrapv`, which checks `+` as
   Mori does, in 0.176 s. At `-O3` gcc inlines the checked recursion into itself instead,
   which is why `mori build` uses it.
+- **levenshtein's inner loop waits on memory where the C's does not.** Each cell reads
+  `curr[j - 1]`, which the cell before wrote. For the C, gcc's predictive commoning keeps
+  that value in a register. It gives up on a loop that contains a call, and Mori's has
+  calls on paths it rarely takes: comparing strings longer than a byte, freeing the element
+  a write replaces, copying a shared list, and boxing a wide `Int`. So each cell waits for
+  the last one's write to come back from memory. With those calls taken out of the C by
+  hand the run takes 14.8 ms, 2.4×. The bounds checks themselves cost about 5%.
 - **levenshtein's Mori copies a row where the C swaps two.** `prev = curr` shares the row,
-  so the next `curr[0] = i` copies it, which with freeing the old row is about 15% of the
-  time. The rest of the gap is the inner loop: the bounds check on each of the six list
-  reads and writes, and comparing one-character strings rather than bytes.
+  so the next `curr[0] = i` copies it. That and freeing the old row are about a fifth of
+  the time.
 
 ## The runtime's own work
 
