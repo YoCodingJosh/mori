@@ -2170,14 +2170,15 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   without crashing, which checked arithmetic is not. At `-O3` gcc inlines the checked
   recursion instead, and the built fibonacci runs at 1.5× (see the M14 gate).
 
-## D0096 · How M14 reuses memory and specializes drops
+## D0096 · How M14 reuses memory, specializes drops and borrows parameters
 
 - **Status:** proposed; for Josh at the M14 gate
 - **Context:** M14 asks that a match that takes apart a value nothing else holds build its
-  result in the same memory, and that freeing a cell not ask its type (PLAN.md). Under
-  D0094 a match reads each field with its own count, and the drop of the value then frees
-  it through the runtime's general release, which asks the block's kind and drops every
-  field again.
+  result in the same memory, that freeing a cell not ask its type, and that a function
+  borrow the parameters it only reads (PLAN.md). Under D0094 a match reads each field with
+  its own count, the drop of the value then frees it through the runtime's general
+  release, which asks the block's kind and drops every field again, and every argument
+  costs its caller a count and its callee a drop.
 - **Decision:**
   - A new pass, Reuse, runs after Rc and Borrow. A drop of a value whose fields were read
     earlier on its path becomes a reset. If nothing else holds the value, the reset drops
@@ -2192,11 +2193,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     reset is only looked at, is read without a count. The value keeps it alive until then.
     The reset hands such fields over if the value was the program's alone, and counts
     them if it was shared. Taking apart a cell that nothing shares then costs no counting.
-  - `mori dump native` shows `(reset x f…)`, with the fields it hands over, and
-    `(reuse token con#t …)`.
+  - A new pass, Params, runs before Rc and decides which parameters each function only
+    borrows. A parameter is borrowed when its function never builds it into a value,
+    returns it, passes it to a join point or to an owned parameter, or gives it to a
+    closure or a consuming primitive. A self tail call may pass a borrowed parameter on in
+    a borrowed parameter's place. A parameter that the function takes apart and then
+    builds a block after stays owned, so that its memory can be reused, as Lean's borrow
+    inference keeps a reset's variable owned. All start borrowed, and those that break the
+    rule become owned until none does. A function called through a closure owns its
+    parameters, and a function used as a value drops what it borrowed once it returns.
+  - `mori dump native` shows `(reset x f…)`, with the fields it hands over,
+    `(reuse token con#t …)`, and a borrowed parameter as `&x`.
 - **Consequences:** Mapping a list that nothing shares allocates nothing: mapping a chain
   of 1,000 cells ten times makes 1,003 blocks in all. A token is kept across the calls
   between its reset and its reuse, so a recursion like `map` holds one cell for each level
   until it returns, as Perceus does. A field read in another branch than its reset's is
   still counted, then dropped by the reset. Perceus moves such counts into the branches;
-  that is left for later.
+  that is left for later. Passing a list down a recursion, as levenshtein's `distance`
+  takes its two words, costs no count.

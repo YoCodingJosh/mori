@@ -79,9 +79,12 @@ type fn = {
   index : int;
   name : string;  (** for the C function's name *)
   self : var option;  (** a lifted closure's own value, which [Captured] reads from *)
-  params : var list;  (** owned *)
+  params : var list;  (** owned, unless [borrowed] says otherwise *)
   body : body;
   returns : rep;  (** how it gives its result: [Boxed] until Rep decides *)
+  borrowed : bool list;
+      (** for each parameter, whether the function only borrows it, so its caller keeps its
+          reference (Params); empty until Params decides, which means none is *)
 }
 
 type global = { gindex : int; gname : string; init : int  (** the function computing it *) }
@@ -98,6 +101,15 @@ type program = {
 }
 
 let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
+
+(** Whether [f] borrows its parameter at position [i]. *)
+let borrows_param (f : fn) i = Option.value ~default:false (List.nth_opt f.borrowed i)
+
+(** For [p]'s functions, whether function [fn] borrows its parameter at position [i]. *)
+let borrows (p : program) =
+  let table = Hashtbl.create 64 in
+  List.iter (fun (f : fn) -> Hashtbl.replace table f.index f) p.fns;
+  fun fn i -> match Hashtbl.find_opt table fn with Some f -> borrows_param f i | None -> false
 
 (** {1 Variables} *)
 
@@ -197,11 +209,15 @@ let rec body_text reps indent b =
   | Inc (x, rest) -> line "inc %s" (var_name x) ^ body_text indent rest
   | Dec (x, rest) -> line "dec %s" (var_name x) ^ body_text indent rest
 
+(* A borrowed parameter is marked `&`. *)
 let fn_text reps f =
   let self = match f.self with Some s -> Printf.sprintf "[%s] " (var_name s) | None -> "" in
   let returns = match f.returns with Boxed -> "" | Int -> " -> int" | Immediate -> " -> imm" in
-  Printf.sprintf "f%d %s(%s%s)%s:\n%s" f.index f.name self (binders reps f.params) returns
-    (body_text reps 2 f.body)
+  let params =
+    String.concat " "
+      (List.mapi (fun i v -> (if borrows_param f i then "&" else "") ^ binder reps v) f.params)
+  in
+  Printf.sprintf "f%d %s(%s%s)%s:\n%s" f.index f.name self params returns (body_text reps 2 f.body)
 
 let program_text p =
   String.concat "\n"

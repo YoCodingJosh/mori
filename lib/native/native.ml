@@ -1,9 +1,10 @@
 (* `mori build`'s compiler: a Core program to C, through Nir (Lower), how each variable holds
-   its value (Rep), small rewrites (Simplify), reference counting (Rc), borrowed reads
-   (Borrow), memory reuse (Reuse) and C (Emit). The C links against the runtime in runtime/
-   (D0093 to D0096). *)
+   its value (Rep), small rewrites (Simplify), the parameters each function only borrows
+   (Params), reference counting (Rc), borrowed reads (Borrow), memory reuse (Reuse) and C
+   (Emit). The C links against the runtime in runtime/ (D0093 to D0096). *)
 
-let counted nir = Reuse.program (Borrow.program (Rc.program (Simplify.program (Rep.program nir))))
+let counted nir =
+  Reuse.program (Borrow.program (Rc.program (Params.program (Simplify.program (Rep.program nir)))))
 
 (** The C for [program], whose source is [file], or why it cannot be compiled yet (E0108).
     [position] writes a span as a crash shows it, [file.mori:3:5], and [written] says whether a span

@@ -401,6 +401,44 @@ are not shared, and nothing leaks.
   c .
   $ diff run.txt built.txt
 
+A parameter that its function only looks at is borrowed, marked `&` (Params, D0096): the
+caller keeps its reference through the call, so passing a list down a recursion counts
+nothing. One the function takes apart and then builds a block after stays owned, so its
+memory can be reused, as `bump`'s is above. A function used as a value drops what it borrowed
+once it returns, and an `Int` passed where a generic function borrows is tagged for the call.
+
+  $ cat > borrow.mori <<'MORI'
+  > fn count(_ xs: List[String], _ word: String, _ i: Int, _ n: Int) -> Int {
+  >   return n if i == xs.length()
+  >   count(xs, word, i + 1, if xs[i] == word { n + 1 } else { n })
+  > }
+  > fn shorter(_ a: List[String], _ b: List[String]) -> Int {
+  >   return shorter(b, a) if b.length() < a.length()
+  >   a.length()
+  > }
+  > fn same[T: Eq](_ a: T, _ b: T) -> Bool { a == b }
+  > fn label(_ s: String) -> String { "<#{s}>" }
+  > fn first(_ xs: List[String]) -> String { xs[0] }
+  > let words = ["a", "b", "a", "c"]
+  > let more = ["a", "b", "a", "c", "d"]
+  > print("#{count(words, "a", 0, 0)} #{shorter(more, words)} #{shorter(words, more)}")
+  > let wide = 4611686018427387903 + 1
+  > print("#{same(wide, wide + 0)} #{same(wide, 3)} #{same("x", "x")}")
+  > print("#{words.map(label)} #{first(words)} #{[words, more].map(first)}")
+  > MORI
+  $ mori dump native borrow.mori | grep '^f[1-5] '
+  f1 count(&xs/0 &word/1 i/2:int n/3:int) -> int:
+  f2 shorter(&a/13 &b/14) -> int:
+  f3 same(&eq_T/19 &a/20 &b/21) -> imm:
+  f4 label(&s/23):
+  f5 first(&xs/27):
+  $ mori run borrow.mori > run.txt
+  $ mori build --check-leaks borrow.mori && ./borrow > built.txt && cat built.txt
+  2 4 4
+  true false true
+  ["<a>", "<b>", "<a>", "<c>"] a ["a", "a"]
+  $ diff run.txt built.txt
+
 When the C compiler fails, its own messages come first, then the command that failed.
 
   $ CC=false mori build rc.mori

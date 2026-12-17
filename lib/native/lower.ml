@@ -578,7 +578,15 @@ and let_rec ctx env bindings body k =
 and function_ ctx ~index ~name ~self ~env ~leading ~params ~body : Nir.fn =
   let pvars = List.map (fun (v : Ir.var) -> fresh ctx v.name) params in
   let env = List.fold_left2 (fun e v nv -> bind ctx e v nv) env params pvars in
-  { index; name; self; params = leading @ pvars; body = conv ctx env body Tail; returns = Boxed }
+  {
+    index;
+    name;
+    self;
+    params = leading @ pvars;
+    body = conv ctx env body Tail;
+    returns = Boxed;
+    borrowed = [];
+  }
 
 (* A lambda lifted to a function of its closure: its captured values are read from the
    closure first, each borrowed for as long as the call lasts. *)
@@ -620,7 +628,15 @@ and wrapper ctx fn =
         | v :: rest -> Let (v, Captured i, read (i + 1) rest)
       in
       define ctx
-        { index; name = "closure"; self = Some self; params; body = read 0 slots; returns = Boxed };
+        {
+          index;
+          name = "closure";
+          self = Some self;
+          params;
+          body = read 0 slots;
+          returns = Boxed;
+          borrowed = [];
+        };
       index
 
 (** {1 Programs} *)
@@ -754,6 +770,7 @@ let program ~position ~written (p : Ir.program) =
               params = [];
               body = conv ctx (empty_env ~via None) e Tail;
               returns = Boxed;
+              borrowed = [];
             })
     planned;
   define ctx
@@ -764,6 +781,7 @@ let program ~position ~written (p : Ir.program) =
       params = [];
       body = conv ctx (empty_env ~via:None None) p.main Tail;
       returns = Boxed;
+      borrowed = [];
     };
   if Hashtbl.length ctx.missing > 0 then
     Error

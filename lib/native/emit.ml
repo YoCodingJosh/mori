@@ -196,13 +196,20 @@ let fn_value ctx index =
       | Int -> Printf.sprintf "mori_box_int(%s)" call
       | Boxed | Immediate -> call
     in
+    (* `apply` gives the closure its arguments; the function keeps none it only borrows. *)
+    let drops =
+      String.concat ""
+        (List.mapi
+           (fun i _ -> if Nir.borrows_param f i then Printf.sprintf " mori_drop(a%d);" i else "")
+           f.params)
+    in
     Printf.bprintf ctx.statics
-      "static mv %s_code(%s) { (void)self; return %s; }\n\
+      "static mv %s_code(%s) { (void)self; mv r = %s;%s return r; }\n\
        static struct { mori_block h; void *code; } %s = {{0, MK_CLOSURE, 0, 0, 1, 0}, (void \
        *)%s_code};\n"
       name
       (String.concat ", " ("mv self" :: ps))
-      result name name
+      result drops name name
   end;
   Printf.sprintf "MORI_VALUE(&%s)" name
 
@@ -358,9 +365,31 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       let g = find_fn ctx fn in
       if List.length g.params <> List.length vs then
         Ice.fail "Emit.expr: a call to f%d with the wrong number of arguments" fn;
-      let given = List.map2 (fun p v -> passed ctx (rep ctx p) v) g.params vs in
+      (* An Int passed to a parameter the callee only borrows is tagged into a temporary,
+         dropped after the call. *)
+      let temps = ref [] in
+      let given =
+        List.mapi
+          (fun i (p, v) ->
+            if Nir.borrows_param g i && is_int ctx v then begin
+              let t = Printf.sprintf "b%d" (List.length !temps) in
+              temps := (t, v) :: !temps;
+              t
+            end
+            else passed ctx (rep ctx p) v)
+          (List.combine g.params vs)
+      in
       let call = Printf.sprintf "%s(%s)" (fn_name g) (String.concat ", " given) in
-      assign ctx x (match g.returns with Int -> I64 call | Boxed | Immediate -> Owned call)
+      let value = match g.returns with Int -> I64 call | Boxed | Immediate -> Owned call in
+      let temps = List.rev !temps in
+      if temps = [] then assign ctx x value
+      else begin
+        pr ctx "  {\n";
+        List.iter (fun (t, v) -> pr ctx "  mv %s = mori_box_int(%s);\n" t (var v)) temps;
+        assign ctx x value;
+        List.iter (fun (t, _) -> pr ctx "  mori_drop(%s);\n" t) temps;
+        pr ctx "  }\n"
+      end
   | Apply { closure; args = vs } ->
       let types = String.concat ", " (List.init (List.length vs + 1) (fun _ -> "mv")) in
       assign ctx x
@@ -397,6 +426,21 @@ let rec bound acc (b : Nir.body) =
       List.fold_left bound acc (List.map snd cases @ Option.to_list default)
   | Inc (_, rest) | Dec (_, rest) -> bound acc rest
   | Jump _ | Return _ | Panic _ -> acc
+
+(* Whether [b] mentions [v] anywhere. *)
+let rec mentions (v : Nir.var) (b : Nir.body) =
+  let is (u : Nir.var) = u.id = v.id in
+  match b with
+  | Let (_, e, rest) -> List.exists is (Nir.expr_vars e) || mentions v rest
+  | Join { handler; body; label = _; params = _ } -> mentions v handler || mentions v body
+  | Jump { args; label = _ } -> List.exists is args
+  | If { cond; then_; else_ } -> is cond || mentions v then_ || mentions v else_
+  | Switch { scrutinee; cases; default } ->
+      is scrutinee
+      || List.exists (fun (_, b) -> mentions v b) cases
+      || Option.fold ~none:false ~some:(mentions v) default
+  | Return x | Panic { message = x; site = _ } -> is x
+  | Inc (x, rest) | Dec (x, rest) -> is x || mentions v rest
 
 let rec labels acc (b : Nir.body) =
   match b with
@@ -519,8 +563,10 @@ let fn ctx (f : Nir.fn) =
   pr ctx "\n%s {\n" (signature ctx f);
   let locals = List.sort_uniq (fun (a : Nir.var) b -> compare a.id b.id) (bound [] f.body) in
   List.iter (fun v -> pr ctx "  %s %s;\n" (ctype (rep ctx v)) (var v)) locals;
-  (* Neither is always used, and a C compiler run with -Werror must not fail on C we wrote. *)
+  (* A closure's own value is not always used, nor is a parameter that is borrowed or not
+     counted, and a C compiler run with -Werror must not fail on C we wrote. *)
   Option.iter (fun self -> pr ctx "  (void)%s;\n" (var self)) f.self;
+  List.iter (fun v -> if not (mentions v f.body) then pr ctx "  (void)%s;\n" (var v)) f.params;
   if restarts f.body then pr ctx " L0:;\n";
   body ctx f (labels [] f.body) f.body;
   pr ctx "}\n"

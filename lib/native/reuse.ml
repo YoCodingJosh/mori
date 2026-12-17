@@ -14,7 +14,11 @@
 
 module Vars = Nir.Vars
 
-type ctx = { mutable next : int;  (** the next variable's id *) reps : Nir.rep Nir.Ints.t }
+type ctx = {
+  mutable next : int;  (** the next variable's id *)
+  reps : Nir.rep Nir.Ints.t;
+  borrows : int -> int -> bool;  (** whether a function borrows its parameter at a position *)
+}
 
 let fresh ctx name =
   let id = ctx.next in
@@ -67,11 +71,11 @@ let rec run acc (b : Nir.body) =
 
 (* Whether [step] uses [v] only by looking at it, as a read from it or a primitive that
    borrows it does. *)
-let only_looks (v : Nir.var) (step : step) =
+let only_looks ctx (v : Nir.var) (step : step) =
   match step with
   | Let (_, e) ->
       (not (List.exists (fun (u : Nir.var) -> u.id = v.id) (Nir.expr_vars e)))
-      || Rc.consumed e v = 0
+      || Rc.consumed ~borrows:ctx.borrows e v = 0
   | Inc u | Dec u -> u.id <> v.id
 
 (* For the drop of [x] at [j] in [steps], the counted reads of [x]'s fields earlier in the run
@@ -86,7 +90,7 @@ let fusable ctx steps (x : Nir.var) j =
          match step with
          | Let (f, Proj { target; index; borrow = false })
            when target.id = x.id && index < 64 && counted ctx f
-                && List.for_all (fun s -> only_looks f s && only_looks x s) (between i) ->
+                && List.for_all (fun s -> only_looks ctx f s && only_looks ctx x s) (between i) ->
              [ (i, (index, f)) ]
          | Let _ | Inc _ | Dec _ -> [])
        (Array.to_list (Array.sub steps 0 j)))
@@ -147,7 +151,7 @@ let rec body ctx ~taken (b : Nir.body) : Nir.body =
   !rebuilt
 
 let program (p : Nir.program) =
-  let ctx = { next = p.next_var; reps = p.reps } in
+  let ctx = { next = p.next_var; reps = p.reps; borrows = Nir.borrows p } in
   let fns =
     List.map (fun (f : Nir.fn) -> { f with body = body ctx ~taken:Vars.empty f.body }) p.fns
   in

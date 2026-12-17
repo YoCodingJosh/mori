@@ -17,7 +17,7 @@ open Mori_diag
 module Ints = Map.Make (Int)
 
 (* Whether [e] takes over a reference to [v]. *)
-let consumes (e : Nir.expr) (v : Nir.var) = Rc.consumed e v > 0
+let consumes ~borrows (e : Nir.expr) (v : Nir.var) = Rc.consumed ~borrows e v > 0
 
 (* Whether [e] can update a value in place, which it may do only to one that nothing else
    holds. *)
@@ -34,18 +34,19 @@ let updates (e : Nir.expr) =
    and the run lets [y] borrow from [xs], whose own containers, if it was a borrowed read,
    are [outer]. Once [xs]'s own drop has been passed over, [moved] is set, and [xs] is
    dropped where [y] was. *)
-let rec release ~(y : Nir.var) ~(xs : Nir.var) ~outer ~moved (b : Nir.body) : Nir.body option =
-  let continue node rest = Option.map node (release ~y ~xs ~outer ~moved rest) in
+let rec release ~borrows ~(y : Nir.var) ~(xs : Nir.var) ~outer ~moved (b : Nir.body) :
+    Nir.body option =
+  let continue node rest = Option.map node (release ~borrows ~y ~xs ~outer ~moved rest) in
   let held (v : Nir.var) = v.id = y.id || v.id = xs.id || List.mem v.id outer in
   match b with
   | Dec (v, rest) when v.id = y.id -> Some (if moved then Nir.Dec (xs, rest) else rest)
   | Dec (v, rest) when v.id = xs.id ->
-      if moved then None else release ~y ~xs ~outer ~moved:true rest
+      if moved then None else release ~borrows ~y ~xs ~outer ~moved:true rest
   | Dec (v, rest) -> if held v then None else continue (fun r -> Nir.Dec (v, r)) rest
   | Inc (v, rest) -> if held v then None else continue (fun r -> Nir.Inc (v, r)) rest
   | Let (z, e, rest) ->
       if
-        List.exists (fun (v : Nir.var) -> held v && consumes e v) (Nir.expr_vars e)
+        List.exists (fun (v : Nir.var) -> held v && consumes ~borrows e v) (Nir.expr_vars e)
         || (moved && updates e)
       then None
       else continue (fun r -> Nir.Let (z, e, r)) rest
@@ -64,7 +65,8 @@ let read (e : Nir.expr) : (Nir.var * Nir.expr) option =
   | Reset _ | Reuse _ -> Ice.fail "Borrow.read: reuse comes after this pass"
 
 (* [from] maps each variable this pass made a borrowed read to its container. *)
-let rec body from (b : Nir.body) : Nir.body =
+let rec body ~borrows from (b : Nir.body) : Nir.body =
+  let body = body ~borrows in
   match b with
   | Let (y, e, rest) -> (
       match read e with
@@ -74,7 +76,7 @@ let rec body from (b : Nir.body) : Nir.body =
             | Some (c : Nir.var) -> c.id :: containers c.id
             | None -> []
           in
-          match release ~y ~xs ~outer:(containers xs.id) ~moved:false rest with
+          match release ~borrows ~y ~xs ~outer:(containers xs.id) ~moved:false rest with
           | Some rest -> Let (y, borrowed, body (Ints.add y.id xs from) rest)
           | None -> Let (y, e, body from rest))
       | None -> Let (y, e, body from rest))
@@ -92,4 +94,8 @@ let rec body from (b : Nir.body) : Nir.body =
   | Jump _ | Return _ | Panic _ -> b
 
 let program (p : Nir.program) =
-  { p with fns = List.map (fun (f : Nir.fn) -> { f with body = body Ints.empty f.body }) p.fns }
+  let borrows = Nir.borrows p in
+  {
+    p with
+    fns = List.map (fun (f : Nir.fn) -> { f with body = body ~borrows Ints.empty f.body }) p.fns;
+  }

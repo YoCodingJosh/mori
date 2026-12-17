@@ -6,9 +6,10 @@
    replaces it is updated in place.
 
    A few variables are borrowed rather than owned: a closure's own value, and the values
-   it captured, which its caller keeps alive for the call, and a global's value, which its
-   cell keeps until the program ends. A borrowed variable is never decremented, and is
-   incremented wherever it is consumed.
+   it captured, which its caller keeps alive for the call, a parameter its function only
+   reads (Params), and a global's value, which its cell keeps until the program ends. A
+   borrowed variable is never decremented, and is incremented wherever it is consumed. A
+   call does not consume what it passes to a borrowed parameter.
 
    A variable that Rep made a plain `Int`, or a value that is never a block, is not counted at
    all: Emit tags an `Int` afresh wherever a Mori value must hold it.
@@ -25,8 +26,10 @@ module Ints = Map.Make (Int)
 
 type ctx = {
   borrowed : (int, unit) Hashtbl.t;  (** variables that are borrowed, by id *)
+  borrows : int -> int -> bool;  (** whether a function borrows its parameter at a position *)
   vars : (int, Nir.var) Hashtbl.t;  (** every variable, by id *)
   reps : Nir.rep Nir.Ints.t;  (** from Rep *)
+  fn : Nir.fn;  (** the function being counted *)
 }
 
 let borrowed ctx (v : Nir.var) = Hashtbl.mem ctx.borrowed v.id
@@ -37,14 +40,16 @@ let counted ctx (v : Nir.var) =
 let var ctx id = Hashtbl.find ctx.vars id
 let of_list vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)
 
-(* How many times [e] consumes each variable it uses. *)
-let consumed (e : Nir.expr) =
+(* How many times [e] consumes each variable it uses. A call consumes the arguments its
+   callee owns, as [borrows] says (Params). *)
+let consumed ~borrows (e : Nir.expr) =
   let counts = Hashtbl.create 8 in
   let consume (v : Nir.var) =
     Hashtbl.replace counts v.id (1 + Option.value ~default:0 (Hashtbl.find_opt counts v.id))
   in
   (match e with
-  | Make { args; _ } | Call { args; _ } -> List.iter consume args
+  | Make { args; _ } -> List.iter consume args
+  | Call { fn; args } -> List.iteri (fun i v -> if not (borrows fn i) then consume v) args
   | Update { target; value; _ } -> List.iter consume [ target; value ]
   | Apply { args; _ } -> List.iter consume args
   | Closure { captured; _ } -> List.iter consume captured
@@ -118,7 +123,7 @@ let rec visit ctx labels (b : Nir.body) : Nir.body * Vars.t =
       in
       let vars = Nir.expr_vars e in
       let used = of_list vars in
-      let uses = consumed e in
+      let uses = consumed ~borrows:ctx.borrows e in
       (* Whether [e] borrows the variable, alone or beside consuming it, as [f(f)] borrows the
          closure it also passes. *)
       let borrows id =
@@ -141,9 +146,12 @@ let rec visit ctx labels (b : Nir.body) : Nir.body * Vars.t =
   | Jump { label; args } ->
       let keeps = Option.value ~default:Vars.empty (Ints.find_opt label labels) in
       let counts = Hashtbl.create 4 in
-      List.iter
-        (fun (v : Nir.var) ->
-          Hashtbl.replace counts v.id (1 + Option.value ~default:0 (Hashtbl.find_opt counts v.id)))
+      (* A self tail call passes a borrowed parameter on as it is: it was given to the call,
+         which keeps it alive (Params). *)
+      List.iteri
+        (fun i (v : Nir.var) ->
+          if not (label = 0 && Nir.borrows_param ctx.fn i) then
+            Hashtbl.replace counts v.id (1 + Option.value ~default:0 (Hashtbl.find_opt counts v.id)))
         args;
       let uses (v : Nir.var) = Option.value ~default:0 (Hashtbl.find_opt counts v.id) in
       let used = of_list args in
@@ -206,9 +214,13 @@ let rec collect ctx (b : Nir.body) =
   | Return x | Panic { message = x; _ } | Inc (x, _) | Dec (x, _) -> note x
 
 (** [f] with its reference counting made explicit. *)
-let fn reps (f : Nir.fn) =
-  let ctx = { borrowed = Hashtbl.create 16; vars = Hashtbl.create 64; reps } in
-  List.iter (fun (v : Nir.var) -> Hashtbl.replace ctx.vars v.id v) f.params;
+let fn ~borrows reps (f : Nir.fn) =
+  let ctx = { borrowed = Hashtbl.create 16; vars = Hashtbl.create 64; reps; borrows; fn = f } in
+  List.iteri
+    (fun i (v : Nir.var) ->
+      Hashtbl.replace ctx.vars v.id v;
+      if Nir.borrows_param f i then Hashtbl.replace ctx.borrowed v.id ())
+    f.params;
   Option.iter
     (fun (s : Nir.var) ->
       Hashtbl.replace ctx.vars s.id s;
@@ -219,4 +231,4 @@ let fn reps (f : Nir.fn) =
   (* A parameter the body never uses is dropped as it starts. *)
   { f with body = decs ctx (Vars.diff (of_list f.params) live_body) body }
 
-let program (p : Nir.program) = { p with fns = List.map (fn p.reps) p.fns }
+let program (p : Nir.program) = { p with fns = List.map (fn ~borrows:(Nir.borrows p) p.reps) p.fns }
