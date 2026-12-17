@@ -43,5 +43,7 @@ bootstrap compiler and interpreter, written in OCaml 5.
 
 ## Native code
 
-OCaml first. Put C, C++ or Rust in `native/` only for stdlib performance or FFI,
-and only with a decision record.
+OCaml first. The runtime that `mori build` links into every binary is C in `runtime/`
+(D0093); C++ or Rust may join it when a need arises, with a decision record saying what
+needs them. For the compiler itself, put C, C++ or Rust in `native/` only for stdlib
+performance or FFI, and only with a decision record.

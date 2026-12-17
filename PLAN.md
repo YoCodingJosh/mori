@@ -480,17 +480,17 @@ The interpreter stays. It is the design's dev tier without the bytecode, and it 
 
 A new stage, `lib/native`, sits beside `lib/interp` after `lib/core` and imports neither. It lifts closures to top-level functions, inserts reference counting and emits C. The runtime that the C links against is C11 in `runtime/`, and `mori` carries its sources inside the binary, as it carries the error pages for `mori explain`, so the toolchain stays one file.
 
-### Open questions for Josh
+### Scope Josh settled at the M13 gate
 
-These change what Phase 3 promises, so they wait for Josh. None blocks M13 or M14.
+Five questions changed what Phase 3 promises. Josh took each recommendation at the M13 gate.
 
-| Question | The conflict | Recommendation |
+| Question | The conflict | Josh's answer |
 | --- | --- | --- |
 | How much of the corpus must run natively? | The design's gate names only benchmarks, but it also promises both tiers behave the same. 13 of the 26 programs use regex, and others need JSON, `Decimal`, `BigInt` or HTTP, which the interpreter takes from OCaml libraries. The design puts "standard library for http, json, regex and time" in Phase 4. | Every program but plugin-sandbox, as M15 to M18's gates. The corpus is the only broad check that the tiers agree, and porting what it uses is much less than Phase 4's standard library. Regexes are literals the checker already parses, so the backend compiles each to C and needs no regex library. |
 | Can a native binary call `Mori.eval`? | D0049 says the C backend must embed the checker and interpreter, and both are OCaml. | Not in Phase 3. `mori build` rejects a program that calls it and suggests `mori run`. Linking the front end in through OCaml's `-output-obj` would work, but it would put a tracing GC into binaries the design promises have none. |
 | Does the dev tier get a bytecode VM? | The design's dev tier is a bytecode VM with a REPL and hot reload. Phase 3's list does not name it. | No. The tree-walking interpreter stays the dev tier until hot reload needs more. |
 | Does native code run simulations? | `simulate` replays a seed only on one thread with simulated time. | No. `mori test` keeps running on the interpreter. The native scheduler keeps a `pick` seam, as the interpreter's does, so seeded native runs can come later. |
-| May the runtime be C? | CLAUDE.md allows C in `native/` only for standard-library performance or FFI, and only with a decision record. | Yes, with a record in M13. The runtime is the target's, not the compiler's, so it lives in `runtime/` and `native/` stays for the compiler's own stubs. Josh's M9 answer already puts work stealing in C. |
+| May the runtime be C? | CLAUDE.md allows C in `native/` only for standard-library performance or FFI, and only with a decision record. | Yes, as D0093 records. The runtime is the target's, not the compiler's, so it lives in `runtime/` and `native/` stays for the compiler's own stubs. Josh's M9 answer already puts work stealing in C. C++ and Rust may join it when a need arises. |
 
 ### M13 · Reference counting and C for the pure core
 
@@ -506,7 +506,7 @@ This milestone builds the backend end to end for programs with one process that 
 **Gate:** fibonacci, loops and levenshtein, and hello, shapes and game-of-life, print the same built as run; their binaries free every block; the sanitizers report nothing; and a program using a missing primitive gets the new diagnostic.
 
 **Done 2026-12-16.** CI passed on `570b3d2`, the sanitizer pass included. Deviations and notes:
-- D0093 and D0094 are proposed, for Josh at the gate. D0093 puts the runtime in `runtime/`, C11 with GNU extensions, which CLAUDE.md's rule on native code does not yet allow; `mori` carries its sources and writes them beside the program's C. D0094 records Nir, the value representation, the counting, crashes, the stack, E0108 and the build command's options.
+- Josh accepted D0093 and D0094 at the gate. D0093 puts the runtime in `runtime/`, C11 with GNU extensions, and CLAUDE.md's rule on native code now says so; `mori` carries its sources and writes them beside the program's C. D0094 records Nir, the value representation, the counting, crashes, the stack, E0108 and the build command's options.
 - `test/cram/build.t` builds the six gate programs with `--check-leaks`, so a block left at the end fails it, and CI runs it a second time with AddressSanitizer and UBSan in `$CFLAGS`. Three larger differential programs, covering records, variants, protocols, closures, `var`s in loops, early returns and `?`, matched under the sanitizers too, but are not committed.
 - Within a closure's code the closure and its captured values are borrowed, and the prim table says which arguments a primitive consumes. Both were needed to keep `a[i] += x` in place. Inferred borrowing of parameters still waits for M14.
 - A crash prints only its innermost place, and stack overflow is the stack's 1 GiB, not D0073's million calls. Both are D0094's.

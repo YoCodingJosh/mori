@@ -2043,7 +2043,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0093 · The native runtime is C, in `runtime/`
 
-- **Status:** proposed; for Josh at the M13 gate, as Phase 3's fifth open question asks
+- **Status:** accepted; Josh approved it at the M13 gate, and allows C++ and Rust in the
+  runtime too when a need arises
 - **Context:** A binary that `mori build` makes needs a runtime: allocation and reference
   counts, crashes, a stack, and the primitives. That code runs inside the compiled
   program, not inside the compiler, so it cannot be OCaml without linking OCaml's runtime
@@ -2070,7 +2071,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0094 · How M13 compiles the pure core
 
-- **Status:** proposed; for Josh at the M13 gate
+- **Status:** accepted; Josh approved it at the M13 gate
 - **Context:** M13 compiles programs with one process that need only numbers, text, lists,
   ranges and the types they declare (PLAN.md). The milestone's bullets leave open the IR
   between Core and C, the exact representation, which values the reference counts may
