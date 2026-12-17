@@ -22,6 +22,7 @@ type ctx = {
   globals : (int, Nir.global) Hashtbl.t;
   reps : Nir.rep Nir.Ints.t;  (** from Rep *)
   statics_of : Nir.static Nir.Ints.t;  (** what Core's types say, from Lower *)
+  tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
 }
 
 let pr ctx fmt = Printf.bprintf ctx.out fmt
@@ -308,6 +309,9 @@ let generic ctx x (p : Prim_table.entry) vs at =
 
 (** {1 Expressions} *)
 
+let kind_and_tag (shape : Nir.shape) =
+  match shape with Con t -> ("MK_CON", t) | Record -> ("MK_RECORD", 0) | Tuple -> ("MK_TUPLE", 0)
+
 (* [x]'s variable for code that fills a block in place, which only a Mori value can be. *)
 let block_var ctx x =
   if is_int ctx x then Ice.fail "Emit.expr: a block bound to the Int `%s`" (var x) else var x
@@ -324,13 +328,23 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   | Make { shape = Con tag; args = [] } ->
       assign ctx x (Owned (Printf.sprintf "mori_nullary(%d)" tag))
   | Make { shape; args = vs } ->
-      let kind, tag =
-        match shape with
-        | Con t -> ("MK_CON", t)
-        | Record -> ("MK_RECORD", 0)
-        | Tuple -> ("MK_TUPLE", 0)
-      in
+      let kind, tag = kind_and_tag shape in
       pr ctx "  %s = mori_make(%s, %d, %d);\n" (block_var ctx x) kind tag (List.length vs);
+      fields 0 vs
+  | Reset { target; read } ->
+      (* The fields [read] names were read without a count (Reuse): a block nothing else
+         holds hands them over, and a shared one counts them now. *)
+      Hashtbl.replace ctx.tokens x.id ();
+      let mask = List.fold_left (fun m (i, _) -> Int64.logor m (Int64.shift_left 1L i)) 0L read in
+      pr ctx "  if (mori_unique(%s)) {\n" (var target);
+      pr ctx "    mori_drop_fields_except(%s, UINT64_C(0x%Lx));\n" (var target) mask;
+      pr ctx "    %s = %s;\n  } else {\n" (var x) (var target);
+      List.iter (fun (_, v) -> pr ctx "    mori_dup(%s);\n" (var v)) read;
+      pr ctx "    mori_release_shared(%s);\n    %s = 0;\n  }\n" (var target) (var x)
+  | Reuse { token; shape; args = vs } ->
+      let kind, tag = kind_and_tag shape in
+      pr ctx "  %s = mori_reuse(%s, %s, %d, %d);\n" (block_var ctx x) (var token) kind tag
+        (List.length vs);
       fields 0 vs
   | Proj { target; index; borrow } ->
       let field = Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index in
@@ -497,7 +511,8 @@ let rec body ctx (f : Nir.fn) targets (b : Nir.body) =
       pr ctx "  mori_dup(%s);\n" (var x);
       recur rest
   | Dec (x, rest) ->
-      pr ctx "  mori_drop(%s);\n" (var x);
+      if Hashtbl.mem ctx.tokens x.id then pr ctx "  mori_token_free(%s);\n" (var x)
+      else pr ctx "  mori_drop(%s);\n" (var x);
       recur rest
 
 let fn ctx (f : Nir.fn) =
@@ -523,6 +538,7 @@ let program ~file (p : Nir.program) =
       globals = Hashtbl.create 16;
       reps = p.reps;
       statics_of = p.statics;
+      tokens = Hashtbl.create 16;
     }
   in
   List.iter (fun (g : Nir.global) -> Hashtbl.replace ctx.globals g.gindex g) p.globals;

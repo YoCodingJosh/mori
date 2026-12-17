@@ -13,6 +13,7 @@
    was read from must outlive [y] too, so the run must not give up any container on the
    way out. *)
 
+open Mori_diag
 module Ints = Map.Make (Int)
 
 (* Whether [e] takes over a reference to [v]. *)
@@ -27,6 +28,7 @@ let updates (e : Nir.expr) =
       List.exists Fun.id (List.mapi (fun i _ -> Prim_table.consumed prim i) args)
   | Lit _ | Make _ | Proj _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
       false
+  | Reset _ | Reuse _ -> Ice.fail "Borrow.updates: reuse comes after this pass"
 
 (* [b] without the drop of [y] that ends its use, if that drop comes in [b]'s straight run
    and the run lets [y] borrow from [xs], whose own containers, if it was a borrowed read,
@@ -59,6 +61,7 @@ let read (e : Nir.expr) : (Nir.var * Nir.expr) option =
   | Prim _ | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _
   | Captured _ ->
       None
+  | Reset _ | Reuse _ -> Ice.fail "Borrow.read: reuse comes after this pass"
 
 (* [from] maps each variable this pass made a borrowed read to its container. *)
 let rec body from (b : Nir.body) : Nir.body =

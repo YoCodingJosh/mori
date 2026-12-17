@@ -782,4 +782,5 @@ let program ~position ~written (p : Ir.program) =
         entry = 0;
         statics = Hashtbl.fold Nir.Ints.add ctx.statics Nir.Ints.empty;
         reps = Nir.Ints.empty;
+        next_var = ctx.next_var;
       }

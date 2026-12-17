@@ -176,6 +176,40 @@ mv mori_none(void);
 /* A record, tuple or constructor with one field changed. Consumes `target` and `value`. */
 mv mori_update(mv target, uint32_t index, mv value);
 
+/* {1 Reuse}
+
+   Perceus's reuse (lib/native/reuse.ml, D0096). A block that a match takes apart, and that
+   nothing else holds, keeps its memory as a token, and the next block built takes it. A
+   token is that memory or 0. The fields the match read were read without a count: they now
+   belong to the variables that read them, so only the other fields are dropped. */
+
+static inline void mori_drop_fields_except(mv x, uint64_t read) {
+  uint32_t n = MORI_BLOCK(x)->n;
+  for (uint32_t i = 0; i < n; i++)
+    if (i >= 64 || !((read >> i) & 1)) mori_drop(MORI_FIELDS(x)[i]);
+}
+/* One reference fewer to a block that is not the caller's alone. */
+static inline void mori_release_shared(mv x) {
+  mori_block *b = MORI_BLOCK(x);
+  if (b->rc > 1) b->rc--;
+}
+void mori_token_free(mv token);
+/* mori_make, in the token's memory when it has room for [n] fields. */
+static inline mv mori_reuse(mv token, uint8_t kind, uint16_t tag, uint32_t n) {
+  if (MORI_LIKELY(token != 0)) {
+    mori_block *b = MORI_BLOCK(token);
+    if (MORI_LIKELY(b->cap >= n)) {
+      b->kind = kind;
+      b->aux = 0;
+      b->tag = tag;
+      b->n = n;
+      return token;
+    }
+    mori_token_free(token);
+  }
+  return mori_make(kind, tag, n);
+}
+
 /* {1 Crashing}
 
    A crash prints its message and where it happened, then ends the program with status

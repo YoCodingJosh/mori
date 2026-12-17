@@ -41,6 +41,13 @@ type expr =
   | Global of int  (** a constant's value, computed when first read; gives its own reference *)
   | Captured of int
       (** the current closure's captured value: borrowed, valid until the function returns *)
+  | Reset of { target : var; read : (int * var) list }
+      (** consumes [target], a block whose fields [read] names were just read into variables without
+          a count. If nothing else holds it, drops its other fields and gives its memory as a token
+          for [Reuse]; else lets it go, counts each [read] variable, and gives an empty token
+          (Reuse) *)
+  | Reuse of { token : var; shape : shape; args : var list }
+      (** [Make], in the token's memory when the token holds memory enough; consumes both *)
 
 type test = Tag of int | Lit of lit
 
@@ -87,6 +94,7 @@ type program = {
   entry : int;  (** the function that runs the program *)
   statics : static Ints.t;  (** what Core's types say, by variable; [S_other] when absent *)
   reps : rep Ints.t;  (** each variable's rep, from Rep; [Boxed] when absent *)
+  next_var : int;  (** more than any variable's id, so a pass can make new ones *)
 }
 
 let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
@@ -100,6 +108,8 @@ let expr_vars (e : expr) =
   match e with
   | Lit _ -> []
   | Make { args; _ } | Call { args; _ } | Prim { args; _ } -> args
+  | Reset { target; read } -> target :: List.map snd read
+  | Reuse { token; args; _ } -> token :: args
   | Proj { target; _ } -> [ target ]
   | Update { target; value; _ } -> [ target; value ]
   | Apply { closure; args } -> closure :: args
@@ -134,6 +144,8 @@ let expr_text (e : expr) =
   match e with
   | Lit l -> lit_text l
   | Make { shape; args } -> form (shape_text shape) args
+  | Reset { target; read } -> form "reset" (target :: List.map snd read)
+  | Reuse { token; shape; args } -> form ("reuse " ^ var_name token ^ " " ^ shape_text shape) args
   | Proj { target; index; borrow } ->
       Printf.sprintf "%s%s.%d" (if borrow then "borrow " else "") (var_name target) index
   | Update { target; index; value } ->

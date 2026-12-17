@@ -284,6 +284,123 @@ tagged, and the checked arithmetic crashes where the interpreter's does.
     at ints.mori:13:17 in total(_:)
   $ head -7 run.txt | diff - built.txt
 
+A match that takes apart a value nothing else holds builds its result in the same memory
+(Reuse, D0096). `bump` reads the fields of `c` without counting them, and resets `c`: if
+nothing else holds it, its other fields are dropped and the new link is built in its cell; if
+`c` is shared, the reset counts the fields it read and lets `c` go.
+
+  $ cat > reuse.mori <<'MORI'
+  > type Chain =
+  >   | Link(String, Chain)
+  >   | End
+  > fn bump(_ c: Chain) -> Chain {
+  >   match c {
+  >     Link(s, rest) -> Link("#{s}!", bump(rest))
+  >     End -> End
+  >   }
+  > }
+  > fn head(_ c: Chain) -> String {
+  >   match c {
+  >     Link(s, _) -> s
+  >     End -> ""
+  >   }
+  > }
+  > print(head(bump(Link("a", End))))
+  > MORI
+  $ mori dump native reuse.mori | sed -n '/bump(/,/^$/p'
+  f1 bump(c/0):
+    switch c/0:
+    case #0:
+      let field/1 = borrow c/0.0
+      let field/2 = borrow c/0.1
+      let lit/3 = "!"
+      let p/4 = (%String.concat field/1 lit/3)
+      dec lit/3
+      let token/18 = (reset c/0 field/2)
+      let r/5 = (call f1 field/2)
+      let made/6 = (reuse token/18 con#0 p/4 r/5)
+      return made/6
+    case #1:
+      dec c/0
+      let made/7 = (con#1)
+      return made/7
+  
+
+Sharing decides which path a reset takes, so the same functions run on values that are and
+are not shared, and nothing leaks.
+
+  $ cat > shared.mori <<'MORI'
+  > type Chain =
+  >   | Link(String, Chain)
+  >   | End
+  > type Tree =
+  >   | Node(Tree, Int, Tree)
+  >   | Leaf
+  > type Pair = { left: String, right: String }
+  > fn shout(_ c: Chain) -> Chain {
+  >   match c {
+  >     Link(s, rest) -> Link("#{s}!", shout(rest))
+  >     End -> End
+  >   }
+  > }
+  > fn keep_last(_ c: Chain) -> String {
+  >   match c {
+  >     Link(s, End) -> s
+  >     Link(_, rest) -> keep_last(rest)
+  >     End -> "none"
+  >   }
+  > }
+  > fn show(_ c: Chain) -> String {
+  >   match c {
+  >     Link(s, rest) -> "#{s} #{show(rest)}"
+  >     End -> "."
+  >   }
+  > }
+  > fn insert(_ t: Tree, _ k: Int) -> Tree {
+  >   match t {
+  >     Leaf -> Node(Leaf, k, Leaf)
+  >     Node(l, v, r) -> if k < v { Node(insert(l, k), v, r) } else if k > v { Node(l, v, insert(r, k)) } else { t }
+  >   }
+  > }
+  > fn walk(_ t: Tree) -> String {
+  >   match t {
+  >     Node(l, v, r) -> "#{walk(l)}#{v} #{walk(r)}"
+  >     Leaf -> ""
+  >   }
+  > }
+  > fn swap(_ p: Pair) -> Pair {
+  >   let l = p.left
+  >   let r = p.right
+  >   Pair { left: r, right: l }
+  > }
+  > fn first_of(_ c: Chain) -> Chain {
+  >   match c {
+  >     Link(s, _) -> Link(s, End)
+  >     End -> End
+  >   }
+  > }
+  > var c = End
+  > for w in ["a", "b", "c"] { c = Link(w, c) }
+  > let loud = shout(c)
+  > print("#{show(c)} #{show(loud)} #{keep_last(loud)} #{show(shout(shout(loud)))}")
+  > var t = Leaf
+  > for k in [5, 3, 8, 1, 4, 7, 9, 3] { t = insert(t, k) }
+  > let before = t
+  > t = insert(t, 6)
+  > print("#{walk(before)}| #{walk(t)}.")
+  > let p = Pair { left: "x", right: "y" }
+  > let q = swap(p)
+  > print("#{q.left}#{q.right} #{p.left}#{p.right} #{swap(swap(q)).left}")
+  > print(show(first_of(c)))
+  > MORI
+  $ mori run shared.mori > run.txt
+  $ mori build --check-leaks shared.mori && ./shared > built.txt && cat built.txt
+  c b a . c! b! a! . a! c!!! b!!! a!!! .
+  1 3 4 5 7 8 9 | 1 3 4 5 6 7 8 9 .
+  yx xy y
+  c .
+  $ diff run.txt built.txt
+
 When the C compiler fails, its own messages come first, then the command that failed.
 
   $ CC=false mori build rc.mori

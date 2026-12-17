@@ -2169,3 +2169,34 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   rewrites its unchecked `+` with an accumulator. That rewrite needs `+` to be associative
   without crashing, which checked arithmetic is not. At `-O3` gcc inlines the checked
   recursion instead, and the built fibonacci runs at 1.5× (see the M14 gate).
+
+## D0096 · How M14 reuses memory and specializes drops
+
+- **Status:** proposed; for Josh at the M14 gate
+- **Context:** M14 asks that a match that takes apart a value nothing else holds build its
+  result in the same memory, and that freeing a cell not ask its type (PLAN.md). Under
+  D0094 a match reads each field with its own count, and the drop of the value then frees
+  it through the runtime's general release, which asks the block's kind and drops every
+  field again.
+- **Decision:**
+  - A new pass, Reuse, runs after Rc and Borrow. A drop of a value whose fields were read
+    earlier on its path becomes a reset. If nothing else holds the value, the reset drops
+    the fields no variable read and keeps the memory as a token. Otherwise it lets the
+    value go, and the token is empty.
+  - The first constructor, record or tuple built after the reset, on each path, is built
+    in the token's memory when the memory has room for its fields, which the block's
+    header says. Otherwise the token is freed and the block allocated. A path that builds
+    nothing frees the token where it starts, so a reset with nothing to build is a
+    specialized drop.
+  - A field read in the same straight run as the reset, into a variable that until the
+    reset is only looked at, is read without a count. The value keeps it alive until then.
+    The reset hands such fields over if the value was the program's alone, and counts
+    them if it was shared. Taking apart a cell that nothing shares then costs no counting.
+  - `mori dump native` shows `(reset x f…)`, with the fields it hands over, and
+    `(reuse token con#t …)`.
+- **Consequences:** Mapping a list that nothing shares allocates nothing: mapping a chain
+  of 1,000 cells ten times makes 1,003 blocks in all. A token is kept across the calls
+  between its reset and its reuse, so a recursion like `map` holds one cell for each level
+  until it returns, as Perceus does. A field read in another branch than its reset's is
+  still counted, then dropped by the reset. Perceus moves such counts into the branches;
+  that is left for later.

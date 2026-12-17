@@ -217,6 +217,13 @@ static void release(mori_block *b) {
   free(b);
 }
 
+/* A reset block's memory that no block took: its fields are gone already. */
+void mori_token_free(mv token) {
+  if (token == 0) return;
+  live_blocks--;
+  free(MORI_BLOCK(token));
+}
+
 void mori_free(mori_block *b) {
   if (freeing) {
     push_pending(b);

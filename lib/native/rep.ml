@@ -101,6 +101,7 @@ let expr ctx guess (e : Nir.expr) =
   | Call { fn; args = _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
       Known Boxed
+  | Reset _ | Reuse _ -> Ice.fail "Rep.expr: reuse comes after this pass"
 
 (* A function called through a closure takes and gives Mori values, as `apply` passes them. *)
 let through_closure (f : Nir.fn) = Option.is_some f.self
