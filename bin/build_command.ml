@@ -41,8 +41,10 @@ let compile_c ~options ~output c =
         @ [ Filename.concat dir "program.c" ]
       in
       let cc = env_words "CC" [ "cc" ] in
+      (* -O3 rather than -O2 (D0095): with overflow checked, gcc gets recursion like
+         fibonacci's fast only by inlining it into itself. *)
       let flags =
-        [ "-std=gnu11"; "-O2"; "-pthread"; "-I"; dir ]
+        [ "-std=gnu11"; "-O3"; "-pthread"; "-I"; dir ]
         @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
         @ env_words "CFLAGS" []
       in

@@ -522,9 +522,9 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** each CPU benchmark's binary runs within 3× of its C version at `-O2`, on Linux, measured as the README measures; the M13 gate still holds.
 
-**At the gate 2026-12-16**, waiting on Josh for fibonacci. Notes:
+**At the gate 2026-12-16.** Josh accepted D0095 and D0096, and `mori build` now compiles its C at `-O3` (D0095), which settles fibonacci. levenshtein's 60-word row is still at 3.1×. Notes:
 - Built: Perceus reuse with drops specialized at each reset, and inferred borrowed parameters (D0096); `bench/c/`; and the README's `mori build` section. Not in the bullets but needed for the gate: an `Int` the types know is a plain `int64_t` in the C, with overflow still checked, a pass that drops what nothing uses, and a crash that ends with `_exit` (D0095).
-- loops runs at 1.1 to 1.2× its C version and levenshtein at 3.0× (1.055 s against 0.357 s, within the run-to-run noise of the line). fibonacci runs at 3.4×: gcc turns the C version's unchecked `+` into an accumulator loop, which checked arithmetic forbids. Plain C recursion takes 0.12 s, C with `-ftrapv` 0.176 s, and the built program 0.129 s. With `CFLAGS=-O3` it takes 0.059 s, 1.5×.
+- Against C at `-O2`: fibonacci runs at 1.5×, loops at 1.1 to 1.2×, and levenshtein at 3.0× on all 88 words and 3.1× on the first 60 (19.3 ms against 6.2 ms, the best of thirty runs). At `-O2` fibonacci ran at 3.4×: gcc turns the C version's unchecked `+` into an accumulator loop, which checked arithmetic forbids, and at `-O3` it inlines the checked recursion into itself instead.
 - The M13 gate still holds: build.t runs the gate programs with `--check-leaks`, and with AddressSanitizer and UBSan.
 
 ### M15 · The standard library in C

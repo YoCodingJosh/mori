@@ -2057,9 +2057,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - `mori` carries the runtime's sources inside it, as it carries the error pages, and
     writes them beside the program's C for each build. The toolchain stays one file, plus
     a C compiler. Each build compiles the runtime again, which takes about half a second.
-  - The C compiler is `$CC`, or `cc`. It runs with `-std=gnu11 -O2 -pthread`, then
-    `$CFLAGS`, and links with `-lm`. When it fails, `mori build` shows its messages and
-    the command's name, and exits with 1.
+  - The C compiler is `$CC`, or `cc`. It runs with `-std=gnu11 -O3 -pthread` (`-O2` until
+    the M14 gate, D0095), then `$CFLAGS`, and links with `-lm`. When it fails,
+    `mori build` shows its messages and the command's name, and exits with 1.
   - The runtime's state is C statics: the count of live blocks, the globals, the random
     generator and the arguments. With one process to a binary until M17, nothing shares
     them.
@@ -2126,7 +2126,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0095 · Ints the types know are plain integers in the C
 
-- **Status:** proposed; for Josh at the M14 gate
+- **Status:** accepted; Josh approved it at the M14 gate, with `-O3`
 - **Context:** M14's gate asks for each CPU benchmark within 3× of its C version. Under
   D0094 every `Int` is a tagged word, so each `+` tests two tags, untags, adds, checks for
   overflow and tags again, and each variable holding one is counted, though counting an
@@ -2162,17 +2162,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Copying or freeing a list first checks, in one pass without a branch per element,
     whether any element is a block. When none is, as in a list of `Int`s, the copy is a
     plain copy and freeing counts nothing.
+  - `mori build` compiles its C at `-O3`, not D0093's `-O2`. Building takes about 15%
+    longer, and checked recursion runs about twice as fast.
 - **Consequences:** The C for arithmetic reads like C, and `mori dump native` marks each
   unboxed variable `:int` and each uncounted immediate `:imm`. Nothing a program prints
-  changes. fibonacci 37 runs at 3.5× its C version and levenshtein at about 3.0×; loops was
-  already within 2×. The C version of fibonacci is faster than plain recursion because gcc
-  rewrites its unchecked `+` with an accumulator. That rewrite needs `+` to be associative
-  without crashing, which checked arithmetic is not. At `-O3` gcc inlines the checked
-  recursion instead, and the built fibonacci runs at 1.5× (see the M14 gate).
+  changes. Against their C versions at `-O2`, fibonacci 37 runs at 1.5×, levenshtein at
+  3.0 to 3.1× and loops at 1.1 to 1.2×. The C version of fibonacci is faster than plain
+  recursion because gcc rewrites its unchecked `+` with an accumulator, which needs `+` to
+  be associative without crashing; checked arithmetic is not. At `-O2` the built fibonacci
+  ran at 3.4×; at `-O3` gcc inlines the checked recursion into itself instead.
 
 ## D0096 · How M14 reuses memory, specializes drops and borrows parameters
 
-- **Status:** proposed; for Josh at the M14 gate
+- **Status:** accepted; Josh approved it at the M14 gate
 - **Context:** M14 asks that a match that takes apart a value nothing else holds build its
   result in the same memory, that freeing a cell not ask its type, and that a function
   borrow the parameters it only reads (PLAN.md). Under D0094 a match reads each field with
