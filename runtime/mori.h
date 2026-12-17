@@ -511,6 +511,43 @@ static inline mv mori_list_set_i(mv xs, int64_t k, mv x, const char *site) {
   return mori_list_set_slow(xs, mori_small(k), x, site);
 }
 
+/* A loop's fast copy (Bounds, D0097): run when one check, made as the loop starts, shows
+   that every index it uses is inside its list, so its reads and writes check nothing. */
+
+/* Whether [lo + off] through [hi + off], with lo <= hi, are all indexes of the list [xs]. */
+static inline bool mori_span(int64_t lo, int64_t hi, int64_t off, mv xs) {
+  int64_t a, b;
+  if (__builtin_add_overflow(lo, off, &a) || __builtin_add_overflow(hi, off, &b)) return false;
+  return a >= 0 && b < (int64_t)MORI_BLOCK(xs)->n;
+}
+/* Element [k] of [xs], with a reference of its own. */
+static inline mv mori_list_at(mv xs, int64_t k) {
+  mv x = MORI_FIELDS(xs)[k];
+  mori_dup(x);
+  return x;
+}
+/* Whether an Int fits in a tagged word. */
+static inline bool mori_fits(int64_t n) { return n >= MORI_SMALL_MIN && n <= MORI_SMALL_MAX; }
+/* Whether two strings of one length longer than a byte are equal. `const` tells gcc that it
+   reads no memory, so a loop that calls it can still keep its values in registers. What it
+   reads never changes while the strings are held, as no string is changed once it is made;
+   mori_strings_equal_in_loop keeps gcc from moving the call to where they may not be. */
+__attribute__((const)) bool mori_strings_equal_long(mv a, mv b);
+/* Whether two strings are equal, for a loop's fast copy (D0097): those of one length longer
+   than a byte by mori_strings_equal_long, the rest without a call or a branch. An empty
+   string's first byte is its NUL. */
+static inline bool mori_strings_equal_in_loop(mv a, mv b) {
+  const mori_string *x = (const mori_string *)MORI_BLOCK(a), *y = (const mori_string *)MORI_BLOCK(b);
+  if (MORI_UNLIKELY((x->len == y->len) & (x->len > 1))) {
+    bool same = mori_strings_equal_long(a, b);
+    /* A use gcc cannot move, right after the call: gcc may sink a const call down to its
+       result's use, past a drop that frees one of the strings, and this leaves it no room. */
+    __asm__("" : "+r"(same));
+    return same;
+  }
+  return (x->len == y->len) & (x->data[0] == y->data[0]);
+}
+
 /* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's
    entries, or a range's own numbers, from first to last without stepping past the last,
    which may be Int's largest. */

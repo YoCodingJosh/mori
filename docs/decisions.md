@@ -2219,3 +2219,54 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   still counted, then dropped by the reset. Perceus moves such counts into the branches;
   that is left for later. Passing a list down a recursion, as levenshtein's `distance`
   takes its two words, costs no count.
+
+## D0097 · A loop that indexes lists by its counter checks their bounds once
+
+- **Status:** proposed
+- **Context:** After D0095 and D0096, levenshtein ran at 2.9× its C version, against the
+  M14 gate's 3×. Its inner loop reads `curr[j - 1]`, which the step before wrote. For the
+  C, gcc's predictive commoning keeps that value in a register. For Mori's it gives up,
+  because something between the read and the write can leave the loop: a bounds check,
+  the check that a written `Int` fits in 63 bits, the drop of the old element, the path
+  that reads a wide `Int`, and a string comparison that calls the runtime, which gcc must
+  assume writes memory. So each cell waits for the last one's write to come back from
+  memory. Josh approved taking these out of the loop's common path at the gate.
+- **Decision:**
+  - A new step, Bounds, looks at each innermost loop as Emit writes its function. It
+    takes a loop with a counter: a parameter that every jump back passes as `i + 1`
+    where `i == last` was just found false, `last` fixed before the loop, as Lower writes
+    each `for`. It takes the lists the loop reads or writes at the counter, at a value
+    fixed before the loop or at a constant, each plus or minus a constant.
+  - Such a list keeps its length through the loop when the loop only reads it, writes it,
+    measures it or passes it on, to its next step or out of the loop, and what it holds
+    as the loop starts is one parameter of the loop or one value from before it. A list
+    the loop writes must be the loop's parameter and never counted on a path that stays
+    in the loop, so it stays unique.
+  - Emit writes such a loop twice, and one test as the loop starts decides which copy
+    runs. The counter has not passed `last`; each list written is unique and holds no
+    block (D0095's flag); each list read for `Int`s holds no block; and every index, from
+    the counter's first value to `last`, is inside its list. When the test holds, the
+    fast copy reads and writes those lists with no check, reads an `Int` as the plain
+    integer it is, and writes without dropping the old element. Otherwise the general
+    copy, the loop as before, runs.
+  - A write in the fast copy that makes its list hold a block, an `Int` beyond 63 bits or
+    a block of a generic type, clears the list's flag and goes on in the general copy,
+    just after the write, to the loop's end. Its check comes after the write, so nothing
+    between a read and the next write can leave the loop for code that goes on.
+  - In the fast copy two strings are compared inline unless they have one length longer
+    than a byte. Those go to `mori_strings_equal_long`, which C is told is `const`: what
+    it reads, two strings' lengths and bytes, never changes while anything holds the
+    strings, so gcc may treat the call as reading no memory the loop writes. An empty
+    `asm` that takes the result right after the call keeps gcc from moving the call down
+    past a drop that frees one of the strings, as it may move a `const` call.
+  - A list literal sets D0095's flag when none of its elements is a block, as `map` does.
+  - In `mori build --emit-c`, a versioned loop's copies are labelled `L<n>s` and `L<n>f`,
+    and a write's way out of the fast copy `A<x>`.
+- **Consequences:** Nothing a program prints changes, and a crash happens where it did:
+  an index outside its list fails the test, and the general copy crashes at it. gcc now
+  keeps `curr[j - 1]` in a register, and levenshtein runs at 2.2× on all 88 words and 2.4
+  to 2.6× on the first 60, down from 2.8× and 2.9×. The other benchmarks do not change.
+  A versioned loop's C is about twice as long. A `while` loop, a loop over a list's
+  elements, an outer loop, and a loop whose lists escape run as before. The `const` claim
+  rests on strings never changing in place; a runtime that changed one would have to
+  drop it.

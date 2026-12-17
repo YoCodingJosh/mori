@@ -8,7 +8,15 @@
 
    A variable Rep made an `Int` is an int64_t, and the arithmetic, comparisons and list reads
    on it are the runtime's unboxed ones. Where it meets a Mori value it is tagged, or the Mori
-   value is untagged: at a call, a jump, a return, a block's field or a primitive's argument. *)
+   value is untagged: at a call, a jump, a return, a block's field or a primitive's argument.
+
+   A loop Bounds has a plan for is written twice (D0097). Its label tests the plan's
+   precondition and goes on to the fast copy, `L<n>f`, when it holds, or to the general
+   copy, `L<n>s`, which is the loop as it would be without a plan. The fast copy reads and
+   writes its lists without checks. A write that leaves its list holding a block goes on to
+   the same point of the general copy, `A<x>` after the let of [x], and the loop finishes
+   there; that exit comes after the write, as gcc keeps a loop's values in registers only
+   when nothing between a read and the next write can leave the loop for code that goes on. *)
 
 open Mori_diag
 
@@ -23,7 +31,17 @@ type ctx = {
   reps : Nir.rep Nir.Ints.t;  (** from Rep *)
   statics_of : Nir.static Nir.Ints.t;  (** what Core's types say, from Lower *)
   tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
+  plans : (int, Bounds.plan) Hashtbl.t;  (** the current function's loops written twice, by label *)
 }
+
+(* Which copy of a loop is being written, if any. *)
+type copy = Plain | General of Bounds.plan | Fast of Bounds.plan
+
+let label_name copy label =
+  match copy with
+  | General p when label = p.label -> Printf.sprintf "L%ds" label
+  | Fast p when List.mem label p.labels -> Printf.sprintf "L%df" label
+  | Plain | General _ | Fast _ -> Printf.sprintf "L%d" label
 
 let pr ctx fmt = Printf.bprintf ctx.out fmt
 
@@ -314,6 +332,80 @@ let generic ctx x (p : Prim_table.entry) vs at =
     pr ctx "  }\n"
   end
 
+(** {1 A loop's fast copy} *)
+
+(* Whether [e] is a write the fast copy can leave after: one of a value that may be a block. *)
+let leaves ctx (e : Nir.expr) =
+  match Bounds.prim_of e with
+  | Some ("List.set", [ _; _; v ]) -> (
+      match rep ctx v with Int | Boxed -> true | Immediate -> false)
+  | Some _ | None -> false
+
+(* [x]'s let in the fast copy of [p], when it differs from the general copy: a read or write
+   with no check, or a string comparison with no call that gcc must assume writes memory.
+   Says whether it wrote one. *)
+let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
+  let int_read xs i =
+    I64 (Printf.sprintf "mori_small_value(MORI_FIELDS(%s)[%s])" (var xs) (as_int ctx i))
+  in
+  match Bounds.prim_of e with
+  | Some ("List.index", [ xs; i ]) when Nir.Vars.mem x.Nir.id p.unchecked ->
+      assign ctx x
+        (if is_int ctx x then int_read xs i
+         else Owned (Printf.sprintf "mori_list_at(%s, %s)" (var xs) (as_int ctx i)));
+      true
+  | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
+      assign ctx x
+        (if is_int ctx x then int_read xs i
+         else Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i)));
+      true
+  | Some ("List.set", [ xs; i; v ]) when Nir.Vars.mem x.id p.unchecked ->
+      (* The list is unique and holds no block, so the old element needs no drop. A value
+         that would make it hold one is written, and the loop goes on in the general copy. *)
+      let field = Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i) in
+      (* The check comes after the write: gcc keeps a loop's values in registers only when
+         nothing between a read and the write after it can leave the loop. *)
+      (match rep ctx v with
+      | Int ->
+          pr ctx "  %s = mori_small(%s);\n  %s = %s;\n" field (var v) (var x) (var xs);
+          pr ctx "  if (MORI_UNLIKELY(!mori_fits(%s))) {\n" (var v);
+          pr ctx "    %s = mori_int(%s);\n    MORI_BLOCK(%s)->aux = 0;\n" field (var v) (var xs);
+          pr ctx "    goto A%d;\n  }\n" x.id
+      | Boxed ->
+          pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs);
+          pr ctx "  if (MORI_UNLIKELY(mori_is_ptr(%s))) {\n" (var v);
+          pr ctx "    MORI_BLOCK(%s)->aux = 0;\n    goto A%d;\n  }\n" (var xs) x.id
+      | Immediate -> pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs));
+      true
+  | Some ((("==" | "!=") as op), [ a; b ]) when Nir.Vars.mem x.id p.strings ->
+      (* gcc must assume an ordinary call writes memory, which would keep it from holding
+         the loop's values in registers; this one it knows does not (mori.h). *)
+      pr ctx "  %s = MORI_BOOL(%smori_strings_equal_in_loop(%s, %s));\n" (var x)
+        (if op = "!=" then "!" else "")
+        (var a) (var b);
+      true
+  | Some _ | None -> false
+
+(* The plan's precondition, as C, tested as its loop starts. *)
+let precondition ctx (p : Bounds.plan) =
+  let sprintf = Printf.sprintf in
+  let span (s : Bounds.span) =
+    let lo, hi =
+      match s.base with
+      | Counter -> (as_int ctx p.counter, as_int ctx p.last)
+      | Fixed v -> (as_int ctx v, as_int ctx v)
+      | Zero -> ("0", "0")
+    in
+    sprintf "mori_span(%s, %s, %s, %s)" lo hi (int64_decimal s.offset) (var s.root)
+  in
+  String.concat "\n      && "
+    (sprintf "%s <= %s" (as_int ctx p.counter) (as_int ctx p.last)
+     :: List.map
+          (fun r -> sprintf "mori_unique(%s) && MORI_BLOCK(%s)->aux == MORI_FLAT" (var r) (var r))
+          p.written
+    @ List.map (fun r -> sprintf "MORI_BLOCK(%s)->aux == MORI_FLAT" (var r)) p.flat
+    @ List.map span p.spans)
+
 (** {1 Expressions} *)
 
 let kind_and_tag (shape : Nir.shape) =
@@ -474,16 +566,29 @@ let lit_test ctx scrutinee (l : Nir.lit) =
   | Unit -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Int _ | Sized _ | Float _ | String _ -> Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
 
-let rec body ctx (f : Nir.fn) targets (b : Nir.body) =
-  let recur = body ctx f targets in
+let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
+  let recur = body ctx f targets copy in
   match b with
   | Let (x, e, rest) ->
-      expr ctx f x e;
+      (match copy with
+      | General p ->
+          expr ctx f x e;
+          if Nir.Vars.mem x.id p.unchecked && leaves ctx e then pr ctx " A%d:;\n" x.id
+      | Fast p -> if not (fast ctx p x e) then expr ctx f x e
+      | Plain -> expr ctx f x e);
       recur rest
-  | Join { label; body = first; handler; params = _ } ->
+  | Join { label; body = first; handler; params = _ } -> (
       recur first;
-      pr ctx " L%d:;\n" label;
-      recur handler
+      match (copy, Hashtbl.find_opt ctx.plans label) with
+      | Plain, Some p ->
+          pr ctx " L%d:;\n  if (%s)\n    goto L%df;\n L%ds:;\n" label (precondition ctx p) label
+            label;
+          body ctx f targets (General p) handler;
+          pr ctx " L%df:;\n" label;
+          body ctx f targets (Fast p) handler
+      | (Plain | General _ | Fast _), _ ->
+          pr ctx " %s:;\n" (label_name copy label);
+          recur handler)
   | Jump { label; args = vs } ->
       let targets_of =
         if label = 0 then f.params
@@ -501,7 +606,7 @@ let rec body ctx (f : Nir.fn) targets (b : Nir.body) =
           pr ctx "    %s t%d = %s;\n" (ctype r) i (passed ctx r v))
         (List.combine targets_of vs);
       List.iteri (fun i p -> pr ctx "    %s = t%d;\n" (var p) i) targets_of;
-      pr ctx "  }\n  goto L%d;\n" label
+      pr ctx "  }\n  goto %s;\n" (label_name copy label)
   | If { cond; then_; else_ } ->
       pr ctx "  if (%s == MORI_TRUE) {\n" (var cond);
       recur then_;
@@ -568,7 +673,11 @@ let fn ctx (f : Nir.fn) =
   Option.iter (fun self -> pr ctx "  (void)%s;\n" (var self)) f.self;
   List.iter (fun v -> if not (mentions v f.body) then pr ctx "  (void)%s;\n" (var v)) f.params;
   if restarts f.body then pr ctx " L0:;\n";
-  body ctx f (labels [] f.body) f.body;
+  Hashtbl.reset ctx.plans;
+  List.iter
+    (fun (p : Bounds.plan) -> Hashtbl.replace ctx.plans p.label p)
+    (Bounds.fn ~reps:ctx.reps ~statics:ctx.statics_of f);
+  body ctx f (labels [] f.body) Plain f.body;
   pr ctx "}\n"
 
 (** The C for [p], whose source was [file]. *)
@@ -585,6 +694,7 @@ let program ~file (p : Nir.program) =
       reps = p.reps;
       statics_of = p.statics;
       tokens = Hashtbl.create 16;
+      plans = Hashtbl.create 8;
     }
   in
   List.iter (fun (g : Nir.global) -> Hashtbl.replace ctx.globals g.gindex g) p.globals;

@@ -94,7 +94,12 @@ mv mori_p_list_length(mv xs) { return mori_small(mori_length(xs)); }
 /* The elements, consumed. */
 mv mori_p_list_of(uint32_t n, const mv *items) {
   mv xs = mori_list_alloc(n);
-  for (uint32_t i = 0; i < n; i++) MORI_FIELDS(xs)[i] = items[i];
+  mv flat = 1;
+  for (uint32_t i = 0; i < n; i++) {
+    MORI_FIELDS(xs)[i] = items[i];
+    flat &= items[i] | (items[i] >> 1);
+  }
+  if (flat & 1) MORI_BLOCK(xs)->aux = MORI_FLAT;
   return xs;
 }
 

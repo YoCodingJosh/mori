@@ -32,6 +32,8 @@ mv mori_buffer_string(mori_buffer *b) {
   return s;
 }
 
+bool mori_strings_equal_long(mv a, mv b) { return mori_strings_equal(a, b); }
+
 static bool scalar_start(char c) { return ((unsigned char)c & 0xC0) != 0x80; }
 
 /* A string as Mori code writes it, quoted with escapes: what `debug` shows, so a list of

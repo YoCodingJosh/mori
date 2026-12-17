@@ -319,6 +319,66 @@ nothing is freed twice.
   [4611686018427387904, 4611686018427387905, 4611686018427387906, 4611686018427387907] [0, 1, 2, 3] [0, 1, 2, 4611686018427387904]
   $ diff run.txt built.txt
 
+A `for` loop that reads and writes lists at its counter, plus or minus a constant, runs
+without bounds checks when a test as it starts shows every index inside its list, each list
+it writes unique and holding no block, and each it reads `Int`s from holding none
+(Bounds, D0097). Otherwise, as for `fill(ones, ...)`, whose list is shared, it runs as
+before. A write that makes its list hold a block, here an `Int` beyond 63 bits, finishes
+the loop in the checked copy, and an index past the end crashes where it did.
+
+  $ cat > bounds.mori <<'MORI'
+  > fn sums(_ xs: List[Int]) -> List[Int] {
+  >   var out = xs.map { it }
+  >   for i in 1..<out.length() {
+  >     out[i] = out[i - 1] + xs[i]
+  >   }
+  >   out
+  > }
+  > fn fill[T](_ xs: List[T], from start: Int, with v: T) -> List[T] {
+  >   var ys = xs
+  >   for i in start..<ys.length() {
+  >     ys[i] = v
+  >   }
+  >   ys
+  > }
+  > fn repeats(_ words: List[String]) -> List[Int] {
+  >   var seen = words.map { 0 }
+  >   for i in 1..<words.length() {
+  >     seen[i] = if words[i] == words[i - 1] { seen[i - 1] + 1 } else { seen[i - 1] }
+  >   }
+  >   seen
+  > }
+  > let big = 2305843009213693952
+  > let ones = [1, 2, 3].map { it }
+  > print("#{sums(ones)} #{sums([1, 1, 1].map { it * big })} #{ones}")
+  > print("#{fill(ones, from: 1, with: 9)} #{ones} #{fill([1, 2, 3], from: 0, with: 2 * big)}")
+  > print("#{fill(["a", "b"], from: 1, with: "c")} #{fill(ones, from: 3, with: 0)}")
+  > print("#{repeats(["ab", "ab", "abc", "x", "x", "", "", "é", "é", "ab"])}")
+  > var ahead = [1, 2, 3]
+  > for i in 0..<ahead.length() {
+  >   ahead[i] = ahead[i + 1]
+  > }
+  > MORI
+  $ mori build --emit-c bounds.mori | sed -n '/^static mv f1_sums(.*{$/,/^}/p' | grep -A5 '^  if (v[0-9]*_i <= '
+    if (v12_i <= v11_last
+        && mori_unique(v13_out) && MORI_BLOCK(v13_out)->aux == MORI_FLAT
+        && MORI_BLOCK(v0_xs)->aux == MORI_FLAT
+        && mori_span(v12_i, v11_last, 0, v0_xs)
+        && mori_span(v12_i, v11_last, -1, v13_out)
+        && mori_span(v12_i, v11_last, 0, v13_out))
+  $ mori run bounds.mori > run.txt
+  crash: index 3 is out of bounds for a list of length 3
+    at bounds.mori:30:14
+  [101]
+  $ mori build --check-leaks bounds.mori && ./bounds > built.txt; cat built.txt
+  crash: index 3 is out of bounds for a list of length 3
+    at bounds.mori:30:14
+  [1, 3, 6] [2305843009213693952, 4611686018427387904, 6917529027641081856] [1, 2, 3]
+  [1, 9, 9] [1, 2, 3] [4611686018427387904, 4611686018427387904, 4611686018427387904]
+  ["a", "c"] [1, 2, 3]
+  [0, 1, 1, 1, 2, 2, 3, 3, 4, 4]
+  $ diff run.txt built.txt
+
 A match that takes apart a value nothing else holds builds its result in the same memory
 (Reuse, D0096). `bump` reads the fields of `c` without counting them, and resets `c`: if
 nothing else holds it, its other fields are dropped and the new link is built in its cell; if
