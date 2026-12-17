@@ -2222,7 +2222,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0097 · A loop that indexes lists by its counter checks their bounds once
 
-- **Status:** proposed
+- **Status:** accepted; Josh approved it at the M14 gate
 - **Context:** After D0095 and D0096, levenshtein ran at 2.9× its C version, against the
   M14 gate's 3×. Its inner loop reads `curr[j - 1]`, which the step before wrote. For the
   C, gcc's predictive commoning keeps that value in a register. For Mori's it gives up,

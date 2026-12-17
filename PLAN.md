@@ -522,11 +522,12 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** each CPU benchmark's binary runs within 3× of its C version at `-O2`, on Linux, measured as the README measures; the M13 gate still holds.
 
-**At the gate 2026-12-16.** Josh accepted D0095 and D0096, and `mori build` now compiles its C at `-O3` (D0095), which settles fibonacci. levenshtein's 60-word row was then still at 3.0 to 3.1×; D0097, proposed, brings it to 2.4 to 2.6×. Notes:
+**Done 2026-12-17.** CI passed on `c9f1a20`, the sanitizer pass included. Josh accepted D0095 and D0096 at the gate, then D0097. `mori build` now compiles its C at `-O3` (D0095), which settles fibonacci, and D0097 took levenshtein's 60-word row from 3.0 to 3.1× to 2.4 to 2.6×. Deviations and notes:
 - Built: Perceus reuse with drops specialized at each reset, and inferred borrowed parameters (D0096); `bench/c/`; and the README's `mori build` section. Not in the bullets but needed for the gate: an `Int` the types know is a plain `int64_t` in the C, with overflow still checked, a pass that drops what nothing uses, and a crash that ends with `_exit` (D0095).
 - Against C at `-O2`: fibonacci runs at 1.5×, loops at 1.1×, and levenshtein at 2.2× on all 88 words and 2.4 to 2.6× on the first 60 (15.1 to 16.2 ms against 6.3 to 6.4 ms, the best of thirty runs). A list now records when it holds no block, which took about 5% off levenshtein. At `-O2` fibonacci ran at 3.4×: gcc turns the C version's unchecked `+` into an accumulator loop, which checked arithmetic forbids, and at `-O3` it inlines the checked recursion into itself instead.
 - levenshtein's gap was not its bounds checks, which cost about 5%. gcc keeps `curr[j - 1]` in a register for the C, but gives up on a loop with a call in it or with anything that can leave the loop between that read and the write: a bounds check, the check that a result fits in 63 bits, the path for a wide `Int`. D0097 writes such a loop twice, with one test as it starts choosing a copy without those checks, and gcc now keeps the value in a register. Copying and freeing a row each pass is about a tenth of the time.
 - The M13 gate still holds: build.t runs the gate programs with `--check-leaks`, and with AddressSanitizer and UBSan.
+- Left for later: a `while` loop, a loop over a list's elements and an outer loop get no fast copy (D0097); levenshtein still copies a row each pass where the C swaps two; and a field read in another branch than its reset's is still counted (D0096).
 
 ### M15 · The standard library in C
 
