@@ -70,6 +70,43 @@ the third, so its column is from then.
   running process's slice, so a busy actor lets the others run. On fibonacci 37 that
   measured within 2% of the tuned column, inside the run-to-run noise.
 
+## Built with `mori build`
+
+`bench/c/` holds a C version of each CPU benchmark, written as plainly as the Mori: the
+same loops, `int64_t` for `Int`, and in levenshtein the swap of two rows that C would write
+where the Mori assigns one to the other.
+The M14 gate asks each built benchmark to run within 3× of its C version at `-O2`.
+
+```sh
+dune build --profile release
+./_build/default/bin/main.exe build bench/fibonacci.mori   # writes ./fibonacci
+cc -O2 -o fibonacci-c bench/c/fibonacci.c
+./fibonacci 37 && ./fibonacci-c 37
+```
+
+Wall-clock seconds, the best of three, on the Linux machine above at M14 (`gcc` 16.2).
+The last column is the same binary built with `CFLAGS=-O3`.
+
+| Benchmark   | Input                             | C at `-O2` | `mori build` | Ratio | At `-O3` |
+| ----------- | --------------------------------- | ---------- | ------------ | ----- | -------- |
+| fibonacci   | 37                                | 0.038      | 0.129        | 3.4×  | 0.059    |
+| loops       | 40, 100 × 100,000                 | 0.015      | 0.017        | 1.1×  | 0.017    |
+| loops       | 40, 1,000 × 10,000                | 0.015      | 0.018        | 1.2×  | 0.017    |
+| loops       | 40, 10,000 × 1,000                | 0.014      | 0.017        | 1.2×  | 0.018    |
+| levenshtein | the first 60 words of `input.txt` | 0.009      | 0.023        | 2.6×  | 0.024    |
+| levenshtein | all 88 words of `input.txt`       | 0.357      | 1.055        | 3.0×  | 1.067    |
+
+- **An `Int` is a plain integer in the C** (D0095), and a list of them is copied and freed
+  without counting its elements. Before that, fibonacci ran at 4.4× and levenshtein at 20×.
+- **fibonacci's C version is fast because its `+` may overflow.** gcc turns one of the two
+  recursive calls into a loop with an accumulator, which is sound only when `+` cannot
+  fail. Mori checks every `+`, as the interpreter does, so its recursion stays a recursion:
+  plain C recursion runs in about 0.12 s, and C built with `-ftrapv`, which checks `+` as
+  Mori does, in 0.176 s. At `-O3` gcc inlines the checked recursion into itself instead.
+- **levenshtein's Mori copies a row where the C swaps two.** `prev = curr` shares the row,
+  so the next `curr[0] = i` copies it. The rest of the gap is the bounds check on each of
+  the six list reads and writes, and comparing one-character strings rather than bytes.
+
 ## The runtime's own work
 
 The M11 review measured four costs that a plain program never meets, each of which grew
