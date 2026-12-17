@@ -34,8 +34,9 @@ bootstrap compiler and interpreter, written in OCaml 5.
   Never `failwith` on user input.
 - Matches over AST, type and Core variants are exhaustive: no `_` arms there, no
   `Obj.magic`, and no global mutable state outside explicit context records.
-- Stages depend one way: syntax, resolve, types, core, interp. `fmt` depends only on
-  `syntax`. A stage never imports a later one.
+- Stages depend one way: syntax, resolve, types, core, then interp and native, which
+  never import each other. `fmt` depends only on `syntax`. A stage never imports a later
+  one.
 - One commit per task, with its tests. `dune runtest` passes before every commit.
 - Write for readers, human and agent: short modules, named helpers, comments that
   say why rather than what.

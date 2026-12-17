@@ -1,0 +1,6 @@
+; The native backend (Phase 3): Core to Nir, reference counting, then C. It sits beside
+; the interpreter after Core and imports neither the interpreter nor anything later.
+
+(library
+ (name mori_native)
+ (libraries mori_core mori_types mori_diag))

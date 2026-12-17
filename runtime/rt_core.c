@@ -1,0 +1,365 @@
+/* Memory, crashes, globals and start-up.
+
+   Blocks come from malloc. Freeing one drops the values inside it, which may free
+   more: a pending stack rather than recursion keeps a long chain of blocks from
+   overflowing the C stack. The runtime counts live blocks, so a build with
+   MORI_CHECK_LEAKS can say whether every one was freed (M13's gate). */
+
+#define _GNU_SOURCE
+#include "mori.h"
+#include "rt_internal.h"
+
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+/* {1 Allocating} */
+
+static int64_t live_blocks;
+
+void *mori_alloc(size_t size) {
+  void *p = malloc(size);
+  if (p == NULL) mori_crash(NULL, "out of memory");
+  live_blocks++;
+  return p;
+}
+
+void *mori_grow(void *p, size_t size) {
+  void *q = realloc(p, size);
+  if (q == NULL) mori_crash(NULL, "out of memory");
+  return q;
+}
+
+static void init_header(mori_block *b, uint8_t kind, uint16_t tag, uint32_t n) {
+  b->rc = 1;
+  b->kind = kind;
+  b->aux = 0;
+  b->tag = tag;
+  b->n = n;
+  b->cap = n;
+}
+
+mv mori_make(uint8_t kind, uint16_t tag, uint32_t n) {
+  mori_block *b = mori_alloc(sizeof(mori_block) + (size_t)n * sizeof(mv));
+  init_header(b, kind, tag, n);
+  return MORI_VALUE(b);
+}
+
+/* A constructor with no fields is the same static block wherever it is made. */
+#define NULLARY_STATIC 64
+static mori_block nullary[NULLARY_STATIC];
+
+mv mori_nullary(uint16_t tag) {
+  if (tag < NULLARY_STATIC) {
+    mori_block *b = &nullary[tag];
+    if (b->kind == 0) {
+      b->rc = 0;
+      b->kind = MK_CON;
+      b->tag = tag;
+    }
+    return MORI_VALUE(b);
+  }
+  return mori_make(MK_CON, tag, 0);
+}
+
+mv mori_int(int64_t n) {
+  if (n >= MORI_SMALL_MIN && n <= MORI_SMALL_MAX) return mori_small(n);
+  mori_int64 *b = mori_alloc(sizeof(mori_int64));
+  init_header(&b->h, MK_WIDE, 0, 0);
+  b->i = n;
+  return MORI_VALUE(b);
+}
+
+int64_t mori_int_value(mv v) {
+  if (mori_is_small(v)) return mori_small_value(v);
+  return ((mori_int64 *)(uintptr_t)v)->i;
+}
+
+mv mori_float_new(double d) {
+  mori_float *b = mori_alloc(sizeof(mori_float));
+  init_header(&b->h, MK_FLOAT, 0, 0);
+  b->d = d;
+  return MORI_VALUE(b);
+}
+
+double mori_float_value(mv v) { return ((mori_float *)(uintptr_t)v)->d; }
+
+mv mori_sized_new(uint8_t which, int64_t n) {
+  mori_int64 *b = mori_alloc(sizeof(mori_int64));
+  init_header(&b->h, MK_SIZED, 0, 0);
+  b->h.aux = which;
+  b->i = n;
+  return MORI_VALUE(b);
+}
+
+mv mori_string_alloc(size_t len) {
+  mori_string *s = mori_alloc(sizeof(mori_string) + len + 1);
+  init_header(&s->h, MK_STRING, 0, 0);
+  s->len = len;
+  s->data[len] = '\0';
+  return MORI_VALUE(s);
+}
+
+mv mori_string_new(const char *data, size_t len) {
+  mv v = mori_string_alloc(len);
+  memcpy(MORI_STRING(v)->data, data, len);
+  return v;
+}
+
+mv mori_bytes_new(const char *data, size_t len) {
+  mv v = mori_string_new(data, len);
+  MORI_BLOCK(v)->kind = MK_BYTES;
+  return v;
+}
+
+mv mori_list_alloc(uint32_t n) { return mori_make(MK_LIST, 0, n); }
+
+mv mori_tuple2(mv a, mv b) {
+  mv t = mori_make(MK_TUPLE, 0, 2);
+  MORI_FIELDS(t)[0] = a;
+  MORI_FIELDS(t)[1] = b;
+  return t;
+}
+
+/* Option's and Result's constructors, by their place in the prelude's declarations. */
+mv mori_some(mv v) {
+  mv o = mori_make(MK_CON, 0, 1);
+  MORI_FIELDS(o)[0] = v;
+  return o;
+}
+
+mv mori_none(void) { return mori_nullary(1); }
+
+mv mori_closure(void *code, uint32_t captured) {
+  mv c = mori_make(MK_CLOSURE, 0, captured + 1);
+  MORI_FIELDS(c)[0] = MORI_VALUE(code);
+  return c;
+}
+
+/* A block of values copied, each counted once more, so the copy and the original share
+   them. */
+static mv copy_fields(mv v) {
+  mori_block *b = MORI_BLOCK(v);
+  mv c = mori_make(b->kind, b->tag, b->n);
+  MORI_BLOCK(c)->aux = b->aux;
+  for (uint32_t i = 0; i < b->n; i++) {
+    MORI_FIELDS(c)[i] = MORI_FIELDS(v)[i];
+    mori_dup(MORI_FIELDS(v)[i]);
+  }
+  return c;
+}
+
+mv mori_update(mv target, uint32_t index, mv value) {
+  if (!mori_unique(target)) {
+    mv copy = copy_fields(target);
+    mori_drop(target);
+    target = copy;
+  }
+  mori_drop(MORI_FIELDS(target)[index]);
+  MORI_FIELDS(target)[index] = value;
+  return target;
+}
+
+/* {1 Freeing} */
+
+static mori_block **pending;
+static size_t pending_len, pending_cap;
+static bool freeing;
+
+static void push_pending(mori_block *b) {
+  if (pending_len == pending_cap) {
+    pending_cap = pending_cap ? pending_cap * 2 : 256;
+    pending = realloc(pending, pending_cap * sizeof *pending);
+    if (pending == NULL) mori_crash(NULL, "out of memory");
+  }
+  pending[pending_len++] = b;
+}
+
+/* Drops a value inside a block being freed, deferring any block that reaches zero. */
+static void drop_inner(mv v) {
+  if (!mori_is_ptr(v)) return;
+  mori_block *b = MORI_BLOCK(v);
+  if (b->rc > 1) b->rc--;
+  else if (b->rc == 1) push_pending(b);
+}
+
+static void release(mori_block *b) {
+  switch ((enum mori_kind)b->kind) {
+  case MK_CON:
+  case MK_RECORD:
+  case MK_TUPLE:
+  case MK_LIST:
+    for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
+    break;
+  case MK_CLOSURE:
+    /* The first field is the code. */
+    for (uint32_t i = 1; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
+    break;
+  case MK_STRING:
+  case MK_BYTES:
+  case MK_FLOAT:
+  case MK_WIDE:
+  case MK_SIZED:
+  case MK_RANGE:
+  case MK_HANDLE:
+    break;
+  }
+  live_blocks--;
+  free(b);
+}
+
+void mori_free(mori_block *b) {
+  if (freeing) {
+    push_pending(b);
+    return;
+  }
+  freeing = true;
+  release(b);
+  while (pending_len > 0) release(pending[--pending_len]);
+  freeing = false;
+}
+
+/* {1 Crashing} */
+
+static void report(const char *site, const char *message) {
+  fflush(stdout);
+  if (site != NULL) fprintf(stderr, "crash: %s\n  at %s\n", message, site);
+  else fprintf(stderr, "crash: %s\n", message);
+  fflush(stderr);
+}
+
+_Noreturn void mori_crash(const char *site, const char *fmt, ...) {
+  char message[1024];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(message, sizeof message, fmt, args);
+  va_end(args);
+  report(site, message);
+  exit(101);
+}
+
+_Noreturn void mori_panic(mv message, const char *site) {
+  report(site, MORI_STRING(message)->data);
+  exit(101);
+}
+
+/* {1 Globals} */
+
+enum { WAITING = 0, COMPUTING = 1, READY = 2 };
+
+/* As the interpreter's Eval.force: a constant whose value reads itself has none. */
+mv mori_global_force(mori_global *g, mv (*init)(void), const char *name) {
+  if (g->state == COMPUTING)
+    mori_crash(NULL, "`%s` is read while its value is being computed", name);
+  g->state = COMPUTING;
+  g->value = init();
+  g->state = READY;
+  return g->value;
+}
+
+void mori_global_release(mori_global *g) {
+  if (g->state == READY) mori_drop(g->value);
+  g->state = WAITING;
+}
+
+/* {1 Running}
+
+   The program runs on a thread of its own with a large stack, so recursion goes as deep
+   as the interpreter lets it before crashing (D0073). The lowest page of the stack is
+   unmapped: touching it raises a signal, whose handler runs on a stack of its own and
+   reports the overflow as a crash rather than a segmentation fault. */
+
+#define STACK_SIZE ((size_t)1 << 30)
+
+static char *guard_low, *guard_high;
+static int saved_argc;
+static char **saved_argv;
+static mv (*program_main)(void);
+static void (*program_release)(void);
+
+int mori_argc(void) { return saved_argc; }
+char **mori_argv(void) { return saved_argv; }
+
+/* AddressSanitizer marks the stack before a call that does not return, and warns that it
+   cannot when that call is made on the signal stack; this handler leaves it nothing to
+   mark. */
+#if defined(__has_attribute)
+#if __has_attribute(no_sanitize_address)
+__attribute__((no_sanitize_address))
+#endif
+#endif
+static void on_fault(int sig, siginfo_t *info, void *context) {
+  (void)context;
+  char *at = info->si_addr;
+  if (at >= guard_low && at < guard_high) {
+    static const char message[] = "crash: the stack overflowed\n";
+    fflush(stdout);
+    if (write(2, message, sizeof message - 1) < 0) _exit(101);
+    _exit(101);
+  }
+  signal(sig, SIG_DFL);
+  raise(sig);
+}
+
+static void catch_overflow(void) {
+  static char alternate[1 << 16];
+  stack_t ss = {.ss_sp = alternate, .ss_size = sizeof alternate, .ss_flags = 0};
+  sigaltstack(&ss, NULL);
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = on_fault;
+  sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGSEGV, &sa, NULL);
+  sigaction(SIGBUS, &sa, NULL);
+}
+
+static void finish(void) {
+  fflush(stdout);
+#ifdef MORI_CHECK_LEAKS
+  program_release();
+  if (live_blocks != 0) {
+    fprintf(stderr, "mori: %lld blocks were never freed\n", (long long)live_blocks);
+    exit(102);
+  }
+#else
+  (void)program_release;
+#endif
+}
+
+static void *run(void *unused) {
+  (void)unused;
+  catch_overflow();
+  mori_drop(program_main());
+  finish();
+  exit(0);
+}
+
+void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)(void)) {
+  saved_argc = argc;
+  saved_argv = argv;
+  program_main = main;
+  program_release = release_globals;
+  mori_random_seed();
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  char *stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  pthread_attr_t attr;
+  pthread_t thread;
+  if (stack != MAP_FAILED && mprotect(stack, page, PROT_NONE) == 0 &&
+      pthread_attr_init(&attr) == 0 &&
+      pthread_attr_setstack(&attr, stack, STACK_SIZE) == 0 &&
+      pthread_create(&thread, &attr, run, NULL) == 0) {
+    guard_low = stack;
+    guard_high = stack + page;
+    pthread_join(thread, NULL);
+    exit(0);
+  }
+  /* Without a stack of its own the program still runs, on the main thread's. */
+  run(NULL);
+}

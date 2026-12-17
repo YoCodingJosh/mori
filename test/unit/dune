@@ -11,7 +11,8 @@
    (glob_files %{project_root}/examples/lib/*.mori)
    (glob_files %{project_root}/stdlib/*.mori)
    (glob_files %{project_root}/docs/errors/*.md)
-   (glob_files %{project_root}/test/cram/*.t)))
+   (glob_files %{project_root}/test/cram/*.t)
+   (glob_files %{project_root}/runtime/*.h)))
  (preprocess
   (pps ppx_expect))
  (libraries
@@ -22,4 +23,5 @@
   mori_types
   mori_core
   mori_interp
+  mori_native
   qcheck-core))

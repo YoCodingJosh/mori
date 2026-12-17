@@ -2040,3 +2040,85 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   limits a program to about a thousand open sockets, and a slow name lookup stalls every
   process; Phase 3's runtime can poll properly and look names up off the scheduler's
   thread.
+
+## D0093 · The native runtime is C, in `runtime/`
+
+- **Status:** proposed; for Josh at the M13 gate, as Phase 3's fifth open question asks
+- **Context:** A binary that `mori build` makes needs a runtime: allocation and reference
+  counts, crashes, a stack, and the primitives. That code runs inside the compiled
+  program, not inside the compiler, so it cannot be OCaml without linking OCaml's runtime
+  and collector into every binary. CLAUDE.md allows C only in `native/`, only for the
+  standard library's speed or FFI, and only with a record.
+- **Decision:**
+  - The runtime is C11, with GNU extensions, in `runtime/`. `mori.h` holds the value
+    representation and the inline fast paths, `prims.h` declares each primitive, and the
+    `rt_*.c` files do the work. `native/` stays for the compiler's own stubs.
+  - `mori` carries the runtime's sources inside it, as it carries the error pages, and
+    writes them beside the program's C for each build. The toolchain stays one file, plus
+    a C compiler. Each build compiles the runtime again, which takes about half a second.
+  - The C compiler is `$CC`, or `cc`. It runs with `-std=gnu11 -O2 -pthread`, then
+    `$CFLAGS`, and links with `-lm`. When it fails, `mori build` shows its messages and
+    the command's name, and exits with 1.
+  - The runtime's state is C statics: the count of live blocks, the globals, the random
+    generator and the arguments. With one process to a binary until M17, nothing shares
+    them.
+- **Consequences:** Building, and so `dune runtest`, needs a C compiler. Ubuntu's
+  runners have gcc. The runtime is checked by what it prints: `test/cram/build.t` compares
+  built programs with `mori run`, and a unit test checks that each primitive in
+  `lib/native/prim_table.ml` is one the interpreter has, and is declared in the runtime's
+  headers. Caching the compiled runtime waits until the time matters.
+
+## D0094 · How M13 compiles the pure core
+
+- **Status:** proposed; for Josh at the M13 gate
+- **Context:** M13 compiles programs with one process that need only numbers, text, lists,
+  ranges and the types they declare (PLAN.md). The milestone's bullets leave open the IR
+  between Core and C, the exact representation, which values the reference counts may
+  skip, how a crash and a stack overflow look, and what `mori build` does with the rest of
+  the language.
+- **Decision:**
+  - `lib/native` lowers Core to Nir, a first-order IR modelled on Lean's λRC. Every value
+    is a variable bound once. A `var` becomes a parameter of the join points after it, a
+    loop is a join point that jumps to itself, and a self tail call jumps to the start of
+    its function (D0020). A lambda becomes a top-level function whose closure is a block
+    holding its code and captured values (D0043). A local recursive function is lifted
+    with its captured values as extra parameters, so no closure ever holds itself and
+    counting needs no cycle collector. Only the definitions that `main` reaches are
+    compiled.
+  - A value is one word. With its low bit set it is an `Int` in 63 bits; with its low
+    bits `10` it is `()`, `false` or `true`; else it points to a block. A block's 16-byte
+    header holds its count, kind, tag, length and capacity. A count of 0 marks a static
+    block, never freed: literals, constructors without fields, and capabilities. An `Int`
+    outside 63 bits is a block of its own, so overflow is still checked at 64 bits, as
+    the interpreter checks it. A list is a counted array. `a[i] = x` and `append` change
+    it in place when its count is 1, and copy it otherwise.
+  - Counting follows Perceus. A function owns its parameters, and each variable is dropped
+    right after its last use. A branch drops what it leaves unused. Inside a closure's
+    code, the closure and its captured values are borrowed. A primitive borrows its
+    arguments unless the prim table says it consumes them, as `List.set` and `append` do.
+    Reuse, drop specialization and inferred borrowing wait for M14.
+  - A crash prints the interpreter's message and the place where it happened: `at
+    file:line:col in fn`. It does not yet print the calls that led there (M15). It exits
+    with 101, as `mori run` does, and `main`'s `Err` prints `error:` and exits with 1.
+  - `main` runs on a thread with a 1 GiB stack, behind a guard page. A program that
+    overflows it prints `crash: the stack overflowed` and exits with 101. Calls are not
+    counted, so the limit is the stack's size, not D0073's million calls. D0073 leaves the
+    limit to each runtime.
+  - Globals are computed when first read, as in the interpreter. A global read while its
+    own value is being computed crashes with the interpreter's message.
+  - `--check-leaks` makes a binary that frees its globals when it ends and counts what is
+    left. If any block is left, it prints `mori: N blocks were never freed` and exits
+    with 102.
+  - A program that uses something the backend lacks gets E0108, once for each missing
+    piece at its first use, and no C. A family of primitives, such as regexes, maps, JSON
+    or actors, is reported as the family. A use inside the standard library or a derived
+    method is reported at the call or the `derive` through which the program reached it.
+  - `mori build` refuses a file with neither `main` nor statements, since there is
+    nothing to run. The binary is named after the source, without `.mori`, in the current
+    directory, unless `-o` names it. `--emit-c` prints the C instead. `mori dump native`
+    prints the Nir after counting, for golden tests.
+- **Consequences:** Recursion the interpreter stops at a million calls can run when built,
+  and recursion that overflows a 1 GiB stack in fewer calls crashes sooner. Both crash
+  rather than hang. The table of primitives grows with each Phase 3 milestone. Until
+  M14's drop specialization, the C drops values it knows are small `Int`s, which costs a
+  test of the tag.

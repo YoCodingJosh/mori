@@ -1,6 +1,7 @@
 ; Cram tests run the real mori binary. lex-corpus.t and run-corpus.t read corpus
 ; files, so the examples, with their inputs and outputs, are dependencies too, and
-; bench.t runs the benchmarks.
+; bench.t runs the benchmarks. build.t compiles programs with the C compiler, so the flags
+; it is given are a dependency: CI runs it again with sanitizers in CFLAGS.
 
 (cram
  (deps
@@ -10,4 +11,6 @@
   (glob_files %{project_root}/examples/*.out)
   (glob_files %{project_root}/examples/*.args)
   (glob_files %{project_root}/examples/lib/*.mori)
-  (glob_files %{project_root}/bench/*.mori)))
+  (glob_files %{project_root}/bench/*.mori)
+  (env_var CC)
+  (env_var CFLAGS)))

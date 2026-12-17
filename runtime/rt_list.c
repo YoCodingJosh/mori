@@ -1,0 +1,266 @@
+/* Lists and ranges. A list is one block holding its elements, with room to grow. Updating
+   or appending to a list whose count is 1 changes it in place, since no one else can see
+   it; otherwise the list is copied first, so every value still never changes where it can
+   be seen. A list's methods borrow it, except those that consume it to change it. */
+
+#include "mori.h"
+#include "rt_internal.h"
+
+#include <inttypes.h>
+#include <string.h>
+
+mv mori_list_new(uint32_t n) { return mori_list_alloc(n); }
+
+/* Room for at least `want` elements, in place when `xs` is unique. Consumes `xs`. */
+static mv reserve(mv xs, uint32_t want) {
+  mori_block *b = MORI_BLOCK(xs);
+  if (mori_unique(xs)) {
+    if (b->cap >= want) return xs;
+    uint32_t cap = b->cap < 4 ? 4 : b->cap;
+    while (cap < want) cap = cap > UINT32_MAX / 2 ? UINT32_MAX : cap * 2;
+    b = mori_grow(b, sizeof(mori_block) + (size_t)cap * sizeof(mv));
+    b->cap = cap;
+    return MORI_VALUE(b);
+  }
+  mv copy = mori_list_alloc(want);
+  MORI_BLOCK(copy)->n = b->n;
+  for (uint32_t i = 0; i < b->n; i++) {
+    MORI_FIELDS(copy)[i] = MORI_FIELDS(xs)[i];
+    mori_dup(MORI_FIELDS(xs)[i]);
+  }
+  mori_drop(xs);
+  return copy;
+}
+
+mv mori_list_push(mv xs, mv x) {
+  uint32_t n = mori_length(xs);
+  xs = reserve(xs, n + 1);
+  MORI_FIELDS(xs)[n] = x;
+  MORI_BLOCK(xs)->n = n + 1;
+  return xs;
+}
+
+/* {1 Indexing} */
+
+/* The element's position, or -1 when `i` is outside the list. */
+static int64_t position(mv xs, mv i) {
+  if (!mori_is_small(i)) return -1;
+  int64_t k = mori_small_value(i);
+  return k >= 0 && (uint64_t)k < mori_length(xs) ? k : -1;
+}
+
+_Noreturn static void out_of_bounds(mv xs, mv i, const char *site) {
+  mori_crash(site, "index %" PRId64 " is out of bounds for a list of length %" PRIu32,
+             mori_int_value(i), mori_length(xs));
+}
+
+mv mori_list_index(mv xs, mv i, const char *site) {
+  int64_t k = position(xs, i);
+  if (k < 0) out_of_bounds(xs, i, site);
+  mv x = MORI_FIELDS(xs)[k];
+  mori_dup(x);
+  return x;
+}
+
+/* Consumes `xs` and `x`. */
+mv mori_list_set(mv xs, mv i, mv x, const char *site) {
+  int64_t k = position(xs, i);
+  if (k < 0) out_of_bounds(xs, i, site);
+  if (!mori_unique(xs)) xs = reserve(xs, mori_length(xs));
+  mori_drop(MORI_FIELDS(xs)[k]);
+  MORI_FIELDS(xs)[k] = x;
+  return xs;
+}
+
+mv mori_p_list_get(mv xs, mv i) {
+  int64_t k = position(xs, i);
+  if (k < 0) return mori_none();
+  mv x = MORI_FIELDS(xs)[k];
+  mori_dup(x);
+  return mori_some(x);
+}
+
+mv mori_p_list_length(mv xs) { return mori_small(mori_length(xs)); }
+
+/* The elements, consumed. */
+mv mori_p_list_of(uint32_t n, const mv *items) {
+  mv xs = mori_list_alloc(n);
+  for (uint32_t i = 0; i < n; i++) MORI_FIELDS(xs)[i] = items[i];
+  return xs;
+}
+
+/* `xs.append(x)` changes `var` self, so it gives the new list beside its result, `()`
+   (D0029). Consumes `xs` and `x`. */
+mv mori_p_list_append(mv xs, mv x) { return mori_tuple2(mori_list_push(xs, x), MORI_UNIT); }
+
+/* A list as `show` writes it: each element by its `Show` dictionary's `debug`, the second of
+   its methods (D0071), in brackets. */
+mv mori_p_list_show(mv dict, mv xs) {
+  mv debug = MORI_FIELDS(dict)[1];
+  mori_buffer b = {0};
+  mori_buffer_add(&b, "[", 1);
+  for (uint32_t i = 0; i < mori_length(xs); i++) {
+    if (i) mori_buffer_add(&b, ", ", 2);
+    mv x = MORI_FIELDS(xs)[i];
+    mori_dup(x);
+    mv text = mori_apply1(debug, x);
+    mori_buffer_text(&b, text);
+    mori_drop(text);
+  }
+  mori_buffer_add(&b, "]", 1);
+  return mori_buffer_string(&b);
+}
+
+mv mori_p_option_is_some(mv o) { return MORI_BOOL(MORI_BLOCK(o)->tag == 0); }
+
+/* {1 Walking a list} */
+
+mv mori_p_list_map(mv xs, mv f) {
+  uint32_t n = mori_length(xs);
+  mv out = mori_list_alloc(n);
+  /* Filled as it goes, so a crash inside `f` leaves no element unset. */
+  MORI_BLOCK(out)->n = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    mv x = MORI_FIELDS(xs)[i];
+    mori_dup(x);
+    MORI_FIELDS(out)[i] = mori_apply1(f, x);
+    MORI_BLOCK(out)->n = i + 1;
+  }
+  return out;
+}
+
+mv mori_p_list_count(mv xs, mv f) {
+  int64_t count = 0;
+  for (uint32_t i = 0; i < mori_length(xs); i++) {
+    mv x = MORI_FIELDS(xs)[i];
+    mori_dup(x);
+    count += mori_apply1(f, x) == MORI_TRUE;
+  }
+  return mori_int(count);
+}
+
+/* Consumes `init`, as the accumulator passes from call to call. */
+mv mori_p_list_fold(mv xs, mv init, mv f) {
+  mv acc = init;
+  for (uint32_t i = 0; i < mori_length(xs); i++) {
+    mv x = MORI_FIELDS(xs)[i];
+    mori_dup(x);
+    acc = mori_apply2(f, acc, x);
+  }
+  return acc;
+}
+
+mv mori_p_list_enumerate(mv xs) {
+  uint32_t n = mori_length(xs);
+  mv out = mori_list_alloc(n);
+  for (uint32_t i = 0; i < n; i++) {
+    mv x = MORI_FIELDS(xs)[i];
+    mori_dup(x);
+    MORI_FIELDS(out)[i] = mori_tuple2(mori_small(i), x);
+  }
+  return out;
+}
+
+mv mori_p_list_index_of(mv dict, mv xs, mv x) {
+  (void)dict;
+  for (uint32_t i = 0; i < mori_length(xs); i++)
+    if (mori_equal(MORI_FIELDS(xs)[i], x)) return mori_some(mori_small(i));
+  return mori_none();
+}
+
+mv mori_p_list_sum_int(mv xs, const char *site) {
+  mv total = mori_small(0);
+  for (uint32_t i = 0; i < mori_length(xs); i++) {
+    mv next = mori_add(total, MORI_FIELDS(xs)[i], site);
+    mori_drop(total);
+    total = next;
+  }
+  return total;
+}
+
+mv mori_p_list_sum_float(mv xs) {
+  double total = 0.0;
+  for (uint32_t i = 0; i < mori_length(xs); i++) total += mori_float_value(MORI_FIELDS(xs)[i]);
+  return mori_float_new(total);
+}
+
+/* {1 Ranges} */
+
+static mv range_new(mv a, mv b, bool inclusive) {
+  mori_range *r = mori_alloc(sizeof(mori_range));
+  r->h = (mori_block){1, MK_RANGE, inclusive, 0, 0, 0};
+  r->start = mori_int_value(a);
+  r->stop = mori_int_value(b);
+  return MORI_VALUE(r);
+}
+
+mv mori_p_range_exclusive(mv a, mv b) { return range_new(a, b, false); }
+mv mori_p_range_inclusive(mv a, mv b) { return range_new(a, b, true); }
+
+/* The first and last numbers, or false when the range holds none. */
+static bool range_ends(mv v, int64_t *first, int64_t *last) {
+  mori_range *r = (mori_range *)(uintptr_t)v;
+  *first = r->start;
+  if (r->h.aux) {
+    *last = r->stop;
+    return r->start <= r->stop;
+  }
+  *last = r->stop - 1;
+  return r->start < r->stop;
+}
+
+mv mori_p_range_map(mv r, mv f) {
+  int64_t first, last;
+  if (!range_ends(r, &first, &last)) return mori_list_alloc(0);
+  uint64_t count = (uint64_t)last - (uint64_t)first + 1;
+  if (count == 0 || count > UINT32_MAX) mori_crash(NULL, "out of memory");
+  mv out = mori_list_alloc((uint32_t)count);
+  MORI_BLOCK(out)->n = 0;
+  for (uint64_t i = 0; i < count; i++) {
+    MORI_FIELDS(out)[i] = mori_apply1(f, mori_int(first + (int64_t)i));
+    MORI_BLOCK(out)->n = (uint32_t)(i + 1);
+  }
+  return out;
+}
+
+mv mori_p_range_contains(mv r, mv n) {
+  int64_t first, last, k = mori_int_value(n);
+  return MORI_BOOL(range_ends(r, &first, &last) && k >= first && k <= last);
+}
+
+/* {1 Loops} */
+
+mv mori_iter_empty(mv c) {
+  switch ((enum mori_kind)MORI_BLOCK(c)->kind) {
+  case MK_LIST: return MORI_BOOL(mori_length(c) == 0);
+  case MK_RANGE: {
+    int64_t first, last;
+    return MORI_BOOL(!range_ends(c, &first, &last));
+  }
+  default: mori_wrong("a list or a range", c);
+  }
+}
+
+mv mori_iter_first(mv c) {
+  if (MORI_BLOCK(c)->kind == MK_RANGE) return mori_int(((mori_range *)(uintptr_t)c)->start);
+  return mori_small(0);
+}
+
+mv mori_iter_last(mv c) {
+  if (MORI_BLOCK(c)->kind == MK_RANGE) {
+    int64_t first, last;
+    range_ends(c, &first, &last);
+    return mori_int(last);
+  }
+  return mori_small((int64_t)mori_length(c) - 1);
+}
+
+mv mori_iter_at(mv c, mv i) {
+  if (MORI_BLOCK(c)->kind == MK_RANGE) {
+    mori_dup(i);
+    return i;
+  }
+  mv x = MORI_FIELDS(c)[mori_small_value(i)];
+  mori_dup(x);
+  return x;
+}

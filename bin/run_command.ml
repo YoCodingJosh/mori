@@ -8,7 +8,8 @@ open Mori_diag
 (* Exit code when the program crashes, as Rust's panics use. *)
 let exit_crash = 101
 
-(* The checked program, or the exit code to stop with, once its diagnostics are shown. *)
+(* The checked program as Core, with what resolving it found, or the exit code to stop
+   with, once its diagnostics are shown. *)
 let checked ?(tests = false) ~command path =
   match Check_command.check_one ~examples:tests ~first_file:0 path with
   | None -> Error 1
@@ -16,7 +17,7 @@ let checked ?(tests = false) ~command path =
       let sources = c.resolved.sources in
       Report.print Human ~sources c.diagnostics;
       match Mori_interp.Pipeline.lower ~tests c with
-      | Some program -> Ok (program, sources, c.resolved.main)
+      | Some program -> Ok (program, c.resolved)
       | None ->
           ignore command;
           Error 1)
@@ -82,7 +83,7 @@ let run ?replay = function
   | path :: args -> (
       match checked ~command:"run" path with
       | Error code -> code
-      | Ok (program, sources, m) -> (
+      | Ok (program, { sources; main = m; _ }) -> (
           let rt =
             Mori_interp.Rt.create ~position:(position sources) ?replay
               ~rerun:(rerun "run" (path :: args))
@@ -111,7 +112,7 @@ let test ?replay paths =
     let ok path =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
-      | Ok (program, sources, _) ->
+      | Ok (program, { sources; _ }) ->
           let rt =
             Mori_interp.Rt.create ~position:(position sources) ?replay
               ~rerun:(rerun "test" [ path ]) ~args:[] ()
@@ -123,7 +124,7 @@ let test ?replay paths =
 let dump_core path =
   match checked ~command:"dump core" path with
   | Error code -> code
-  | Ok (program, _, _) ->
+  | Ok (program, _) ->
       let here = Filename.remove_extension (Filename.basename path) in
       print_string (Mori_core.Core_dump.program ~here program);
       0

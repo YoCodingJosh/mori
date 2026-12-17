@@ -1,0 +1,39 @@
+/* What the runtime's files share with each other but not with generated code. */
+
+#ifndef MORI_RT_INTERNAL_H
+#define MORI_RT_INTERNAL_H
+
+#include "mori.h"
+
+void *mori_alloc(size_t size);
+void *mori_grow(void *p, size_t size);
+
+int mori_argc(void);
+char **mori_argv(void);
+void mori_random_seed(void);
+
+/* A string's text, or the text a crash shows for a value that should have been one. */
+static inline const char *mori_text(mv s) { return MORI_STRING(s)->data; }
+static inline size_t mori_text_len(mv s) { return MORI_STRING(s)->len; }
+
+/* Says, as a crash, that a primitive met a value of a kind it does not take. The checker
+   rules this out, so reaching it is a bug in the compiler. */
+_Noreturn void mori_wrong(const char *expected, mv v);
+
+/* A list of `n` elements, to be filled in by the caller. */
+mv mori_list_new(uint32_t n);
+
+/* Appends `x` to `xs`, which it consumes, growing it in place when it is unique. */
+mv mori_list_push(mv xs, mv x);
+
+/* Text built a piece at a time, then made a String. */
+typedef struct { char *data; size_t len, cap; } mori_buffer;
+void mori_buffer_add(mori_buffer *b, const char *data, size_t len);
+static inline void mori_buffer_text(mori_buffer *b, mv s) { mori_buffer_add(b, mori_text(s), mori_text_len(s)); }
+mv mori_buffer_string(mori_buffer *b);
+
+/* Text for an Int or a Float, as `show` writes it. */
+mv mori_show_int(mv n);
+mv mori_show_float_value(double f);
+
+#endif

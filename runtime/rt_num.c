@@ -1,0 +1,406 @@
+/* Numbers: checked integer arithmetic, Floats, equality and order, and showing numbers.
+   Each mirrors the interpreter's Num, Compare and Prims, so a program prints the same
+   built as run. */
+
+#include "mori.h"
+#include "rt_internal.h"
+
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *kind_name(mv v) {
+  if (mori_is_small(v)) return "an Int";
+  if (v == MORI_UNIT) return "()";
+  if (v == MORI_TRUE || v == MORI_FALSE) return "a Bool";
+  switch ((enum mori_kind)MORI_BLOCK(v)->kind) {
+  case MK_CON: return "a constructor";
+  case MK_RECORD: return "a record";
+  case MK_TUPLE: return "a tuple";
+  case MK_LIST: return "a List";
+  case MK_CLOSURE: return "a function";
+  case MK_STRING: return "a String";
+  case MK_BYTES: return "Bytes";
+  case MK_FLOAT: return "a Float";
+  case MK_WIDE: return "an Int";
+  case MK_SIZED: return "a sized integer";
+  case MK_RANGE: return "a Range";
+  case MK_HANDLE: return "a capability";
+  }
+  return "an unknown value";
+}
+
+_Noreturn void mori_wrong(const char *expected, mv v) {
+  mori_crash(NULL, "internal error: expected %s, found %s", expected, kind_name(v));
+}
+
+static bool is_int(mv v) { return mori_is_small(v) || (mori_is_ptr(v) && MORI_BLOCK(v)->kind == MK_WIDE); }
+static bool is_kind(mv v, enum mori_kind k) { return mori_is_ptr(v) && MORI_BLOCK(v)->kind == k; }
+
+/* {1 Integers} */
+
+_Noreturn static void overflow(const char *site) { mori_crash(site, "integer overflow"); }
+
+typedef enum { ADD, SUB, MUL, DIV, REM } op;
+
+static int64_t int_op(op o, int64_t a, int64_t b, const char *site) {
+  int64_t r;
+  switch (o) {
+  case ADD:
+    if (__builtin_add_overflow(a, b, &r)) overflow(site);
+    return r;
+  case SUB:
+    if (__builtin_sub_overflow(a, b, &r)) overflow(site);
+    return r;
+  case MUL:
+    if (__builtin_mul_overflow(a, b, &r)) overflow(site);
+    return r;
+  case DIV:
+    if (b == 0) mori_crash(site, "division by zero");
+    if (a == INT64_MIN && b == -1) overflow(site);
+    return a / b;
+  case REM:
+    if (b == 0) mori_crash(site, "division by zero");
+    if (b == -1) return 0;
+    return a % b;
+  }
+  return 0;
+}
+
+static const int64_t sized_lo[] = {INT8_MIN, INT16_MIN, INT32_MIN, 0, 0, 0, 0};
+static const int64_t sized_hi[] = {INT8_MAX, INT16_MAX, INT32_MAX, UINT8_MAX, UINT16_MAX, UINT32_MAX, 0};
+
+static int64_t sized_check(uint8_t which, int64_t n, const char *site) {
+  if (which == MS_U64) return n;
+  if (n < sized_lo[which] || n > sized_hi[which]) overflow(site);
+  return n;
+}
+
+/* A UInt64 is unsigned, so its checks compare without sign, as Num.sized does. */
+static int64_t sized_op(uint8_t which, op o, int64_t a, int64_t b, const char *site) {
+  if (which == MS_U64) {
+    uint64_t x = (uint64_t)a, y = (uint64_t)b, r;
+    switch (o) {
+    case ADD:
+      if (__builtin_add_overflow(x, y, &r)) overflow(site);
+      return (int64_t)r;
+    case SUB:
+      if (x < y) overflow(site);
+      return (int64_t)(x - y);
+    case MUL:
+      if (__builtin_mul_overflow(x, y, &r)) overflow(site);
+      return (int64_t)r;
+    case DIV:
+      if (y == 0) mori_crash(site, "division by zero");
+      return (int64_t)(x / y);
+    case REM:
+      if (y == 0) mori_crash(site, "division by zero");
+      return (int64_t)(x % y);
+    }
+  }
+  if (o == REM) return int_op(REM, a, b, site);
+  /* Narrower than 64 bits, so the exact result fits an int64 and is checked against the
+     type's range. */
+  int64_t r;
+  switch (o) {
+  case ADD: r = a + b; break;
+  case SUB: r = a - b; break;
+  case MUL: r = a * b; break;
+  case DIV: r = int_op(DIV, a, b, site); break;
+  case REM: r = 0; break;
+  }
+  return sized_check(which, r, site);
+}
+
+static mv arith(op o, mv a, mv b, const char *site) {
+  if (is_int(a) && is_int(b)) return mori_int(int_op(o, mori_int_value(a), mori_int_value(b), site));
+  if (is_kind(a, MK_FLOAT) && is_kind(b, MK_FLOAT)) {
+    double x = mori_float_value(a), y = mori_float_value(b);
+    switch (o) {
+    case ADD: return mori_float_new(x + y);
+    case SUB: return mori_float_new(x - y);
+    case MUL: return mori_float_new(x * y);
+    case DIV: return mori_float_new(x / y);
+    case REM: return mori_float_new(fmod(x, y));
+    }
+  }
+  if (is_kind(a, MK_SIZED) && is_kind(b, MK_SIZED)) {
+    uint8_t which = MORI_BLOCK(a)->aux;
+    int64_t x = ((mori_int64 *)(uintptr_t)a)->i, y = ((mori_int64 *)(uintptr_t)b)->i;
+    return mori_sized_new(which, sized_op(which, o, x, y, site));
+  }
+  mori_wrong("a number", a);
+}
+
+mv mori_add_slow(mv a, mv b, const char *site) { return arith(ADD, a, b, site); }
+mv mori_sub_slow(mv a, mv b, const char *site) { return arith(SUB, a, b, site); }
+mv mori_mul_slow(mv a, mv b, const char *site) { return arith(MUL, a, b, site); }
+
+mv mori_div(mv a, mv b, const char *site) {
+  if (a & b & 1) {
+    int64_t y = mori_small_value(b);
+    if (y != 0 && y != -1) return mori_small(mori_small_value(a) / y);
+  }
+  return arith(DIV, a, b, site);
+}
+
+mv mori_rem(mv a, mv b, const char *site) {
+  if (a & b & 1) {
+    int64_t y = mori_small_value(b);
+    if (y != 0 && y != -1) return mori_small(mori_small_value(a) % y);
+  }
+  return arith(REM, a, b, site);
+}
+
+mv mori_neg(mv a, const char *site) {
+  if (is_int(a)) {
+    int64_t n = mori_int_value(a);
+    if (n == INT64_MIN) overflow(site);
+    return mori_int(-n);
+  }
+  if (is_kind(a, MK_FLOAT)) return mori_float_new(-mori_float_value(a));
+  if (is_kind(a, MK_SIZED)) {
+    uint8_t which = MORI_BLOCK(a)->aux;
+    int64_t n = ((mori_int64 *)(uintptr_t)a)->i;
+    if (which == MS_U64) {
+      if (n != 0) overflow(site);
+      return mori_sized_new(which, 0);
+    }
+    return mori_sized_new(which, sized_check(which, -n, site));
+  }
+  mori_wrong("a number", a);
+}
+
+/* [a ** n] by squaring, as Num.pow; a negative exponent crashes. */
+mv mori_pow(mv a, mv b, const char *site) {
+  if (is_kind(a, MK_FLOAT) && is_int(b))
+    return mori_float_new(pow(mori_float_value(a), (double)mori_int_value(b)));
+  if (!is_int(a) || !is_int(b)) mori_wrong("a number", a);
+  int64_t base = mori_int_value(a), n = mori_int_value(b), acc = 1;
+  if (n < 0) mori_crash(site, "negative exponent %" PRId64, n);
+  while (n != 0) {
+    if (n & 1) acc = int_op(MUL, acc, base, site);
+    n = (int64_t)((uint64_t)n >> 1);
+    if (n != 0) base = int_op(MUL, base, base, site);
+  }
+  return mori_int(acc);
+}
+
+/* {1 Equality and order} */
+
+/* IEEE 754's total order: the bits as a sign-magnitude integer, as Compare.total_float. */
+static int total_float(double x, double y) {
+  int64_t a, b;
+  memcpy(&a, &x, sizeof a);
+  memcpy(&b, &y, sizeof b);
+  if (a < 0) a ^= INT64_MAX;
+  if (b < 0) b ^= INT64_MAX;
+  return (a > b) - (a < b);
+}
+
+static int compare_ints(int64_t a, int64_t b) { return (a > b) - (a < b); }
+
+static int compare_text(mv a, mv b) {
+  size_t n = mori_text_len(a), m = mori_text_len(b);
+  int c = memcmp(mori_text(a), mori_text(b), n < m ? n : m);
+  if (c != 0) return c < 0 ? -1 : 1;
+  return compare_ints((int64_t)n, (int64_t)m);
+}
+
+static bool range_ends(mv r, int64_t *first, int64_t *last) {
+  mori_range *g = (mori_range *)(uintptr_t)r;
+  if (g->h.aux) {
+    *first = g->start;
+    *last = g->stop;
+    return g->start <= g->stop;
+  }
+  *first = g->start;
+  *last = g->stop - 1;
+  return g->start < g->stop;
+}
+
+/* Lexicographic over the values after a block's header, a shorter prefix first. */
+static int compare_fields(mv a, mv b) {
+  uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
+  for (uint32_t i = 0; i < n && i < m; i++) {
+    int c = mori_compare(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i]);
+    if (c != 0) return c;
+  }
+  return compare_ints(n, m);
+}
+
+int mori_compare(mv a, mv b) {
+  if (is_int(a) && is_int(b)) return compare_ints(mori_int_value(a), mori_int_value(b));
+  if (!mori_is_ptr(a) || !mori_is_ptr(b)) {
+    /* Unit, or Bools: false orders first, as OCaml's Bool.compare. */
+    return compare_ints((int64_t)a, (int64_t)b);
+  }
+  mori_block *x = MORI_BLOCK(a), *y = MORI_BLOCK(b);
+  switch ((enum mori_kind)x->kind) {
+  case MK_CON:
+    if (x->tag != y->tag) return compare_ints(x->tag, y->tag);
+    return compare_fields(a, b);
+  case MK_RECORD:
+  case MK_TUPLE:
+  case MK_LIST:
+    return compare_fields(a, b);
+  case MK_STRING:
+  case MK_BYTES:
+    return compare_text(a, b);
+  case MK_FLOAT:
+    return total_float(mori_float_value(a), mori_float_value(b));
+  case MK_SIZED: {
+    int64_t p = ((mori_int64 *)(uintptr_t)a)->i, q = ((mori_int64 *)(uintptr_t)b)->i;
+    if (x->aux == MS_U64) return ((uint64_t)p > (uint64_t)q) - ((uint64_t)p < (uint64_t)q);
+    return compare_ints(p, q);
+  }
+  case MK_RANGE: {
+    /* By the numbers they hold, so 1..=3 equals 1..<4 and every empty range is equal. */
+    int64_t f1, l1, f2, l2;
+    bool some1 = range_ends(a, &f1, &l1), some2 = range_ends(b, &f2, &l2);
+    if (!some1 || !some2) return compare_ints(some1, some2);
+    if (f1 != f2) return compare_ints(f1, f2);
+    return compare_ints(l1, l2);
+  }
+  case MK_HANDLE:
+    return compare_ints(x->tag, y->tag);
+  case MK_WIDE:
+  case MK_CLOSURE:
+    break;
+  }
+  mori_wrong("values that compare", a);
+}
+
+bool mori_equal(mv a, mv b) {
+  if (mori_is_small(a) || mori_is_small(b)) return a == b;
+  if (!mori_is_ptr(a) || !mori_is_ptr(b)) return a == b;
+  mori_block *x = MORI_BLOCK(a), *y = MORI_BLOCK(b);
+  switch ((enum mori_kind)x->kind) {
+  case MK_CON:
+    if (x->tag != y->tag) return false;
+    /* fall through */
+  case MK_RECORD:
+  case MK_TUPLE:
+  case MK_LIST:
+    if (x->n != y->n) return false;
+    for (uint32_t i = 0; i < x->n; i++)
+      if (!mori_equal(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i])) return false;
+    return true;
+  case MK_STRING:
+  case MK_BYTES:
+    return mori_text_len(a) == mori_text_len(b) &&
+           memcmp(mori_text(a), mori_text(b), mori_text_len(a)) == 0;
+  case MK_FLOAT:
+    return mori_float_value(a) == mori_float_value(b);
+  case MK_WIDE:
+  case MK_SIZED:
+  case MK_RANGE:
+  case MK_HANDLE:
+  case MK_CLOSURE:
+    return mori_compare(a, b) == 0;
+  }
+  return false;
+}
+
+/* {1 Showing} */
+
+mv mori_show_int(mv n) {
+  char text[32];
+  int len = snprintf(text, sizeof text, "%" PRId64, mori_int_value(n));
+  return mori_string_new(text, (size_t)len);
+}
+
+/* The shortest text that reads back as the same Float, with a point (D0017), as
+   Num.float_text writes it. */
+mv mori_show_float_value(double f) {
+  char text[64];
+  int len;
+  if (isnan(f)) return mori_string_new("NaN", 3);
+  if (f == floor(f) && fabs(f) < 1e16) len = snprintf(text, sizeof text, "%.1f", f);
+  else if (isinf(f)) return f > 0 ? mori_string_new("Infinity", 8) : mori_string_new("-Infinity", 9);
+  else {
+    for (int p = 1;; p++) {
+      len = snprintf(text, sizeof text, "%.*g", p, f);
+      if (p >= 17 || strtod(text, NULL) == f) break;
+    }
+  }
+  return mori_string_new(text, (size_t)len);
+}
+
+/* A built-in type's `show`, as Prims.show writes it. */
+mv mori_p_show(mv v) {
+  char text[64];
+  int len;
+  if (is_int(v)) return mori_show_int(v);
+  if (v == MORI_UNIT) return mori_string_new("()", 2);
+  if (v == MORI_TRUE) return mori_string_new("true", 4);
+  if (v == MORI_FALSE) return mori_string_new("false", 5);
+  switch ((enum mori_kind)MORI_BLOCK(v)->kind) {
+  case MK_FLOAT: return mori_show_float_value(mori_float_value(v));
+  case MK_SIZED: {
+    int64_t n = ((mori_int64 *)(uintptr_t)v)->i;
+    if (MORI_BLOCK(v)->aux == MS_U64) len = snprintf(text, sizeof text, "%" PRIu64, (uint64_t)n);
+    else len = snprintf(text, sizeof text, "%" PRId64, n);
+    return mori_string_new(text, (size_t)len);
+  }
+  case MK_RANGE: {
+    mori_range *r = (mori_range *)(uintptr_t)v;
+    len = snprintf(text, sizeof text, "%" PRId64 "%s%" PRId64, r->start, r->h.aux ? "..=" : "..<", r->stop);
+    return mori_string_new(text, (size_t)len);
+  }
+  case MK_STRING:
+    mori_dup(v);
+    return v;
+  default: mori_wrong("a value with a built-in Show", v);
+  }
+}
+
+/* A sized integer as an Int. A UInt64 past Int's largest does not fit, and crashes as
+   overflow does. */
+mv mori_p_sized_to_int(mv v, const char *site) {
+  if (is_int(v)) {
+    mori_dup(v);
+    return v;
+  }
+  int64_t n = ((mori_int64 *)(uintptr_t)v)->i;
+  if (MORI_BLOCK(v)->aux == MS_U64 && n < 0) overflow(site);
+  return mori_int(n);
+}
+mv mori_p_float_sqrt(mv f) { return mori_float_new(sqrt(mori_float_value(f))); }
+mv mori_p_int_to_float(mv n) { return mori_float_new((double)mori_int_value(n)); }
+
+/* C's `%.*f` rounds the exact binary value to nearest, ties to even, as the interpreter's
+   Printf does. */
+mv mori_p_float_to_fixed(mv f, mv places) {
+  int64_t p = mori_int_value(places);
+  if (p < 0) p = 0;
+  /* printf takes an int, and text that long could not be allocated anyway. */
+  if (p > INT32_MAX / 2) mori_crash(NULL, "out of memory");
+  double d = mori_float_value(f);
+  int len = snprintf(NULL, 0, "%.*f", (int)p, d);
+  mv s = mori_string_alloc((size_t)len);
+  snprintf(MORI_STRING(s)->data, (size_t)len + 1, "%.*f", (int)p, d);
+  return s;
+}
+
+mv mori_p_min(mv dict, mv a, mv b) {
+  (void)dict;
+  if (mori_compare(b, a) < 0) {
+    mori_dup(b);
+    return b;
+  }
+  mori_dup(a);
+  return a;
+}
+
+mv mori_p_max(mv dict, mv a, mv b) {
+  (void)dict;
+  if (mori_compare(b, a) > 0) {
+    mori_dup(b);
+    return b;
+  }
+  mori_dup(a);
+  return a;
+}

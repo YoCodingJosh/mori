@@ -13,6 +13,9 @@ The help lists every subcommand.
          implemented yet exit with code 2.
   
   COMMANDS
+         build [--check-leaks] [--emit-c] [--output=PATH] [OPTION]… FILE
+             Compile a program to a native binary, through C.
+  
          check [OPTION]… [FILE]…
              Check files and report diagnostics.
   

@@ -182,6 +182,49 @@ let run_cmd =
     (Cmd.info "run" ~doc ~exits:run_exits)
     Term.(const (fun replay args -> Run_command.run ?replay args) $ seed $ args)
 
+let build_cmd =
+  let doc = "Compile a program to a native binary, through C." in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Checks the program, compiles it to C, and has the system's C compiler make a binary of \
+         it. $(b,CC) names the compiler, $(b,cc) by default, and $(b,CFLAGS) adds flags after \
+         Mori's own. A program that uses something $(b,mori build) cannot compile yet gets E0108; \
+         $(b,mori run) runs every program.";
+    ]
+  in
+  let build_exits =
+    Cmd.Exit.info exit_errors
+      ~doc:
+        "when the program has errors, uses something that cannot be compiled yet, or the C \
+         compiler fails."
+    :: Cmd.Exit.defaults
+  in
+  let path = Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE" ~doc:"The program.") in
+  let output =
+    Arg.(
+      value
+      & opt (some string) None
+      & info [ "o"; "output" ] ~docv:"PATH"
+          ~doc:"Where to write the binary: by default, the program's name without $(b,.mori).")
+  in
+  let emit_c = Arg.(value & flag & info [ "emit-c" ] ~doc:"Print the C instead of compiling it.") in
+  let check_leaks =
+    Arg.(
+      value & flag
+      & info [ "check-leaks" ]
+          ~doc:
+            "Make a binary that frees everything it made when it ends, and exits with 102 if \
+             anything was left: a test of the compiler's reference counting.")
+  in
+  let run output emit_c check_leaks path =
+    Build_command.run { output; emit_c; dump = false; check_leaks } path
+  in
+  Cmd.v
+    (Cmd.info "build" ~doc ~man ~exits:build_exits)
+    Term.(const run $ output $ emit_c $ check_leaks $ path)
+
 let dump_cmd =
   let doc = "Print what the compiler makes of a program, for tests." in
   let core_cmd =
@@ -191,7 +234,17 @@ let dump_cmd =
     in
     Cmd.v (Cmd.info "core" ~doc ~exits:parse_exits) Term.(const Run_command.dump_core $ path)
   in
-  Cmd.group (Cmd.info "dump" ~doc) [ core_cmd ]
+  let native_cmd =
+    let doc = "Print the program as the native backend's Nir, with its reference counting." in
+    let path =
+      Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE" ~doc:"The program.")
+    in
+    let run path =
+      Build_command.run { output = None; emit_c = false; dump = true; check_leaks = false } path
+    in
+    Cmd.v (Cmd.info "native" ~doc ~exits:parse_exits) Term.(const run $ path)
+  in
+  Cmd.group (Cmd.info "dump" ~doc) [ core_cmd; native_cmd ]
 
 let test_cmd =
   let doc = "Run test blocks, property tests and doc examples." in
@@ -239,6 +292,7 @@ let main_cmd =
       fmt_cmd;
       query_cmd;
       run_cmd;
+      build_cmd;
       test_cmd;
       dump_cmd;
       explain_cmd;

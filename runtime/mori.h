@@ -1,0 +1,288 @@
+/* The runtime that `mori build`'s C links against (D0093, D0094).
+
+   A value is one machine word, `mv`. Its low bits say what it is:
+
+     ...1   an Int that fits in 63 bits, shifted left once
+     ..00   a pointer to a block on the heap, or to a static one
+     ..10   an immediate: Unit, false or true
+
+   An Int that does not fit in 63 bits is a block of its own, as in the interpreter, so a
+   value is in exactly one form and two equal Ints are equal words.
+
+   A block starts with a header. Its count is the number of references to it; a static
+   block, such as a string literal, has a count of 0 and is never counted or freed. Values
+   never change where anyone else can see them, so a block whose count is 1 may be changed
+   in place by whoever holds that one reference: that is how a list updated in a loop
+   avoids a copy.
+
+   Generated code owns the values it binds. The compiler inserts `mori_dup` where a value
+   is used again later and `mori_drop` after its last use (Perceus), so nothing here
+   collects garbage. */
+
+#ifndef MORI_H
+#define MORI_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uint64_t mv;
+
+/* {1 Blocks} */
+
+enum mori_kind {
+  MK_CON = 1,   /* a constructor's fields; `tag` is its place in its type */
+  MK_RECORD,    /* a record's fields, in declaration order */
+  MK_TUPLE,     /* a tuple's elements */
+  MK_LIST,      /* a list's elements; `cap` is how many fit before it must grow */
+  MK_CLOSURE,   /* fields[0] is the code, the rest are the values it captured */
+  MK_STRING,    /* UTF-8 text */
+  MK_BYTES,     /* bytes */
+  MK_FLOAT,     /* a Float */
+  MK_WIDE,      /* an Int that does not fit in 63 bits */
+  MK_SIZED,     /* a sized integer such as UInt8; `aux` says which */
+  MK_RANGE,     /* `aux` is 1 for `a..=b` and 0 for `a..<b` */
+  MK_HANDLE,    /* a capability; `tag` says which */
+};
+
+typedef struct mori_block {
+  int32_t rc;   /* references to it, or 0 for a static block */
+  uint8_t kind; /* enum mori_kind */
+  uint8_t aux;
+  uint16_t tag;
+  uint32_t n;   /* how many values follow, for the kinds made of values */
+  uint32_t cap; /* a list's capacity */
+} mori_block;
+
+#define MORI_BLOCK(v) ((mori_block *)(uintptr_t)(v))
+#define MORI_FIELDS(v) ((mv *)(MORI_BLOCK(v) + 1))
+#define MORI_VALUE(p) ((mv)(uintptr_t)(p))
+
+typedef struct { mori_block h; size_t len; char data[]; } mori_string;
+typedef struct { mori_block h; double d; } mori_float;
+typedef struct { mori_block h; int64_t i; } mori_int64;
+typedef struct { mori_block h; int64_t start, stop; } mori_range;
+
+#define MORI_STRING(v) ((mori_string *)(uintptr_t)(v))
+
+/* The sized integers' `aux`, in the order lowering names them. */
+enum mori_sized { MS_I8, MS_I16, MS_I32, MS_U8, MS_U16, MS_U32, MS_U64 };
+
+/* The capabilities' `tag`. */
+enum mori_handle { MH_FS, MH_NET, MH_CLOCK, MH_RANDOM, MH_STDIO, MH_VARS };
+
+/* {1 Immediates} */
+
+#define MORI_UNIT ((mv)0x2)
+#define MORI_FALSE ((mv)0x6)
+#define MORI_TRUE ((mv)0xA)
+#define MORI_BOOL(b) ((b) ? MORI_TRUE : MORI_FALSE)
+
+#define MORI_SMALL_MIN (-((int64_t)1 << 62))
+#define MORI_SMALL_MAX (((int64_t)1 << 62) - 1)
+
+static inline bool mori_is_ptr(mv v) { return (v & 3) == 0; }
+static inline bool mori_is_small(mv v) { return (v & 1) != 0; }
+static inline int64_t mori_small_value(mv v) { return (int64_t)v >> 1; }
+static inline mv mori_small(int64_t n) { return ((uint64_t)n << 1) | 1; }
+
+/* {1 Counting} */
+
+void mori_free(mori_block *b);
+
+static inline void mori_dup(mv v) {
+  if (mori_is_ptr(v)) {
+    mori_block *b = MORI_BLOCK(v);
+    if (b->rc > 0) b->rc++;
+  }
+}
+
+static inline void mori_drop(mv v) {
+  if (mori_is_ptr(v)) {
+    mori_block *b = MORI_BLOCK(v);
+    if (b->rc > 1) b->rc--;
+    else if (b->rc == 1) mori_free(b);
+  }
+}
+
+/* Whether the caller holds the only reference, so it may change the block in place. */
+static inline bool mori_unique(mv v) { return MORI_BLOCK(v)->rc == 1; }
+
+/* {1 Making values} */
+
+mv mori_make(uint8_t kind, uint16_t tag, uint32_t n);
+mv mori_nullary(uint16_t tag);
+mv mori_int(int64_t n);
+int64_t mori_int_value(mv v);
+mv mori_float_new(double d);
+double mori_float_value(mv v);
+mv mori_sized_new(uint8_t which, int64_t n);
+mv mori_string_new(const char *data, size_t len);
+mv mori_string_alloc(size_t len);
+mv mori_bytes_new(const char *data, size_t len);
+mv mori_list_alloc(uint32_t n);
+mv mori_tuple2(mv a, mv b);
+mv mori_some(mv v);
+mv mori_none(void);
+
+/* A record, tuple or constructor with one field changed. Consumes `target` and `value`. */
+mv mori_update(mv target, uint32_t index, mv value);
+
+/* {1 Crashing}
+
+   A crash prints its message and where it happened, then ends the program with status
+   101, as `mori run` does. `site` reads "file.mori:3:5 in fn(_:)". */
+
+_Noreturn void mori_crash(const char *site, const char *fmt, ...);
+_Noreturn void mori_panic(mv message, const char *site);
+
+/* {1 Globals}
+
+   A constant or a protocol's dictionary is computed the first time it is read, as the
+   interpreter does, and its cell keeps it until the program ends. */
+
+typedef struct { mv value; int state; } mori_global;
+
+mv mori_global_force(mori_global *g, mv (*init)(void), const char *name);
+
+static inline mv mori_global_get(mori_global *g, mv (*init)(void), const char *name) {
+  if (g->state == 2) return g->value;
+  return mori_global_force(g, init, name);
+}
+
+void mori_global_release(mori_global *g);
+
+/* {1 Closures}
+
+   A closure's code takes the closure itself, which it reads its captured values from,
+   then the arguments, which it owns. The caller keeps the closure. */
+
+typedef mv (*mori_fn0)(mv);
+typedef mv (*mori_fn1)(mv, mv);
+typedef mv (*mori_fn2)(mv, mv, mv);
+typedef mv (*mori_fn3)(mv, mv, mv, mv);
+typedef mv (*mori_fn4)(mv, mv, mv, mv, mv);
+
+#define MORI_CODE(f) ((void *)(uintptr_t)MORI_FIELDS(f)[0])
+
+mv mori_closure(void *code, uint32_t captured);
+
+static inline mv mori_apply0(mv f) { return ((mori_fn0)MORI_CODE(f))(f); }
+static inline mv mori_apply1(mv f, mv a) { return ((mori_fn1)MORI_CODE(f))(f, a); }
+static inline mv mori_apply2(mv f, mv a, mv b) { return ((mori_fn2)MORI_CODE(f))(f, a, b); }
+static inline mv mori_apply3(mv f, mv a, mv b, mv c) {
+  return ((mori_fn3)MORI_CODE(f))(f, a, b, c);
+}
+static inline mv mori_apply4(mv f, mv a, mv b, mv c, mv d) {
+  return ((mori_fn4)MORI_CODE(f))(f, a, b, c, d);
+}
+
+/* {1 Integers}
+
+   Each operation checks that its result fits, and crashes with "integer overflow" if not.
+   The inline paths take two small Ints; the rest go to the `_slow` versions, which also
+   handle wide Ints, sized integers and Floats. */
+
+mv mori_add_slow(mv a, mv b, const char *site);
+mv mori_sub_slow(mv a, mv b, const char *site);
+mv mori_mul_slow(mv a, mv b, const char *site);
+mv mori_div(mv a, mv b, const char *site);
+mv mori_rem(mv a, mv b, const char *site);
+mv mori_pow(mv a, mv b, const char *site);
+mv mori_neg(mv a, const char *site);
+
+static inline mv mori_add(mv a, mv b, const char *site) {
+  int64_t r;
+  /* (2x+1) + 2y is 2(x+y)+1, which overflows 64 bits exactly when x+y leaves 63. */
+  if ((a & b & 1) && !__builtin_add_overflow((int64_t)a, (int64_t)(b - 1), &r)) return (mv)r;
+  return mori_add_slow(a, b, site);
+}
+
+static inline mv mori_sub(mv a, mv b, const char *site) {
+  int64_t r;
+  if ((a & b & 1) && !__builtin_sub_overflow((int64_t)a, (int64_t)(b - 1), &r)) return (mv)r;
+  return mori_sub_slow(a, b, site);
+}
+
+static inline mv mori_mul(mv a, mv b, const char *site) {
+  int64_t r;
+  /* x * 2y is 2xy, even, so setting the low bit tags it. */
+  if ((a & b & 1) && !__builtin_mul_overflow((int64_t)a >> 1, (int64_t)(b - 1), &r))
+    return (mv)r | 1;
+  return mori_mul_slow(a, b, site);
+}
+
+/* {1 Equality and order}
+
+   Structural, as the interpreter's Compare: constructors by their tag, then their fields;
+   records, tuples and lists field by field. Floats equal by IEEE 754's `==` and order by
+   its total order. */
+
+bool mori_equal(mv a, mv b);
+int mori_compare(mv a, mv b);
+
+static inline mv mori_eq(mv a, mv b) {
+  if (a & b & 1) return MORI_BOOL(a == b);
+  return MORI_BOOL(mori_equal(a, b));
+}
+static inline mv mori_ne(mv a, mv b) {
+  if (a & b & 1) return MORI_BOOL(a != b);
+  return MORI_BOOL(!mori_equal(a, b));
+}
+static inline mv mori_lt(mv a, mv b) {
+  if (a & b & 1) return MORI_BOOL((int64_t)a < (int64_t)b);
+  return MORI_BOOL(mori_compare(a, b) < 0);
+}
+static inline mv mori_le(mv a, mv b) {
+  if (a & b & 1) return MORI_BOOL((int64_t)a <= (int64_t)b);
+  return MORI_BOOL(mori_compare(a, b) <= 0);
+}
+static inline mv mori_gt(mv a, mv b) {
+  if (a & b & 1) return MORI_BOOL((int64_t)a > (int64_t)b);
+  return MORI_BOOL(mori_compare(a, b) > 0);
+}
+static inline mv mori_ge(mv a, mv b) {
+  if (a & b & 1) return MORI_BOOL((int64_t)a >= (int64_t)b);
+  return MORI_BOOL(mori_compare(a, b) >= 0);
+}
+static inline mv mori_not(mv a) { return a == MORI_TRUE ? MORI_FALSE : MORI_TRUE; }
+
+/* {1 Lists, ranges and loops} */
+
+static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
+
+mv mori_list_index(mv xs, mv i, const char *site);
+
+static inline mv mori_list_index_fast(mv xs, mv i, const char *site) {
+  if (mori_is_small(i)) {
+    int64_t k = mori_small_value(i);
+    if (k >= 0 && (uint64_t)k < MORI_BLOCK(xs)->n) {
+      mv x = MORI_FIELDS(xs)[k];
+      mori_dup(x);
+      return x;
+    }
+  }
+  return mori_list_index(xs, i, site);
+}
+
+mv mori_list_set(mv xs, mv i, mv x, const char *site);
+
+/* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's
+   entries, or a range's own numbers, from first to last without stepping past the last,
+   which may be Int's largest. */
+mv mori_iter_empty(mv c);
+mv mori_iter_first(mv c);
+mv mori_iter_last(mv c);
+mv mori_iter_at(mv c, mv i);
+static inline mv mori_iter_succ(mv i) {
+  if (mori_is_small(i) && i != mori_small(MORI_SMALL_MAX)) return i + 2;
+  return mori_int(mori_int_value(i) + 1);
+}
+
+/* {1 Running} */
+
+void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)(void));
+
+#include "prims.h"
+
+#endif

@@ -11,7 +11,8 @@
   mori_resolve
   mori_types
   mori_core
-  mori_interp))
+  mori_interp
+  mori_native))
 
 ; The version lives once, in dune-project; this rule copies it into the binary.
 
@@ -32,3 +33,15 @@
   (with-stdout-to
    %{target}
    (run %{exe:../tools/embed/embed.exe} %{deps}))))
+
+; The runtime's C, for `mori build`, which writes it beside the program's own C.
+
+(rule
+ (target runtime_files.ml)
+ (deps
+  (glob_files %{project_root}/runtime/*.h)
+  (glob_files %{project_root}/runtime/*.c))
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../tools/embed/embed.exe} --names %{deps}))))

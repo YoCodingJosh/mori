@@ -7,7 +7,8 @@ access to IO through capabilities passed to it, such as a clock or a directory h
 The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
 run and test Mori programs today. Actors run on a single-threaded scheduler, and
 std/http serves and sends requests over plain HTTP, each request in a process of its own.
-The [milestone plan](PLAN.md) tracks native code generation.
+`mori build` compiles the pure core of the language to a native binary through C, and the
+[milestone plan](PLAN.md) tracks the rest of native code generation.
 
 ## Build and run
 
@@ -35,6 +36,15 @@ dune exec mori -- test examples/chat-room.mori
 Use `run` for a script or a program with `main`. Use `test` for files like
 [chat-room.mori](examples/chat-room.mori) that define tests without a script to run.
 The [examples guide](examples/README.md) explains the inputs and expected outputs.
+
+`build` compiles a program to a binary with the system's C compiler, `$CC` or `cc`. It
+compiles programs with one process that use numbers, text, lists and their own types, such
+as the benchmarks, and gives error E0108 for anything else, which `run` still runs.
+
+```sh
+dune exec mori -- build bench/fibonacci.mori -o fibonacci
+./fibonacci 37
+```
 
 ## Values and actors
 
@@ -127,7 +137,7 @@ it fail the way Erlang does. OCaml gives it type inference, algebraic data types
 exhaustive `match`. Erlang and Elixir give it lightweight processes, supervisors and the
 pipe operator, and Smalltalk's message-passing objects become those processes. Pony pairs
 actors with capabilities, Rust supplies `Result`, `?` and errors that carry fixes, and
-Koka's Perceus reference counting inspires the planned native runtime. The
+Koka's Perceus reference counting inspires the native runtime. The
 [design doc](docs/design.md#what-mori-takes-from-each-language) lists every influence and
 what Mori leaves behind from each.
 

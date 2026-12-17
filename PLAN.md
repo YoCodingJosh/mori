@@ -46,7 +46,7 @@ The parser is hand-written because error recovery and message quality drive the 
 
 ## Architecture
 
-Source runs through seven stages, and each stage is its own dune library with dependencies flowing one way. Every stage returns diagnostics instead of raising for user errors, so one run can report many problems.
+Source runs through seven stages, and an eighth from Phase 3. Each stage is its own dune library with dependencies flowing one way. Every stage returns diagnostics instead of raising for user errors, so one run can report many problems.
 
 1. **Lexer** (`lib/syntax`) turns bytes into tokens with spans, keeping comments and doc comments as trivia. It lexes on demand, so the parser can ask for a regex token wherever an expression can start.
 2. **Parser** (`lib/syntax`) turns tokens into an AST with spans. It recovers from errors and keeps going.
@@ -55,6 +55,7 @@ Source runs through seven stages, and each stage is its own dune library with de
 5. **Type checker** (`lib/types`) infers types using levels, resolves protocols, checks exhaustiveness, types regex captures and reports holes. It outputs a typed AST.
 6. **Lowering** (`lib/core`) turns the typed AST into Core IR: desugared, with explicit protocol dictionaries and patterns compiled to decision trees. Phase 3's C backend starts from Core, so Core must stay backend-neutral.
 7. **Interpreter** (`lib/interp`) evaluates Core. Actor operations are OCaml 5 effects, which the M8 scheduler handles.
+8. **Native backend** (`lib/native`), from Phase 3, sits beside the interpreter and never imports it. It lowers Core to Nir, a first-order IR, adds reference counting and emits C, which links against the runtime in `runtime/` (D0093, D0094).
 
 `lib/diag` serves every stage: the diagnostic type, the error-code registry, and the human and JSON renderers.
 
@@ -75,8 +76,10 @@ mori/
 │   ├── resolve/              # names, modules, scopes
 │   ├── types/                # types, unify, infer, protocols, exhaustiveness
 │   ├── core/                 # Core IR and lowering
-│   └── interp/               # values, evaluator, prelude, scheduler
+│   ├── interp/               # values, evaluator, prelude, scheduler
+│   └── native/               # Nir, reference counting, C emission (Phase 3)
 ├── stdlib/prelude.mori       # stdlib written in Mori where possible
+├── runtime/                  # the C runtime that native binaries link (D0093)
 ├── native/                   # C, C++ or Rust stubs; empty until needed
 ├── examples/                 # the corpus, each with expected output
 ├── docs/
@@ -501,6 +504,15 @@ This milestone builds the backend end to end for programs with one process that 
 - `mori build FILE` writes the C and the runtime to a temporary directory and compiles them with `$CC`, or `cc`. `--emit-c` prints the generated C. A program that uses something the backend lacks gets a diagnostic naming it, never a C compiler error.
 
 **Gate:** fibonacci, loops and levenshtein, and hello, shapes and game-of-life, print the same built as run; their binaries free every block; the sanitizers report nothing; and a program using a missing primitive gets the new diagnostic.
+
+**Gate passed locally 2026-12-16**; done once CI passes on the pushed commits. Deviations and notes:
+- D0093 and D0094 are proposed, for Josh at the gate. D0093 puts the runtime in `runtime/`, C11 with GNU extensions, which CLAUDE.md's rule on native code does not yet allow; `mori` carries its sources and writes them beside the program's C. D0094 records Nir, the value representation, the counting, crashes, the stack, E0108 and the build command's options.
+- `test/cram/build.t` builds the six gate programs with `--check-leaks`, so a block left at the end fails it, and CI runs it a second time with AddressSanitizer and UBSan in `$CFLAGS`. Three larger differential programs, covering records, variants, protocols, closures, `var`s in loops, early returns and `?`, matched under the sanitizers too, but are not committed.
+- Within a closure's code the closure and its captured values are borrowed, and the prim table says which arguments a primitive consumes. Both were needed to keep `a[i] += x` in place. Inferred borrowing of parameters still waits for M14.
+- A crash prints only its innermost place, and stack overflow is the stack's 1 GiB, not D0073's million calls. Both are D0094's.
+- E0108 groups primitives by family: regexes, maps, JSON, time, the network, files, actors. A use inside the standard library or a derived method is reported where the program reached it. Of the 26 corpus programs, hello, shapes and game-of-life build, and chat-room and list-props have nothing to run. Twenty get E0108, mostly for regexes, maps, JSON, `Decimal`, time or actors, which M15 and M17 plan. zlib-crc reaches an internal error while lowering, as it does under `mori run`, until M16 gives `extern` functions code.
+- fibonacci(37) takes 0.15 s built, against 1.97 s in the tuned interpreter. The benchmark gate is M14's.
+- `mori dump native FILE` prints the Nir after counting, for golden tests, and `--emit-c` prints the C. `Run_command.checked` now returns what resolving found, which `mori build` reads to tell the standard library's files apart.
 
 ### M14 · Reuse and the benchmark gate
 

@@ -166,6 +166,9 @@ let return_outside = { id = "E0106"; title = "`return` outside a function or blo
 (* After the M11 review's usability suggestions. *)
 let head_block = { id = "E0107"; title = "a trailing block in the head of `if`, `for` or `match`" }
 
+(* The native backend (M13, D0094). *)
+let not_compiled = { id = "E0108"; title = "something `mori build` cannot compile yet" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -286,6 +289,7 @@ let all =
     eval_function;
     return_outside;
     head_block;
+    not_compiled;
     plain_string_braces;
     unreachable_arm;
     catch_all;

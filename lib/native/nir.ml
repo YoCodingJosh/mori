@@ -1,0 +1,165 @@
+(* Nir, the native backend's IR: Core made first-order, in A-normal form, with every
+   variable bound once, and with reference counting made explicit (D0094).
+
+   It follows Lean's λRC, which Perceus builds on. Every operand is a variable, and
+   control flow is a tree of [If]s, [Switch]es and jumps to join points, each ending in
+   [Return], [Jump] or [Panic]. A Core `var` becomes a fresh variable at each assignment,
+   carried into a join point as one of its parameters, so a loop is a join point that
+   jumps to itself. Closures are lifted to top-level functions, and a local recursive
+   function takes the values it would have captured as extra parameters, so no closure
+   ever refers to itself and no reference cycle can form.
+
+   Lowering makes Nir without [Inc] or [Dec]; Rc inserts them, and Emit writes C. *)
+
+type var = { id : int; name : string }
+(** [name] is the Core variable's, kept so the C reads like the source. *)
+
+type lit =
+  | Int of int64
+  | Sized of Mori_core.Ir.sized * int64
+  | Float of float
+  | Bool of bool
+  | Unit
+  | String of string
+
+(** What a block of values is. *)
+type shape = Con of int  (** a constructor, by its tag *) | Record | Tuple
+
+type expr =
+  | Lit of lit
+  | Make of { shape : shape; args : var list }  (** consumes [args] *)
+  | Proj of { target : var; index : int }  (** borrows [target]; gives its own reference *)
+  | Update of { target : var; index : int; value : var }  (** consumes both *)
+  | Call of { fn : int; args : var list }  (** a known function, by its index; consumes [args] *)
+  | Apply of { closure : var; args : var list }  (** borrows [closure]; consumes [args] *)
+  | Closure of { fn : int; captured : var list }  (** consumes [captured] *)
+  | Fn_value of int  (** a top-level function as a value: a static closure *)
+  | Prim of { prim : Prim_table.entry; args : var list; site : string option }
+  | Global of int  (** a constant's value, computed when first read; gives its own reference *)
+  | Captured of int
+      (** the current closure's captured value: borrowed, valid until the function returns *)
+
+type test = Tag of int | Lit of lit
+
+type body =
+  | Let of var * expr * body
+  | Join of { label : int; params : var list; handler : body; body : body }
+      (** runs [body]; a [Jump] to [label], from [body] or from [handler] itself, runs [handler]
+          with [params] bound to its arguments *)
+  | Jump of { label : int; args : var list }
+      (** label 0 starts the current function again with [args] as its parameters: a self tail call
+          (D0020) *)
+  | If of { cond : var; then_ : body; else_ : body }
+  | Switch of { scrutinee : var; cases : (test * body) list; default : body option }
+  | Return of var
+  | Panic of { message : var; site : string }
+  | Inc of var * body
+  | Dec of var * body
+
+type fn = {
+  index : int;
+  name : string;  (** for the C function's name *)
+  self : var option;  (** a lifted closure's own value, which [Captured] reads from *)
+  params : var list;  (** owned *)
+  body : body;
+}
+
+type global = { gindex : int; gname : string; init : int  (** the function computing it *) }
+
+type program = {
+  fns : fn list;  (** by [index] *)
+  globals : global list;
+  entry : int;  (** the function that runs the program *)
+}
+
+(** {1 Variables} *)
+
+module Vars = Set.Make (Int)
+
+(** The variables [e] uses, each as often as it appears. *)
+let expr_vars (e : expr) =
+  match e with
+  | Lit _ -> []
+  | Make { args; _ } | Call { args; _ } | Prim { args; _ } -> args
+  | Proj { target; _ } -> [ target ]
+  | Update { target; value; _ } -> [ target; value ]
+  | Apply { closure; args } -> closure :: args
+  | Closure { captured; _ } -> captured
+  | Fn_value _ | Global _ | Captured _ -> []
+
+(** {1 Printing}
+
+    For `mori dump native` and its golden tests. *)
+
+let var_name (v : var) = Printf.sprintf "%s/%d" v.name v.id
+let vars vs = String.concat " " (List.map var_name vs)
+
+let lit_text (l : lit) =
+  match l with
+  | Int n -> Int64.to_string n
+  | Sized (_, n) -> Int64.to_string n
+  | Float f -> Printf.sprintf "%h" f
+  | Bool b -> string_of_bool b
+  | Unit -> "()"
+  | String s -> Printf.sprintf "%S" s
+
+let shape_text = function
+  | Con tag -> Printf.sprintf "con#%d" tag
+  | Record -> "record"
+  | Tuple -> "tuple"
+
+(* A form in parentheses: its head, then each argument after a space. *)
+let form head args = "(" ^ String.concat " " (head :: List.map var_name args) ^ ")"
+
+let expr_text (e : expr) =
+  match e with
+  | Lit l -> lit_text l
+  | Make { shape; args } -> form (shape_text shape) args
+  | Proj { target; index } -> Printf.sprintf "%s.%d" (var_name target) index
+  | Update { target; index; value } ->
+      Printf.sprintf "(update %s.%d %s)" (var_name target) index (var_name value)
+  | Call { fn; args } -> form (Printf.sprintf "call f%d" fn) args
+  | Apply { closure; args } -> form "apply" (closure :: args)
+  | Closure { fn; captured } -> form (Printf.sprintf "closure f%d" fn) captured
+  | Fn_value fn -> Printf.sprintf "(fn f%d)" fn
+  | Prim { prim; args; site = _ } -> form ("%" ^ prim.name) args
+  | Global g -> Printf.sprintf "(global g%d)" g
+  | Captured i -> Printf.sprintf "(captured %d)" i
+
+let test_text (t : test) = match t with Tag t -> Printf.sprintf "#%d" t | Lit l -> lit_text l
+
+let rec body_text indent b =
+  let pad = String.make indent ' ' in
+  let line fmt = Printf.ksprintf (fun s -> pad ^ s ^ "\n") fmt in
+  match b with
+  | Let (x, e, rest) -> line "let %s = %s" (var_name x) (expr_text e) ^ body_text indent rest
+  | Join { label; params; handler; body } ->
+      body_text indent body
+      ^ line "join L%d(%s):" label (vars params)
+      ^ body_text (indent + 2) handler
+  | Jump { label; args } -> line "jump L%d(%s)" label (vars args)
+  | If { cond; then_; else_ } ->
+      line "if %s:" (var_name cond)
+      ^ body_text (indent + 2) then_
+      ^ line "else:"
+      ^ body_text (indent + 2) else_
+  | Switch { scrutinee; cases; default } -> (
+      line "switch %s:" (var_name scrutinee)
+      ^ String.concat ""
+          (List.map
+             (fun (t, body) -> line "case %s:" (test_text t) ^ body_text (indent + 2) body)
+             cases)
+      ^ match default with Some d -> line "default:" ^ body_text (indent + 2) d | None -> "")
+  | Return x -> line "return %s" (var_name x)
+  | Panic { message; site = _ } -> line "panic %s" (var_name message)
+  | Inc (x, rest) -> line "inc %s" (var_name x) ^ body_text indent rest
+  | Dec (x, rest) -> line "dec %s" (var_name x) ^ body_text indent rest
+
+let fn_text f =
+  let self = match f.self with Some s -> Printf.sprintf "[%s] " (var_name s) | None -> "" in
+  Printf.sprintf "f%d %s(%s%s):\n%s" f.index f.name self (vars f.params) (body_text 2 f.body)
+
+let program_text p =
+  String.concat "\n"
+    (List.map fn_text p.fns
+    @ List.map (fun g -> Printf.sprintf "g%d %s = f%d\n" g.gindex g.gname g.init) p.globals)

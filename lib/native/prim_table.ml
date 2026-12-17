@@ -1,0 +1,110 @@
+(* The primitives `mori build` can compile, each with the runtime's C function that does it
+   (runtime/). A primitive borrows its arguments unless [consumes] says otherwise, and
+   gives back a value of its own. One that can crash takes its call's site, so the crash
+   says where it happened. A program using a primitive not listed here gets E0108 instead
+   of C that will not link (D0094). *)
+
+type consumes = Positions of int list | All
+
+type entry = {
+  name : string;  (** as Core names it: [List.set], [String.concat], [+] *)
+  c : string;  (** the C function *)
+  consumes : consumes;
+  site : bool;  (** whether it takes the call's site, after its arguments *)
+  variadic : bool;  (** whether it takes its arguments as a count and an array *)
+}
+
+let consumed entry i = match entry.consumes with All -> true | Positions ps -> List.mem i ps
+
+let prim ?(consumes = Positions []) ?(site = false) ?(variadic = false) name c =
+  { name; c; consumes; site; variadic }
+
+let sized_types = [ "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64" ]
+
+(* Showing a built-in type: the same text for `show` and `debug`, as Prims.show writes it. *)
+let shows =
+  List.concat_map
+    (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
+    ([ "Int"; "Float"; "Bool"; "Range" ] @ sized_types)
+
+let entries =
+  shows
+  @ List.map (fun t -> prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int") sized_types
+  @ [
+      (* Operators: the checked arithmetic and the comparisons have inline paths for two
+         small Ints (mori.h). *)
+      prim ~site:true "+" "mori_add";
+      prim ~site:true "-" "mori_sub";
+      prim ~site:true "*" "mori_mul";
+      prim ~site:true "/" "mori_div";
+      prim ~site:true "%" "mori_rem";
+      prim ~site:true "**" "mori_pow";
+      prim ~site:true "neg" "mori_neg";
+      prim "not" "mori_not";
+      prim "==" "mori_eq";
+      prim "!=" "mori_ne";
+      prim "<" "mori_lt";
+      prim "<=" "mori_le";
+      prim ">" "mori_gt";
+      prim ">=" "mori_ge";
+      prim "min(_:_:)" "mori_p_min";
+      prim "max(_:_:)" "mori_p_max";
+      (* Numbers. *)
+      prim "Float.sqrt()" "mori_p_float_sqrt";
+      prim "Float.to_fixed(_:)" "mori_p_float_to_fixed";
+      prim "Int.to_float()" "mori_p_int_to_float";
+      (* Text. *)
+      prim "String.show" "mori_p_string_show";
+      prim "String.debug" "mori_p_string_debug";
+      prim "String.concat" ~variadic:true "mori_p_string_concat";
+      prim "String.length()" "mori_p_string_length";
+      prim "String.chars()" "mori_p_string_chars";
+      prim "String.to_int()" "mori_p_string_to_int";
+      prim "String.to_utf8()" "mori_p_string_to_utf8";
+      prim "Bytes.to_list()" "mori_p_bytes_to_list";
+      prim "List[String].join(_:)" "mori_p_list_join";
+      (* A script's scope, standard input and output, and `main`'s error. *)
+      prim "script.print(_:)" "mori_p_script_print";
+      prim "script.env" "mori_p_script_env";
+      prim "script.stdin" "mori_p_script_stdin";
+      prim "Stdio.print(_:)" "mori_p_stdio_print";
+      prim "Stdio.lines()" "mori_p_stdio_lines";
+      prim "main.failed" "mori_p_main_failed";
+      prim "random.Random.string(length:from:)" "mori_p_random_string";
+      (* Lists: those that change a list consume it, so a unique one changes in place. *)
+      prim "List.of" ~consumes:All ~variadic:true "mori_p_list_of";
+      prim "List.index" ~site:true "mori_list_index_fast";
+      prim "List.set" ~consumes:(Positions [ 0; 2 ]) ~site:true "mori_list_set";
+      prim "List.get(_:)" "mori_p_list_get";
+      prim "List.show" "mori_p_list_show";
+      prim "List.debug" "mori_p_list_show";
+      prim "Option.is_some" "mori_p_option_is_some";
+      prim "List.length()" "mori_p_list_length";
+      prim "List.append(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_p_list_append";
+      prim "List.map(_:)" "mori_p_list_map";
+      prim "List.count(_:)" "mori_p_list_count";
+      prim "List.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_list_fold";
+      prim "List.enumerate()" "mori_p_list_enumerate";
+      prim "List.index_of(_:)" "mori_p_list_index_of";
+      prim "List[Int].sum()" ~site:true "mori_p_list_sum_int";
+      prim "List[Float].sum()" "mori_p_list_sum_float";
+      (* Ranges. *)
+      prim "Range.exclusive" "mori_p_range_exclusive";
+      prim "Range.inclusive" "mori_p_range_inclusive";
+      prim "Range.map(_:)" "mori_p_range_map";
+      prim "Range.contains(_:)" "mori_p_range_contains";
+    ]
+
+module Smap = Map.Make (String)
+
+let table = List.fold_left (fun m e -> Smap.add e.name e m) Smap.empty entries
+let find name = Smap.find_opt name table
+
+(** The loop steps Lower emits for a `for` (mori.h). *)
+let iter_empty = prim "iter.empty" "mori_iter_empty"
+
+let iter_first = prim "iter.first" "mori_iter_first"
+let iter_last = prim "iter.last" "mori_iter_last"
+let iter_at = prim "iter.at" "mori_iter_at"
+let iter_succ = prim "iter.succ" "mori_iter_succ"
+let equal = prim "==" "mori_eq"
