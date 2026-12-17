@@ -24,10 +24,8 @@ static mv reserve(mv xs, uint32_t want) {
   }
   mv copy = mori_list_alloc(want);
   MORI_BLOCK(copy)->n = b->n;
-  for (uint32_t i = 0; i < b->n; i++) {
-    MORI_FIELDS(copy)[i] = MORI_FIELDS(xs)[i];
-    mori_dup(MORI_FIELDS(xs)[i]);
-  }
+  if (!mori_copy_values(MORI_FIELDS(copy), MORI_FIELDS(xs), b->n))
+    for (uint32_t i = 0; i < b->n; i++) mori_dup(MORI_FIELDS(xs)[i]);
   mori_drop(xs);
   return copy;
 }
@@ -52,6 +50,11 @@ static int64_t position(mv xs, mv i) {
 _Noreturn static void out_of_bounds(mv xs, mv i, const char *site) {
   mori_crash(site, "index %" PRId64 " is out of bounds for a list of length %" PRIu32,
              mori_int_value(i), mori_length(xs));
+}
+
+void mori_list_out_of_bounds(mv xs, int64_t k, const char *site) {
+  mori_crash(site, "index %" PRId64 " is out of bounds for a list of length %" PRIu32, k,
+             mori_length(xs));
 }
 
 mv mori_list_index(mv xs, mv i, const char *site) {

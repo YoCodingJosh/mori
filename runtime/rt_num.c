@@ -43,6 +43,9 @@ static bool is_kind(mv v, enum mori_kind k) { return mori_is_ptr(v) && MORI_BLOC
 
 _Noreturn static void overflow(const char *site) { mori_crash(site, "integer overflow"); }
 
+void mori_crash_overflow(const char *site) { overflow(site); }
+void mori_crash_division(const char *site) { mori_crash(site, "division by zero"); }
+
 typedef enum { ADD, SUB, MUL, DIV, REM } op;
 
 static int64_t int_op(op o, int64_t a, int64_t b, const char *site) {
@@ -171,6 +174,18 @@ mv mori_neg(mv a, const char *site) {
     return mori_sized_new(which, sized_check(which, -n, site));
   }
   mori_wrong("a number", a);
+}
+
+/* [a ** n] on unboxed Ints, as mori_pow. */
+int64_t mori_ipow(int64_t base, int64_t n, const char *site) {
+  int64_t acc = 1;
+  if (n < 0) mori_crash(site, "negative exponent %" PRId64, n);
+  while (n != 0) {
+    if (n & 1) acc = int_op(MUL, acc, base, site);
+    n = (int64_t)((uint64_t)n >> 1);
+    if (n != 0) base = int_op(MUL, base, base, site);
+  }
+  return acc;
 }
 
 /* [a ** n] by squaring, as Num.pow; a negative exponent crashes. */
@@ -311,6 +326,12 @@ bool mori_equal(mv a, mv b) {
 }
 
 /* {1 Showing} */
+
+mv mori_show_i(int64_t n) {
+  char text[32];
+  int len = snprintf(text, sizeof text, "%" PRId64, n);
+  return mori_string_new(text, (size_t)len);
+}
 
 mv mori_show_int(mv n) {
   char text[32];

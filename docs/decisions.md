@@ -2123,3 +2123,49 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   rather than hang. The table of primitives grows with each Phase 3 milestone. Until
   M14's drop specialization, the C drops values it knows are small `Int`s, which costs a
   test of the tag.
+
+## D0095 · Ints the types know are plain integers in the C
+
+- **Status:** proposed; for Josh at the M14 gate
+- **Context:** M14's gate asks for each CPU benchmark within 3× of its C version. Under
+  D0094 every `Int` is a tagged word, so each `+` tests two tags, untags, adds, checks for
+  overflow and tags again, and each variable holding one is counted, though counting an
+  `Int` does nothing. With that alone, fibonacci ran at 4.4× and levenshtein at 20×.
+  Core's variables carry their types, so the backend knows which ones hold `Int`s.
+- **Decision:**
+  - A new pass, Rep, decides how each Nir variable holds its value. A variable is a C
+    `int64_t` when its Core type is `Int`, or when a literal, arithmetic on `Int`s, a
+    count, a loop position or a call returning an `Int` gives it. A `Bool` or `()` is a
+    tagged word as before, but never counted. Everything else is a tagged word, counted,
+    as D0094 says. A join point's parameter with no type, and a function's result, start
+    unknown and grow to what reaches them, until nothing changes.
+  - An `int64_t` is tagged where a tagged word must hold it: in a block, a closure, a
+    primitive on tagged words, or a call through a closure. It is untagged where it is
+    read back. An `Int` beyond 63 bits becomes its own block when tagged, as before. A
+    function called by name takes and returns `int64_t`s. A closure's code takes and
+    returns tagged words, as `apply` passes them, and a top-level function used as a
+    value gets a small wrapper that converts.
+  - Arithmetic on `int64_t`s checks overflow at 64 bits and crashes with the
+    interpreter's messages: `integer overflow`, `division by zero`, `negative exponent`.
+    Comparisons, `min`, `max`, list reads and writes by an `Int` index, and `show` have
+    unboxed forms. Two values whose type is `String` compare without asking their kind.
+  - A second pass, Simplify, runs before counting. Since `Ord` has no methods, `min` and
+    `max` of `Int`s no longer take a dictionary. It drops a `let` that nothing uses when
+    its expression has no effect. Reading a global has no effect when its initializer
+    only builds values, as a protocol dictionary's does; a constant's initializer could
+    crash. It drops a join point's parameter that nothing reads, and the functions and
+    globals the program no longer reaches.
+  - A crash flushes the output and ends with `_exit(101)`. Nothing a crashed program
+    holds is freed, and the C compiler need not keep alive a value that only code after
+    the crash would have used, so a leak check at a crash, the sanitizer's included,
+    would report noise.
+  - Copying or freeing a list first checks, in one pass without a branch per element,
+    whether any element is a block. When none is, as in a list of `Int`s, the copy is a
+    plain copy and freeing counts nothing.
+- **Consequences:** The C for arithmetic reads like C, and `mori dump native` marks each
+  unboxed variable `:int` and each uncounted immediate `:imm`. Nothing a program prints
+  changes. fibonacci 37 runs at 3.5× its C version and levenshtein at about 3.0×; loops was
+  already within 2×. The C version of fibonacci is faster than plain recursion because gcc
+  rewrites its unchecked `+` with an accumulator. That rewrite needs `+` to be associative
+  without crashing, which checked arithmetic is not. At `-O3` gcc inlines the checked
+  recursion instead, and the built fibonacci runs at 1.5× (see the M14 gate).

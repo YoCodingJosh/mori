@@ -112,3 +112,9 @@ let equal = prim "==" "mori_eq"
 (** `List.index` whose element is only looked at while the list is still held, so it is not counted
     (Borrow). *)
 let index_borrowed = prim ~site:true "List.index (borrowed)" "mori_list_index_borrow"
+
+(** `min` and `max` of two Ints (Simplify), which need no dictionary: `Ord` has no methods, so the
+    ordering is the built-in one. Emit writes them inline. *)
+let int_min = prim "min (Int)" "mori_imin"
+
+let int_max = prim "max (Int)" "mori_imax"

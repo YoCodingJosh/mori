@@ -65,6 +65,8 @@ type ctx = {
   fn_of_global : (int, int) Hashtbl.t;  (** a function definition's index, by its global's id *)
   value_of_global : (int, int) Hashtbl.t;  (** a constant's index, by its global's id *)
   names : (int, string) Hashtbl.t;  (** each Core variable's name, by id *)
+  core_statics : (int, Nir.static) Hashtbl.t;  (** what each Core variable's type says, by id *)
+  statics : (int, Nir.static) Hashtbl.t;  (** what Core's types say of each Nir variable *)
   mutable globals : Nir.global list;
   missing : (string, missed) Hashtbl.t;  (** what the backend lacks, at its first use *)
 }
@@ -73,6 +75,32 @@ let fresh ctx name =
   let id = ctx.next_var in
   ctx.next_var <- id + 1;
   { Nir.id; name }
+
+(* What a Core type says about its values, for Rep and Emit: whether they are `Int`s, never
+   blocks, `String`s, or lists of one of these. *)
+let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
+  let prelude (d : Mori_resolve.Def.t) name = d.name = name && d.module_path = "std/prelude" in
+  match Mori_types.Ty.repr t with
+  | Con (d, []) when prelude d "Int" || prelude d "Int64" -> S_int
+  | Con (d, []) when prelude d "Bool" -> S_immediate
+  | Con (d, []) when prelude d "String" -> S_string
+  | Tuple [] -> S_immediate
+  | Con (d, [ e ]) when prelude d "List" -> S_list (static_of_ty e)
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> S_other
+
+(* Notes what [nv] is known to hold. A variable bound to several Core variables keeps the
+   most that any says, since all of them name its one value. *)
+let note ctx (nv : Nir.var) (s : Nir.static) =
+  match (s, Hashtbl.find_opt ctx.statics nv.id) with
+  | S_other, _ -> ()
+  | (S_int | S_immediate | S_string | S_list _), (None | Some S_other) ->
+      Hashtbl.replace ctx.statics nv.id s
+  | (S_int | S_immediate | S_string | S_list _), Some (S_int | S_immediate | S_string | S_list _) ->
+      ()
+
+(* [copy] holds what [original] does, as a closure's slot holds what it captured. *)
+let note_like ctx (copy : Nir.var) (original : Nir.var) =
+  Option.iter (note ctx copy) (Hashtbl.find_opt ctx.statics original.id)
 
 let fresh_label ctx =
   let l = ctx.next_label in
@@ -132,6 +160,9 @@ let lookup env (v : Ir.var) =
 
 let bind ctx env (v : Ir.var) nv =
   Hashtbl.replace ctx.names v.id v.name;
+  let s = static_of_ty v.ty in
+  Hashtbl.replace ctx.core_statics v.id s;
+  note ctx nv s;
   { env with bind = Ints.add v.id (Value nv) env.bind }
 
 let current env ids =
@@ -144,7 +175,14 @@ let current env ids =
 
 (* Binds each of [ids] to a fresh variable, for a join point's parameters. *)
 let rebind ctx env ids =
-  let vars = List.map (fun id -> fresh ctx (Hashtbl.find ctx.names id)) ids in
+  let vars =
+    List.map
+      (fun id ->
+        let v = fresh ctx (Hashtbl.find ctx.names id) in
+        Option.iter (note ctx v) (Hashtbl.find_opt ctx.core_statics id);
+        v)
+      ids
+  in
   let env =
     List.fold_left2 (fun e id v -> { e with bind = Ints.add id (Value v) e.bind }) env ids vars
   in
@@ -258,9 +296,7 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
       | None, None -> Ice.fail "Lower.conv: global `%s` was never defined" g.gname)
   | Lam { params; body; name } ->
       let outer, inner = capture env (Ir.free_vars e) in
-      let index =
-        lambda ctx ~via:env.via ~name ~captured:(List.length outer) ~inner ~params ~body
-      in
+      let index = lambda ctx ~via:env.via ~name ~outer ~inner ~params ~body in
       let_ ctx env "closure" (Closure { fn = index; captured = outer }) k
   | App { fn; args } -> call ctx env fn args k
   | Prim { prim; args } -> primitive ctx env e prim args k
@@ -403,6 +439,8 @@ and loop ctx env ~var ~collection ~body k =
   let run env ~empty ~first ~last ~element =
     let loop_label = fresh_label ctx and next_label = fresh_label ctx in
     let i = fresh ctx "i" in
+    (* A loop steps through its collection's positions, which are Ints (Eval.loop). *)
+    note ctx i S_int;
     let lenv, loop_params = rebind ctx env carried in
     let nenv, next_params = rebind ctx lenv carried in
     let at_end = fresh ctx "at_end" and succ = fresh ctx "succ" in
@@ -519,7 +557,14 @@ and let_rec ctx env bindings body k =
   in
   List.iter
     (fun ((v : Ir.var), (params, body, name), index) ->
-      let extras = List.map (fun (x : Nir.var) -> fresh ctx x.name) outer in
+      let extras =
+        List.map
+          (fun (x : Nir.var) ->
+            let e = fresh ctx x.name in
+            note_like ctx e x;
+            e)
+          outer
+      in
       let bindings = Ints.union (fun _ a _ -> Some a) (known extras) (inner extras Ints.empty) in
       let fenv =
         { (empty_env ~via:env.via (Some name)) with bind = bindings; self = Some (Self_local v.id) }
@@ -533,14 +578,21 @@ and let_rec ctx env bindings body k =
 and function_ ctx ~index ~name ~self ~env ~leading ~params ~body : Nir.fn =
   let pvars = List.map (fun (v : Ir.var) -> fresh ctx v.name) params in
   let env = List.fold_left2 (fun e v nv -> bind ctx e v nv) env params pvars in
-  { index; name; self; params = leading @ pvars; body = conv ctx env body Tail }
+  { index; name; self; params = leading @ pvars; body = conv ctx env body Tail; returns = Boxed }
 
 (* A lambda lifted to a function of its closure: its captured values are read from the
    closure first, each borrowed for as long as the call lasts. *)
-and lambda ctx ~via ~name ~captured ~inner ~params ~body =
+and lambda ctx ~via ~name ~outer ~inner ~params ~body =
   let index = reserve_fn ctx in
   let self = fresh ctx "self" in
-  let slots = List.init captured (fun i -> fresh ctx (Printf.sprintf "captured%d" i)) in
+  let slots =
+    List.mapi
+      (fun i x ->
+        let slot = fresh ctx (Printf.sprintf "captured%d" i) in
+        note_like ctx slot x;
+        slot)
+      outer
+  in
   let env = { (empty_env ~via (Some name)) with bind = inner slots Ints.empty } in
   let fn = function_ ctx ~index ~name ~self:(Some self) ~env ~leading:[] ~params ~body in
   let rec read i = function
@@ -567,7 +619,8 @@ and wrapper ctx fn =
         | [] -> Nir.Let (result, Call { fn; args = slots @ params }, Return result)
         | v :: rest -> Let (v, Captured i, read (i + 1) rest)
       in
-      define ctx { index; name = "closure"; self = Some self; params; body = read 0 slots };
+      define ctx
+        { index; name = "closure"; self = Some self; params; body = read 0 slots; returns = Boxed };
       index
 
 (** {1 Programs} *)
@@ -661,6 +714,8 @@ let program ~position ~written (p : Ir.program) =
       fn_of_global = Hashtbl.create 64;
       value_of_global = Hashtbl.create 16;
       names = Hashtbl.create 256;
+      core_statics = Hashtbl.create 256;
+      statics = Hashtbl.create 256;
       globals = [];
       missing = Hashtbl.create 8;
     }
@@ -698,6 +753,7 @@ let program ~position ~written (p : Ir.program) =
               self = None;
               params = [];
               body = conv ctx (empty_env ~via None) e Tail;
+              returns = Boxed;
             })
     planned;
   define ctx
@@ -707,6 +763,7 @@ let program ~position ~written (p : Ir.program) =
       self = None;
       params = [];
       body = conv ctx (empty_env ~via:None None) p.main Tail;
+      returns = Boxed;
     };
   if Hashtbl.length ctx.missing > 0 then
     Error
@@ -718,4 +775,11 @@ let program ~position ~written (p : Ir.program) =
         (fun (a : Nir.fn) b -> compare a.index b.index)
         (List.of_seq (Hashtbl.to_seq_values ctx.fns))
     in
-    Ok { Nir.fns; globals = ctx.globals; entry = 0 }
+    Ok
+      {
+        Nir.fns;
+        globals = ctx.globals;
+        entry = 0;
+        statics = Hashtbl.fold Nir.Ints.add ctx.statics Nir.Ints.empty;
+        reps = Nir.Ints.empty;
+      }

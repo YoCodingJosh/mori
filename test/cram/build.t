@@ -147,42 +147,39 @@ A library has no `main` and no statements, so there is nothing to build.
 Rc added. `map` borrows `xs`, so `xs` lives on to `length()`, its last use, and is dropped
 there; each value is dropped after its last use, and none is counted up, as no value here is
 used twice. `ys[0]` is only shown while `ys` is held, so Borrow reads it without counting it,
-and drops `ys` once it has been shown.
+and drops `ys` once it has been shown. An `Int`, such as the length, is a plain integer, marked
+`:int`, which is never counted (Rep).
 
   $ cat > rc.mori <<'MORI'
-  > let xs = [1, 2]
-  > let ys = xs.map { it * 10 }
+  > let xs = ["a", "b"]
+  > let ys = xs.map { "#{it}!" }
   > print("#{xs.length()} #{ys[0]}")
   > MORI
   $ mori dump native rc.mori
   f0 main():
-    let lit/0 = 1
-    let lit/1 = 2
+    let lit/0 = "a"
+    let lit/1 = "b"
     let p/2 = (%List.of lit/0 lit/1)
     let closure/7 = (closure f1)
     let p/8 = (%List.map(_:) p/2 closure/7)
     dec closure/7
-    let p/9 = (%List.length() p/2)
+    let p/9:int = (%List.length() p/2)
     dec p/2
     let p/10 = (%Int.show p/9)
-    dec p/9
     let lit/11 = " "
-    let lit/12 = 0
+    let lit/12:int = 0
     let p/13 = (%List.index (borrowed) p/8 lit/12)
-    dec lit/12
-    let p/14 = (%Int.show p/13)
+    let p/14 = (%String.concat p/10 lit/11 p/13)
     dec p/8
-    let p/15 = (%String.concat p/10 lit/11 p/14)
-    dec p/14
     dec lit/11
     dec p/10
-    let p/16 = (%script.print(_:) p/15)
-    dec p/15
-    return p/16
+    let p/15 = (%script.print(_:) p/14)
+    dec p/14
+    return p/15
   
   f1 block([self/3] it/4):
-    let lit/5 = 10
-    let p/6 = (%* it/4 lit/5)
+    let lit/5 = "!"
+    let p/6 = (%String.concat it/4 lit/5)
     dec lit/5
     dec it/4
     return p/6
@@ -239,6 +236,53 @@ even when the container is read out of another one, is updated, or is let go (Bo
   y,x,z x,y,z
   p r true true
   $ diff run.txt built.txt
+
+A variable whose type is `Int` is a plain 64-bit integer (Rep, D0095), tagged where a list, a
+closure or a generic function holds it. An `Int` beyond 63 bits is a block of its own when
+tagged, and the checked arithmetic crashes where the interpreter's does.
+
+  $ cat > ints.mori <<'MORI'
+  > fn add(_ a: Int, _ b: Int) -> Int { a + b }
+  > fn add_one(_ n: Int) -> Int { n + 1 }
+  > fn pick(_ xs: List[Int], _ i: Int) -> Int { xs[i] }
+  > fn sign(_ n: Int) -> String {
+  >   match n {
+  >     0 -> "zero"
+  >     4611686018427387904 -> "wide"
+  >     _ -> if n < 0 { "negative" } else { "positive" }
+  >   }
+  > }
+  > fn total(_ xs: List[Int]) -> Int {
+  >   var sum = 0
+  >   for x in xs { sum += x }
+  >   sum
+  > }
+  > let big = 4611686018427387903
+  > let wide = big + 1
+  > var xs = [1, big, wide]
+  > xs[0] = wide + 5
+  > print("#{xs[0]} #{xs[1] + 1} #{pick(xs, 2) - 1}")
+  > print("#{sign(0)} #{sign(wide)} #{sign(-wide)} #{sign(3)}")
+  > print("#{add(wide, -wide)} #{min(wide, big)} #{max(-wide, 0)} #{total([wide, -big, 2])}")
+  > let halves = xs.map { it / 2 }
+  > print("#{halves} #{xs.map(add_one)} #{-7 / 2} #{-7 % 2} #{7 % -1} #{2 ** 10} #{(-2) ** 63}")
+  > let n = -9223372036854775807 - 1
+  > print("#{n} #{n / 1} #{n == wide * -2} #{n % -1}")
+  > print("#{total([wide, big, wide])}")
+  > MORI
+  $ mori run ints.mori > run.txt 2>&1
+  [101]
+  $ mori build --check-leaks ints.mori && ./ints > built.txt 2>&1
+  [101]
+  $ cat built.txt
+  4611686018427387909 4611686018427387904 4611686018427387903
+  zero wide negative positive
+  0 4611686018427387903 0 3
+  [2305843009213693954, 2305843009213693951, 2305843009213693952] [4611686018427387910, 4611686018427387904, 4611686018427387905] -3 -1 0 1024 -9223372036854775808
+  -9223372036854775808 -9223372036854775808 true 0
+  crash: integer overflow
+    at ints.mori:13:17 in total(_:)
+  $ head -7 run.txt | diff - built.txt
 
 When the C compiler fails, its own messages come first, then the command that failed.
 

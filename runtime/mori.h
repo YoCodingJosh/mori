@@ -82,6 +82,11 @@ enum mori_handle { MH_FS, MH_NET, MH_CLOCK, MH_RANDOM, MH_STDIO, MH_VARS };
 #define MORI_SMALL_MIN (-((int64_t)1 << 62))
 #define MORI_SMALL_MAX (((int64_t)1 << 62) - 1)
 
+/* Branch hints for the paths generated code nearly always takes, so the compiler lays them
+   out straight. */
+#define MORI_LIKELY(c) __builtin_expect(!!(c), 1)
+#define MORI_UNLIKELY(c) __builtin_expect(!!(c), 0)
+
 static inline bool mori_is_ptr(mv v) { return (v & 3) == 0; }
 static inline bool mori_is_small(mv v) { return (v & 1) != 0; }
 static inline int64_t mori_small_value(mv v) { return (int64_t)v >> 1; }
@@ -104,6 +109,48 @@ static inline void mori_drop(mv v) {
     if (b->rc > 1) b->rc--;
     else if (b->rc == 1) mori_free(b);
   }
+}
+
+/* Whether none of [n] values is a block, so copying or dropping them needs no counting, as
+   for a list of Ints. A block's low bits are 00, so (v | v >> 1) has its low bit clear only
+   for a block. Four values a step, in four chains, without a branch for each: gcc does not
+   vectorize the plain loop at -O2. */
+static inline bool mori_none_are_blocks(const mv *vs, uint32_t n) {
+  mv a = 1, b = 1, c = 1, d = 1;
+  uint32_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    a &= vs[i] | (vs[i] >> 1);
+    b &= vs[i + 1] | (vs[i + 1] >> 1);
+    c &= vs[i + 2] | (vs[i + 2] >> 1);
+    d &= vs[i + 3] | (vs[i + 3] >> 1);
+  }
+  for (; i < n; i++) a &= vs[i] | (vs[i] >> 1);
+  return (a & b & c & d & 1) != 0;
+}
+
+/* Copies [n] values without counting them, and says whether none was a block, in one pass:
+   when one was, the caller counts the copies. */
+static inline bool mori_copy_values(mv *restrict to, const mv *restrict from, uint32_t n) {
+  mv a = 1, b = 1;
+  uint32_t i = 0;
+  for (; i + 2 <= n; i += 2) {
+    mv x = from[i], y = from[i + 1];
+    to[i] = x;
+    to[i + 1] = y;
+    a &= x | (x >> 1);
+    b &= y | (y >> 1);
+  }
+  for (; i < n; i++) {
+    to[i] = from[i];
+    a &= from[i] | (from[i] >> 1);
+  }
+  return (a & b & 1) != 0;
+}
+
+/* [v] with a new reference, as a field read out of a block is when it is kept. */
+static inline mv mori_shared(mv v) {
+  mori_dup(v);
+  return v;
 }
 
 /* Whether the caller holds the only reference, so it may change the block in place. */
@@ -226,10 +273,11 @@ int mori_compare(mv a, mv b);
    ASCII is one static block (rt_text.c), so two of them are equal only as the same block. */
 static inline bool mori_strings_equal(mv a, mv b) {
   const mori_string *x = (const mori_string *)MORI_BLOCK(a), *y = (const mori_string *)MORI_BLOCK(b);
-  if (a == b) return true;
+  /* Lengths first: whether two characters are equal is then a compare without a branch,
+     which matters as their equality is a coin toss. */
   if (x->len != y->len) return false;
-  if (x->len == 1) return x->data[0] == y->data[0];
-  return memcmp(x->data, y->data, x->len) == 0;
+  if (MORI_LIKELY(x->len == 1)) return x->data[0] == y->data[0];
+  return a == b || memcmp(x->data, y->data, x->len) == 0;
 }
 static inline bool mori_both_strings(mv a, mv b) {
   return mori_is_ptr(a) && mori_is_ptr(b) && MORI_BLOCK(a)->kind == MK_STRING &&
@@ -276,6 +324,67 @@ static inline mv mori_max(mv dict, mv a, mv b) {
   return mori_p_max(dict, a, b);
 }
 
+/* {1 Unboxed Ints}
+
+   A variable that the compiler knows holds an `Int` is a plain int64_t (lib/native/rep.ml,
+   D0095). These are its operations, checked as the tagged ones are, and its way in and out
+   of a Mori value: tagged when it fits in 63 bits, else a block of its own. */
+
+_Noreturn __attribute__((cold)) void mori_crash_overflow(const char *site);
+_Noreturn __attribute__((cold)) void mori_crash_division(const char *site);
+
+static inline mv mori_box_int(int64_t n) {
+  if (MORI_LIKELY(n >= MORI_SMALL_MIN && n <= MORI_SMALL_MAX)) return mori_small(n);
+  return mori_int(n);
+}
+/* An Int's value, read without taking the reference. */
+static inline int64_t mori_unbox_int(mv v) {
+  if (MORI_LIKELY(mori_is_small(v))) return mori_small_value(v);
+  return ((const mori_int64 *)(uintptr_t)v)->i;
+}
+/* An Int's value, giving up the reference. */
+static inline int64_t mori_unbox_int_owned(mv v) {
+  int64_t n = mori_unbox_int(v);
+  mori_drop(v);
+  return n;
+}
+
+static inline int64_t mori_iadd(int64_t a, int64_t b, const char *site) {
+  int64_t r;
+  if (__builtin_add_overflow(a, b, &r)) mori_crash_overflow(site);
+  return r;
+}
+static inline int64_t mori_isub(int64_t a, int64_t b, const char *site) {
+  int64_t r;
+  if (__builtin_sub_overflow(a, b, &r)) mori_crash_overflow(site);
+  return r;
+}
+static inline int64_t mori_imul(int64_t a, int64_t b, const char *site) {
+  int64_t r;
+  if (__builtin_mul_overflow(a, b, &r)) mori_crash_overflow(site);
+  return r;
+}
+/* Division truncates, as the interpreter's does. */
+static inline int64_t mori_idiv(int64_t a, int64_t b, const char *site) {
+  if (b == 0) mori_crash_division(site);
+  if (a == INT64_MIN && b == -1) mori_crash_overflow(site);
+  return a / b;
+}
+static inline int64_t mori_irem(int64_t a, int64_t b, const char *site) {
+  if (b == 0) mori_crash_division(site);
+  if (b == -1) return 0;
+  return a % b;
+}
+static inline int64_t mori_ineg(int64_t a, const char *site) {
+  if (a == INT64_MIN) mori_crash_overflow(site);
+  return -a;
+}
+int64_t mori_ipow(int64_t a, int64_t n, const char *site);
+/* `min` and `max` keep the first of two equal values, as the interpreter's do. */
+static inline int64_t mori_imin(int64_t a, int64_t b) { return b < a ? b : a; }
+static inline int64_t mori_imax(int64_t a, int64_t b) { return b > a ? b : a; }
+mv mori_show_i(int64_t n);
+
 /* {1 Lists, ranges and loops} */
 
 static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
@@ -307,6 +416,27 @@ static inline mv mori_list_index_borrow(mv xs, mv i, const char *site) {
 }
 
 mv mori_list_set_slow(mv xs, mv i, mv x, const char *site);
+_Noreturn void mori_list_out_of_bounds(mv xs, int64_t k, const char *site);
+
+/* The same three with an unboxed index, and a read of an element known to be an Int. A
+   negative index is a huge unsigned one, so one compare checks both ends. */
+static inline void mori_list_check(mv xs, int64_t k, const char *site) {
+  if (MORI_UNLIKELY((uint64_t)k >= MORI_BLOCK(xs)->n)) mori_list_out_of_bounds(xs, k, site);
+}
+static inline mv mori_list_index_i(mv xs, int64_t k, const char *site) {
+  mori_list_check(xs, k, site);
+  mv x = MORI_FIELDS(xs)[k];
+  mori_dup(x);
+  return x;
+}
+static inline mv mori_list_index_borrow_i(mv xs, int64_t k, const char *site) {
+  mori_list_check(xs, k, site);
+  return MORI_FIELDS(xs)[k];
+}
+static inline int64_t mori_list_index_int(mv xs, int64_t k, const char *site) {
+  mori_list_check(xs, k, site);
+  return mori_unbox_int(MORI_FIELDS(xs)[k]);
+}
 static inline mv mori_list_set(mv xs, mv i, mv x, const char *site) {
   if (mori_is_small(i) && mori_unique(xs)) {
     int64_t k = mori_small_value(i);
@@ -318,6 +448,16 @@ static inline mv mori_list_set(mv xs, mv i, mv x, const char *site) {
     }
   }
   return mori_list_set_slow(xs, i, x, site);
+}
+static inline mv mori_list_set_i(mv xs, int64_t k, mv x, const char *site) {
+  mori_list_check(xs, k, site);
+  if (MORI_LIKELY(mori_unique(xs))) {
+    mv old = MORI_FIELDS(xs)[k];
+    MORI_FIELDS(xs)[k] = x;
+    mori_drop(old);
+    return xs;
+  }
+  return mori_list_set_slow(xs, mori_small(k), x, site);
 }
 
 /* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's

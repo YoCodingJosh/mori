@@ -10,6 +10,9 @@
    cell keeps until the program ends. A borrowed variable is never decremented, and is
    incremented wherever it is consumed.
 
+   A variable that Rep made a plain `Int`, or a value that is never a block, is not counted at
+   all: Emit tags an `Int` afresh wherever a Mori value must hold it.
+
    The pass works bottom-up. Visiting a node gives back the node with its counting and
    the variables live at its start, each of which it owns (or borrows) on entry and
    consumes by its end. Where a path drops variables that the code before it kept live,
@@ -23,9 +26,14 @@ module Ints = Map.Make (Int)
 type ctx = {
   borrowed : (int, unit) Hashtbl.t;  (** variables that are borrowed, by id *)
   vars : (int, Nir.var) Hashtbl.t;  (** every variable, by id *)
+  reps : Nir.rep Nir.Ints.t;  (** from Rep *)
 }
 
 let borrowed ctx (v : Nir.var) = Hashtbl.mem ctx.borrowed v.id
+
+let counted ctx (v : Nir.var) =
+  match Nir.rep_of ctx.reps v with Boxed -> true | Int | Immediate -> false
+
 let var ctx id = Hashtbl.find ctx.vars id
 let of_list vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)
 
@@ -49,7 +57,9 @@ let consumed (e : Nir.expr) =
 let incs ctx vs times body =
   List.fold_left
     (fun body id ->
-      List.fold_left (fun b _ -> Nir.Inc (var ctx id, b)) body (List.init (times id) Fun.id))
+      let v = var ctx id in
+      let n = if counted ctx v then times id else 0 in
+      List.fold_left (fun b _ -> Nir.Inc (v, b)) body (List.init n Fun.id))
     body (Vars.elements vs)
 
 (* [body] after a [Dec] of each owned variable in [vs]. *)
@@ -57,7 +67,7 @@ let decs ctx vs body =
   Vars.fold
     (fun id body ->
       let v = var ctx id in
-      if borrowed ctx v then body else Nir.Dec (v, body))
+      if borrowed ctx v || not (counted ctx v) then body else Nir.Dec (v, body))
     vs body
 
 (* How many more references than the one it holds each variable needs, where [uses] says how
@@ -101,7 +111,10 @@ let rec visit ctx labels (b : Nir.body) : Nir.body * Vars.t =
   | Let (x, e, rest) ->
       let rest, live_rest = visit ctx labels rest in
       (* A value bound and never used is dropped at once. *)
-      let rest = if Vars.mem x.id live_rest || borrowed ctx x then rest else Nir.Dec (x, rest) in
+      let rest =
+        if Vars.mem x.id live_rest || borrowed ctx x || not (counted ctx x) then rest
+        else Nir.Dec (x, rest)
+      in
       let vars = Nir.expr_vars e in
       let used = of_list vars in
       let uses = consumed e in
@@ -159,7 +172,8 @@ let rec visit ctx labels (b : Nir.body) : Nir.body * Vars.t =
             default = Option.map trim default;
           },
         here )
-  | Return x -> ((if borrowed ctx x then Nir.Inc (x, b) else b), Vars.singleton x.id)
+  | Return x ->
+      ((if borrowed ctx x && counted ctx x then Nir.Inc (x, b) else b), Vars.singleton x.id)
   | Panic { message; _ } -> (b, Vars.singleton message.id)
   | Inc _ | Dec _ -> Ice.fail "Rc.visit: the body already counts references"
 
@@ -190,8 +204,8 @@ let rec collect ctx (b : Nir.body) =
   | Return x | Panic { message = x; _ } | Inc (x, _) | Dec (x, _) -> note x
 
 (** [f] with its reference counting made explicit. *)
-let fn (f : Nir.fn) =
-  let ctx = { borrowed = Hashtbl.create 16; vars = Hashtbl.create 64 } in
+let fn reps (f : Nir.fn) =
+  let ctx = { borrowed = Hashtbl.create 16; vars = Hashtbl.create 64; reps } in
   List.iter (fun (v : Nir.var) -> Hashtbl.replace ctx.vars v.id v) f.params;
   Option.iter
     (fun (s : Nir.var) ->
@@ -203,4 +217,4 @@ let fn (f : Nir.fn) =
   (* A parameter the body never uses is dropped as it starts. *)
   { f with body = decs ctx (Vars.diff (of_list f.params) live_body) body }
 
-let program (p : Nir.program) = { p with fns = List.map fn p.fns }
+let program (p : Nir.program) = { p with fns = List.map (fn p.reps) p.fns }

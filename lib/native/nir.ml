@@ -9,7 +9,8 @@
    function takes the values it would have captured as extra parameters, so no closure
    ever refers to itself and no reference cycle can form.
 
-   Lowering makes Nir without [Inc] or [Dec]; Rc inserts them, and Emit writes C. *)
+   Lowering makes Nir without [Inc] or [Dec]; Rep decides how each variable holds its value,
+   Rc inserts the counts, and Emit writes C. *)
 
 type var = { id : int; name : string }
 (** [name] is the Core variable's, kept so the C reads like the source. *)
@@ -58,21 +59,37 @@ type body =
   | Inc of var * body
   | Dec of var * body
 
+(** What Core's types say about a variable's values, where Lower knows them: an `Int`, a value that
+    is never a block (a `Bool` or `()`), a `String`, or a list of one of these. *)
+type static = S_int | S_immediate | S_string | S_list of static | S_other
+
+(** How a variable holds its value (Rep, D0095): as a Mori value, counted when it is a block; as a
+    plain 64-bit integer, for a value known to be an `Int`; or as a Mori value that is never a
+    block, which needs no counting. *)
+type rep = Boxed | Int | Immediate
+
 type fn = {
   index : int;
   name : string;  (** for the C function's name *)
   self : var option;  (** a lifted closure's own value, which [Captured] reads from *)
   params : var list;  (** owned *)
   body : body;
+  returns : rep;  (** how it gives its result: [Boxed] until Rep decides *)
 }
 
 type global = { gindex : int; gname : string; init : int  (** the function computing it *) }
+
+module Ints = Map.Make (Int)
 
 type program = {
   fns : fn list;  (** by [index] *)
   globals : global list;
   entry : int;  (** the function that runs the program *)
+  statics : static Ints.t;  (** what Core's types say, by variable; [S_other] when absent *)
+  reps : rep Ints.t;  (** each variable's rep, from Rep; [Boxed] when absent *)
 }
+
+let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
 
 (** {1 Variables} *)
 
@@ -131,14 +148,24 @@ let expr_text (e : expr) =
 
 let test_text (t : test) = match t with Tag t -> Printf.sprintf "#%d" t | Lit l -> lit_text l
 
-let rec body_text indent b =
+(* A variable where it is bound, with its rep when that is not [Boxed]. *)
+let binder reps v =
+  match rep_of reps v with
+  | Boxed -> var_name v
+  | Int -> var_name v ^ ":int"
+  | Immediate -> var_name v ^ ":imm"
+
+let binders reps vs = String.concat " " (List.map (binder reps) vs)
+
+let rec body_text reps indent b =
+  let body_text = body_text reps in
   let pad = String.make indent ' ' in
   let line fmt = Printf.ksprintf (fun s -> pad ^ s ^ "\n") fmt in
   match b with
-  | Let (x, e, rest) -> line "let %s = %s" (var_name x) (expr_text e) ^ body_text indent rest
+  | Let (x, e, rest) -> line "let %s = %s" (binder reps x) (expr_text e) ^ body_text indent rest
   | Join { label; params; handler; body } ->
       body_text indent body
-      ^ line "join L%d(%s):" label (vars params)
+      ^ line "join L%d(%s):" label (binders reps params)
       ^ body_text (indent + 2) handler
   | Jump { label; args } -> line "jump L%d(%s)" label (vars args)
   | If { cond; then_; else_ } ->
@@ -158,11 +185,13 @@ let rec body_text indent b =
   | Inc (x, rest) -> line "inc %s" (var_name x) ^ body_text indent rest
   | Dec (x, rest) -> line "dec %s" (var_name x) ^ body_text indent rest
 
-let fn_text f =
+let fn_text reps f =
   let self = match f.self with Some s -> Printf.sprintf "[%s] " (var_name s) | None -> "" in
-  Printf.sprintf "f%d %s(%s%s):\n%s" f.index f.name self (vars f.params) (body_text 2 f.body)
+  let returns = match f.returns with Boxed -> "" | Int -> " -> int" | Immediate -> " -> imm" in
+  Printf.sprintf "f%d %s(%s%s)%s:\n%s" f.index f.name self (binders reps f.params) returns
+    (body_text reps 2 f.body)
 
 let program_text p =
   String.concat "\n"
-    (List.map fn_text p.fns
+    (List.map (fn_text p.reps) p.fns
     @ List.map (fun g -> Printf.sprintf "g%d %s = f%d\n" g.gindex g.gname g.init) p.globals)

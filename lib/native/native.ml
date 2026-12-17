@@ -1,8 +1,8 @@
-(* `mori build`'s compiler: a Core program to C, through Nir (Lower), reference counting
-   (Rc), borrowed reads (Borrow) and C (Emit). The C links against the runtime in runtime/
-   (D0093, D0094). *)
+(* `mori build`'s compiler: a Core program to C, through Nir (Lower), how each variable holds
+   its value (Rep), small rewrites (Simplify), reference counting (Rc), borrowed reads (Borrow)
+   and C (Emit). The C links against the runtime in runtime/ (D0093, D0094, D0095). *)
 
-let counted nir = Borrow.program (Rc.program nir)
+let counted nir = Borrow.program (Rc.program (Simplify.program (Rep.program nir)))
 
 (** The C for [program], whose source is [file], or why it cannot be compiled yet (E0108).
     [position] writes a span as a crash shows it, [file.mori:3:5], and [written] says whether a span

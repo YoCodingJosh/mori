@@ -1,0 +1,242 @@
+(* Rep: how each variable holds its value (D0095). A value known to be an `Int` is a plain
+   64-bit integer in C, so arithmetic on it needs no tags and no counting; a `Bool` or `()`
+   is a Mori value that is never a block, so it needs no counting either. Everything else is
+   a counted Mori value. Emit converts between them where one meets another: a list holds
+   Mori values, so an `Int` going into one is tagged, and one read out of it is untagged.
+
+   What is known comes from two places. Core's types say what a variable bound to a Core
+   variable holds (Lower notes it), and what an expression gives says the rest: a literal,
+   arithmetic on an `Int`, a comparison, a list's length. Arithmetic's operands share one
+   type, so one known `Int` among them makes them all `Int`s.
+
+   A join point's parameter without a type, such as the value an `if` gives, and a
+   function's result are found by iterating: each starts unknown, takes what every jump or
+   return gives it, and the guesses grow until they hold. A guess never shrinks, so this
+   ends. A value still unknown then, which only code that never runs can see, is a Mori
+   value. *)
+
+open Mori_diag
+module Ints = Nir.Ints
+
+type guess = Unknown | Known of Nir.rep
+
+(* The least rep holding both: an `Int` and a `Bool` meet only as Mori values. *)
+let join a b =
+  match (a, b) with
+  | Unknown, x | x, Unknown -> x
+  | Known x, Known y -> if x = y then Known x else Known Boxed
+
+type ctx = {
+  statics : Nir.static Ints.t;
+  returns : (int, guess) Hashtbl.t;  (** each function's result, by index *)
+  joins : (int, guess) Hashtbl.t;  (** each join point parameter without a type, by id *)
+}
+
+let static ctx (v : Nir.var) = Option.value ~default:Nir.S_other (Ints.find_opt v.id ctx.statics)
+
+let typed : Nir.static -> guess option = function
+  | S_int -> Some (Known Int)
+  | S_immediate -> Some (Known Immediate)
+  | S_string | S_list _ | S_other -> None
+
+let element : Nir.static -> guess = function
+  | S_list s -> Option.value ~default:(Known Boxed) (typed s)
+  | S_int | S_immediate | S_string | S_other -> Known Boxed
+
+(** The operands that say whether arithmetic, `min` or `max` works on `Int`s: all of them, since
+    they share one type, except that `*` and `**` go by the first alone, as a `Duration` times an
+    `Int` and a `Float` to an `Int`'s power do. [None] for any other primitive. *)
+let deciding name (args : 'a list) =
+  match (name, args) with
+  | ("+" | "-" | "/" | "%"), _ -> Some args
+  | ("*" | "**" | "neg"), first :: _ -> Some [ first ]
+  | ("min(_:_:)" | "max(_:_:)"), _dict :: operands -> Some operands
+  | _ -> None
+
+(* On `Int`s if any deciding operand is one. *)
+let numeric gs =
+  if List.mem (Known Nir.Int) gs then Known Nir.Int
+  else if List.mem Unknown gs then Unknown
+  else Known Boxed
+
+let comparisons = [ "=="; "!="; "<"; "<="; ">"; ">="; "not" ]
+
+(* Primitives whose result is an `Int` whatever their operands: counts, positions, and a
+   sized integer widened. *)
+let counts =
+  [
+    "List.length()";
+    "String.length()";
+    "List.count(_:)";
+    "List[Int].sum()";
+    "iter.succ";
+    "iter.first";
+    "iter.last";
+  ]
+  @ List.map (fun t -> t ^ ".to_int()") Prim_table.sized_types
+
+let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
+  let name = p.name in
+  (* An operand whose type says `Int` makes the operation an `Int`'s even when it is boxed,
+     as a closure's parameter is. *)
+  let operand v =
+    match static ctx v with
+    | S_int -> Known Nir.Int
+    | S_immediate | S_string | S_list _ | S_other -> guess v
+  in
+  match (deciding name args, args) with
+  | Some operands, _ -> numeric (List.map operand operands)
+  | None, _ when List.mem name comparisons || name = "iter.empty" -> Known Immediate
+  | None, _ when List.mem name counts -> Known Int
+  | None, xs :: _ when name = "List.index" || name = "List.index (borrowed)" || name = "iter.at" ->
+      element (static ctx xs)
+  | None, _ -> Known Boxed
+
+let expr ctx guess (e : Nir.expr) =
+  match e with
+  | Lit (Int _) -> Known Nir.Int
+  | Lit (Bool _ | Unit) -> Known Immediate
+  | Lit (Sized _ | Float _ | String _) -> Known Boxed
+  | Prim { prim = p; args; site = _ } -> prim ctx guess p args
+  | Call { fn; args = _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
+  | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
+      Known Boxed
+
+(* A function called through a closure takes and gives Mori values, as `apply` passes them. *)
+let through_closure (f : Nir.fn) = Option.is_some f.self
+
+let param_guess ctx (f : Nir.fn) v =
+  if through_closure f then Known Nir.Boxed
+  else Option.value ~default:(Known Nir.Boxed) (typed (static ctx v))
+
+(* One pass over [f]: every variable's guess, given the current guesses for join points and
+   results, and whether a jump made a join point's guess grow, when [learn] lets it. *)
+let pass ctx ~learn (f : Nir.fn) =
+  let guesses = Hashtbl.create 64 in
+  List.iter (fun (v : Nir.var) -> Hashtbl.replace guesses v.id (param_guess ctx f v)) f.params;
+  Option.iter (fun (s : Nir.var) -> Hashtbl.replace guesses s.id (Known Nir.Boxed)) f.self;
+  let guess (v : Nir.var) = Option.value ~default:Unknown (Hashtbl.find_opt guesses v.id) in
+  let params = Hashtbl.create 8 in
+  let grew = ref false in
+  let returned = ref Unknown in
+  let set (v : Nir.var) g = Hashtbl.replace guesses v.id g in
+  let join_param (p : Nir.var) =
+    match typed (static ctx p) with
+    | Some g -> set p g
+    | None -> set p (Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id))
+  in
+  let rec visit (b : Nir.body) =
+    match b with
+    | Let (x, e, rest) ->
+        set x (match typed (static ctx x) with Some g -> g | None -> expr ctx guess e);
+        visit rest
+    | Join { label; params = ps; handler; body } ->
+        Hashtbl.replace params label ps;
+        List.iter join_param ps;
+        visit body;
+        visit handler
+    | Jump { label; args } ->
+        if learn && label <> 0 then
+          List.iter2
+            (fun (p : Nir.var) a ->
+              if Option.is_none (typed (static ctx p)) then begin
+                let old = Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id) in
+                let grown = join old (guess a) in
+                if grown <> old then begin
+                  Hashtbl.replace ctx.joins p.id grown;
+                  grew := true
+                end
+              end)
+            (match Hashtbl.find_opt params label with
+            | Some ps -> ps
+            | None -> Ice.fail "Rep.pass: a jump to label %d before its join point" label)
+            args
+    | If { then_; else_; cond = _ } ->
+        visit then_;
+        visit else_
+    | Switch { cases; default; scrutinee = _ } ->
+        List.iter (fun (_, b) -> visit b) cases;
+        Option.iter visit default
+    | Return x -> returned := join !returned (guess x)
+    | Panic _ -> ()
+    | Inc _ | Dec _ -> Ice.fail "Rep.pass: the body already counts references"
+  in
+  visit f.body;
+  (guesses, !returned, !grew)
+
+(* Whether [f]'s result can be decided here: a function called directly, which is not the
+   program itself nor a global's computation, whose results the runtime holds as values. *)
+let decides ~fixed (f : Nir.fn) = (not (through_closure f)) && not (List.mem f.index fixed)
+
+(* What Core's types say of a list's elements holds for one read out of it, which has no Core
+   variable of its own: the character `a[j - 1]` is a `String` when `a` is a `List[String]`. *)
+let read_statics (p : Nir.program) =
+  let element statics (xs : Nir.var) =
+    match Ints.find_opt xs.id statics with
+    | Some (Nir.S_list s) -> Some s
+    | Some (S_int | S_immediate | S_string | S_other) | None -> None
+  in
+  let rec visit statics (b : Nir.body) =
+    match b with
+    | Let (x, Prim { prim; args = xs :: _; site = _ }, rest)
+      when (prim.name = "List.index" || prim.name = "iter.at") && not (Ints.mem x.id statics) -> (
+        match element statics xs with
+        | Some s -> visit (Ints.add x.id s statics) rest
+        | None -> visit statics rest)
+    | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> visit statics rest
+    | Join { handler; body; label = _; params = _ } -> visit (visit statics body) handler
+    | If { then_; else_; cond = _ } -> visit (visit statics then_) else_
+    | Switch { cases; default; scrutinee = _ } ->
+        List.fold_left visit statics (List.map snd cases @ Option.to_list default)
+    | Jump _ | Return _ | Panic _ -> statics
+  in
+  List.fold_left (fun statics (f : Nir.fn) -> visit statics f.body) p.statics p.fns
+
+(** [p] with each variable's rep, and each function's result's. *)
+let program (p : Nir.program) =
+  let p = { p with statics = read_statics p } in
+  let ctx = { statics = p.statics; returns = Hashtbl.create 64; joins = Hashtbl.create 64 } in
+  let fixed = p.entry :: List.map (fun (g : Nir.global) -> g.init) p.globals in
+  List.iter
+    (fun (f : Nir.fn) ->
+      Hashtbl.replace ctx.returns f.index (if decides ~fixed f then Unknown else Known Boxed))
+    p.fns;
+  let rec settle () =
+    let changed =
+      List.fold_left
+        (fun changed (f : Nir.fn) ->
+          let _, returned, grew = pass ctx ~learn:true f in
+          let changed = changed || grew in
+          if decides ~fixed f then begin
+            let old = Hashtbl.find ctx.returns f.index in
+            let grown = join old returned in
+            if grown <> old then Hashtbl.replace ctx.returns f.index grown;
+            changed || grown <> old
+          end
+          else changed)
+        false p.fns
+    in
+    if changed then settle ()
+  in
+  settle ();
+  (* What is still unknown only code that never runs can see. *)
+  let final = function Unknown -> Nir.Boxed | Known r -> r in
+  Hashtbl.filter_map_inplace (fun _ g -> Some (Known (final g))) ctx.returns;
+  Hashtbl.filter_map_inplace (fun _ g -> Some (Known (final g))) ctx.joins;
+  let reps =
+    List.fold_left
+      (fun reps (f : Nir.fn) ->
+        let guesses, _, _ = pass ctx ~learn:false f in
+        Hashtbl.fold
+          (fun id g reps -> match final g with Nir.Boxed -> reps | r -> Ints.add id r reps)
+          guesses reps)
+      Ints.empty p.fns
+  in
+  {
+    p with
+    reps;
+    fns =
+      List.map
+        (fun (f : Nir.fn) -> { f with returns = final (Hashtbl.find ctx.returns f.index) })
+        p.fns;
+  }

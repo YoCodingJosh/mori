@@ -190,10 +190,14 @@ static void drop_inner(mv v) {
 
 static void release(mori_block *b) {
   switch ((enum mori_kind)b->kind) {
+  case MK_LIST:
+    /* A long list of Ints is common, and a pass that finds no block is cheap. */
+    if (mori_none_are_blocks((mv *)(b + 1), b->n)) break;
+    for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
+    break;
   case MK_CON:
   case MK_RECORD:
   case MK_TUPLE:
-  case MK_LIST:
     for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
     break;
   case MK_CLOSURE:
@@ -226,11 +230,15 @@ void mori_free(mori_block *b) {
 
 /* {1 Crashing} */
 
-static void report(const char *site, const char *message) {
+/* Prints a crash and ends the program where it stands. Nothing it holds is freed, and the
+   C compiler need not keep alive what only code after the crash would have used, so no leak
+   check may run: _exit skips the sanitizer's, which runs at exit. */
+_Noreturn static void crash_exit(const char *site, const char *message) {
   fflush(stdout);
   if (site != NULL) fprintf(stderr, "crash: %s\n  at %s\n", message, site);
   else fprintf(stderr, "crash: %s\n", message);
   fflush(stderr);
+  _exit(101);
 }
 
 _Noreturn void mori_crash(const char *site, const char *fmt, ...) {
@@ -239,13 +247,11 @@ _Noreturn void mori_crash(const char *site, const char *fmt, ...) {
   va_start(args, fmt);
   vsnprintf(message, sizeof message, fmt, args);
   va_end(args);
-  report(site, message);
-  exit(101);
+  crash_exit(site, message);
 }
 
 _Noreturn void mori_panic(mv message, const char *site) {
-  report(site, MORI_STRING(message)->data);
-  exit(101);
+  crash_exit(site, MORI_STRING(message)->data);
 }
 
 /* {1 Globals} */
