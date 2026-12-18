@@ -1,9 +1,10 @@
 # Benchmarks
 
-Ports of the three CPU benchmarks in
-[bddicken/languages](https://github.com/bddicken/languages), written as its original
-("legacy") Python versions are: the input comes as command-line arguments and the result
-is printed. Four more measure [the runtime's own work](#the-runtimes-own-work).
+The three CPU benchmarks follow the original ("legacy") programs in
+[bddicken/languages](https://github.com/bddicken/languages). Each reads command-line
+arguments and prints its result. The [language comparison](#comparing-languages) runs
+both Mori modes, Ruby, Python, Go and C on the same inputs. Four more benchmarks
+measure [the runtime's own work](#the-runtimes-own-work).
 The [macOS results](#macos-on-apple-silicon) cover both groups.
 
 - `fibonacci.mori N`: the sum of `fibonacci(i)` for `1 <= i < N`, by naive recursion.
@@ -11,11 +12,11 @@ The [macOS results](#macos-on-apple-silicon) cover both groups.
   (100,000) of one list element, plus a random offset. `Random` draws only strings, so the
   offset is made from a random string's bytes.
 - `levenshtein.mori WORD...`: the least edit distance between any two words, and the
-  number of pairs compared. Save the upstream
-  [word list](https://raw.githubusercontent.com/bddicken/languages/main/levenshtein/input.txt)
-  as `input.txt` for the command below.
+  number of ordered pairs compared. Save the upstream
+  [word list](https://raw.githubusercontent.com/bddicken/languages/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/input.txt)
+  as `input.txt` for the commands below.
 
-test/cram/bench.t runs each on a small input so they keep working.
+`test/cram/bench.t` runs the Mori programs on small inputs.
 
 ## Running
 
@@ -27,10 +28,60 @@ dune build --profile release
 ./_build/default/bin/main.exe run bench/levenshtein.mori $(cat input.txt)
 ```
 
-## Results
+## Comparing languages
+
+From the repository root, run the small checks or pass the 88-word file to time all
+six inputs. The comparison uses `cc`, Python 3, Ruby 2.6+ and Go 1.21+. Only the
+comparison needs Ruby, Go and Python.
+
+```sh
+dune build --profile release
+python3 bench/compare.py             # check outputs in all six columns
+python3 bench/compare.py input.txt   # time each input three times
+```
+
+The script builds the binaries in a temporary directory before timing. Each measurement
+includes process startup. It checks every result, allowing for the random offset in
+`loops`. With one outer iteration the offset is always zero.
+
+The [Ruby](ruby/), [Go](go/) and [Python](python/) versions also run independently.
+They take the same arguments as Mori.
+
+```sh
+ruby bench/ruby/fibonacci.rb 37
+go build -o fibonacci-go bench/go/fibonacci/main.go
+./fibonacci-go 37
+```
+
+These ports follow the [legacy programs](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc)
+in each benchmark's `ruby/code.rb`, `go/code.go` and `py/code.py`. All three accept
+the loop sizes above and swap two rows in `levenshtein` as the [C version](c/levenshtein.c)
+does. The earlier Python runs below copied a row element by element. The word list
+is ASCII, so comparing bytes in C gives the same distances as comparing characters.
+
+Wall-clock seconds, best of three, on a Ryzen AI MAX+ 395 running x86-64 Linux.
+Mori at `6b35844` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1 compiled
+Mori's output at `-O3` and the C programs at `-O2`. The other columns used CPython
+3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11.
+
+| Benchmark   | Input               | `mori run` | Python |   Ruby | `mori build` |      C |     Go |
+| ----------- | ------------------- | ---------: | -----: | -----: | -----------: | -----: | -----: |
+| fibonacci   | 37                  |       2.06 |   2.59 |   2.12 |       0.0523 | 0.0361 | 0.1273 |
+| loops       | 40, 100 × 100,000   |      0.430 |  0.302 |  0.366 |       0.0156 | 0.0158 | 0.0156 |
+| loops       | 40, 1,000 × 10,000  |      0.451 |  0.293 |  0.363 |       0.0150 | 0.0145 | 0.0151 |
+| loops       | 40, 10,000 × 1,000  |      0.564 |  0.284 |  0.367 |       0.0153 | 0.0145 | 0.0152 |
+| levenshtein | First 60 words      |      0.651 |  0.505 |  0.643 |       0.0157 | 0.0067 | 0.0127 |
+| levenshtein | All 88 words        |      43.79 |  41.20 |  37.55 |        0.775 |  0.361 |  0.640 |
+
+On fibonacci the interpreter finished within 3% of Ruby, and the built program took
+about 41% of Go's time. On the full word list Ruby beat the interpreter and Go beat
+the built program. All six versions found a minimum distance of 7 over 7,656 ordered
+pairs.
+
+## Interpreter results at M7 and after tuning
 
 Wall-clock seconds on one Linux machine, the best of three, against CPython 3.14 running
-the repository's Python versions, with `loops.py` changed to take the same sizes. Compare
+the upstream Python versions, with `loops.py` changed to take the same sizes. Compare
 the ratios rather than the numbers, which vary by about 5% from run to run. The first
 column is from the M7 gate; the second is after lists and maps became persistent; the
 third is after the evaluator was tuned, as described below. Python was timed again with
