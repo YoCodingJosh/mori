@@ -45,6 +45,7 @@ enum mori_kind {
   MK_SIZED,     /* a sized integer such as UInt8; `aux` says which */
   MK_RANGE,     /* `aux` is 1 for `a..=b` and 0 for `a..<b` */
   MK_HANDLE,    /* a capability; `tag` says which */
+  MK_MAP,       /* a map, in rt_map.c; `n` is its count of entries */
 };
 
 typedef struct mori_block {
@@ -303,6 +304,9 @@ static inline mv mori_mul(mv a, mv b, const char *site) {
 
 bool mori_equal(mv a, mv b);
 int mori_compare(mv a, mv b);
+/* The order of a map's keys, as the interpreter's Compare.key: `mori_compare`, except that
+   two Floats equal by `==` are one key. */
+int mori_compare_keys(mv a, mv b);
 
 /* Two strings, as `==` compares them: the same block, or the same bytes. A character of
    ASCII is one static block (rt_text.c), so two of them are equal only as the same block. */

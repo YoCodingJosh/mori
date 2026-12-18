@@ -32,6 +32,18 @@ void mori_buffer_add(mori_buffer *b, const char *data, size_t len);
 static inline void mori_buffer_text(mori_buffer *b, mv s) { mori_buffer_add(b, mori_text(s), mori_text_len(s)); }
 mv mori_buffer_string(mori_buffer *b);
 
+/* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries by position,
+   and what equality, order and freeing need. */
+uint64_t mori_hash(mv v);
+mv mori_map_new(void);
+uint32_t mori_map_length(mv m);
+mv mori_map_key(mv m, uint32_t i);
+mv mori_map_value(mv m, uint32_t i);
+mv mori_map_find(mv m, mv k);
+bool mori_map_equal(mv a, mv b);
+int mori_map_compare(mv a, mv b, bool keys);
+void mori_map_release(mori_block *b, void (*drop)(mv));
+
 /* Text for an Int or a Float, as `show` writes it. */
 mv mori_show_int(mv n);
 mv mori_show_float_value(double f);

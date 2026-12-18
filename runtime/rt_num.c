@@ -28,6 +28,7 @@ static const char *kind_name(mv v) {
   case MK_SIZED: return "a sized integer";
   case MK_RANGE: return "a Range";
   case MK_HANDLE: return "a capability";
+  case MK_MAP: return "a Map";
   }
   return "an unknown value";
 }
@@ -236,17 +237,21 @@ static bool range_ends(mv r, int64_t *first, int64_t *last) {
   return g->start < g->stop;
 }
 
+static int compare(mv a, mv b, bool keys);
+
 /* Lexicographic over the values after a block's header, a shorter prefix first. */
-static int compare_fields(mv a, mv b) {
+static int compare_fields(mv a, mv b, bool keys) {
   uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
   for (uint32_t i = 0; i < n && i < m; i++) {
-    int c = mori_compare(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i]);
+    int c = compare(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i], keys);
     if (c != 0) return c;
   }
   return compare_ints(n, m);
 }
 
-int mori_compare(mv a, mv b) {
+/* As Compare.order: with [keys], two Floats equal by `==` are the same, so a map's index
+   agrees with equality on 0.0 and -0.0. */
+static int compare(mv a, mv b, bool keys) {
   if (is_int(a) && is_int(b)) return compare_ints(mori_int_value(a), mori_int_value(b));
   if (!mori_is_ptr(a) || !mori_is_ptr(b)) {
     /* Unit, or Bools: false orders first, as OCaml's Bool.compare. */
@@ -256,16 +261,19 @@ int mori_compare(mv a, mv b) {
   switch ((enum mori_kind)x->kind) {
   case MK_CON:
     if (x->tag != y->tag) return compare_ints(x->tag, y->tag);
-    return compare_fields(a, b);
+    return compare_fields(a, b, keys);
   case MK_RECORD:
   case MK_TUPLE:
   case MK_LIST:
-    return compare_fields(a, b);
+    return compare_fields(a, b, keys);
   case MK_STRING:
   case MK_BYTES:
     return compare_text(a, b);
-  case MK_FLOAT:
-    return total_float(mori_float_value(a), mori_float_value(b));
+  case MK_FLOAT: {
+    double p = mori_float_value(a), q = mori_float_value(b);
+    if (keys && p == q) return 0;
+    return total_float(p, q);
+  }
   case MK_SIZED: {
     int64_t p = ((mori_int64 *)(uintptr_t)a)->i, q = ((mori_int64 *)(uintptr_t)b)->i;
     if (x->aux == MS_U64) return ((uint64_t)p > (uint64_t)q) - ((uint64_t)p < (uint64_t)q);
@@ -279,6 +287,8 @@ int mori_compare(mv a, mv b) {
     if (f1 != f2) return compare_ints(f1, f2);
     return compare_ints(l1, l2);
   }
+  case MK_MAP:
+    return mori_map_compare(a, b, keys);
   case MK_HANDLE:
     return compare_ints(x->tag, y->tag);
   case MK_WIDE:
@@ -287,6 +297,9 @@ int mori_compare(mv a, mv b) {
   }
   mori_wrong("values that compare", a);
 }
+
+int mori_compare(mv a, mv b) { return compare(a, b, false); }
+int mori_compare_keys(mv a, mv b) { return compare(a, b, true); }
 
 bool mori_equal(mv a, mv b) {
   if (mori_is_small(a) || mori_is_small(b)) return a == b;
@@ -315,6 +328,8 @@ bool mori_equal(mv a, mv b) {
            memcmp(mori_text(a), mori_text(b), mori_text_len(a)) == 0;
   case MK_FLOAT:
     return mori_float_value(a) == mori_float_value(b);
+  case MK_MAP:
+    return mori_map_equal(a, b);
   case MK_WIDE:
   case MK_SIZED:
   case MK_RANGE:

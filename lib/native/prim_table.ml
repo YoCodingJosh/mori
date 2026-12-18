@@ -143,6 +143,20 @@ let entries =
       prim "List[List[T]].flatten()" "mori_p_list_flatten";
       prim "List.remove(at:)" ~consumes:(Positions [ 0 ]) ~site:true "mori_p_list_remove_at";
       prim "List.sorted_by(_:)" "mori_p_list_sorted_by";
+      prim "List.group_by(_:)" "mori_p_list_group_by";
+      (* Maps: those that change a map consume it, so a unique one changes in place. *)
+      prim "Map.of" ~consumes:All ~variadic:true "mori_p_map_of";
+      prim "Map.index" ~site:true "mori_p_map_index";
+      prim "Map.set" ~consumes:All "mori_p_map_set";
+      prim "Map.from_list(_:)" "mori_p_map_from_list";
+      prim "Map.length()" "mori_p_map_length";
+      prim "Map.get(_:)" "mori_p_map_get";
+      prim "Map.keys()" "mori_p_map_keys";
+      prim "Map.values()" "mori_p_map_values";
+      prim "Map.entries()" "mori_p_map_entries";
+      prim "Map.remove(_:)" ~consumes:(Positions [ 0 ]) "mori_p_map_remove";
+      prim "Map.show" "mori_p_map_show";
+      prim "Map.debug" "mori_p_map_show";
       (* Ranges. *)
       prim "Range.exclusive" "mori_p_range_exclusive";
       prim "Range.inclusive" "mori_p_range_inclusive";

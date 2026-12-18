@@ -100,4 +100,18 @@ mv mori_p_range_filter(mv r, mv f);
 mv mori_p_range_fold(mv r, mv init, mv f);
 mv mori_p_range_to_list(mv r);
 
+/* Maps (rt_map.c). */
+mv mori_p_map_of(uint32_t n, const mv *kvs);
+mv mori_p_map_index(mv m, mv k, const char *site);
+mv mori_p_map_set(mv m, mv k, mv x);
+mv mori_p_map_from_list(mv pairs);
+mv mori_p_map_length(mv m);
+mv mori_p_map_get(mv m, mv k);
+mv mori_p_map_keys(mv m);
+mv mori_p_map_values(mv m);
+mv mori_p_map_entries(mv m);
+mv mori_p_map_remove(mv m, mv k);
+mv mori_p_map_show(mv kdict, mv vdict, mv m);
+mv mori_p_list_group_by(mv dict, mv xs, mv key);
+
 #endif

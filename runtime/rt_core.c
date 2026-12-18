@@ -204,6 +204,9 @@ static void release(mori_block *b) {
     /* The first field is the code. */
     for (uint32_t i = 1; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
     break;
+  case MK_MAP:
+    mori_map_release(b, drop_inner);
+    break;
   case MK_STRING:
   case MK_BYTES:
   case MK_FLOAT:
