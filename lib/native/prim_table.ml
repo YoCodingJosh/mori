@@ -27,9 +27,19 @@ let shows =
     (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
     ([ "Int"; "Float"; "Bool"; "Range" ] @ sized_types)
 
+(* Each sized type's conversions; an Int64 is an Int at run time. *)
+let sized_methods =
+  List.concat_map
+    (fun t ->
+      [
+        prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int";
+        prim (t ^ ".to_float()") "mori_p_sized_to_float";
+        prim (t ^ ".wrapping_add(_:)") "mori_p_sized_wrapping_add";
+      ])
+    sized_types
+
 let entries =
-  shows
-  @ List.map (fun t -> prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int") sized_types
+  shows @ sized_methods
   @ [
       (* Operators: the checked arithmetic and the comparisons have inline paths for two
          small Ints (mori.h). *)
@@ -63,12 +73,39 @@ let entries =
       prim "String.to_utf8()" "mori_p_string_to_utf8";
       prim "Bytes.to_list()" "mori_p_bytes_to_list";
       prim "List[String].join(_:)" "mori_p_list_join";
+      prim "String.trim()" "mori_p_string_trim";
+      prim "String.trim_end()" "mori_p_string_trim_end";
+      prim "String.lower()" "mori_p_string_lower";
+      prim "String.upper()" "mori_p_string_upper";
+      prim "String.capitalized()" "mori_p_string_capitalized";
+      prim "String.take(_:)" "mori_p_string_take";
+      prim "String.drop_last(_:)" "mori_p_string_drop_last";
+      prim "String.starts_with(_:)" "mori_p_string_starts_with";
+      prim "String.ends_with(_:)" "mori_p_string_ends_with";
+      prim "String.repeat(_:)" "mori_p_string_repeat";
+      prim "String.split(_:)" "mori_p_string_split";
+      prim "String.replace(_:with:)" "mori_p_string_replace";
+      prim "String.lines()" "mori_p_string_lines";
+      prim "String.to_float()" "mori_p_string_to_float";
+      prim "String.from_utf8(_:)" "mori_p_string_from_utf8";
+      (* Bytes. *)
+      prim "Bytes.length()" "mori_p_bytes_length";
+      prim "Bytes.take(_:)" "mori_p_bytes_take";
+      prim "Bytes.to_hex()" "mori_p_bytes_to_hex";
+      prim "Bytes.from_hex(_:)" "mori_p_bytes_from_hex";
+      prim "Bytes.show" "mori_p_bytes_show";
+      prim "Bytes.debug" "mori_p_bytes_show";
+      (* Showing. *)
+      prim "Tuple.show" ~variadic:true "mori_p_tuple_show";
+      prim "Tuple.debug" ~variadic:true "mori_p_tuple_show";
+      prim "dbg(_:)" "mori_p_dbg";
       (* A script's scope, standard input and output, and `main`'s error. *)
       prim "script.print(_:)" "mori_p_script_print";
       prim "script.env" "mori_p_script_env";
       prim "script.stdin" "mori_p_script_stdin";
       prim "Stdio.print(_:)" "mori_p_stdio_print";
       prim "Stdio.lines()" "mori_p_stdio_lines";
+      prim "Stdio.read_all()" "mori_p_stdio_read_all";
       prim "main.failed" "mori_p_main_failed";
       prim "random.Random.string(length:from:)" "mori_p_random_string";
       (* Lists: those that change a list consume it, so a unique one changes in place. *)
@@ -88,11 +125,32 @@ let entries =
       prim "List.index_of(_:)" "mori_p_list_index_of";
       prim "List[Int].sum()" ~site:true "mori_p_list_sum_int";
       prim "List[Float].sum()" "mori_p_list_sum_float";
+      prim "List.take(_:)" "mori_p_list_take";
+      prim "List.drop(_:)" "mori_p_list_drop";
+      prim "List.drop_last(_:)" "mori_p_list_drop_last";
+      prim "List.reversed()" "mori_p_list_reversed";
+      prim "List.last()" "mori_p_list_last";
+      prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_p_list_appended";
+      prim "List.filter(_:)" "mori_p_list_filter";
+      prim "List.filter_map(_:)" "mori_p_list_filter_map";
+      prim "List.find(_:)" "mori_p_list_find";
+      prim "List.all(_:)" "mori_p_list_all";
+      prim "List.any(_:)" "mori_p_list_any";
+      prim "List.zip(_:)" "mori_p_list_zip";
+      prim "List.contains(_:)" "mori_p_list_contains";
+      prim "List.max()" "mori_p_list_max";
+      prim "List.min()" "mori_p_list_min";
+      prim "List[List[T]].flatten()" "mori_p_list_flatten";
+      prim "List.remove(at:)" ~consumes:(Positions [ 0 ]) ~site:true "mori_p_list_remove_at";
+      prim "List.sorted_by(_:)" "mori_p_list_sorted_by";
       (* Ranges. *)
       prim "Range.exclusive" "mori_p_range_exclusive";
       prim "Range.inclusive" "mori_p_range_inclusive";
       prim "Range.map(_:)" "mori_p_range_map";
       prim "Range.contains(_:)" "mori_p_range_contains";
+      prim "Range.filter(_:)" "mori_p_range_filter";
+      prim "Range.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_range_fold";
+      prim "Range.to_list()" "mori_p_range_to_list";
     ]
 
 module Smap = Map.Make (String)

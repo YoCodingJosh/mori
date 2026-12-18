@@ -35,7 +35,7 @@ jobs:
       - run: opam exec -- dune exec mori -- check examples/*.mori examples/lib/*.mori
 
       # The M13 gate: built programs free every block, and AddressSanitizer and UBSan report
-      # nothing. build.t depends on CFLAGS, so this runs it again with them (D0094).
-      - run: opam exec -- dune build @test/cram/build
+      # nothing. The build tests depend on CFLAGS, so this runs them again with them (D0094).
+      - run: opam exec -- dune build @test/cram/build @test/cram/build-text
         env:
           CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer

@@ -147,6 +147,196 @@ mv mori_p_string_to_int(mv s) {
 
 mv mori_p_string_to_utf8(mv s) { return mori_bytes_new(mori_text(s), mori_text_len(s)); }
 
+/* [s] itself when [from] to [to] is all of it, as most trims find, else a copy of that part. */
+static mv substring(mv s, size_t from, size_t to) {
+  if (from == 0 && to == mori_text_len(s)) {
+    mori_dup(s);
+    return s;
+  }
+  return mori_string_new(mori_text(s) + from, to - from);
+}
+
+/* OCaml's String.trim, which the interpreter calls, takes a form feed as space too. */
+static bool trim_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
+static bool end_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+mv mori_p_string_trim(mv s) {
+  const char *t = mori_text(s);
+  size_t from = 0, to = mori_text_len(s);
+  while (from < to && trim_space(t[from])) from++;
+  while (to > from && trim_space(t[to - 1])) to--;
+  return substring(s, from, to);
+}
+
+mv mori_p_string_trim_end(mv s) {
+  const char *t = mori_text(s);
+  size_t to = mori_text_len(s);
+  while (to > 0 && end_space(t[to - 1])) to--;
+  return substring(s, 0, to);
+}
+
+/* ASCII letters only, as the interpreter's String.lowercase_ascii and its kin. */
+static mv map_bytes(mv s, char (*f)(char), size_t limit) {
+  size_t n = mori_text_len(s);
+  mv r = mori_string_new(mori_text(s), n);
+  char *d = MORI_STRING(r)->data;
+  for (size_t i = 0; i < n && i < limit; i++) d[i] = f(d[i]);
+  return r;
+}
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+static char upper(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
+mv mori_p_string_lower(mv s) { return map_bytes(s, lower, SIZE_MAX); }
+mv mori_p_string_upper(mv s) { return map_bytes(s, upper, SIZE_MAX); }
+mv mori_p_string_capitalized(mv s) { return map_bytes(s, upper, 1); }
+
+/* The byte where scalar value [k] starts, counting from 0, or the length when there are no
+   more than [k]. */
+static size_t scalar_offset(mv s, int64_t k) {
+  const char *t = mori_text(s);
+  size_t len = mori_text_len(s);
+  for (size_t i = 0; i < len; i++)
+    if (scalar_start(t[i]) && k-- == 0) return i;
+  return len;
+}
+
+static int64_t scalar_count(mv s) {
+  int64_t n = 0;
+  const char *t = mori_text(s);
+  for (size_t i = 0; i < mori_text_len(s); i++) n += scalar_start(t[i]);
+  return n;
+}
+
+mv mori_p_string_take(mv s, mv count) {
+  int64_t k = mori_int_value(count);
+  if (k <= 0) return mori_string_new("", 0);
+  return substring(s, 0, scalar_offset(s, k));
+}
+
+mv mori_p_string_drop_last(mv s, mv count) {
+  int64_t k = mori_int_value(count), n = scalar_count(s);
+  if (k <= 0) return substring(s, 0, mori_text_len(s));
+  if (k >= n) return mori_string_new("", 0);
+  return substring(s, 0, scalar_offset(s, n - k));
+}
+
+static bool has_at(mv s, size_t at, mv part) {
+  size_t n = mori_text_len(part);
+  return at + n <= mori_text_len(s) && memcmp(mori_text(s) + at, mori_text(part), n) == 0;
+}
+
+mv mori_p_string_starts_with(mv s, mv prefix) { return MORI_BOOL(has_at(s, 0, prefix)); }
+
+mv mori_p_string_ends_with(mv s, mv suffix) {
+  size_t n = mori_text_len(s), m = mori_text_len(suffix);
+  return MORI_BOOL(m <= n && has_at(s, n - m, suffix));
+}
+
+mv mori_p_string_repeat(mv s, mv count) {
+  int64_t k = mori_int_value(count);
+  size_t n = mori_text_len(s);
+  if (k <= 0 || n == 0) return mori_string_new("", 0);
+  if ((uint64_t)k > SIZE_MAX / 2 / n) mori_crash(NULL, "out of memory");
+  mv r = mori_string_alloc(n * (size_t)k);
+  for (int64_t i = 0; i < k; i++) memcpy(MORI_STRING(r)->data + (size_t)i * n, mori_text(s), n);
+  return r;
+}
+
+/* The pieces of [s] between the places [sep], which is not empty, occurs, left to right
+   without overlapping, as Prims.split. */
+static mv split_on(mv s, mv sep) {
+  size_t len = mori_text_len(s), n = mori_text_len(sep), start = 0, i = 0;
+  mv parts = mori_list_new(0);
+  while (i + n <= len) {
+    if (has_at(s, i, sep)) {
+      parts = mori_list_push(parts, mori_string_new(mori_text(s) + start, i - start));
+      i += n;
+      start = i;
+    } else
+      i++;
+  }
+  return mori_list_push(parts, mori_string_new(mori_text(s) + start, len - start));
+}
+
+mv mori_p_string_split(mv s, mv sep) {
+  if (mori_text_len(sep) == 0) return mori_p_string_chars(s);
+  return split_on(s, sep);
+}
+
+mv mori_p_string_replace(mv s, mv target, mv replacement) {
+  if (mori_text_len(target) == 0) return substring(s, 0, mori_text_len(s));
+  mv parts = split_on(s, target);
+  mv r = mori_p_list_join(parts, replacement);
+  mori_drop(parts);
+  return r;
+}
+
+/* The lines of [t], without their line ends, as Rt.lines: "\r\n" ends a line as "\n"
+   does, and a last line without a newline counts. */
+static mv lines_of(const char *text, size_t len) {
+  mv lines = mori_list_new(0);
+  size_t start = 0;
+  while (start < len) {
+    size_t stop = start;
+    while (stop < len && text[stop] != '\n') stop++;
+    size_t end = stop;
+    if (end > start && text[end - 1] == '\r') end--;
+    /* A last line that was only "\r" is the empty line after the last newline. */
+    if (stop == len && end == start) break;
+    lines = mori_list_push(lines, mori_string_new(text + start, end - start));
+    start = stop + 1;
+  }
+  return lines;
+}
+
+mv mori_p_string_lines(mv s) { return lines_of(mori_text(s), mori_text_len(s)); }
+
+/* Digits, points, signs and exponents only, then all of it read as one number, as
+   Prims.parse_float reads it with OCaml's float_of_string. */
+mv mori_p_string_to_float(mv s) {
+  const char *t = mori_text(s);
+  size_t len = mori_text_len(s);
+  if (len == 0) return mori_none();
+  for (size_t i = 0; i < len; i++) {
+    char c = t[i];
+    if (!((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'))
+      return mori_none();
+  }
+  char *end;
+  double d = strtod(t, &end);
+  if (end != t + len) return mori_none();
+  return mori_some(mori_float_new(d));
+}
+
+/* Whether [t] is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF. */
+static bool valid_utf8(const unsigned char *t, size_t len) {
+  size_t i = 0;
+  while (i < len) {
+    unsigned char c = t[i];
+    size_t n;
+    uint32_t lo = 0x80, hi = 0xBF;
+    if (c < 0x80) { i++; continue; }
+    else if (c >= 0xC2 && c <= 0xDF) n = 1;
+    else if (c == 0xE0) { n = 2; lo = 0xA0; }
+    else if (c == 0xED) { n = 2; hi = 0x9F; }
+    else if (c >= 0xE1 && c <= 0xEF) n = 2;
+    else if (c == 0xF0) { n = 3; lo = 0x90; }
+    else if (c == 0xF4) { n = 3; hi = 0x8F; }
+    else if (c >= 0xF1 && c <= 0xF3) n = 3;
+    else return false;
+    if (i + n >= len) return false;
+    if (t[i + 1] < lo || t[i + 1] > hi) return false;
+    for (size_t k = 2; k <= n; k++)
+      if (t[i + k] < 0x80 || t[i + k] > 0xBF) return false;
+    i += n + 1;
+  }
+  return true;
+}
+
+mv mori_p_string_from_utf8(mv b) {
+  if (!valid_utf8((const unsigned char *)mori_text(b), mori_text_len(b))) return mori_none();
+  return mori_some(mori_string_new(mori_text(b), mori_text_len(b)));
+}
+
 mv mori_p_bytes_to_list(mv b) {
   size_t len = mori_text_len(b);
   mv xs = mori_list_new((uint32_t)len);
@@ -191,29 +381,32 @@ mv mori_p_stdio_print(mv stdio, mv s) {
   return MORI_UNIT;
 }
 
-/* Standard input's lines, without their line ends, as Rt.lines: a last line without a
-   newline counts, and "\r\n" ends a line as "\n" does. */
+/* All of standard input, read once and kept, as Rt.input keeps it, so reading it again
+   gives it again. */
+static char *input;
+static size_t input_len;
+
+static void read_input(void) {
+  if (input != NULL) return;
+  size_t cap = 4096;
+  input = mori_grow(NULL, cap);
+  size_t got;
+  while ((got = fread(input + input_len, 1, cap - input_len, stdin)) > 0) {
+    input_len += got;
+    if (input_len == cap) input = mori_grow(input, cap *= 2);
+  }
+}
+
 mv mori_p_stdio_lines(mv stdio) {
   (void)stdio;
-  size_t len = 0, cap = 4096;
-  char *text = mori_grow(NULL, cap);
-  size_t got;
-  while ((got = fread(text + len, 1, cap - len, stdin)) > 0) {
-    len += got;
-    if (len == cap) text = mori_grow(text, cap *= 2);
-  }
-  mv lines = mori_list_new(0);
-  size_t start = 0;
-  while (start < len) {
-    size_t stop = start;
-    while (stop < len && text[stop] != '\n') stop++;
-    size_t end = stop;
-    if (end > start && text[end - 1] == '\r') end--;
-    lines = mori_list_push(lines, mori_string_new(text + start, end - start));
-    start = stop + 1;
-  }
-  free(text);
-  return lines;
+  read_input();
+  return lines_of(input, input_len);
+}
+
+mv mori_p_stdio_read_all(mv stdio) {
+  (void)stdio;
+  read_input();
+  return mori_string_new(input, input_len);
 }
 
 _Noreturn mv mori_p_main_failed(mv message) {
@@ -278,4 +471,41 @@ mv mori_p_random_string(mv random, mv length, mv alphabet) {
   mv s = mori_string_alloc((size_t)n);
   for (int64_t i = 0; i < n; i++) MORI_STRING(s)->data[i] = url_safe[next_random() % 64];
   return s;
+}
+
+/* {1 Showing values}
+
+   A `Show` dictionary is (show, debug) (D0071); a value inside another shows by `debug`. */
+
+static mv debug_text(mv dict, mv x) {
+  mori_dup(x);
+  return mori_apply1(MORI_FIELDS(dict)[1], x);
+}
+
+/* `dbg(value)` writes `[FILE:LINE] EXPR = VALUE` to standard error and gives the value back. */
+mv mori_p_dbg(mv dict, mv value, mv where) {
+  fflush(stdout);
+  mv text = debug_text(dict, value);
+  fprintf(stderr, "%s = %s\n", mori_text(where), mori_text(text));
+  fflush(stderr);
+  mori_drop(text);
+  mori_dup(value);
+  return value;
+}
+
+/* A tuple's `show`: each element's dictionary, then the tuple, as `(1, "a")`. The tuple of
+   none is `()`. */
+mv mori_p_tuple_show(uint32_t n, const mv *args) {
+  uint32_t count = n - 1;
+  mv t = args[count];
+  mori_buffer b = {0};
+  mori_buffer_add(&b, "(", 1);
+  for (uint32_t i = 0; i < count; i++) {
+    if (i) mori_buffer_add(&b, ", ", 2);
+    mv text = debug_text(args[i], MORI_FIELDS(t)[i]);
+    mori_buffer_text(&b, text);
+    mori_drop(text);
+  }
+  mori_buffer_add(&b, ")", 1);
+  return mori_buffer_string(&b);
 }

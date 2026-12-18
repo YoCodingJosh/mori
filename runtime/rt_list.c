@@ -7,6 +7,7 @@
 #include "rt_internal.h"
 
 #include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 
 mv mori_list_new(uint32_t n) { return mori_list_alloc(n); }
@@ -285,4 +286,248 @@ mv mori_iter_at(mv c, mv i) {
   mv x = MORI_FIELDS(c)[mori_small_value(i)];
   mori_dup(x);
   return x;
+}
+
+/* {1 More of a list's methods}
+
+   Each borrows its list and its block, and gives back a list of its own. A list made of a
+   flat list's elements is flat too. */
+
+static mv inherit_flat(mv from, mv to) {
+  if (MORI_BLOCK(from)->aux == MORI_FLAT) MORI_BLOCK(to)->aux = MORI_FLAT;
+  return to;
+}
+
+/* Elements [from] to [from + count] of [xs], counted again. */
+static mv slice(mv xs, uint32_t from, uint32_t count) {
+  mv out = mori_list_alloc(count);
+  for (uint32_t i = 0; i < count; i++) {
+    mv x = MORI_FIELDS(xs)[from + i];
+    mori_dup(x);
+    MORI_FIELDS(out)[i] = x;
+  }
+  return inherit_flat(xs, out);
+}
+
+/* [count] clamped to the list's length, as Prims.clamp. */
+static uint32_t clamp(mv xs, mv count) {
+  int64_t k = mori_int_value(count);
+  uint32_t n = mori_length(xs);
+  return k < 0 ? 0 : (uint64_t)k > n ? n : (uint32_t)k;
+}
+
+mv mori_p_list_take(mv xs, mv count) { return slice(xs, 0, clamp(xs, count)); }
+
+mv mori_p_list_drop(mv xs, mv count) {
+  uint32_t k = clamp(xs, count);
+  return slice(xs, k, mori_length(xs) - k);
+}
+
+mv mori_p_list_drop_last(mv xs, mv count) {
+  return slice(xs, 0, mori_length(xs) - clamp(xs, count));
+}
+
+mv mori_p_list_reversed(mv xs) {
+  uint32_t n = mori_length(xs);
+  mv out = mori_list_alloc(n);
+  for (uint32_t i = 0; i < n; i++) {
+    mv x = MORI_FIELDS(xs)[n - 1 - i];
+    mori_dup(x);
+    MORI_FIELDS(out)[i] = x;
+  }
+  return inherit_flat(xs, out);
+}
+
+mv mori_p_list_last(mv xs) {
+  uint32_t n = mori_length(xs);
+  if (n == 0) return mori_none();
+  mv x = MORI_FIELDS(xs)[n - 1];
+  mori_dup(x);
+  return mori_some(x);
+}
+
+/* Consumes `xs` and `x`, so a list nothing else holds grows in place. */
+mv mori_p_list_appended(mv xs, mv x) { return mori_list_push(xs, x); }
+
+/* Whether [f] says true of element [i]. */
+static bool holds(mv f, mv xs, uint32_t i) {
+  mv x = MORI_FIELDS(xs)[i];
+  mori_dup(x);
+  return mori_apply1(f, x) == MORI_TRUE;
+}
+
+mv mori_p_list_filter(mv xs, mv f) {
+  mv out = mori_list_new(0);
+  for (uint32_t i = 0; i < mori_length(xs); i++)
+    if (holds(f, xs, i)) {
+      mv x = MORI_FIELDS(xs)[i];
+      mori_dup(x);
+      out = mori_list_push(out, x);
+    }
+  return inherit_flat(xs, out);
+}
+
+mv mori_p_list_filter_map(mv xs, mv f) {
+  mv out = mori_list_new(0);
+  for (uint32_t i = 0; i < mori_length(xs); i++) {
+    mv x = MORI_FIELDS(xs)[i];
+    mori_dup(x);
+    mv o = mori_apply1(f, x);
+    /* Some is tag 0 and holds the value; None is a static block. */
+    if (MORI_BLOCK(o)->tag == 0) out = mori_list_push(out, mori_shared(MORI_FIELDS(o)[0]));
+    mori_drop(o);
+  }
+  return out;
+}
+
+mv mori_p_list_find(mv xs, mv f) {
+  for (uint32_t i = 0; i < mori_length(xs); i++)
+    if (holds(f, xs, i)) return mori_some(mori_shared(MORI_FIELDS(xs)[i]));
+  return mori_none();
+}
+
+mv mori_p_list_all(mv xs, mv f) {
+  for (uint32_t i = 0; i < mori_length(xs); i++)
+    if (!holds(f, xs, i)) return MORI_FALSE;
+  return MORI_TRUE;
+}
+
+mv mori_p_list_any(mv xs, mv f) {
+  for (uint32_t i = 0; i < mori_length(xs); i++)
+    if (holds(f, xs, i)) return MORI_TRUE;
+  return MORI_FALSE;
+}
+
+mv mori_p_list_zip(mv xs, mv ys) {
+  uint32_t n = mori_length(xs) < mori_length(ys) ? mori_length(xs) : mori_length(ys);
+  mv out = mori_list_alloc(n);
+  for (uint32_t i = 0; i < n; i++)
+    MORI_FIELDS(out)[i] = mori_tuple2(mori_shared(MORI_FIELDS(xs)[i]), mori_shared(MORI_FIELDS(ys)[i]));
+  return out;
+}
+
+mv mori_p_list_contains(mv dict, mv xs, mv x) {
+  (void)dict;
+  for (uint32_t i = 0; i < mori_length(xs); i++)
+    if (mori_equal(MORI_FIELDS(xs)[i], x)) return MORI_TRUE;
+  return MORI_FALSE;
+}
+
+/* The first of the largest or the smallest, as Prims' folds keep it. */
+static mv extreme(mv xs, int sign) {
+  uint32_t n = mori_length(xs);
+  if (n == 0) return mori_none();
+  mv best = MORI_FIELDS(xs)[0];
+  for (uint32_t i = 1; i < n; i++)
+    if (mori_compare(MORI_FIELDS(xs)[i], best) * sign > 0) best = MORI_FIELDS(xs)[i];
+  return mori_some(mori_shared(best));
+}
+
+mv mori_p_list_max(mv dict, mv xs) {
+  (void)dict;
+  return extreme(xs, 1);
+}
+
+mv mori_p_list_min(mv dict, mv xs) {
+  (void)dict;
+  return extreme(xs, -1);
+}
+
+mv mori_p_list_flatten(mv xss) {
+  mv out = mori_list_new(0);
+  for (uint32_t i = 0; i < mori_length(xss); i++) {
+    mv xs = MORI_FIELDS(xss)[i];
+    for (uint32_t j = 0; j < mori_length(xs); j++) out = mori_list_push(out, mori_shared(MORI_FIELDS(xs)[j]));
+  }
+  return out;
+}
+
+/* `xs.remove(at: i)` changes `var` self, so it gives the list without element [i] beside that
+   element (D0029). Consumes `xs`, which nothing else holding is changed in place. */
+mv mori_p_list_remove_at(mv xs, mv i, const char *site) {
+  int64_t k = position(xs, i);
+  if (k < 0) out_of_bounds(xs, i, site);
+  uint32_t n = mori_length(xs);
+  mv removed = MORI_FIELDS(xs)[k];
+  if (mori_unique(xs)) {
+    memmove(&MORI_FIELDS(xs)[k], &MORI_FIELDS(xs)[k + 1], (size_t)(n - 1 - (uint32_t)k) * sizeof(mv));
+    MORI_BLOCK(xs)->n = n - 1;
+    return mori_tuple2(xs, removed);
+  }
+  mv rest = mori_list_alloc(n - 1);
+  for (uint32_t j = 0, at = 0; j < n; j++)
+    if (j != (uint32_t)k) MORI_FIELDS(rest)[at++] = mori_shared(MORI_FIELDS(xs)[j]);
+  inherit_flat(xs, rest);
+  mori_dup(removed);
+  mori_drop(xs);
+  return mori_tuple2(rest, removed);
+}
+
+/* {1 Sorting} */
+
+/* Merge sort of positions by their keys: stable, as the interpreter's List.stable_sort. */
+static void merge_sort(uint32_t *at, uint32_t *tmp, uint32_t n, const mv *keys) {
+  if (n < 2) return;
+  uint32_t half = n / 2;
+  merge_sort(at, tmp, half, keys);
+  merge_sort(at + half, tmp, n - half, keys);
+  uint32_t i = 0, j = half, k = 0;
+  while (i < half && j < n) tmp[k++] = mori_compare(keys[at[j]], keys[at[i]]) < 0 ? at[j++] : at[i++];
+  while (i < half) tmp[k++] = at[i++];
+  while (j < n) tmp[k++] = at[j++];
+  memcpy(at, tmp, n * sizeof *at);
+}
+
+mv mori_p_list_sorted_by(mv dict, mv xs, mv key) {
+  (void)dict;
+  uint32_t n = mori_length(xs);
+  mv *keys = mori_grow(NULL, (n ? n : 1) * sizeof(mv));
+  uint32_t *at = mori_grow(NULL, (n ? n : 1) * sizeof *at), *tmp = mori_grow(NULL, (n ? n : 1) * sizeof *tmp);
+  for (uint32_t i = 0; i < n; i++) {
+    keys[i] = mori_apply1(key, mori_shared(MORI_FIELDS(xs)[i]));
+    at[i] = i;
+  }
+  merge_sort(at, tmp, n, keys);
+  mv out = mori_list_alloc(n);
+  for (uint32_t i = 0; i < n; i++) MORI_FIELDS(out)[i] = mori_shared(MORI_FIELDS(xs)[at[i]]);
+  for (uint32_t i = 0; i < n; i++) mori_drop(keys[i]);
+  free(keys);
+  free(at);
+  free(tmp);
+  return inherit_flat(xs, out);
+}
+
+/* {1 More of a range's methods} */
+
+mv mori_p_range_filter(mv r, mv f) {
+  int64_t first, last;
+  mv out = mori_list_new(0);
+  if (!range_ends(r, &first, &last)) return out;
+  for (int64_t n = first;; n++) {
+    if (mori_apply1(f, mori_int(n)) == MORI_TRUE) out = mori_list_push(out, mori_int(n));
+    if (n == last) break;
+  }
+  return out;
+}
+
+/* Consumes `init`, as the accumulator passes from call to call. */
+mv mori_p_range_fold(mv r, mv init, mv f) {
+  int64_t first, last;
+  mv acc = init;
+  if (!range_ends(r, &first, &last)) return acc;
+  for (int64_t n = first;; n++) {
+    acc = mori_apply2(f, acc, mori_int(n));
+    if (n == last) break;
+  }
+  return acc;
+}
+
+mv mori_p_range_to_list(mv r) {
+  int64_t first, last;
+  if (!range_ends(r, &first, &last)) return mori_list_alloc(0);
+  uint64_t count = (uint64_t)last - (uint64_t)first + 1;
+  if (count == 0 || count > UINT32_MAX) mori_crash(NULL, "out of memory");
+  mv out = mori_list_alloc((uint32_t)count);
+  for (uint64_t i = 0; i < count; i++) MORI_FIELDS(out)[i] = mori_int(first + (int64_t)i);
+  return out;
 }

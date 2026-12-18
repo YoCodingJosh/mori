@@ -64,28 +64,29 @@ overflows its stack of 1 GiB.
   [101]
 
 A program using something the backend lacks gets E0108 for each missing piece, at its
-first use, and no binary. A regex is reported once, as regexes.
+first use, and no binary. Reading the clock is reported once, as time.
 
   $ cat > lacks.mori <<'MORI'
   > let lines = stdin.lines()
-  > let numbered = lines.count { it =~ /\d/ }
-  > let words = lines.filter_map { /\w+/.find(it) }
-  > print("#{numbered} #{words.length()}")
+  > let started = env.clock.now()
+  > let waits = lines.map { it.to_duration() }
+  > let ended = env.clock.now()
+  > print("#{lines.length()} #{waits.length()}")
   > MORI
   $ mori build lacks.mori
-  error[E0108]: `mori build` cannot compile regexes yet
-   --> lacks.mori:2:30
+  error[E0108]: `mori build` cannot compile time yet
+   --> lacks.mori:2:15
     |
-  2 | let numbered = lines.count { it =~ /\d/ }
-    |                              ^^^^^^^^^^ used here
-    = note: this is the first use, which needs the primitive `=~`
+  2 | let started = env.clock.now()
+    |               ^^^^^^^^^^^^^^^ used here
+    = note: this is the first use, which needs the primitive `Clock.now()`
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
-  error[E0108]: `mori build` cannot compile `List.filter_map(_:)` yet
-   --> lacks.mori:3:13
+  error[E0108]: `mori build` cannot compile `String.to_duration()` yet
+   --> lacks.mori:3:25
     |
-  3 | let words = lines.filter_map { /\w+/.find(it) }
-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ used here
+  3 | let waits = lines.map { it.to_duration() }
+    |                         ^^^^^^^^^^^^^^^^ used here
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
   [1]
@@ -93,45 +94,27 @@ first use, and no binary. A regex is reported once, as regexes.
   no binary
 
 When the missing piece is in code the program did not write, the error points to where the
-program reached it: a call into the standard library, or the `derive` that asked for a method.
+program reached it: here the `derive` that asked for a method.
 
   $ cat > reached.mori <<'MORI'
-  > type Packet = { data: Bytes } derive(Show)
-  > let name = "report.txt"
-  > print(name.strip_suffix(".txt") ?? name)
-  > print("#{Packet { data: name.to_utf8() }}")
+  > type Timer = { name: String, delay: Duration } derive(Show)
+  > print("#{Timer { name: "tea", delay: 3s }}")
   > MORI
   $ mori build reached.mori
-  error[E0108]: `mori build` cannot compile `Bytes.debug` yet
-   --> reached.mori:1:38
+  error[E0108]: `mori build` cannot compile time yet
+   --> reached.mori:1:55
     |
-  1 | type Packet = { data: Bytes } derive(Show)
-    |                                      ^^^^ reached from here
+  1 | type Timer = { name: String, delay: Duration } derive(Show)
+    |                                                       ^^^^ reached from here
+    = note: this is the first use, which needs the primitive `Duration.show`
     = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
-  error[E0108]: `mori build` cannot compile `Bytes.show` yet
-   --> reached.mori:1:38
+  error[E0108]: `mori build` cannot compile `Duration` literals yet
+   --> reached.mori:2:38
     |
-  1 | type Packet = { data: Bytes } derive(Show)
-    |                                      ^^^^ reached from here
-    = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
-    = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
-  
-  error[E0108]: `mori build` cannot compile `String.drop_last(_:)` yet
-   --> reached.mori:3:7
-    |
-  3 | print(name.strip_suffix(".txt") ?? name)
-    |       ^^^^^^^^^^^^^^^^^^^^^^^^^ reached from here
-    = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
-    = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
-  
-  error[E0108]: `mori build` cannot compile `String.ends_with(_:)` yet
-   --> reached.mori:3:7
-    |
-  3 | print(name.strip_suffix(".txt") ?? name)
-    |       ^^^^^^^^^^^^^^^^^^^^^^^^^ reached from here
-    = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
+  2 | print("#{Timer { name: "tea", delay: 3s }}")
+    |                                      ^^ used here
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
   [1]
