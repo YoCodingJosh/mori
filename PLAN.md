@@ -18,7 +18,7 @@ The foundation is done when every corpus program parses, formats and type-checks
 
 - Supervisors, links, monitors, simulation testing and the M:N scheduler (Phase 2; at the M9 gate Josh moved the M:N scheduler to Phase 3).
 - Perceus reference counting and C code generation (Phase 3). The interpreter relies on OCaml's garbage collector for now.
-- Package manager, registry, language server, tree-sitter grammar, WASM and a networking stdlib (Phase 4).
+- Package manager, registry, language server, tree-sitter grammar, WASM, a networking stdlib and the [web playground](#web-playground) (Phase 4).
 
 ### Locked decisions
 
@@ -565,6 +565,23 @@ This milestone builds the backend end to end for programs with one process that 
 ### Phase 3 gate
 
 The CPU benchmarks run within 3× of their C versions, every corpus program but plugin-sandbox gives its `.out` built as run, and CI is green.
+
+## Phase 4: ecosystem
+
+### Web playground
+
+The docs site lets readers open an example in the playground, edit it and run it without installing Mori. The site ships the OCaml front end, interpreter and embedded standard library as WebAssembly. Programs run in the browser, so the site needs no execution server. The playground can ship independently of `mori build --target wasm`.
+
+- Format, check, run and test the current source. Show diagnostics and suggested fixes at the lines they refer to. Let the reader supply arguments and standard input.
+- Check and run in a Web Worker, since even checking can run `comptime` code. Stop the worker when the reader presses **Stop** or the run times out. Limit output and give programs no access to the host filesystem or network.
+- When a simulation fails, show its seed and offer **Replay** and **Share**. A link restores the Mori version, filename, source, arguments, standard input, run or test mode and seed. Replay runs each `simulate` once with that seed, just like `mori run --seed` or `mori test --seed` (D0083). After an edit, the reader can retry the seed or run the full set of simulations.
+- Show Core IR, native IR (Nir) and generated C beside the source, using the same passes as `mori dump core`, `mori dump native` and `mori build --emit-c`. If the native backend rejects a program, show its diagnostic in the affected views and keep the interpreter available.
+
+#### Playground gate
+
+Open a shared link to [M9's counter race](test/cram/simulate.t) in a fresh tab. Replaying seed `b9c770958d86303f` gives the same failure as the CLI. The counter reads 1 instead of 2. The fixed counter passes 1,000 simulated runs.
+
+With its supplied input, [job-queue](examples/job-queue.mori) matches its `.out`. All three compiler views for [hello](examples/hello.mori) match the CLI. Stopping an infinite loop leaves the editor usable for the next run.
 
 ## Testing strategy
 
