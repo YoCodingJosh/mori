@@ -274,8 +274,8 @@ let lit ctx env (l : Ir.lit) at : Nir.lit =
   | Bool b -> Bool b
   | String s -> String s
   | Unit -> Unit
-  | Big _ -> lacks "`BigInt` literals"
-  | Decimal _ -> lacks "`Decimal` literals"
+  | Big b -> Big b
+  | Decimal d -> Decimal d
   | Duration _ -> lacks "`Duration` literals"
   | Type _ -> lacks "`Mori.eval`"
 

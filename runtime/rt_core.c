@@ -214,6 +214,8 @@ static void release(mori_block *b) {
   case MK_SIZED:
   case MK_RANGE:
   case MK_HANDLE:
+  case MK_BIG:
+  case MK_DECIMAL:
     break;
   }
   live_blocks--;

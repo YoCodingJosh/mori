@@ -112,6 +112,32 @@ let sized_index : Mori_core.Ir.sized -> int = function
   | U32 -> 5
   | U64 -> 6
 
+(* A Decimal literal's units and places, as Decimal.of_string reads it: [12_000.50] is
+   1200050 with 2 places. *)
+let decimal_parts text =
+  let text = String.concat "" (String.split_on_char '_' text) in
+  match String.index_opt text '.' with
+  | Some i ->
+      let frac = String.sub text (i + 1) (String.length text - i - 1) in
+      (Z.of_string (String.sub text 0 i ^ frac), String.length frac)
+  | None -> (Z.of_string text, 0)
+
+(* A static BigInt or Decimal (mori_big): its sign, and its magnitude in 32-bit limbs, least
+   significant first. *)
+let big_block block kind (n : Z.t) places =
+  let rec limbs m =
+    if Z.equal m Z.zero then [] else Z.to_string (Z.extract m 0 32) :: limbs (Z.shift_right m 32)
+  in
+  let ls = limbs (Z.abs n) in
+  block (fun name ->
+      Printf.sprintf
+        "static struct { mori_block h; int32_t places, negative; uint32_t limbs[%d]; } %s = {{0, \
+         %s, 0, 0, %d, %d}, %d, %d, {%s}};"
+        (max 1 (List.length ls))
+        name kind (List.length ls) (List.length ls) places
+        (if Z.sign n < 0 then 1 else 0)
+        (match ls with [] -> "0" | _ -> String.concat ", " (List.map (fun l -> l ^ "u") ls)))
+
 (* A literal's value as a C expression, defining a static block for it when it needs one. *)
 let lit ctx (l : Nir.lit) =
   let block decl =
@@ -146,6 +172,10 @@ let lit ctx (l : Nir.lit) =
              0, 0}, %d, %s};"
             (String.length s + 1)
             name (String.length s) (c_string s))
+  | Decimal text ->
+      let units, places = decimal_parts text in
+      big_block block "MK_DECIMAL" units places
+  | Big digits -> big_block block "MK_BIG" (Z.of_string digits) 0
 
 (** {1 Reps} *)
 
@@ -564,7 +594,8 @@ let lit_test ctx scrutinee (l : Nir.lit) =
   | Int n when is_int ctx scrutinee -> Printf.sprintf "%s == %s" s (int64_decimal n)
   | Int n when n >= small_min && n <= small_max -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Unit -> Printf.sprintf "%s == %s" s (lit ctx l)
-  | Int _ | Sized _ | Float _ | String _ -> Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
+  | Int _ | Sized _ | Float _ | Decimal _ | Big _ | String _ ->
+      Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
 
 let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   let recur = body ctx f targets copy in

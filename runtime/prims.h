@@ -100,6 +100,14 @@ mv mori_p_range_filter(mv r, mv f);
 mv mori_p_range_fold(mv r, mv init, mv f);
 mv mori_p_range_to_list(mv r);
 
+/* BigInts and Decimals (rt_big.c). */
+mv mori_p_int_to_decimal(mv n);
+mv mori_p_int_to_big_int(mv n);
+mv mori_p_decimal_places(mv d);
+mv mori_p_decimal_to_fixed(mv d, mv places);
+mv mori_p_string_to_decimal(mv s);
+mv mori_p_list_sum_decimal(mv xs);
+
 /* Maps (rt_map.c). */
 mv mori_p_map_of(uint32_t n, const mv *kvs);
 mv mori_p_map_index(mv m, mv k, const char *site);

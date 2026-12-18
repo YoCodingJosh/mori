@@ -29,6 +29,8 @@ static const char *kind_name(mv v) {
   case MK_RANGE: return "a Range";
   case MK_HANDLE: return "a capability";
   case MK_MAP: return "a Map";
+  case MK_BIG: return "a BigInt";
+  case MK_DECIMAL: return "a Decimal";
   }
   return "an unknown value";
 }
@@ -135,6 +137,8 @@ static mv arith(op o, mv a, mv b, const char *site) {
     int64_t x = ((mori_int64 *)(uintptr_t)a)->i, y = ((mori_int64 *)(uintptr_t)b)->i;
     return mori_sized_new(which, sized_op(which, o, x, y, site));
   }
+  if ((is_kind(a, MK_DECIMAL) && is_kind(b, MK_DECIMAL)) || (is_kind(a, MK_BIG) && is_kind(b, MK_BIG)))
+    return mori_number_arith((int)o, a, b, site);
   mori_wrong("a number", a);
 }
 
@@ -165,6 +169,7 @@ mv mori_neg(mv a, const char *site) {
     return mori_int(-n);
   }
   if (is_kind(a, MK_FLOAT)) return mori_float_new(-mori_float_value(a));
+  if (is_kind(a, MK_DECIMAL) || is_kind(a, MK_BIG)) return mori_number_neg(a);
   if (is_kind(a, MK_SIZED)) {
     uint8_t which = MORI_BLOCK(a)->aux;
     int64_t n = ((mori_int64 *)(uintptr_t)a)->i;
@@ -193,6 +198,7 @@ int64_t mori_ipow(int64_t base, int64_t n, const char *site) {
 mv mori_pow(mv a, mv b, const char *site) {
   if (is_kind(a, MK_FLOAT) && is_int(b))
     return mori_float_new(pow(mori_float_value(a), (double)mori_int_value(b)));
+  if (is_kind(a, MK_BIG) && is_int(b)) return mori_big_pow(a, mori_int_value(b), site);
   if (!is_int(a) || !is_int(b)) mori_wrong("a number", a);
   int64_t base = mori_int_value(a), n = mori_int_value(b), acc = 1;
   if (n < 0) mori_crash(site, "negative exponent %" PRId64, n);
@@ -289,6 +295,9 @@ static int compare(mv a, mv b, bool keys) {
   }
   case MK_MAP:
     return mori_map_compare(a, b, keys);
+  case MK_BIG:
+  case MK_DECIMAL:
+    return mori_number_compare(a, b);
   case MK_HANDLE:
     return compare_ints(x->tag, y->tag);
   case MK_WIDE:
@@ -330,6 +339,9 @@ bool mori_equal(mv a, mv b) {
     return mori_float_value(a) == mori_float_value(b);
   case MK_MAP:
     return mori_map_equal(a, b);
+  case MK_BIG:
+  case MK_DECIMAL:
+    return mori_number_compare(a, b) == 0;
   case MK_WIDE:
   case MK_SIZED:
   case MK_RANGE:
@@ -395,6 +407,9 @@ mv mori_p_show(mv v) {
   case MK_STRING:
     mori_dup(v);
     return v;
+  case MK_BIG:
+  case MK_DECIMAL:
+    return mori_number_show(v);
   default: mori_wrong("a value with a built-in Show", v);
   }
 }

@@ -44,6 +44,15 @@ bool mori_map_equal(mv a, mv b);
 int mori_map_compare(mv a, mv b, bool keys);
 void mori_map_release(mori_block *b, void (*drop)(mv));
 
+/* BigInts and Decimals (rt_big.c), for the general arithmetic, order and hashing. `op` is
+   0 to 4 for `+ - * / %`. */
+mv mori_number_arith(int op, mv a, mv b, const char *site);
+mv mori_number_neg(mv a);
+mv mori_big_pow(mv a, int64_t n, const char *site);
+int mori_number_compare(mv a, mv b);
+uint64_t mori_number_hash(mv v);
+mv mori_number_show(mv v);
+
 /* Text for an Int or a Float, as `show` writes it. */
 mv mori_show_int(mv n);
 mv mori_show_float_value(double f);

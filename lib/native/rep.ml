@@ -96,7 +96,7 @@ let expr ctx guess (e : Nir.expr) =
   match e with
   | Lit (Int _) -> Known Nir.Int
   | Lit (Bool _ | Unit) -> Known Immediate
-  | Lit (Sized _ | Float _ | String _) -> Known Boxed
+  | Lit (Sized _ | Float _ | Decimal _ | Big _ | String _) -> Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
   | Call { fn; args = _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->

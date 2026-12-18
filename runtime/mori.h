@@ -46,6 +46,8 @@ enum mori_kind {
   MK_RANGE,     /* `aux` is 1 for `a..=b` and 0 for `a..<b` */
   MK_HANDLE,    /* a capability; `tag` says which */
   MK_MAP,       /* a map, in rt_map.c; `n` is its count of entries */
+  MK_BIG,       /* a BigInt, laid out as mori_big; `n` is its count of limbs */
+  MK_DECIMAL,   /* a Decimal, laid out as mori_big (rt_big.c, D0072) */
 };
 
 typedef struct mori_block {
@@ -67,6 +69,15 @@ typedef struct { mori_block h; int64_t i; } mori_int64;
 typedef struct { mori_block h; int64_t start, stop; } mori_range;
 
 #define MORI_STRING(v) ((mori_string *)(uintptr_t)(v))
+
+/* A BigInt, or a Decimal's units, which are worth units / 10^places: a sign and a magnitude
+   in `n` limbs, least significant first, none of them a leading zero. */
+typedef struct {
+  mori_block h;
+  int32_t places;
+  int32_t negative;
+  uint32_t limbs[];
+} mori_big;
 
 /* The sized integers' `aux`, in the order lowering names them. */
 enum mori_sized { MS_I8, MS_I16, MS_I32, MS_U8, MS_U16, MS_U32, MS_U64 };

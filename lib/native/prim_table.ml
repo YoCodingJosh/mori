@@ -25,7 +25,7 @@ let sized_types = [ "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt3
 let shows =
   List.concat_map
     (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
-    ([ "Int"; "Float"; "Bool"; "Range" ] @ sized_types)
+    ([ "Int"; "Float"; "Bool"; "Range"; "Decimal"; "BigInt" ] @ sized_types)
 
 (* Each sized type's conversions; an Int64 is an Int at run time. *)
 let sized_methods =
@@ -63,6 +63,12 @@ let entries =
       prim "Float.sqrt()" "mori_p_float_sqrt";
       prim "Float.to_fixed(_:)" "mori_p_float_to_fixed";
       prim "Int.to_float()" "mori_p_int_to_float";
+      prim "Int.to_decimal()" "mori_p_int_to_decimal";
+      prim "Int.to_big_int()" "mori_p_int_to_big_int";
+      prim "Decimal.places()" "mori_p_decimal_places";
+      prim "Decimal.to_fixed(_:)" "mori_p_decimal_to_fixed";
+      prim "String.to_decimal()" "mori_p_string_to_decimal";
+      prim "List[Decimal].sum()" "mori_p_list_sum_decimal";
       (* Text. *)
       prim "String.show" "mori_p_string_show";
       prim "String.debug" "mori_p_string_debug";

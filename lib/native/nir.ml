@@ -19,6 +19,8 @@ type lit =
   | Int of int64
   | Sized of Mori_core.Ir.sized * int64
   | Float of float
+  | Decimal of string  (** as written, places and underscores included: [12_000.50] *)
+  | Big of string  (** a BigInt's decimal digits *)
   | Bool of bool
   | Unit
   | String of string
@@ -140,6 +142,8 @@ let lit_text (l : lit) =
   | Int n -> Int64.to_string n
   | Sized (_, n) -> Int64.to_string n
   | Float f -> Printf.sprintf "%h" f
+  | Decimal d -> d ^ "d"
+  | Big b -> b ^ "n"
   | Bool b -> string_of_bool b
   | Unit -> "()"
   | String s -> Printf.sprintf "%S" s
