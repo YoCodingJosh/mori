@@ -1,0 +1,10 @@
+// The cost of a short prefix should depend on the prefix, even for multibyte text.
+let length = env.args.get(0)?.to_int() ?? 250_000
+let repeats = env.args.get(1)?.to_int() ?? 120
+let xs = (0..<length).to_list()
+let text = "森".repeat(length)
+var total = 0
+for _ in 0..<repeats {
+  total += xs.take(1)[0] + text.take(1).length()
+}
+print("#{total}")

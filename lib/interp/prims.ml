@@ -10,35 +10,68 @@ module Smap = Map.Make (String)
 
 (** {1 Text} *)
 
-(* Unicode scalar values, as the byte offsets where each starts. *)
-let scalar_starts s =
-  let starts = ref [] in
-  String.iteri (fun i c -> if Char.code c land 0xC0 <> 0x80 then starts := i :: !starts) s;
-  Array.of_list (List.rev !starts)
+let scalar_start c = Char.code c land 0xC0 <> 0x80
+let rec boundary s i = if i = String.length s || scalar_start s.[i] then i else boundary s (i + 1)
 
 let scalar_count s =
   let n = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xC0 <> 0x80 then incr n) s;
+  String.iter (fun c -> if scalar_start c then incr n) s;
   !n
 
-let scalars s =
-  let starts = scalar_starts s in
-  let n = Array.length starts in
-  List.init n (fun i ->
-      let stop = if i + 1 < n then starts.(i + 1) else String.length s in
-      String.sub s starts.(i) (stop - starts.(i)))
+let chars s =
+  let pos = ref (boundary s 0) in
+  V.List
+    (Pvec.init (scalar_count s) (fun _ ->
+         let start = !pos in
+         pos := boundary s (start + 1);
+         str (String.sub s start (!pos - start))))
 
-(* The first [count] scalar values, or all of them. *)
+(* Walk from the end the count refers to. The byte length bounds the scalar count,
+   so even a count too large for a host int needs no separate pass. *)
 let take_scalars s count =
-  let starts = scalar_starts s in
-  if count <= 0 then ""
-  else if count >= Array.length starts then s
-  else String.sub s 0 starts.(count)
+  let len = String.length s in
+  let rec take i left =
+    if i = len then s
+    else if left = 0 then String.sub s 0 i
+    else take (boundary s (i + 1)) (left - 1)
+  in
+  let n = clamp len count in
+  if n = len then s else take 0 n
 
 let drop_last_scalars s count =
-  let starts = scalar_starts s in
-  let n = Array.length starts in
-  if count <= 0 then s else if count >= n then "" else String.sub s 0 starts.(n - count)
+  let len = String.length s in
+  let rec drop i left =
+    if i = 0 then ""
+    else if left = 0 then String.sub s 0 i
+    else drop (i - 1) (if scalar_start s.[i - 1] then left - 1 else left)
+  in
+  let n = clamp len count in
+  if n = 0 then s else if n = len then "" else drop len n
+
+(* Charge the result before narrowing or multiplying the count (D0086). Fill a single
+   buffer by doubling the initialized prefix, then hand it over as an immutable string. *)
+let repeat rt at s count =
+  let width = String.length s in
+  if width = 0 || count <= 0L then ""
+  else if count = 1L then s
+  else begin
+    let times =
+      allocation_count rt at ~limit:(Sys.max_string_length / width) ~bytes:(Float.of_int width)
+        count
+    in
+    let len = width * times in
+    let out = Bytes.create len in
+    Bytes.blit_string s 0 out 0 width;
+    let rec fill pos =
+      if pos < len then begin
+        let n = min pos (len - pos) in
+        Bytes.blit out 0 out pos n;
+        fill (pos + n)
+      end
+    in
+    fill width;
+    Bytes.unsafe_to_string out
+  end
 
 (** A string as Mori code writes it, quoted with escapes, for a derived [Show] (coverage.md). *)
 let quoted s =
@@ -68,19 +101,10 @@ let trim_end s =
   done;
   String.sub s 0 !n
 
-let split s sep =
-  if sep = "" then scalars s
-  else
-    let n = String.length sep in
-    let rec go start i acc =
-      if i + n > String.length s then List.rev (String.sub s start (String.length s - start) :: acc)
-      else if String.sub s i n = sep then go (i + n) (i + n) (String.sub s start (i - start) :: acc)
-      else go start (i + 1) acc
-    in
-    go 0 0 []
+let split s sep = if sep = "" then chars s else V.of_list (List.map str (String.split_all ~sep s))
 
 let replace_all s target replacement =
-  if target = "" then s else String.concat replacement (split s target)
+  if target = "" then s else String.replace_all ~sub:target ~by:replacement s
 
 (* The number a string reads as: optional sign, digits, no spaces. *)
 let parse_int s =
@@ -181,7 +205,9 @@ let arith at op (a : V.t) (b : V.t) : V.t =
       match op with
       | `Add -> Decimal (Decimal.add x y)
       | `Sub -> Decimal (Decimal.sub x y)
-      | `Mul -> Decimal (Decimal.mul x y)
+      | `Mul ->
+          if x.places > Int32.to_int Int32.max_int - y.places then V.crash at "out of memory";
+          Decimal (Decimal.mul x y)
       | `Div -> ( match Decimal.div x y with Some q -> Decimal q | None -> zero ())
       | `Rem -> ( match Decimal.rem x y with Some r -> Decimal r | None -> zero ()))
   | Big x, Big y -> (
@@ -280,14 +306,26 @@ let neg at (v : V.t) : V.t =
   | v -> V.wrong "a number" v
 
 let pow (rt : Rt.t) at (a : V.t) (b : V.t) : V.t =
-  match (a, b) with
-  | (Int _ | Wide _), (Int _ | Wide _) -> V.int64 (Num.pow at (V.to_int a) (V.to_int b))
-  | Float x, (Int _ | Wide _) -> Float (Float.pow x (Int64.to_float (V.to_int b)))
-  | Big x, Int n when n >= 0 && n <= 1_000_000 ->
-      Rt.reserve rt.st (Float.of_int (Z.numbits x) *. Float.of_int n /. 8.0);
-      Big (Z.pow x n)
-  | Big _, (Int _ | Wide _) -> V.crash at "BigInt power %Ld is out of range" (V.to_int b)
-  | a, _ -> V.wrong "a number" a
+  let n = V.to_int b in
+  let exponent name =
+    if n < 0L || n > 1_000_000L then V.crash at "%s power %Ld is out of range" name n;
+    Int64.to_int n
+  in
+  let exact x n places =
+    Rt.reserve rt.st (Float.of_int places +. (Float.of_int (Z.numbits x) *. Float.of_int n /. 8.0));
+    if places > Int32.to_int Int32.max_int then V.crash at "out of memory";
+    Z.pow x n
+  in
+  match a with
+  | Int _ | Wide _ -> V.int64 (Num.pow at ~multiply:(Num.mul at) (V.to_int a) n)
+  | Sized (s, x) -> Sized (s, Num.pow at ~multiply:(Num.sized at s `Mul) x n)
+  | Float x -> Float (Float.pow x (Int64.to_float n))
+  | Big x -> Big (exact x (exponent "BigInt") 0)
+  | Decimal d ->
+      let n = exponent "Decimal" in
+      let places = d.places * n in
+      Decimal { units = exact d.units n places; places }
+  | a -> V.wrong "a number" a
 
 (** {1 Lists and maps} *)
 
@@ -317,20 +355,10 @@ let list_get xs i =
   let k = position xs i in
   if k >= 0 then V.some (Pvec.get xs k) else V.none
 
-let clamp n (count : int64) =
-  if count < 0L then 0 else if count > Int64.of_int n then n else Int64.to_int count
-
 let map_find = Vmap.find
 let map_set = Vmap.set
 let map_of_pairs = Vmap.of_list
 let to_map = function V.Map m -> m | v -> V.wrong "a Map" v
-
-(* How many numbers range [r] holds, as a float, since the count of `Int.min..=Int.max` is no
-   [Int]. *)
-let range_count r =
-  match V.range_ends r with
-  | Some (first, last) -> Int64.to_float last -. Int64.to_float first +. 1.0
-  | None -> 0.0
 
 (* Calls [f] with each of range [r]'s numbers in turn, without building their list, as `for`
    does: through the last, never past it, which may be [Int]'s largest. *)
@@ -344,14 +372,22 @@ let range_iter r f =
       in
       from first
 
-(* [f] of each of range [r]'s numbers, in order, in an array built at once. *)
-let range_init r f =
+(* The distance fits an unsigned 64-bit word even when the count would need 65 bits.
+   Charge the plugin before checking the host limit (D0086). Subtract before converting
+   to float so a short range near either extreme is charged for every element. *)
+let range_init rt at ~words r f =
   match V.range_ends r with
-  | None -> [||]
+  | None -> V.List Pvec.empty
   | Some (first, last) ->
-      Array.init
-        (Int64.to_int (Int64.sub last first) + 1)
-        (fun i -> f (V.int64 (Int64.add first (Int64.of_int i))))
+      let distance = Int64.sub last first in
+      let count = if distance < 0L then infinity else Int64.to_float distance +. 1.0 in
+      Rt.reserve rt.Rt.st (Rt.words (words *. count));
+      if Int64.unsigned_compare distance (Int64.of_int Sys.max_array_length) >= 0 then
+        V.crash at "out of memory";
+      V.List
+        (Pvec.init
+           (Int64.to_int distance + 1)
+           (fun i -> f (V.int64 (Int64.add first (Int64.of_int i)))))
 
 (* A stable sort by [key], which a [Ord] compares. *)
 let sorted_by rt xs key =
@@ -471,27 +507,19 @@ let entries : entry list =
       pure "String.trim()" (A1 (fun s -> str (String.trim (V.to_string s))));
       pure "String.trim_end()" (A1 (fun s -> str (trim_end (V.to_string s))));
       pure "String.capitalized()" (A1 (fun s -> str (String.capitalize_ascii (V.to_string s))));
-      pure "String.take(_:)"
-        (A2 (fun s n -> str (take_scalars (V.to_string s) (Int64.to_int (V.to_int n)))));
+      pure "String.take(_:)" (A2 (fun s n -> str (take_scalars (V.to_string s) (V.to_int n))));
       pure "String.drop_last(_:)"
-        (A2 (fun s n -> str (drop_last_scalars (V.to_string s) (Int64.to_int (V.to_int n)))));
+        (A2 (fun s n -> str (drop_last_scalars (V.to_string s) (V.to_int n))));
       pure "String.starts_with(_:)"
         (A2 (fun s p -> bool (String.starts_with ~prefix:(V.to_string p) (V.to_string s))));
       pure "String.ends_with(_:)"
         (A2 (fun s p -> bool (String.ends_with ~suffix:(V.to_string p) (V.to_string s))));
-      with_rt "String.repeat(_:)" (fun rt ->
-          A2
-            (fun s n ->
-              let s = V.to_string s and n = max 0 (Int64.to_int (V.to_int n)) in
-              Rt.reserve rt.st
-                ((Float.of_int (String.length s) *. Float.of_int n)
-                +. Rt.words (3.0 *. Float.of_int n));
-              str (String.concat "" (List.init n (fun _ -> s)))));
+      rt_at "String.repeat(_:)" (fun rt at ->
+          A2 (fun s n -> str (repeat rt at (V.to_string s) (V.to_int n))));
       pure "String.replace(_:with:)"
         (A3 (fun s t r -> str (replace_all (V.to_string s) (V.to_string t) (V.to_string r))));
-      pure "String.chars()" (A1 (fun s -> V.of_list (List.map str (scalars (V.to_string s)))));
-      pure "String.split(_:)"
-        (A2 (fun s sep -> V.of_list (List.map str (split (V.to_string s) (V.to_string sep)))));
+      pure "String.chars()" (A1 (fun s -> chars (V.to_string s)));
+      pure "String.split(_:)" (A2 (fun s sep -> split (V.to_string s) (V.to_string sep)));
       pure "String.lines()" (A1 (fun s -> V.of_list (List.map str (Rt.lines (V.to_string s)))));
       pure "String.to_int()"
         (A1 (fun s -> V.of_option (Option.map V.int64 (parse_int (V.to_string s)))));
@@ -502,13 +530,12 @@ let entries : entry list =
       pure "Float.sqrt()"
         (A1 (function V.Float f -> V.Float (Float.sqrt f) | v -> V.wrong "a Float" v));
       (* C's `%.*f` rounds the exact binary value to nearest, ties to even (coverage.md). *)
-      with_rt "Float.to_fixed(_:)" (fun rt ->
+      rt_at "Float.to_fixed(_:)" (fun rt at ->
           A2
             (fun f n ->
               match f with
               | V.Float f ->
-                  let places = max 0 (Int64.to_int (V.to_int n)) in
-                  Rt.reserve rt.st (Float.of_int places);
+                  let places = fixed_places rt at ~bytes:1.0 n in
                   str (Printf.sprintf "%.*f" places f)
               | v -> V.wrong "a Float" v));
       rt_at "forall" (fun rt at ->
@@ -552,20 +579,20 @@ let entries : entry list =
       pure "List.take(_:)"
         (A2
            (fun xs c ->
-             let xs = V.to_list xs in
-             V.list (Array.sub xs 0 (clamp (Array.length xs) (V.to_int c)))));
+             let xs = V.to_vec xs in
+             V.List (Pvec.sub xs 0 (clamp (Pvec.length xs) (V.to_int c)))));
       pure "List.drop(_:)"
         (A2
            (fun xs c ->
-             let xs = V.to_list xs in
-             let k = clamp (Array.length xs) (V.to_int c) in
-             V.list (Array.sub xs k (Array.length xs - k))));
+             let xs = V.to_vec xs in
+             let k = clamp (Pvec.length xs) (V.to_int c) in
+             V.List (Pvec.sub xs k (Pvec.length xs - k))));
       pure "List.drop_last(_:)"
         (A2
            (fun xs c ->
-             let xs = V.to_list xs in
-             let k = clamp (Array.length xs) (V.to_int c) in
-             V.list (Array.sub xs 0 (Array.length xs - k))));
+             let xs = V.to_vec xs in
+             let k = clamp (Pvec.length xs) (V.to_int c) in
+             V.List (Pvec.sub xs 0 (Pvec.length xs - k))));
       pure "List.reversed()"
         (A1
            (fun xs ->
@@ -610,15 +637,15 @@ let entries : entry list =
           A2
             (fun xs f ->
               int
-                (Array.fold_left
+                (Pvec.fold_left
                    (fun n x -> if V.to_bool (call1 rt f x) then n + 1 else n)
-                   0 (V.to_list xs))));
+                   0 (V.to_vec xs))));
       with_rt "List.all(_:)" (fun rt ->
           A2 (fun xs f -> bool (Pvec.for_all (fun x -> V.to_bool (call1 rt f x)) (V.to_vec xs))));
       with_rt "List.any(_:)" (fun rt ->
           A2 (fun xs f -> bool (Pvec.exists (fun x -> V.to_bool (call1 rt f x)) (V.to_vec xs))));
       with_rt "List.fold(_:_:)" (fun rt ->
-          A3 (fun xs init f -> Array.fold_left (call2 rt f) init (V.to_list xs)));
+          A3 (fun xs init f -> Pvec.fold_left (call2 rt f) init (V.to_vec xs)));
       pure "List.enumerate()"
         (A1 (fun xs -> V.list (Array.mapi (fun i x -> V.Tuple [| int i; x |]) (V.to_list xs))));
       pure "List.zip(_:)"
@@ -634,14 +661,14 @@ let entries : entry list =
           A3
             (fun _ xs key ->
               let groups =
-                Array.fold_left
+                Pvec.fold_left
                   (fun m x ->
                     let k = call1 rt key x in
                     let existing =
                       match map_find m k with Some (V.List l) -> l | _ -> Pvec.empty
                     in
                     map_set m k (V.List (Pvec.push existing x)))
-                  Vmap.empty (V.to_list xs)
+                  Vmap.empty (V.to_vec xs)
               in
               V.Map groups));
       pure "List.contains(_:)"
@@ -655,22 +682,22 @@ let entries : entry list =
         (A2
            (fun _ xs ->
              V.of_option
-               (Array.fold_left
+               (Pvec.fold_left
                   (fun best x ->
                     match best with
                     | Some b when Compare.compare x b <= 0 -> best
                     | Some _ | None -> Some x)
-                  None (V.to_list xs))));
+                  None (V.to_vec xs))));
       pure "List.min()"
         (A2
            (fun _ xs ->
              V.of_option
-               (Array.fold_left
+               (Pvec.fold_left
                   (fun best x ->
                     match best with
                     | Some b when Compare.compare x b >= 0 -> best
                     | Some _ | None -> Some x)
-                  None (V.to_list xs))));
+                  None (V.to_vec xs))));
       pure "List[List[T]].flatten()"
         (A1 (fun xss -> V.list (Array.concat (List.map V.to_list (Array.to_list (V.to_list xss))))));
       pure "List[String].join(_:)"
@@ -680,9 +707,9 @@ let entries : entry list =
                (String.concat (V.to_string sep)
                   (List.map V.to_string (Array.to_list (V.to_list xs))))));
       at "List[Int].sum()" (fun at ->
-          A1 (fun xs -> Array.fold_left (add at) (V.Int 0) (V.to_list xs)));
+          A1 (fun xs -> Pvec.fold_left (add at) (V.Int 0) (V.to_vec xs)));
       at "List[Float].sum()" (fun at ->
-          A1 (fun xs -> Array.fold_left (arith at `Add) (V.Float 0.) (V.to_list xs)));
+          A1 (fun xs -> Pvec.fold_left (arith at `Add) (V.Float 0.) (V.to_vec xs)));
       (* Ranges. *)
       pure "Range.contains(_:)"
         (A2
@@ -694,11 +721,8 @@ let entries : entry list =
       (* A range's methods step through its numbers. The two that build a list as long as the
          range charge it to a running plugin first: a slot each, and for `to_list` a boxed
          number too (D0086). *)
-      with_rt "Range.map(_:)" (fun rt ->
-          A2
-            (fun r f ->
-              Rt.reserve rt.st (Rt.words (range_count r));
-              V.list (range_init r (call1 rt f))));
+      rt_at "Range.map(_:)" (fun rt at ->
+          A2 (fun r f -> range_init rt at ~words:1.0 r (call1 rt f)));
       with_rt "Range.filter(_:)" (fun rt ->
           A2
             (fun r f ->
@@ -711,11 +735,7 @@ let entries : entry list =
               let acc = ref init in
               range_iter r (fun n -> acc := call2 rt f !acc n);
               !acc));
-      with_rt "Range.to_list()" (fun rt ->
-          A1
-            (fun r ->
-              Rt.reserve rt.st (Rt.words (3.0 *. range_count r));
-              V.list (range_init r Fun.id)));
+      rt_at "Range.to_list()" (fun rt at -> A1 (fun r -> range_init rt at ~words:3.0 r Fun.id));
       (* Maps. *)
       pure "Map.of"
         (An
@@ -727,9 +747,16 @@ let entries : entry list =
             (fun m k ->
               match map_find (to_map m) k with
               | Some v -> v
-              | None ->
-                  V.crash at "key %s is not in the map"
-                    (match k with V.Str s -> quoted s | k -> show k)));
+              | None -> (
+                  (* Indexing has no Show dictionary. Composite keys can be valid
+                     even when there is no way to show them. *)
+                  match k with
+                  | V.Str s -> V.crash at "key %s is not in the map" (quoted s)
+                  | Bytes s -> V.crash at "key %s is not in the map" (Debug_text.bytes_literal s)
+                  | Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _
+                  | Duration _ | Range _ ->
+                      V.crash at "key %s is not in the map" (show k)
+                  | _ -> V.crash at "key is not in the map")));
       pure "Map.set" (A3 (fun m k v -> V.Map (map_set (to_map m) k v)));
       pure "Map.from_list(_:)"
         (A1

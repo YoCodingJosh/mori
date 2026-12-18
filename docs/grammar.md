@@ -270,10 +270,13 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   place, so `xs?.append(x)` is an error.
 - An assignment or a `var self` call computes the indexes in its place, then its value or
   arguments, and only then reads the place and stores into it (D0075).
-- `return` takes a value only if one starts on the same line. A postfix `if` turns a jump
-  into a guard (D0008). A jump is not an expression, except as a whole match arm (D0015).
-- Inside a block, `return` ends that call of the block. `break` and `continue` belong to the
-  nearest `for` within the same block or function body (D0036).
+- `return` takes a value only if it starts on the same line. A postfix `if` on that line
+  guards a jump (D0008). In `return if done`, the return has no value. To return the
+  result of an `if`, write `return (if done { 1 } else { 0 })`. A whole match arm can be
+  a jump without a guard (D0015).
+- `return` leaves the nearest function or block. It is an error where neither encloses it,
+  even inside a script's top-level `if`, `match` or `for` (D0088). `break` and `continue`
+  belong to the nearest `for` within the same block or function body (D0036).
 - `forall` runs its body for generated values, and `assert` fails the test when its
   expression is false. Both belong in tests (D0039).
 - `for` is the only loop (D0020). `comptime for` is not a loop at run time: inside a derive,
@@ -289,7 +292,7 @@ From tightest to loosest:
 | --- | --- | --- |
 | Postfix | call `f(...)`, index-or-apply `e[...]`, `.name`, `?.name`, `?`, trailing block | left |
 | Power | `**` | right |
-| Prefix | `-`, `!`, `send`, `try`, `async` | none |
+| Prefix | `-`, `!`, `send`, `try`, `async` | right |
 | Multiplicative | `*`, `/`, `%` | left |
 | Additive | `+`, `-` | left |
 | Range | `..<`, `..=` | none |
@@ -300,8 +303,9 @@ From tightest to loosest:
 | Pipe | `\|>` | left |
 
 - `-x ** 2` is `-(x ** 2)`, as in Python, and `-eval(e)?` is `-(eval(e)?)`.
+  The exponent can itself start with a prefix operator, as in `x ** -n`.
 - `+`, `-`, `*`, `/`, `%` and prefix `-` call the methods of the operator protocols, so any
-  type that implements them can use them (D0045). `**` is for the number types only.
+  type that implements them can use them (D0045). `**` requires a numeric base and an `Int` exponent.
 - Comparisons do not chain: `a < b < c` is an error.
 - `x |> f` is `f(x)`. When the right side is a call, `x` becomes its first argument:
   `x |> f(y)` is `f(x, y)`. Parenthesize a call to pipe into the function it returns
@@ -310,7 +314,17 @@ From tightest to loosest:
 ### Grammar
 
 ```
-expr        = binary_expr ;
+expr        = or_expr { "|>" or_expr } ;
+or_expr     = and_expr { "||" and_expr } ;
+and_expr    = comparison { "&&" comparison } ;
+comparison  = coalesce [ compare_op coalesce ] ;
+compare_op  = "==" | "!=" | "<" | "<=" | ">" | ">=" | "=~" ;
+coalesce    = range [ "??" coalesce ] ;
+range       = sum [ ( "..<" | "..=" ) sum ] ;
+sum         = product { ( "+" | "-" ) product } ;
+product     = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = ( "-" | "!" | "send" | "try" | "async" ) unary | power ;
+power       = postfix [ "**" unary ] ;
 head_expr   = expr without a top-level trailing block or record literal (D0003) ;
 
 postfix     = primary { call_suffix | "[" args "]" | "." LOWER_IDENT | "?." LOWER_IDENT | "?" } ;
@@ -362,11 +376,16 @@ arm         = pattern "->" ( body | jump | expr ) ;
   (D0033).
 - `send`, `try` and `async` take a message send, `ref.name(args)`. They bind as prefix
   operators do, so `(try store.get(key))?` propagates the `CallError` and
-  `try store.get(key)?` is an error. In `spawn`, every argument is labeled (D0041).
+  `try store.get(key)?` is an error. In `spawn`, every parameter has a label.
+  A pun can supply it (D0041, D0046).
 - `.name` followed by `(` or a trailing block is a method call; otherwise it reads a field.
-- `field_init` without a value is a pun: `Parser { tokens, next: 0 }`. A call argument
-  that is a bare name equal to its parameter's label may drop the label in the same way:
-  `load(dir, file)` (D0046).
+- A field pun such as `tokens` in `Parser { tokens, next: 0 }` means `tokens: tokens`.
+  An argument that is a bare name matching its label may also omit the label, as in
+  `load(dir, file)` for `load(dir, file: file)`. This applies to calls, constructors,
+  `spawn` and messages (D0046).
+- If another overload takes as many arguments and has a different label at that position,
+  write the label explicitly (D0080). With both `insert(_:at:)` and `insert(_:after:)`
+  in scope, `insert(0, at)` is [E0102](errors/E0102.md). Write `insert(0, at: at)`.
 - A block is a closure (D0011). It has parameters if its first line, up to a top-level
   `->`, parses as a list of patterns; otherwise it uses `it` or takes none. It captures
   the values of the outer bindings it uses, and cannot assign them (D0043).

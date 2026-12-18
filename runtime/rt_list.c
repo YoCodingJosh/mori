@@ -12,6 +12,22 @@
 
 mv mori_list_new(uint32_t n) { return mori_list_alloc(n); }
 
+/* Copy only the retained elements. A list with blocks can have a flat slice. */
+static mv list_copy(mv xs, uint32_t start, uint32_t len, uint32_t capacity) {
+  mv copy = mori_list_alloc(capacity);
+  MORI_BLOCK(copy)->n = len;
+  const mv *src = MORI_FIELDS(xs) + start;
+  bool flat = MORI_BLOCK(xs)->aux == MORI_FLAT;
+  if (flat)
+    memcpy(MORI_FIELDS(copy), src, (size_t)len * sizeof(mv));
+  else if (mori_copy_values(MORI_FIELDS(copy), src, len))
+    flat = true;
+  else
+    for (uint32_t i = 0; i < len; i++) mori_dup(src[i]);
+  MORI_BLOCK(copy)->aux = flat ? MORI_FLAT : 0;
+  return copy;
+}
+
 /* Room for at least `want` elements, in place when `xs` is unique. Consumes `xs`. */
 static mv reserve(mv xs, uint32_t want) {
   mori_block *b = MORI_BLOCK(xs);
@@ -23,22 +39,14 @@ static mv reserve(mv xs, uint32_t want) {
     b->cap = cap;
     return MORI_VALUE(b);
   }
-  mv copy = mori_list_alloc(want);
-  MORI_BLOCK(copy)->n = b->n;
-  bool flat = b->aux == MORI_FLAT;
-  if (flat)
-    memcpy(MORI_FIELDS(copy), MORI_FIELDS(xs), (size_t)b->n * sizeof(mv));
-  else if (mori_copy_values(MORI_FIELDS(copy), MORI_FIELDS(xs), b->n))
-    flat = true;
-  else
-    for (uint32_t i = 0; i < b->n; i++) mori_dup(MORI_FIELDS(xs)[i]);
-  MORI_BLOCK(copy)->aux = flat ? MORI_FLAT : 0;
+  mv copy = list_copy(xs, 0, b->n, want);
   mori_drop(xs);
   return copy;
 }
 
 mv mori_list_push(mv xs, mv x) {
   uint32_t n = mori_length(xs);
+  if (n == UINT32_MAX) mori_crash(NULL, "out of memory");
   xs = reserve(xs, n + 1);
   MORI_FIELDS(xs)[n] = x;
   MORI_BLOCK(xs)->n = n + 1;
@@ -216,39 +224,34 @@ static mv range_new(mv a, mv b, bool inclusive) {
 mv mori_p_range_exclusive(mv a, mv b) { return range_new(a, b, false); }
 mv mori_p_range_inclusive(mv a, mv b) { return range_new(a, b, true); }
 
-/* The first and last numbers, or false when the range holds none. */
-static bool range_ends(mv v, int64_t *first, int64_t *last) {
-  mori_range *r = (mori_range *)(uintptr_t)v;
-  *first = r->start;
-  if (r->h.aux) {
-    *last = r->stop;
-    return r->start <= r->stop;
-  }
-  *last = r->stop - 1;
-  return r->start < r->stop;
-}
-
-mv mori_p_range_map(mv r, mv f) {
+/* A full-width range has 2^64 elements. Check its distance before adding one. */
+static mv range_list(mv r, mv f, const char *site) {
   int64_t first, last;
-  if (!range_ends(r, &first, &last)) return mori_list_alloc(0);
-  uint64_t count = (uint64_t)last - (uint64_t)first + 1;
-  if (count == 0 || count > UINT32_MAX) mori_crash(NULL, "out of memory");
-  mv out = mori_list_alloc((uint32_t)count);
+  if (!mori_range_ends(r, &first, &last)) return mori_list_alloc(0);
+  uint64_t distance = (uint64_t)last - (uint64_t)first;
+  if (distance >= UINT32_MAX) mori_crash(site, "out of memory");
+  uint32_t count = (uint32_t)distance + 1;
+  mv out = mori_list_alloc(count);
   MORI_BLOCK(out)->n = 0;
   mv flat = 1;
-  for (uint64_t i = 0; i < count; i++) {
-    mv y = mori_apply1(f, mori_int(first + (int64_t)i));
+  for (uint32_t i = 0; i < count; i++) {
+    mv x = mori_int(first + i);
+    mv y = f == MORI_UNIT ? x : mori_apply1(f, x);
     MORI_FIELDS(out)[i] = y;
-    MORI_BLOCK(out)->n = (uint32_t)(i + 1);
+    MORI_BLOCK(out)->n = i + 1;
     flat &= y | (y >> 1);
   }
   if (flat & 1) MORI_BLOCK(out)->aux = MORI_FLAT;
   return out;
 }
 
+mv mori_p_range_map(mv r, mv f, const char *site) { return range_list(r, f, site); }
+
+mv mori_p_range_to_list(mv r, const char *site) { return range_list(r, MORI_UNIT, site); }
+
 mv mori_p_range_contains(mv r, mv n) {
   int64_t first, last, k = mori_int_value(n);
-  return MORI_BOOL(range_ends(r, &first, &last) && k >= first && k <= last);
+  return MORI_BOOL(mori_range_ends(r, &first, &last) && k >= first && k <= last);
 }
 
 /* {1 Loops} */
@@ -258,7 +261,7 @@ mv mori_iter_empty(mv c) {
   case MK_LIST: return MORI_BOOL(mori_length(c) == 0);
   case MK_RANGE: {
     int64_t first, last;
-    return MORI_BOOL(!range_ends(c, &first, &last));
+    return MORI_BOOL(!mori_range_ends(c, &first, &last));
   }
   default: mori_wrong("a list or a range", c);
   }
@@ -272,7 +275,7 @@ mv mori_iter_first(mv c) {
 mv mori_iter_last(mv c) {
   if (MORI_BLOCK(c)->kind == MK_RANGE) {
     int64_t first, last;
-    range_ends(c, &first, &last);
+    mori_range_ends(c, &first, &last);
     return mori_int(last);
   }
   return mori_small((int64_t)mori_length(c) - 1);
@@ -300,16 +303,11 @@ static mv inherit_flat(mv from, mv to) {
 
 /* Elements [from] to [from + count] of [xs], counted again. */
 static mv slice(mv xs, uint32_t from, uint32_t count) {
-  mv out = mori_list_alloc(count);
-  for (uint32_t i = 0; i < count; i++) {
-    mv x = MORI_FIELDS(xs)[from + i];
-    mori_dup(x);
-    MORI_FIELDS(out)[i] = x;
-  }
-  return inherit_flat(xs, out);
+  if (count == mori_length(xs)) return mori_shared(xs);
+  return list_copy(xs, from, count, count);
 }
 
-/* [count] clamped to the list's length, as Prims.clamp. */
+/* [count] clamped to the list's length, as Prim.clamp. */
 static uint32_t clamp(mv xs, mv count) {
   int64_t k = mori_int_value(count);
   uint32_t n = mori_length(xs);
@@ -502,7 +500,7 @@ mv mori_p_list_sorted_by(mv dict, mv xs, mv key) {
 mv mori_p_range_filter(mv r, mv f) {
   int64_t first, last;
   mv out = mori_list_new(0);
-  if (!range_ends(r, &first, &last)) return out;
+  if (!mori_range_ends(r, &first, &last)) return out;
   for (int64_t n = first;; n++) {
     if (mori_apply1(f, mori_int(n)) == MORI_TRUE) out = mori_list_push(out, mori_int(n));
     if (n == last) break;
@@ -514,20 +512,10 @@ mv mori_p_range_filter(mv r, mv f) {
 mv mori_p_range_fold(mv r, mv init, mv f) {
   int64_t first, last;
   mv acc = init;
-  if (!range_ends(r, &first, &last)) return acc;
+  if (!mori_range_ends(r, &first, &last)) return acc;
   for (int64_t n = first;; n++) {
     acc = mori_apply2(f, acc, mori_int(n));
     if (n == last) break;
   }
   return acc;
-}
-
-mv mori_p_range_to_list(mv r) {
-  int64_t first, last;
-  if (!range_ends(r, &first, &last)) return mori_list_alloc(0);
-  uint64_t count = (uint64_t)last - (uint64_t)first + 1;
-  if (count == 0 || count > UINT32_MAX) mori_crash(NULL, "out of memory");
-  mv out = mori_list_alloc((uint32_t)count);
-  for (uint64_t i = 0; i < count; i++) MORI_FIELDS(out)[i] = mori_int(first + (int64_t)i);
-  return out;
 }

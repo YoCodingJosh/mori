@@ -108,9 +108,10 @@ static mv ascii_string(unsigned char c) {
 mv mori_p_string_chars(mv s) {
   const char *t = mori_text(s);
   size_t len = mori_text_len(s);
-  uint32_t count = 0;
+  size_t count = 0;
   for (size_t i = 0; i < len; i++) count += scalar_start(t[i]);
-  mv xs = mori_list_new(count);
+  if (count > UINT32_MAX) mori_crash(NULL, "out of memory");
+  mv xs = mori_list_new((uint32_t)count);
   size_t start = 0;
   for (uint32_t k = 0; k < count; k++) {
     size_t stop = start + 1;
@@ -199,24 +200,22 @@ static size_t scalar_offset(mv s, int64_t k) {
   return len;
 }
 
-static int64_t scalar_count(mv s) {
-  int64_t n = 0;
-  const char *t = mori_text(s);
-  for (size_t i = 0; i < mori_text_len(s); i++) n += scalar_start(t[i]);
-  return n;
-}
-
 mv mori_p_string_take(mv s, mv count) {
   int64_t k = mori_int_value(count);
   if (k <= 0) return mori_string_new("", 0);
+  if ((uint64_t)k >= mori_text_len(s)) return mori_shared(s);
   return substring(s, 0, scalar_offset(s, k));
 }
 
 mv mori_p_string_drop_last(mv s, mv count) {
-  int64_t k = mori_int_value(count), n = scalar_count(s);
-  if (k <= 0) return substring(s, 0, mori_text_len(s));
-  if (k >= n) return mori_string_new("", 0);
-  return substring(s, 0, scalar_offset(s, n - k));
+  int64_t k = mori_int_value(count);
+  size_t end = mori_text_len(s);
+  if (k <= 0) return mori_shared(s);
+  if ((uint64_t)k >= end) return mori_string_new("", 0);
+  /* Walk backward over just the suffix, then copy the retained prefix once. */
+  while (end > 0 && k > 0)
+    if (scalar_start(mori_text(s)[--end])) k--;
+  return substring(s, 0, end);
 }
 
 static bool has_at(mv s, size_t at, mv part) {
@@ -231,14 +230,23 @@ mv mori_p_string_ends_with(mv s, mv suffix) {
   return MORI_BOOL(m <= n && has_at(s, n - m, suffix));
 }
 
-mv mori_p_string_repeat(mv s, mv count) {
-  int64_t k = mori_int_value(count);
-  size_t n = mori_text_len(s);
-  if (k <= 0 || n == 0) return mori_string_new("", 0);
-  if ((uint64_t)k > SIZE_MAX / 2 / n) mori_crash(NULL, "out of memory");
-  mv r = mori_string_alloc(n * (size_t)k);
-  for (int64_t i = 0; i < k; i++) memcpy(MORI_STRING(r)->data + (size_t)i * n, mori_text(s), n);
-  return r;
+mv mori_p_string_repeat(mv s, mv count, const char *site) {
+  size_t width = mori_text_len(s);
+  int64_t n = mori_int_value(count);
+  if (n <= 0 || !width) return substring(s, 0, 0);
+  if (n == 1) return mori_shared(s);
+  if ((uint64_t)n > (PTRDIFF_MAX - sizeof(mori_string) - 1) / width)
+    mori_crash(site, "out of memory");
+  size_t len = width * (size_t)n;
+  mv out = mori_string_alloc(len);
+  char *data = MORI_STRING(out)->data;
+  memcpy(data, mori_text(s), width);
+  for (size_t pos = width; pos < len;) {
+    size_t chunk = pos < len - pos ? pos : len - pos;
+    memcpy(data + pos, data, chunk);
+    pos += chunk;
+  }
+  return out;
 }
 
 /* The pieces of [s] between the places [sep], which is not empty, occurs, left to right
@@ -339,6 +347,7 @@ mv mori_p_string_from_utf8(mv b) {
 
 mv mori_p_bytes_to_list(mv b) {
   size_t len = mori_text_len(b);
+  if (len > UINT32_MAX) mori_crash(NULL, "out of memory");
   mv xs = mori_list_new((uint32_t)len);
   for (size_t i = 0; i < len; i++)
     MORI_FIELDS(xs)[i] = mori_sized_new(MS_U8, (unsigned char)mori_text(b)[i]);
@@ -463,11 +472,12 @@ static uint64_t next_random(void) {
 static const char url_safe[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-mv mori_p_random_string(mv random, mv length, mv alphabet) {
+mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site) {
   (void)random;
   (void)alphabet;
   int64_t n = mori_int_value(length);
   if (n < 0) n = 0;
+  if ((uint64_t)n > PTRDIFF_MAX - sizeof(mori_string) - 1) mori_crash(site, "out of memory");
   mv s = mori_string_alloc((size_t)n);
   for (int64_t i = 0; i < n; i++) MORI_STRING(s)->data[i] = url_safe[next_random() % 64];
   return s;

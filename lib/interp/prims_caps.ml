@@ -87,12 +87,13 @@ let entries : entry list =
       (A1
          (fun s ->
            V.of_option (Option.map (fun ns -> V.Duration ns) (read_duration (V.to_string s)))));
-    with_rt "random.Random.string(length:from:)" (fun rt ->
+    rt_at "random.Random.string(length:from:)" (fun rt at ->
         A3
           (fun _ length _ ->
+            let length =
+              allocation_count rt at ~limit:Sys.max_string_length ~bytes:1.0 (V.to_int length)
+            in
             let rng = Lazy.force rt.st.random in
-            let length = max 0 (Int64.to_int (V.to_int length)) in
-            Rt.reserve rt.st (Float.of_int length);
             str
               (String.init length (fun _ ->
                    url_safe.[Random.State.int rng (String.length url_safe)]))));

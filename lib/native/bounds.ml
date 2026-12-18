@@ -14,7 +14,7 @@
    A list keeps its length through the loop when it is a parameter of the loop, carried
    unchanged or written in place by `xs[i] = x`, or a value from before the loop; and when,
    inside the loop, it is only read, written, measured, or passed out of the loop. A list
-   the loop writes is never counted inside it either, so it stays unique. *)
+   the loop writes never gains another reference inside it either, so it stays unique. *)
 
 open Mori_diag
 
@@ -60,15 +60,15 @@ let rec joins acc (b : Nir.body) =
       List.fold_left joins acc (List.map snd cases @ Option.to_list default)
   | Jump _ | Return _ | Panic _ -> acc
 
-(* Whether [b] jumps to any of [labels]. *)
-let rec jumps labels (b : Nir.body) =
+(* Whether [b] jumps to [target]. *)
+let rec jumps target (b : Nir.body) =
   match b with
-  | Jump { label; args = _ } -> List.mem label labels
-  | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> jumps labels rest
-  | Join { handler; body; label = _; params = _ } -> jumps labels handler || jumps labels body
-  | If { then_; else_; cond = _ } -> jumps labels then_ || jumps labels else_
+  | Jump { label; args = _ } -> label = target
+  | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> jumps target rest
+  | Join { handler; body; label = _; params = _ } -> jumps target handler || jumps target body
+  | If { then_; else_; cond = _ } -> jumps target then_ || jumps target else_
   | Switch { cases; default; scrutinee = _ } ->
-      List.exists (jumps labels) (List.map snd cases @ Option.to_list default)
+      List.exists (jumps target) (List.map snd cases @ Option.to_list default)
   | Return _ | Panic _ -> false
 
 (* The variables [b] binds, the parameters of its join points included. *)
@@ -92,7 +92,7 @@ let rec loops acc (b : Nir.body) =
   | Join { label; params; handler; body } ->
       let inner = loops [] handler in
       let acc =
-        if inner = [] && jumps [ label ] handler then (label, params, handler) :: acc else acc
+        if inner = [] && jumps label handler then (label, params, handler) :: acc else acc
       in
       loops (inner @ acc) body
   | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> loops acc rest
@@ -168,13 +168,12 @@ let sub a b = if b = Int64.min_int then None else add a (Int64.neg b)
 
 (* [v] as [base + offset], when it is one. An index is an Int, so its arithmetic is exact
    wherever it does not crash. *)
-let rec affine l (counter : Nir.var) (v : Nir.var) =
+let affine l (counter : Nir.var) term (v : Nir.var) =
   if v.id = counter.id then Some (Counter, 0L)
   else
     match def l v with
     | Some (Lit (Int n)) -> Some (Zero, n)
     | Some e -> (
-        let term x = affine l counter x in
         match prim_of e with
         | Some ("+", [ a; b ]) when is_int l v -> (
             match (term a, term b) with
@@ -229,27 +228,32 @@ let link l parent handler =
   in
   walk handler
 
-(* The classes of lists used inside the loop in some way other than being read, written,
-   measured or passed out of it ([escaping]), and of those counted on a path that stays in it
-   ([counted]). *)
-let misuses l parent handler =
-  let escaping = Hashtbl.create 16 and counted = Hashtbl.create 16 in
+(* The classes that can gain another list or escape the loop's reads, writes and length
+   checks ([escaping]), and those that can gain another reference ([shared]). *)
+let misuses parent handler =
+  let escaping = Hashtbl.create 16 and shared = Hashtbl.create 16 in
   let mark table (v : Nir.var) = Hashtbl.replace table (Union.find parent v.id) () in
-  let labels = List.map fst l.region in
   let rec walk (b : Nir.body) =
     match b with
-    | Let (_, e, rest) ->
+    | Let (x, e, rest) ->
+        (* Only List.set produces another version of the same list. A new list passed
+           back to the loop can have a different length or contain blocks. *)
         (match prim_of e with
         | Some (name, _ :: index) when List.mem name reads || name = "List.length()" ->
+            mark escaping x;
             List.iter (mark escaping) index
         | Some ("List.set", [ _; index; value ]) ->
             mark escaping index;
             mark escaping value
-        | Some _ | None -> List.iter (mark escaping) (Nir.expr_vars e));
+        | Some _ | None ->
+            mark escaping x;
+            List.iter (mark escaping) (Nir.expr_vars e));
         walk rest
-    | Inc (x, rest) | Dec (x, rest) ->
-        if jumps labels rest then mark counted x;
+    | Inc (x, rest) ->
+        (* Even a path ending in break or return can share the list before writing it. *)
+        mark shared x;
         walk rest
+    | Dec (_, rest) -> walk rest
     | Join { handler; body; label = _; params = _ } ->
         walk handler;
         walk body
@@ -265,19 +269,32 @@ let misuses l parent handler =
     | Jump _ | Return _ -> ()
   in
   walk handler;
-  (escaping, counted)
+  (escaping, shared)
 
 type access = { x : Nir.var; name : string; list : Nir.var; at : (base * int64) option }
 
 (* The loop's reads and writes. *)
 let accesses l counter handler =
   let found = ref [] in
+  (* A chain of bindings like [let y = x + x] doubles the work at every step unless
+     we remember each variable's result, including a failed proof. *)
+  let cache = Hashtbl.create 16 in
+  let rec term (v : Nir.var) =
+    match Hashtbl.find_opt cache v.id with
+    | Some at -> at
+    | None ->
+        let at = affine l counter term v in
+        Hashtbl.add cache v.id at;
+        at
+  in
   let rec walk (b : Nir.body) =
     match b with
     | Let (x, e, rest) ->
         (match prim_of e with
-        | Some (name, list :: index :: _) when is_access name && is_int l index ->
-            found := { x; name; list; at = affine l counter index } :: !found
+        | Some (name, list :: index :: _) when is_access name ->
+            (* A write at a boxed index can also put a block in an otherwise flat list. *)
+            let at = if is_int l index then term index else None in
+            found := { x; name; list; at } :: !found
         | Some _ | None -> ());
         walk rest
     | Inc (_, rest) | Dec (_, rest) -> walk rest
@@ -343,7 +360,7 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
   | Some (counter, last) -> (
       let parent = Hashtbl.create 64 in
       link l parent handler;
-      let escaping, counted = misuses l parent handler in
+      let escaping, shared = misuses parent handler in
       let all = accesses l counter handler in
       let class_of (v : Nir.var) = Union.find parent v.id in
       (* The variables of each class of lists accessed, to find what it holds as the loop
@@ -411,7 +428,7 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
             | Some (r, is_param)
               when List.for_all (fun a -> Option.is_some a.at) mine
                    && (not (Hashtbl.mem escaping c))
-                   && ((not writes) || (is_param && not (Hashtbl.mem counted c))) ->
+                   && ((not writes) || (is_param && not (Hashtbl.mem shared c))) ->
                 Some (c, r, writes, mine)
             | Some _ | None -> None)
           classes

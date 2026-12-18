@@ -123,7 +123,11 @@ let family prim =
     let rec at i = i + n <= String.length prim && (String.sub prim i n = part || at (i + 1)) in
     at 0
   in
-  if has "Regex." || has "Match." || prim = "=~" || prim = "!~" || has "Bytes.match" then "regexes"
+  if
+    has "Regex." || has "Match." || prim = "=~" || prim = "!~" || prim = "String.scan(_:)"
+    || prim = "String.replace(matches:with:)"
+  then "regexes"
+  else if has "Bytes.match" || has "Bytes.build" then "binary literals and patterns"
   else if contains "json" then "JSON"
   else if has "~" then "sigils"
   else if has "Map." || has "Map[" then "maps"
@@ -436,7 +440,17 @@ and loop ctx env ~var ~collection ~body k =
   let exit_label = fresh_label ctx in
   let after, exit_params = rebind ctx env carried in
   let after_loop = let_ ctx after "unit" (Lit Unit) k in
-  let run env ~empty ~first ~last ~element =
+  (* Only a nonempty exclusive range has a last element. In particular, computing
+     [stop - 1] before this branch would overflow when [stop] is Int's minimum. *)
+  let unless_empty env empty body =
+    Nir.If
+      {
+        cond = empty;
+        then_ = Jump { label = exit_label; args = current env carried };
+        else_ = body;
+      }
+  in
+  let run env ~first ~last ~element =
     let loop_label = fresh_label ctx and next_label = fresh_label ctx in
     let i = fresh ctx "i" in
     (* A loop steps through its collection's positions, which are Ints (Eval.loop). *)
@@ -467,19 +481,12 @@ and loop ctx env ~var ~collection ~body k =
             body
             (K (fun env _ -> Jump { label = next_label; args = current env carried })))
     in
-    Nir.If
+    Nir.Join
       {
-        cond = empty;
-        then_ = Jump { label = exit_label; args = current env carried };
-        else_ =
-          Join
-            {
-              label = loop_label;
-              params = i :: loop_params;
-              handler =
-                Join { label = next_label; params = next_params; handler = step; body = each };
-              body = Jump { label = loop_label; args = first :: current env carried };
-            };
+        label = loop_label;
+        params = i :: loop_params;
+        handler = Join { label = next_label; params = next_params; handler = step; body = each };
+        body = Jump { label = loop_label; args = first :: current env carried };
       }
   in
   let prim entry args = Nir.Prim { prim = entry; args; site = None } in
@@ -500,8 +507,9 @@ and loop ctx env ~var ~collection ~body k =
                 Let
                   ( empty,
                     prim (named (if inclusive then ">" else ">=")) [ a; b ],
-                    with_last (fun last ->
-                        run env ~empty ~first:a ~last ~element:(fun env i f -> f env i)) )
+                    unless_empty env empty
+                      (with_last (fun last ->
+                           run env ~first:a ~last ~element:(fun env i f -> f env i))) )
             | _ -> Ice.fail "Lower.loop: a range has two ends")
     | None ->
         conv ctx env collection
@@ -513,15 +521,16 @@ and loop ctx env ~var ~collection ~body k =
                Let
                  ( empty,
                    prim Prim_table.iter_empty [ c ],
-                   Let
-                     ( first,
-                       prim Prim_table.iter_first [ c ],
-                       Let
-                         ( last,
-                           prim Prim_table.iter_last [ c ],
-                           run env ~empty ~first ~last ~element:(fun env i f ->
-                               let x = fresh ctx var.name in
-                               Let (x, prim Prim_table.iter_at [ c; i ], f env x)) ) ) )))
+                   unless_empty env empty
+                     (Let
+                        ( first,
+                          prim Prim_table.iter_first [ c ],
+                          Let
+                            ( last,
+                              prim Prim_table.iter_last [ c ],
+                              run env ~first ~last ~element:(fun env i f ->
+                                  let x = fresh ctx var.name in
+                                  Let (x, prim Prim_table.iter_at [ c; i ], f env x)) ) )) )))
   in
   Join { label = exit_label; params = exit_params; handler = after_loop; body = start }
 

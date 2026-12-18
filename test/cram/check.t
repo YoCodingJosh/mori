@@ -122,7 +122,7 @@ protocol declares. A position anywhere in the name finds it.
   $ mori query def chosen.mori:22:15
   chosen.mori:2:9: method `Tree.label()`
   $ mori query def chosen.mori:22:31
-  stdlib/prelude.mori:384:14: method `Show.show`
+  stdlib/prelude.mori:386:14: method `Show.show`
   $ mori query def chosen.mori:22:47
   stdlib/prelude.mori:97:15: method `String.length()`
   $ mori query def chosen.mori:23:15

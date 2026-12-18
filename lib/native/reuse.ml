@@ -69,31 +69,34 @@ let rec run acc (b : Nir.body) =
   | Dec (x, rest) -> run (Dec x :: acc) rest
   | Join _ | Jump _ | If _ | Switch _ | Return _ | Panic _ -> (Array.of_list (List.rev acc), b)
 
-(* Whether [step] uses [v] only by looking at it, as a read from it or a primitive that
-   borrows it does. *)
-let only_looks ctx (v : Nir.var) (step : step) =
-  match step with
-  | Let (_, e) ->
-      (not (List.exists (fun (u : Nir.var) -> u.id = v.id) (Nir.expr_vars e)))
-      || Rc.consumed ~borrows:ctx.borrows e v = 0
-  | Inc u | Dec u -> u.id <> v.id
-
-(* For the drop of [x] at [j] in [steps], the counted reads of [x]'s fields earlier in the run
-   that can go without their count: each variable is only looked at until the drop, so [x]
-   keeps its field alive till then, and [x] is only looked at too. A field past 63 does not fit
-   the runtime's mask. *)
-let fusable ctx steps (x : Nir.var) j =
-  let between i = Array.to_list (Array.sub steps (i + 1) (j - i - 1)) in
-  List.concat
-    (List.mapi
-       (fun i (step : step) ->
-         match step with
-         | Let (f, Proj { target; index; borrow = false })
-           when target.id = x.id && index < 64 && counted ctx f
-                && List.for_all (fun s -> only_looks ctx f s && only_looks ctx x s) (between i) ->
-             [ (i, (index, f)) ]
-         | Let _ | Inc _ | Dec _ -> [])
-       (Array.to_list (Array.sub steps 0 j)))
+(* Walk backwards once, remembering the next step that counts or consumes each variable.
+   A field can borrow until the target's reset if both are only looked at until then.
+   Each slot of a unique block hands over just one reference, so earlier reads of that
+   slot keep their own counts. Only the first 64 slots fit the runtime's mask. *)
+let fuse ctx taken (steps : step array) =
+  let resets = Hashtbl.create 4 and next = Hashtbl.create 8 in
+  let next_use (v : Nir.var) = Option.value ~default:max_int (Hashtbl.find_opt next v.id) in
+  for i = Array.length steps - 1 downto 0 do
+    let count (v : Nir.var) = Hashtbl.replace next v.id i in
+    match steps.(i) with
+    | Dec x ->
+        if Vars.mem x.id taken then Hashtbl.add resets i [];
+        count x
+    | Inc x -> count x
+    | Let (f, Proj { target; index; borrow = false }) when index < 64 && counted ctx f -> (
+        let j = next_use target in
+        match Hashtbl.find_opt resets j with
+        | Some reads when next_use f > j && not (List.mem_assoc index reads) ->
+            steps.(i) <- Let (f, Proj { target; index; borrow = true });
+            Hashtbl.replace resets j ((index, f) :: reads)
+        | Some _ | None -> ())
+    | Let (_, e) ->
+        if Hashtbl.length resets > 0 then begin
+          let uses = Rc.consumed ~borrows:ctx.borrows e in
+          List.iter (fun v -> if uses v > 0 then count v) (Nir.expr_vars e)
+        end
+  done;
+  resets
 
 (* [b] with each drop of a block taken apart on its path made a reset, whose token the next
    block built takes. [taken] holds the blocks a field has been read from. *)
@@ -107,17 +110,7 @@ let rec body ctx ~taken (b : Nir.body) : Nir.body =
         | Let _ | Inc _ | Dec _ -> taken)
       taken steps
   in
-  (* Each drop of a taken block, with the reads it takes over. *)
-  let resets = Hashtbl.create 4 and uncounted = Hashtbl.create 4 in
-  Array.iteri
-    (fun j (s : step) ->
-      match s with
-      | Dec x when Vars.mem x.id taken ->
-          let reads = fusable ctx steps x j in
-          List.iter (fun (i, _) -> Hashtbl.replace uncounted i ()) reads;
-          Hashtbl.replace resets j (x, List.map snd reads)
-      | Let _ | Inc _ | Dec _ -> ())
-    steps;
+  let resets = fuse ctx taken steps in
   let ending : Nir.body =
     match ending with
     | Join { label; params; handler; body = first } ->
@@ -139,11 +132,9 @@ let rec body ctx ~taken (b : Nir.body) : Nir.body =
     rebuilt :=
       match steps.(i) with
       | Dec x when Hashtbl.mem resets i ->
-          let _, read = Hashtbl.find resets i in
+          let read = Hashtbl.find resets i in
           let token = fresh ctx "token" in
           Nir.Let (token, Reset { target = x; read }, place token !rebuilt)
-      | Let (f, Proj { target; index; borrow = false }) when Hashtbl.mem uncounted i ->
-          Nir.Let (f, Proj { target; index; borrow = true }, !rebuilt)
       | Let (x, e) -> Nir.Let (x, e, !rebuilt)
       | Inc x -> Nir.Inc (x, !rebuilt)
       | Dec x -> Nir.Dec (x, !rebuilt)

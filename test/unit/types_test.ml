@@ -2145,6 +2145,33 @@ let size: Int = todo
        = candidates: name.length()
     |}]
 
+let%expect_test "holes suggest a var self method only where its receiver can change (D0043)" =
+  diagnostics_only
+    {|fn pick(items: List[Int], at: Int) -> Int {
+  var copy = items
+  let get: () -> Int = { todo + at }
+  todo
+}
+|};
+  [%expect
+    {|
+    hole[H0001]: `todo` needs a value of type `Int`
+     --> /p/main.mori:3:26
+      |
+    3 |   let get: () -> Int = { todo + at }
+      |                          ^^^^ expected Int
+      = in scope: copy: List[Int], at: Int, items: List[Int]
+      = candidates: copy.length(), copy.sum(), items.length(), items.sum()
+
+    hole[H0001]: `todo` needs a value of type `Int`
+     --> /p/main.mori:4:3
+      |
+    4 |   todo
+      |   ^^^^ expected Int
+      = in scope: copy: List[Int], at: Int, items: List[Int]
+      = candidates: copy.length(), copy.remove(at: at), copy.sum(), items.length(), items.sum()
+    |}]
+
 let%expect_test "a hole whose type is an error is silent, as the error says enough" =
   diagnostics_only {|fn broken() -> Bool {
   let z = "a".nope()

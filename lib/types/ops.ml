@@ -15,8 +15,16 @@ let is_con (d : Mori_resolve.Def.t) t =
   | Con (e, []) -> Known.is e d
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
 
+let unsupported_time ctx ~span op left (right : right) ~label =
+  ignore (right.infer ());
+  Ctx.report ctx
+    (Diagnostic.error Codes.mismatched_types span
+       (Printf.sprintf "%s does not support `%s`" (Ctx.quoted ctx left) (Ast_dump.binary_op op))
+       ~label);
+  Ty.Error
+
 (* `Instant - Instant` is a `Duration`; `Instant ± Duration` an `Instant` (D0042). *)
-let instant (ctx : Ctx.t) (op : Ast.binary_op) (right : right) =
+let instant (ctx : Ctx.t) ~span (op : Ast.binary_op) (right : right) =
   let k = Ctx.known ctx in
   let instant = Known.con k.instant and duration = Known.con k.duration in
   match op with
@@ -32,11 +40,10 @@ let instant (ctx : Ctx.t) (op : Ast.binary_op) (right : right) =
       instant
   | Mul | Div | Rem | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches | And | Or | Coalesce
   | Range_excl | Range_incl | Pipe ->
-      ignore (right.infer ());
-      Ty.Error
+      unsupported_time ctx ~span op instant right ~label:"an `Instant` supports `+` and `-` (D0042)"
 
 (* Durations add and subtract, scale by an `Int`, and divide into an `Int` (D0042). *)
-let duration (ctx : Ctx.t) (op : Ast.binary_op) (right : right) =
+let duration (ctx : Ctx.t) ~span (op : Ast.binary_op) (right : right) =
   let k = Ctx.known ctx in
   let duration = Known.con k.duration and int = Known.con k.int in
   match op with
@@ -55,8 +62,8 @@ let duration (ctx : Ctx.t) (op : Ast.binary_op) (right : right) =
       end
   | Rem | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches | And | Or | Coalesce | Range_excl
   | Range_incl | Pipe ->
-      ignore (right.infer ());
-      Ty.Error
+      unsupported_time ctx ~span op duration right
+        ~label:"a `Duration` supports `+`, `-`, `*` and `/` (D0042)"
 
 (* The protocol an arithmetic operator calls, and whether it takes the right side's type
    as an argument, as `Multiply[By]` does (D0045). *)
@@ -94,8 +101,8 @@ let arithmetic (ctx : Ctx.t) (op : Ast.binary_op) ~(span : Span.t) ~left (right 
   | Con (d, []) when Known.is_number k d ->
       right.check left;
       left
-  | Con (d, []) when Known.is d k.instant -> instant ctx op right
-  | Con (d, []) when Known.is d k.duration -> duration ctx op right
+  | Con (d, []) when Known.is d k.instant -> instant ctx ~span op right
+  | Con (d, []) when Known.is d k.duration -> duration ctx ~span op right
   | Var _ ->
       (* Nothing says which type the right side is, and numbers take themselves, so the
          right side gets the left side's type. *)
@@ -105,10 +112,36 @@ let arithmetic (ctx : Ctx.t) (op : Ast.binary_op) ~(span : Span.t) ~left (right 
       left
   | Con _ | Tuple _ | Fn _ | Param _ -> through_protocol ~same:false
 
-(** [x ** n]: a number to an `Int` power. *)
-let power (ctx : Ctx.t) ~left (right : right) =
-  right.check (Known.con (Ctx.known ctx).int);
-  left
+(** [x ** n]: a number to an `Int` power. The context may still choose the base's type, as in
+    [let n: UInt8 = 2 ** 3]. *)
+let power (ctx : Ctx.t) (left : expr) (right : right) =
+  let base = Ctx.infer ctx left in
+  right.check (Ctx.int ctx);
+  let check () =
+    match Ty.repr base with
+    | Con (d, []) when Known.is_number (Ctx.known ctx) d -> base
+    | Error -> Ty.Error
+    | Var _ ->
+        Ctx.report ctx
+          (Diagnostic.error Codes.mismatched_types left.span
+             "cannot tell which number type to use for `**`" ~label:"give the base a numeric type");
+        Ty.Error
+    | Con _ | Tuple _ | Fn _ | Param _ ->
+        Ctx.report ctx
+          (Diagnostic.error Codes.mismatched_types left.span
+             (Printf.sprintf "expected a number, found %s" (Ctx.quoted ctx base))
+             ~label:"the base of `**` must be a number (D0045)");
+        Ty.Error
+  in
+  match Ty.repr base with
+  | Var { contents = Unbound { literal = true; _ } } -> base
+  | Var ({ contents = Unbound u } as cell) ->
+      (* Keep a block like [{ x -> x ** 2 }] monomorphic until a use fixes [x],
+         just as a pending protocol need would (Env.generalize). *)
+      if u.level > 0 then cell := Unbound { u with level = 0 };
+      Env.later ctx.env (fun () -> ignore (check ()));
+      base
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> check ()
 
 (** {1 Every binary operator} *)
 
@@ -141,7 +174,7 @@ let binary ctx ~span op left right =
   match op with
   | Add | Sub | Mul | Div | Rem ->
       arithmetic ctx op ~span ~left:(Ctx.infer ctx left) (right_of ctx right)
-  | Pow -> power ctx ~left:(Ctx.infer ctx left) (right_of ctx right)
+  | Pow -> power ctx left (right_of ctx right)
   | Eq | Not_eq | Lt | Le | Gt | Ge -> compare ctx ~span op left right
   | Matches ->
       Ctx.check ctx left (Ctx.string ctx);

@@ -97,10 +97,21 @@ let method_call (env : Env.t) ~expected all (receiver : local) (c : Methods.cand
              (String.concat ", " (List.map2 arg c.labels args)))
   | Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error -> None
 
-let method_calls (env : Env.t) (m : P.module_) ~expected all =
+let method_calls (env : Env.t) (m : P.module_) ~depth ~expected all =
   List.concat_map
     (fun (receiver : local) ->
       let direct, protocol = Methods.available env m receiver.ty in
+      (* A block captures even a `var` by value (D0043), so only a `var` bound at
+         the hole's own depth can receive a `var self` call (D0029). *)
+      let writable =
+        match receiver.def.kind with
+        | Local { var = true } ->
+            Option.value (Hashtbl.find_opt env.depths receiver.def.id) ~default:0 = depth
+        | Local { var = false }
+        | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil
+        | Field ->
+            false
+      in
       (* An operator's method is written as the operator, so it is no candidate. *)
       let protocol =
         List.filter
@@ -112,7 +123,10 @@ let method_calls (env : Env.t) (m : P.module_) ~expected all =
       in
       let by_name (a : Methods.candidate) (b : Methods.candidate) = compare a.name b.name in
       List.filter_map
-        (method_call env ~expected all receiver)
+        (fun c ->
+          if writable || not (Methods.takes_var_self env c) then
+            method_call env ~expected all receiver c
+          else None)
         (List.sort by_name direct @ List.sort by_name protocol))
     all
 
@@ -162,7 +176,7 @@ let constructors (env : Env.t) (m : P.module_) ~expected =
 let rec take n = function x :: rest when n > 0 -> x :: take (n - 1) rest | _ :: _ | [] -> []
 
 (** The report for the hole at [span], whose type is [t], with the locals [defs] in scope. *)
-let report_one (env : Env.t) (m : P.module_) ~(span : Span.t) t defs =
+let report_one (env : Env.t) (m : P.module_) ~(span : Span.t) ~depth t defs =
   let here = m.path in
   let print t = Ty_print.to_string ~here t in
   let needs t = Printf.sprintf "`todo` needs a value of type `%s`" (print t) in
@@ -178,7 +192,7 @@ let report_one (env : Env.t) (m : P.module_) ~(span : Span.t) t defs =
         (needs (loosen t), "expected " ^ print (loosen t), [])
     | Error | Param _ | Con _ | Tuple _ | Fn _ ->
         let all = locals env defs in
-        let calls = method_calls env m ~expected:t all in
+        let calls = method_calls env m ~depth ~expected:t all in
         let candidates =
           take max_candidates
             (calls @ namespace_calls env m ~expected:t @ constructors env m ~expected:t)
@@ -204,6 +218,8 @@ let report (env : Env.t) (m : P.module_) =
       if file = m.src.id then
         match Hashtbl.find_opt env.nodes (file, id) with
         | Some (_, t) when Ty.is_error t -> (* an error here is reported already *) ()
-        | Some (span, t) -> report_one env m ~span t defs
+        | Some (span, t) ->
+            let depth = Option.value (Hashtbl.find_opt env.hole_depths (file, id)) ~default:0 in
+            report_one env m ~span ~depth t defs
         | None -> ())
     env.prog.holes

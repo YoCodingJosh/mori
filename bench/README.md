@@ -3,7 +3,7 @@
 The three CPU benchmarks follow the original ("legacy") programs in
 [bddicken/languages](https://github.com/bddicken/languages). Each reads command-line
 arguments and prints its result. The [language comparison](#comparing-languages) runs
-both Mori modes, Ruby, Python, Go and C on the same inputs. Four more benchmarks
+both Mori modes, Ruby, Python, Go and C on the same inputs. Six more benchmarks
 measure [the runtime's own work](#the-runtimes-own-work).
 The [macOS results](#macos-on-apple-silicon) cover both groups.
 
@@ -174,6 +174,36 @@ by a fifth, so it is the best of thirty, whose ratio over three such runs was 2.
 
 ## The runtime's own work
 
+### Slices and map keys
+
+The [collection results](#collection-results-on-macos) compare both Mori modes
+before and after the changes to slicing and map comparison.
+
+- `slices.mori [LENGTH] [REPEATS]` takes the first element of a list and the first
+  scalar of a multibyte string on each iteration. The defaults are 250,000 elements
+  and 120 iterations. Use a positive length. The result is the iteration count.
+- `map-key.mori [LENGTH]` builds two maps of the same entries in opposite orders,
+  uses one as a key and looks it up with the other. It prints `Some(1)`. The default
+  is 12,000 entries per map. Doubling the size exposes the cost of sorting keys.
+
+Build once, run each command once to warm up, then keep the best of three
+timings. For the larger inputs, change the repeat count to 1,200 and the
+number of map entries to 24,000.
+
+```sh
+dune build --profile release
+mori=./_build/default/bin/main.exe
+out=$(mktemp -d)
+"$mori" build bench/slices.mori -o "$out/slices"
+"$mori" build bench/map-key.mori -o "$out/map-key"
+time "$mori" run bench/slices.mori 250000 120
+time "$out/slices" 250000 120
+time "$mori" run bench/map-key.mori 12000
+time "$out/map-key" 12000
+```
+
+### M11 benchmarks
+
 The M11 review measured four costs that a plain program never meets, each of which grew
 with the size of something that should not have mattered. They take their sizes as
 arguments, print what they did, and are timed from outside, as the others are.
@@ -220,8 +250,11 @@ nothing takes 0.007 s, so the second column is mostly start-up.
 
 ## macOS on Apple silicon
 
-These runs used an Apple M4 Pro with 24 GiB of memory on macOS 27.2.1. Mori at
-`b1eedad` was built for arm64 with OCaml 5.5.2 and Dune's release profile.
+These runs used an Apple M4 Pro with 24 GiB of memory on macOS 27.2.1. All Mori
+builds used OCaml 5.5.2 and Dune's release profile for arm64.
+
+### CPU and M11 results at `b1eedad`
+
 The times below are the best of three wall-clock measurements, including startup.
 CPython ran the same legacy programs as above, with matching loop sizes. The Linux
 tables use earlier builds on different hardware, so compare Mori with Python on
@@ -244,3 +277,41 @@ With the runtime inputs above, `supervise` took 17.6 ms, `search` 8.7 ms and
 Peak resident memory stayed close to 16 MiB as the number of plugins increased.
 The highest reading across three runs was 16.9 MiB for 20 plugins, 16.0 MiB for
 80 and 16.1 MiB for 320.
+
+### Collection results on macOS
+
+**Before** is `ea50075`. **After** includes the M15 review changes on top of
+that commit. Both builds ran the same [benchmark files](#slices-and-map-keys).
+Apple Clang 21.0.0 compiled the native programs at `-O3` before timing.
+
+Each time is the best of three wall-clock runs after warm-up. The measurements
+include process startup, input construction and, for `mori run`, parsing and
+type checking. Each run checked its output. Ratios use unrounded times.
+Startup accounts for much of the shortest runs, so small differences can
+vary between runs.
+
+#### `slices` on a 250,000-element list and a 250,000-scalar string
+
+| Mode         | Repeats | Before (ms) | After (ms) | Before / after |
+| ------------ | ------: | ----------: | ---------: | -------------: |
+| `mori run`   |     120 |    1,431.35 |      13.13 |           109× |
+| `mori run`   |   1,200 |   14,258.70 |      13.28 |         1,074× |
+| `mori build` |     120 |        3.57 |       2.88 |          1.24× |
+| `mori build` |   1,200 |        3.33 |       2.93 |          1.14× |
+
+The interpreter now reads only the first list element and the first UTF-8
+scalar. Increasing the repeat count tenfold added about 0.15 ms to the best
+run. Previously each iteration copied the list and scanned the whole string.
+
+#### `map-key` with opposite insertion orders
+
+| Mode         | Entries per map | Before (ms) | After (ms) | Before / after |
+| ------------ | --------------: | ----------: | ---------: | -------------: |
+| `mori run`   |          12,000 |       18.66 |      18.42 |          1.01× |
+| `mori run`   |          24,000 |       31.99 |      32.27 |          0.99× |
+| `mori build` |          12,000 |      183.73 |       3.25 |          56.6× |
+| `mori build` |          24,000 |      723.42 |       4.45 |           162× |
+
+The native runtime now uses `qsort` to order references to entries when
+comparing maps as keys. With insertion sort, doubling the map size nearly
+quadrupled the total time. Interpreter times changed by about 1%.

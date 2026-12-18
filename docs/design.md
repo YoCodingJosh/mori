@@ -1,5 +1,7 @@
 # Mori — Language Design Draft
 
+Use the [grammar](grammar.md) for syntax and the [decision records](decisions.md) for the rules behind it. The URL shortener is a complete program. Shorter examples may leave out surrounding declarations. This draft also describes planned features. The [milestone plan](../PLAN.md) tracks implementation, and [library coverage](coverage.md#library-surface) lists the operations the examples use.
+
 ## The pitch
 
 Mori is a statically typed, compiled language. Its data is ML-style values, and every stateful object is an isolated, supervised process. The goal is to write it like Ruby, type it like OCaml, run it like C, and have it fail the way Erlang does.
@@ -18,14 +20,14 @@ Mori (森) means "forest". It suits a language built from trees of supervised pr
 
 These eight principles settle every trade-off in this doc. When two of them conflict, the one higher on the list wins.
 
-1. **Local reasoning beats brevity.** A function's signature and body show everything it can do. There is no ambient IO, no invisible exception and no implicit conversion.
+1. **Local reasoning beats brevity.** A function's signature and body show where it gets authority. IO needs a capability, expected failures are values, and conversions are explicit.
 2. **One canonical form.** The language is expressive without offering several ways to write the same thing. There is one way to loop, match and call, and a formatter with no settings handles the rest.
 3. **Values are immutable; state lives in actors.** Mutable data is never shared, which rules out aliasing bugs entirely.
 4. **Failure is designed.** Expected failures are `Result` values. Unexpected ones crash the process, and a supervisor restarts it.
 5. **Authority is passed, never ambient.** Libraries receive capabilities as arguments. Only scripts get them implicitly.
 6. **The compiler is a collaborator.** Errors carry fixes and holes report their types. Every semantic query works from the shell, not only inside an IDE.
 7. **Small core, large library.** The whole language reference fits in one agent context window, with a target of under 40k tokens.
-8. **Pay-as-you-go performance.** Mori compiles through C, has no GC pauses, and offers `unsafe` when you need the metal.
+8. **Pay-as-you-go performance.** Native binaries compile through C and use reference counting. The design reserves `unsafe` for operations such as calling C.
 
 The ranking matters in practice. Passing capabilities (5) is more verbose than ambient IO, but local reasoning (1) outranks brevity, so capabilities stay.
 
@@ -35,7 +37,7 @@ Each influence contributes the part that made it loved. The part that made it ha
 
 | Language | Mori takes | Mori leaves |
 | --- | --- | --- |
-| OCaml | Type inference, algebraic data types, exhaustive `match`, opaque types, bytecode and native tiers | Functors, `;;`, a split standard library |
+| OCaml | Type inference, algebraic data types, exhaustive `match`, opaque types, shared front end for two execution models | Functors, `;;`, a split standard library |
 | Elixir / Erlang | Lightweight processes, supervisors, let it crash, the pipe operator, binary pattern matching, doctests, live shells | Untyped messages, dynamic types, macro-heavy DSLs |
 | Smalltalk | Objects as message receivers (made literal as actors), live inspection of a running system | Image-based development, class inheritance |
 | Objective-C | Argument labels as part of a function's name, protocols, categories (as scoped extensions), C interop | Messages to `nil` that silently succeed, bracket syntax |
@@ -59,7 +61,7 @@ import std/http.{Request, Response, Server, Get, Post}
 import std/json
 import std/random.{Random, UrlSafe}
 
-/// A short code of 6–10 URL-safe characters. Only this module can make one.
+/// Generated codes have eight URL-safe characters. The route accepts six to ten.
 opaque type Code = String derive(Eq, Json)
 
 fn Code.generate(rng: Random) -> Code {
@@ -125,10 +127,10 @@ pub fn main(env: Env) -> Result[(), AppError] {
 
 What to notice:
 
-- `route` cannot read files or write to stdout. It never receives `env.fs` or `env.stdio`, and its signature proves it.
+- `route` has no file or standard IO handle. It can ask `Store` to do work, so understanding its indirect effects also requires reading the handlers.
 - The regex in the match arm is checked at build time, and it binds `raw` from its named capture.
 - `store.resolve(...)` reads like a method call but sends a message to another process. There is no `async` or `await`; only this request's process waits.
-- `links[code] = url` looks like mutation but rebinds the actor's map. The update happens in place because the map has one owner.
+- `links[code] = url` looks like mutation but rebinds the actor's map. Any previously saved value of the map keeps its old entries.
 - A crash inside `route` ends one request's process and nothing else. That is PHP's shared-nothing model with Erlang's recovery.
 - `Code` is opaque, so code outside this module cannot build one from an arbitrary string with its constructor. Its derived `Json` is a second way in: `json.decode` makes a `Code` from any JSON string, because a derived decoder converts the type it wraps (D0074). An opaque type that must check its values derives `Json` on a plain record instead and builds itself through its own parser.
 
@@ -157,7 +159,7 @@ let renamed = { ..user, name: "Ada" }
 
 - Variants and records are nominal. Types and constructors start with a capital letter, and the parser relies on that.
 - `match` must be exhaustive. Add a `Triangle` variant and `area` stops compiling until it handles one.
-- A catch-all `_` arm over your own types draws a lint warning, so new variants never hide.
+- A final catch-all arm over a variant type defined in your package draws a warning (D0019). Matching an `Option` or a tuple containing that type does not trigger it.
 - `opaque type` hides a type's representation outside its module, which makes "parse, don't validate" the default style. A derived `Json` is a public way to make one, though: it decodes any value of the wrapped type, without the module's checks.
 - A protocol can have a derive written in Mori, which reads a record's fields while compiling, as Zig's `inline for` does. `derive(...)` then works for that protocol like the built-in ones.
 
@@ -169,7 +171,7 @@ let renamed = { ..user, name: "Ada" }
 fn display_name(id: UserId, users: Ref[UserStore]) -> Result[String, LookupError] {
   let user = users.find(id)?
   let Some(nick) = user.nickname else { return Ok(user.name) }
-  return Ok(user.name) if nick.is_blank()
+  return Ok(user.name) if nick.trim().is_empty()
   Ok("#{nick} (#{user.name})")
 }
 
@@ -181,12 +183,12 @@ let city = order.customer?.address?.city ?? "unknown"
 
 ### Functions, labels and blocks
 
-Arguments after the first are labeled at the call site. Labels are part of a function's name, as in Objective-C, so `insert(_:at:)` and `insert(_:after:)` are different functions.
+By default the first argument is positional and later arguments use their parameter names as labels. Skip `self` when counting. A declaration can name an explicit label or use `_` to omit one (D0007). A bare variable with the same name as its label can stand for both, unless that label distinguishes overloads of the same arity. With both `insert(_:at:)` and `insert(_:after:)` in scope, write `insert(0, at: at)` (D0046, D0080).
 
 ```mori
-fn transfer(amount: Money, from source: Account, to target: Account) -> Result[Receipt, TransferError]
+fn transfer(amount: Decimal, from source: Account, to target: Account) -> Result[Receipt, TransferError]
 
-transfer(50.00d, from: checking, to: savings)
+let receipt = transfer(50.00d, from: checking, to: savings)
 
 let names = users.filter { it.age >= 18 }.map { u -> u.name }
 
@@ -231,23 +233,23 @@ fn largest[T: Ord](xs: List[T]) -> T? { xs.max() }
 
 ### Mutable value semantics
 
-`let` bindings never change, and `var` bindings can be reassigned. Writing `counts[word] = n` on a `var` binds a new value to the same name. The runtime does it in place when the value has one owner.
+`let` bindings never change, and `var` bindings can be reassigned. Writing `counts[word] = n` on a `var` binds a new value to the same name. A saved copy keeps its original value. The native runtime may reuse storage when it has a single owner.
 
 ```mori
 var counts: Map[String, Int] = %{}
-for word in text.words() {
+for word in text.lower().scan(/[a-z]+/) {
   counts[word] = counts.get(word, default: 0) + 1
 }
 ```
 
-A method declared with `var self`, like Swift's `mutating`, changes the `var` it is called on: `books.append(book)` works on a `var` and is a compile error on a `let`. When a type has both forms, the changing method is the verb (`sort`) and the copying one the participle (`sorted`).
+A method declared with `var self`, like Swift's `mutating`, changes the `var` it is called on: `books.append(book)` works on a `var` and is a compile error on a `let`. When a type has both forms, the changing method is the verb (`append`) and the copying one the participle (`appended`).
 
-You can write a loop when a loop is clearer, and no other code can change a value behind your back. Swift and Hylo popularized this model, and Koka's in-place reuse makes it fast.
+An assignment first evaluates the indexes in its target from left to right, once each. Then it evaluates the right-hand side. Only then does it read the current target and write the result. A `var self` call follows the same rule for its arguments (D0075). A block captures the value of an outer `var` when the block is created and cannot reassign that binding (D0043).
 
 ### Text, regex and binaries
 
 - **Strings** are immutable UTF-8 with `#{}` interpolation (from Ruby and Elixir), which never collides with JSON braces. Triple-quoted strings strip indentation, and `r"..."` strings are raw.
-- **Regex literals** compile at build time, and their named captures become typed fields.
+- **Regex literals** are checked at compile time. A named capture has type `String` if every match binds it, and `String?` otherwise (D0067).
 - **Binary patterns** come from Erlang's bit syntax, for parsing protocols and file formats without hand-counted offsets.
 - **Sigils** are literals checked at compile time: `~d"2026-12-05"`, `~u"https://example.com"`, `~v"1.4.0"`. A user-defined sigil is a `comptime` function, so a bad literal fails the build rather than the program.
 
@@ -270,9 +272,14 @@ fn parse_frame(packet: Bytes) -> Result[Frame, FrameError] {
 ### Numbers and collections
 
 - `Int` is 64-bit and overflow-checked, so overflow crashes the process instead of wrapping. Sized integers (`Int8` to `UInt64`), `Float`, `BigInt` and `Decimal` (`19.99d`) cover the rest.
-- Durations are literals: `250ms`, `5s`, `2h`.
+- `x ** n` takes a numeric base and an `Int` exponent and gives the base's type. Only a `Float` base allows a negative exponent. Fixed-width integer powers check for overflow. `BigInt` and `Decimal` accept exponents from 0 through 1,000,000. Decimal powers keep the places of repeated multiplication, so `1.20d ** 2` gives `1.4400` (D0045, proposed D0098).
+- Duration literals include `250ms`, `5s` and `2h`. Subtracting two instants gives a duration. An instant can move forward or back by a duration. Durations add and subtract, scale by an `Int` and divide by another duration to give an `Int` (D0042).
 - `[1, 2, 3]` is a `List`, `%{ "k" => v }` is a `Map`, and `{ name: "x" }` is a record. Maps keep insertion order, as PHP arrays and Ruby hashes do.
-- `List` is a contiguous array, not a linked list. In-place reuse keeps appends and updates cheap when the list has one owner.
+- List indexing starts at zero. `xs[i]` crashes for an invalid index and `xs.get(i)` returns `None`. Likewise, `m[k]` requires an existing key on a read, while `m[k] = v` can add a key.
+- Updating a map key keeps its first position and replaces the key and value. `group_by` also keeps the last representation of each equal key (proposed D0099). Removing it and adding it again puts it last. Two maps with the same entries compare equal regardless of insertion order. Key lookup treats `0.0` and `-0.0` as the same key (D0071).
+- Slice counts in `take`, `drop` and `drop_last` clamp to the interval from zero through the input length. Lists count elements, strings count Unicode scalar values and `Bytes` counts bytes. For example, `"森x".take(1)` gives `"森"` while `"森x".to_utf8().take(1)` gives `<<230>>`.
+- `a..<b` excludes `b` and `a..=b` includes it (D0032). Ranges advance by one. A descending range is empty. Ranges compare by their sequence of integers, so `1..<4` equals `1..=3` and all empty ranges compare equal. A loop stops on the last element even at the largest `Int`.
+- A range stores its endpoints. `for` and `fold` visit its numbers without allocating the list. `map` and `to_list` need space for the result. A result too large to represent crashes with `out of memory`. A plugin that would exceed its byte budget gets `OutOfBudget` before allocation (D0086).
 
 ## Objects are actors
 
@@ -306,7 +313,7 @@ actor RateLimiter(capacity: Int, every: Duration, clock: Clock) {
 let limiter = spawn RateLimiter(capacity: 100, every: 1s, clock: env.clock)
 ```
 
-- Header parameters are fixed at spawn time. `state` fields change only inside handlers.
+- Header parameters are fixed at spawn time. Only the actor can change its `state` fields, in a handler or a private function such as `refill`.
 - An actor handles one message at a time, so its state never needs a lock.
 - Capabilities such as `clock` live in actor state. That is the usual way to avoid threading them through every call.
 
@@ -322,7 +329,7 @@ A handler's return type decides how a send behaves. Function signatures never sa
 | `try limiter.try_acquire()` | The same call, with failure as a value: `Result[Bool, CallError]`. | `catch gen_server:call(...)` |
 | `async limiter.try_acquire()` | Returns a `Task[Bool]` to await later, for fanning out. | spawn, then receive |
 
-A call's 5 s start when it is sent, and a task from `async` keeps that deadline. A reply that comes after the deadline is dropped, and the call fails with `Timeout` however late the caller awaits it (D0087). A timeout means only that the caller stopped waiting. The handler may still finish, so retrying a call that writes can write twice.
+The five seconds start when the call is sent. A task from `async` keeps that deadline. A reply or failure that arrives before the deadline counts even if the caller awaits it later. At or after the deadline the outcome is `Timeout` (D0087). A timeout means only that the caller stopped waiting. The handler may still finish, so retrying a call that writes can write twice.
 
 ### Typed protocols
 
@@ -333,9 +340,13 @@ protocol Limiter {
   on try_acquire() -> Bool
 }
 
-actor RateLimiter(capacity: Int, every: Duration, clock: Clock): Limiter { ... }
+actor AlwaysAllow: Limiter {
+  on try_acquire() -> Bool { true }
+}
 
-fn handle(req: Request, limiter: Ref[Limiter]) -> Response
+fn admit(limiter: Ref[Limiter]) -> Bool { limiter.try_acquire() }
+
+let allowed = admit(spawn AlwaysAllow())
 ```
 
 ### Failure: let it crash, on purpose
@@ -357,32 +368,33 @@ The rule is simple: `Result` for errors a caller should handle, crashes for bugs
 
 ## Capabilities
 
-A Mori library can do IO only through capabilities it was handed. A function that never receives `Net` cannot reach the network, and the type checker proves it.
+Opening a connection directly requires a `Net` capability. A function can also delegate work to a callback or an actor.
 
 `main` receives the root capabilities in `env`: `fs`, `net`, `clock`, `random`, `stdio` and `vars` (environment variables). You narrow a capability before passing it down. `env.args` holds the command-line arguments; they are plain data rather than a capability, so code that needs them takes them as a parameter.
 
 ```mori
+import std/fs.{Dir, Read}
+
 pub fn main(env: Env) -> Result[(), AppError] {
   let inbox  = env.fs.dir("./inbox").read_only()
   let outbox = env.fs.dir("./out")
   let api    = env.net.only(hosts: ["api.example.com"])
-  run_pipeline(inbox, outbox, api, env.clock)
+  run_pipeline(inbox, dst: outbox, api, clock: env.clock)
 }
 
-// The signature is the security policy: no stdout, no randomness,
-// no files outside these two directories, one remote host.
-fn run_pipeline(src: Dir[Read], dst: Dir, api: Net, clock: Clock) -> Result[Report, PipelineError]
+// The caller chooses the directory paths and allowed host.
+fn run_pipeline(src: Dir[Read], dst: Dir, api: Net, clock: Clock) -> Result[(), AppError]
 ```
 
-A signature lists the capabilities a function holds directly. A function can also be handed a callback, a record or an actor's `Ref` that carries a capability of its own: a `() -> ()` block that captured `env.stdio` prints when called, though the signature names no `Stdio`. That authority was still handed over, by whoever made the callback. So a signature proves what a function can reach on its own, not what the callbacks it is given can do; Mori has no effect system to list that in a function type.
+A function type describes its inputs and result. A closure may also capture capabilities. For example, a `() -> ()` block can print if its creator gave it `env.stdio`. The caller cannot infer every effect from the type alone.
 
 ### What needs no capability
 
-Pure computation, allocation, `spawn`, messages to refs you hold and `panic` are ambient. `dbg(value)` also works anywhere; release builds strip it and the linter flags it.
+Pure computation, allocation, `spawn`, messages to refs you hold and `panic` need no additional capability. `dbg(value)` also works anywhere and writes to standard error. The planned `--release` build strips it (M16).
 
 ### Script mode
 
-A file with no `module` header is a script. It gets `env`, `print` and `stdin` in scope, so Perl- and Ruby-style one-offs stay short. Packages never get ambient authority.
+A file with no `module` header is a script. Its top-level statements can use `env`, `print` and `stdin`. A function declared in the same file still needs to receive its capabilities as arguments (D0060).
 
 ```mori
 #!/usr/bin/env mori
@@ -393,7 +405,9 @@ for line in stdin.lines().filter({ it =~ /ERROR|FATAL/ }) {
 
 ### Deterministic tests
 
-Time, randomness and scheduling all flow through capabilities and the runtime. A test can therefore run a whole actor system under a simulated scheduler driven by a seed. A failing run prints its seed, and rerunning with that seed replays the exact interleaving, as FoundationDB and TigerBeetle do.
+A simulation seed controls which ready process runs next and how many steps it gets. Simulated time advances to the next timer when no process is ready. A failing run prints a seed that `mori test --seed` can replay. The seed controls scheduling, so a test that needs the same inputs should supply them explicitly (D0083).
+
+This test uses the `RateLimiter` declared above.
 
 ```mori
 test "limiter never over-admits under contention" {
@@ -407,62 +421,63 @@ test "limiter never over-admits under contention" {
 
 ### Supply chain
 
-A dependency cannot do IO unless your code hands it a capability. The only exceptions are FFI and `unsafe`, which a package must declare in its manifest. `mori add` shows those declarations and asks you to approve them, so a compromised utility package cannot quietly read your environment and send it somewhere.
+The package manager is planned for Phase 4. Packages using FFI or `unsafe` will declare that in their manifests, and `mori add` will ask for approval before installing them.
 
 The known cost is verbosity: passing capabilities through deep call stacks gets tedious, as Pony's users found. Bundling them into a record or keeping them in actor state covers most cases. Implicit context parameters were rejected because they would hide authority.
 
 ## Memory and runtime
 
-Mori has no tracing garbage collector. It uses precise reference counting with in-place reuse (Perceus, from Koka and Lean). That is complete here because Mori values cannot form cycles.
+The interpreter and native binaries share value semantics. Their storage and scheduling differ. An assignment must leave earlier snapshots untouched regardless of the runtime or how many references it can eliminate.
 
-### Why reference counting is enough
+### Collections and their costs
 
-- Values are immutable and strict (no laziness), so a value can point only to values that already existed. Cycles cannot form.
-- Actors refer to each other through `Ref`s, which are mailbox handles rather than heap pointers. Links and supervisors manage actor lifetimes.
-- Recursive local closures are the one gap. The compiler lifts them to top-level functions, and the prototype must confirm that covers every case.
-- A value with exactly one owner is updated in place, so `counts[word] += 1` is a hash-table write, not a copy.
+| Operation | `mori run` | `mori build` |
+| --- | --- | --- |
+| List indexing and replacement | A persistent vector follows a path through 32-way nodes. Replacement copies that path. | A contiguous array gives constant-time indexing. Replacement writes in place for a unique list and copies a shared list. |
+| List append | Usually copies a tail of at most 32 elements. A full tail moves into the tree. | Amortized constant time for a unique list, with occasional growth. A shared list needs a copy. |
+| Map lookup and assignment | A balanced tree indexes entries in insertion order. Lookup and update take logarithmic time. | A hash table indexes a dense array of entries. Lookup and unique updates take expected constant time, amortized over growth. Updating a shared map copies it. |
+| Map removal | Leaves a gap in the order and periodically compacts it. | Moves later entries and rebuilds the index in linear time. |
 
-### Memory between actors
+These costs assume constant-time key comparison and hashing. A string or composite key can require visiting its contents. Repeatedly keeping snapshots across updates can force a full copy on every native update. The [benchmarks](../bench/README.md) measure complete programs.
 
-Each actor owns its heap, so nothing ever stops the world. A message moves when the sender owns it uniquely and is copied otherwise. Large binaries are shared through an atomic count, as BEAM does with its reference-counted binaries.
+### Why reference counting is enough for native values
 
-### Scheduling
+- Strict, immutable values normally refer only to existing values. Native compilation lifts local recursive functions and passes their captures separately, avoiding a closure that owns itself (D0094).
+- The native backend inserts reference counts, borrows read-only arguments and reuses uniquely owned storage when it can (D0094–D0097). Reading the same field twice still produces two independently usable values.
+- Actor references identify mailboxes. Links and supervisors manage process lifetimes.
 
-The scheduler is M:N, with one thread per core and work stealing. The compiler inserts yield checks at calls and loop back-edges, so a busy actor cannot starve the others (BEAM's reduction counting). Blocking FFI calls run on a separate thread pool, like BEAM's dirty schedulers.
+### Scheduling and messages
+
+The interpreter runs actors on a single thread and uses OCaml's garbage collector. Calls and loop steps count toward the current process's time slice. Simulation uses a seeded scheduler and a simulated clock (D0081, D0083).
+
+Native actors are planned for M17 and M18. The design gives each actor its own heap. A message moves when the sender owns it uniquely and is copied otherwise. Large binaries can be shared through atomic reference counts. The planned scheduler uses work stealing with one scheduler thread per core and a separate pool for blocking FFI calls.
 
 ### Compilation
 
-Mori compiles in two tiers, as OCaml does. Both tiers share one front end and one IR, so they agree on semantics.
+Both commands use the same front end and Core IR. A supported program should produce the same values and failures under either command. Resource limits and the depth of crash reports can differ (D0073, D0094).
 
-```
-Parse            hand-written recursive descent; no significant whitespace
-  -> Check       types, exhaustiveness, capabilities, regex groups
-  -> Lower       to Mori IR: precise RC inserted (Perceus), unique values reused in place
-       |-> Dev tier: bytecode VM        mori dev, mori repl, mori attach; fast startup, hot reload
-       '-> Release tier: emit C         mori build; clang or gcc compiles it
-              |-> Native binary         servers, CLIs, microcontrollers
-              '-> WASM module           browsers and edge runtimes
+```text
+Source → parse → resolve → type-check → Core
+                                          ├─ mori run, mori test → interpreter
+                                          └─ mori build → Nir → reference counting → C → native binary
 ```
 
-Both tiers lower from the same IR, so a program behaves the same under `mori dev` and `mori build`.
+The [Phase 3 plan](../PLAN.md#scope-josh-settled-at-the-m13-gate) keeps the tree-walking interpreter for development, simulations and `Mori.eval`. Native code generation currently covers a subset of single-process programs. [E0108](errors/E0108.md) identifies unsupported operations. The native runtime uses C11 with GNU extensions (D0093).
 
-- **Dev tier.** `mori dev` runs a bytecode VM with fast startup, a REPL and hot code reload.
-- **Release tier.** `mori build` emits C and compiles it with clang or gcc. C is the portable assembler: it reaches every OS, microcontrollers and WebAssembly.
-- **WebAssembly.** The WASM target uses a single-threaded scheduler. Mori actors also match edge runtimes' stateful objects closely: a Cloudflare Durable Object is single-threaded, addressable, message-driven and owns private state. Network distribution, including actors on Durable Objects, is the first goal after version 1.
-- **`unsafe` and FFI.** `extern "C"` declares C functions, and `mori bindgen header.h` generates the declarations. Undefined behavior is possible only inside `unsafe` blocks.
+The release plan adds C interop through `extern "C"`, `unsafe` and `mori bindgen` (D0054). The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
 
 ## Built for agents and humans
 
-Most of what helps an agent also helps a tired human: local reasoning, fast feedback and errors that explain their own fixes. Mori builds these into the language and its CLI instead of leaving them to an IDE.
+Most of what helps an agent also helps a tired human: local reasoning, fast feedback and errors that explain their own fixes. The table includes design goals. See [Tooling](#tooling) for the commands available today.
 
 | Feature | How it works | Why it matters |
 | --- | --- | --- |
 | Spec that fits in context | The full reference stays under 40k tokens, and `mori spec --compact` prints it as one file. Indentation never matters. | An agent can hold the whole language in context and stop guessing at syntax. |
-| Structured diagnostics | `mori check --json` emits stable error codes, spans and machine-applicable fixes. `mori fix` applies them, and `mori explain E0412` gives the long form. | Agents apply fixes as edits instead of parsing prose. Humans get Rust- and Elm-grade messages. |
-| Typed holes | `todo` compiles anywhere. The compiler reports its expected type and the in-scope values that fit; reaching it at runtime crashes the process. | Code can be written top-down and run while still incomplete. |
+| Structured diagnostics | `mori check --json` emits stable error codes, spans and machine-applicable fixes. `mori explain E0050` gives the long form. | Agents apply fixes as edits instead of parsing prose. Humans get Rust- and Elm-grade messages. |
+| Typed holes | `todo` stands for a missing expression. The compiler reports its expected type and the in-scope values that fit. Reaching it at runtime crashes the process. | Code can be written top-down and run while still incomplete. |
 | Queries from the shell | `mori query type src/a.mori:42:10`, `mori query callers Store.resolve`, `mori query impls Show` | Everything a language server knows, available to an agent with only a terminal. |
 | Signatures as contracts | Public functions declare their types and capabilities in full. | A reviewer, human or agent, can judge a change's blast radius from its signature. |
-| Sandboxed evaluation | `Mori.eval(code, caps: [...])` runs generated code in-process with only the granted capabilities, under a reduction and memory budget. | Agent-written plugins and scripts cannot touch anything you did not hand them. |
+| Sandboxed evaluation | `Mori.eval[T](code, caps: [...], budget: limits)` runs generated code in-process with only the granted capabilities, under a reduction and memory budget. | Agent-written plugins and scripts cannot touch anything you did not hand them. |
 | Docs that execute | Examples in `///` comments run as tests. | Documentation an agent reads cannot drift from the code. |
 | Enforced semver | The registry diffs public APIs and rejects a breaking change without a major version bump. | Dependency upgrades become safe to automate. |
 | One canonical style | One formatter with no settings, and naming conventions built into the grammar. | Generated and handwritten code look the same, and diffs stay small. |
@@ -470,77 +485,70 @@ Most of what helps an agent also helps a tired human: local reasoning, fast feed
 
 ### Errors, for both readers
 
-A human sees this:
+Save this example as `parse.mori`. The regex binds `user`, but the last line of the block asks for `usr`.
 
-```
-error[E0412]: `usr` is not a capture group of this regex
-  --> src/parse.mori:14:17
-   |
-12 |   let email = /(?<user>[\w.+-]+)@(?<host>[\w.-]+)/
-   |                 ------- capture groups: user, host
-14 |   log.info("#{m.usr} at #{m.host}")
-   |                 ^^^ did you mean `user`?
-```
-
-An agent running `mori check --json` gets the same error with an edit it can apply directly:
-
-```json
-{
-  "code": "E0412",
-  "severity": "error",
-  "message": "`usr` is not a capture group of this regex",
-  "span": { "file": "src/parse.mori", "line": 14, "col": 17, "len": 3 },
-  "related": [{ "line": 12, "col": 17, "note": "capture groups: user, host" }],
-  "fixes": [{
-    "title": "use `user`",
-    "edits": [{ "line": 14, "col": 17, "len": 3, "text": "user" }]
-  }]
+```mori
+let email = /(?<user>[a-z]+)@(?<host>[a-z]+)/
+if let Some(m) = email.find("ada@forest") {
+  print(m.usr)
 }
 ```
 
+Running `mori check parse.mori` produces the following diagnostic.
+
+```text
+error[E0050]: `Match` has no field `usr`
+ --> parse.mori:3:11
+  |
+3 |   print(m.usr)
+  |           ^^^ did you mean `user`?
+  = note: its fields are `user`, `host`
+  = help: use `user`
+```
+
+`mori check --json parse.mori` returns an array. Its first diagnostic has a fix that replaces bytes 100 through 102 with `user`. The [JSON schema and complete example](diagnostics.md) explain offsets, scalar columns and multi-edit fixes.
+
 ### Holes
 
+In `billing.mori`, the `+` constrains the missing expression to an `Int`.
+
 ```mori
-fn invoice_total(items: List[LineItem], tax: TaxTable) -> Money {
-  let subtotal = items.map { it.price * it.qty } |> Money.sum
+fn invoice_total(_ items: List[Int], tax: Int) -> Int {
+  let subtotal = items.sum()
   subtotal + todo
 }
 ```
 
-```
-hole[H0001]: `todo` needs a value of type `Money`
-  --> src/billing.mori:3:14
-   |
- 3 |   subtotal + todo
-   |              ^^^^ expected Money
-   = in scope: subtotal: Money, tax: TaxTable
-   = candidates: tax.apply(to: subtotal), Money.zero
+```text
+hole[H0001]: `todo` needs a value of type `Int`
+ --> billing.mori:3:14
+  |
+3 |   subtotal + todo
+  |              ^^^^ expected Int
+  = in scope: subtotal: Int, tax: Int, items: List[Int]
+  = candidates: items.length(), items.sum()
 ```
 
 ## Tooling
 
-One binary, `mori`, does everything. Cargo and Mix set the bar.
+The bootstrap CLI provides these commands. Run `mori --help` for the full list and `mori COMMAND --help` for flags.
 
 | Command | What it does |
 | --- | --- |
-| `mori new app`, `mori new lib` | Scaffolds a project with tests, CI config and a lockfile |
-| `mori dev` | Runs on the VM with hot reload; running actors pick up a changed handler on their next message |
-| `mori run file.mori` | Runs a script with ambient capabilities |
-| `mori repl` | Opens an interactive shell in the spirit of `iex` |
-| `mori attach NODE` | Inspects a running system, Smalltalk-style: lists actors, reads their state and mailboxes, traces messages |
+| `mori run file.mori` | Runs a script or a program with `main` |
 | `mori test` | Runs unit, doc, property and simulation tests |
-| `mori check` | Checks types and capabilities without generating code; `--json` for machines |
-| `mori fix` | Applies the machine fixes from the last check |
-| `mori fmt` | Formats canonically, with no options |
-| `mori query` | Answers semantic questions: types, callers, implementations |
-| `mori build` | Builds a release through C; `--target wasm` or `--target c` for other outputs |
-| `mori add PKG` | Adds a dependency and asks you to approve any FFI or `unsafe` it declares |
-| `mori doc` | Generates documentation from doc comments |
-| `mori spec` | Prints the language reference; `--compact` for agent context |
+| `mori parse`, `mori check` | Parse or type-check files with optional JSON diagnostics |
+| `mori explain CODE` | Prints a diagnostic's explanation and suggested fixes |
+| `mori fmt` | Formats canonically, with `--check` for CI |
+| `mori query def`, `mori query type` | Find a definition or type at `FILE:LINE:COL` |
+| `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source. |
+| `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
+
+Planned tooling includes project and package management (`new`, `add`), live development (`dev`, `repl`, `attach`), automatic edits (`fix`), more queries (`callers`, `impls`), documentation (`doc`, `spec --compact`) and WASM output.
 
 ### Testing
 
-Tests live next to the code in `test` blocks, as in Zig. Property tests generate inputs from types and shrink any failure to a minimal case.
+Tests live next to the code in `test` blocks, as in Zig. Property tests generate inputs from types and try to shrink a failure to a smaller case.
 
 ```mori
 test "reverse twice is identity" {
@@ -573,7 +581,7 @@ Most of these cuts trade a little expressiveness for local reasoning. Each one h
 | Untyped mailboxes | Erlang, Elixir | Typed message protocols |
 | Image-based development | Smalltalk | Source files are the truth; `mori attach` provides liveness |
 | Undefined behavior | C | Possible only inside `unsafe` |
-| Integer wraparound | C, Rust release builds | Checked overflow that crashes the process |
+| Implicit integer wraparound | C, Rust release builds | Checked arithmetic by default. Sized integers offer explicit `wrapping_add`. |
 | Significant whitespace | Python, Haskell | Braces, which survive edits, pastes and diffs |
 | Syntactic macros (version 1) | Elixir, Rust, Lisp | `comptime`, `derive` and sigils |
 | Functors and higher-kinded types (version 1) | OCaml, Haskell | Protocols and generics |
@@ -589,7 +597,7 @@ Mori gets built in five phases, and each starts only when the previous gate pass
 3. **Phase 2 · Actors and capabilities.** Scheduler, typed protocols, links, monitors and supervisors. Capability checking, script mode and seeded simulation tests.
    - Gate: the URL shortener runs, and a planted race reproduces from its seed.
 4. **Phase 3 · Native backend.** Mori IR with Perceus reference counting, then C code generation and the M:N scheduler. C FFI, bindgen, unsafe blocks and release builds.
-   - Gate: a benchmark set runs within 3x of equivalent C (target).
+   - Gate: CPU benchmarks run within 3× of equivalent C, the corpus except plugin-sandbox agrees across tiers, and CI passes.
 5. **Phase 4 · Ecosystem.** Package registry with enforced semver; standard library for http, json, regex and time. Tree-sitter grammar, language server, `mori query`, WASM target, docs site.
    - Gate: someone outside the project ships a package; tag version 1.0.
 

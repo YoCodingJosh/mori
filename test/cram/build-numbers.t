@@ -97,3 +97,49 @@ limbs, of either sign, agree with the interpreter's.
   $ diff run.txt built.txt
   $ grep -c true built.txt
   10
+
+Integer powers check the base's width. Decimal powers keep every place, and
+raising a value to zero produces one even when the base is zero.
+
+  $ cat > powers.mori <<'MORI'
+  > let x: Int8 = -2
+  > let y: UInt64 = 2
+  > let z: UInt8 = 3 ** 5
+  > print("#{x ** 7} #{y ** 63} #{z} #{x ** 0}")
+  > print("#{1.20d ** 2} #{(-1.50d) ** 3} #{0.00d ** 0} #{(-2.0) ** -3}")
+  > print("#{2 ** 3 ** 2} #{-2 ** 2} #{(-2) ** 2}")
+  > print("#{z ** 2}")
+  > MORI
+  $ mori run powers.mori > run.txt 2>&1
+  [101]
+  $ mori build --check-leaks powers.mori && ./powers > built.txt 2>&1
+  [101]
+  $ cat built.txt
+  -128 9223372036854775808 243 1
+  1.4400 -3.375000 1 -0.125
+  512 -4 4
+  crash: integer overflow
+    at powers.mori:7:10
+  $ diff run.txt built.txt
+
+  $ echo 'print("#{1.20d ** -1}")' > negative.mori
+  $ mori run negative.mori > run.txt 2>&1
+  [101]
+  $ mori build --check-leaks negative.mori && ./negative > built.txt 2>&1
+  [101]
+  $ cat built.txt
+  crash: Decimal power -1 is out of range
+    at negative.mori:1:10
+  $ diff run.txt built.txt
+
+Precision must fit before conversion to the host's integer type.
+
+  $ echo 'print(2d.to_fixed(9223372036854775807))' > precision.mori
+  $ mori run precision.mori > run.txt 2>&1
+  [101]
+  $ mori build --check-leaks precision.mori && ./precision > built.txt 2>&1
+  [101]
+  $ cat built.txt
+  crash: out of memory
+    at precision.mori:1:7
+  $ diff run.txt built.txt

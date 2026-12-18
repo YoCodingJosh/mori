@@ -73,10 +73,9 @@ uint64_t mori_hash(mv v) {
   }
   case MK_RANGE: {
     /* By the numbers it holds, as ranges compare. */
-    mori_range *r = (mori_range *)(uintptr_t)v;
-    int64_t last = r->h.aux ? r->stop : r->stop - 1;
-    if ((r->h.aux && r->start > r->stop) || (!r->h.aux && r->start >= r->stop)) return mix(7);
-    return mix(mix((uint64_t)r->start) ^ (uint64_t)last);
+    int64_t first, last;
+    if (!mori_range_ends(v, &first, &last)) return mix(7);
+    return mix(mix((uint64_t)first) ^ (uint64_t)last);
   }
   case MK_MAP: {
     /* Entries in any order give one hash, as two maps with the same entries are equal. */
@@ -215,8 +214,17 @@ mv mori_p_map_of(uint32_t n, const mv *kvs) {
 mv mori_p_map_index(mv m, mv k, const char *site) {
   mv x = mori_map_find(m, k);
   if (x == 0) {
-    bool text = mori_is_ptr(k) && MORI_BLOCK(k)->kind == MK_STRING;
-    mv shown = text ? mori_p_string_debug(k) : mori_p_show(k);
+    /* Indexing has no Show dictionary for a user type or a composite key. */
+    mv shown;
+    if (!mori_is_ptr(k)) shown = mori_p_show(k);
+    else switch ((enum mori_kind)MORI_BLOCK(k)->kind) {
+    case MK_STRING: shown = mori_p_string_debug(k); break;
+    case MK_BYTES: shown = mori_p_bytes_show(k); break;
+    case MK_FLOAT: case MK_WIDE: case MK_SIZED: case MK_RANGE: case MK_BIG: case MK_DECIMAL:
+      shown = mori_p_show(k);
+      break;
+    default: mori_crash(site, "key is not in the map");
+    }
     mori_crash(site, "key %s is not in the map", mori_text(shown));
   }
   return mori_shared(x);
@@ -315,7 +323,9 @@ mv mori_p_list_group_by(mv dict, mv xs, mv key) {
     } else {
       mv *group = &MAP(m)->pairs[2 * at + 1];
       *group = mori_list_push(*group, mori_shared(x));
-      mori_drop(k);
+      /* Keep the latest spelling of an equal key, just as put does (1.0d vs 1.00d). */
+      mori_drop(MAP(m)->pairs[2 * at]);
+      MAP(m)->pairs[2 * at] = k;
     }
   }
   return m;
@@ -334,33 +344,31 @@ bool mori_map_equal(mv a, mv b) {
   return true;
 }
 
-/* The positions of [m]'s entries, ordered by key. */
-static uint32_t *by_key(mori_map *m) {
-  uint32_t n = m->h.n, *at = mori_grow(NULL, (n ? n : 1) * sizeof *at);
-  for (uint32_t i = 0; i < n; i++) at[i] = i;
-  /* Insertion sort: maps compared by order are rare and small. */
-  for (uint32_t i = 1; i < n; i++) {
-    uint32_t p = at[i], j = i;
-    while (j > 0 && mori_compare_keys(m->pairs[2 * at[j - 1]], m->pairs[2 * p]) > 0) {
-      at[j] = at[j - 1];
-      j--;
-    }
-    at[j] = p;
-  }
-  return at;
+/* Order references to entries without disturbing insertion order. Keys are unique,
+   so equal entries never need a stable tie-breaker. */
+static int compare_entries(const void *a, const void *b) {
+  const mv *x = *(const mv *const *)a, *y = *(const mv *const *)b;
+  return mori_compare_keys(x[0], y[0]);
+}
+
+static const mv **by_key(const mori_map *m) {
+  uint32_t n = m->h.n;
+  const mv **entries = mori_grow(NULL, (n ? n : 1) * sizeof *entries);
+  for (uint32_t i = 0; i < n; i++) entries[i] = &m->pairs[2 * i];
+  qsort(entries, n, sizeof *entries, compare_entries);
+  return entries;
 }
 
 /* By entries in key order, each a key then its value, a shorter list first, as Compare. */
 int mori_map_compare(mv a, mv b, bool keys) {
   mori_map *x = MAP(a), *y = MAP(b);
-  uint32_t *p = by_key(x), *q = by_key(y), n = x->h.n < y->h.n ? x->h.n : y->h.n;
+  const mv **p = by_key(x), **q = by_key(y);
+  uint32_t n = x->h.n < y->h.n ? x->h.n : y->h.n;
   int c = 0;
   for (uint32_t i = 0; i < n && c == 0; i++) {
-    c = keys ? mori_compare_keys(x->pairs[2 * p[i]], y->pairs[2 * q[i]])
-             : mori_compare(x->pairs[2 * p[i]], y->pairs[2 * q[i]]);
+    c = keys ? mori_compare_keys(p[i][0], q[i][0]) : mori_compare(p[i][0], q[i][0]);
     if (c == 0)
-      c = keys ? mori_compare_keys(x->pairs[2 * p[i] + 1], y->pairs[2 * q[i] + 1])
-               : mori_compare(x->pairs[2 * p[i] + 1], y->pairs[2 * q[i] + 1]);
+      c = keys ? mori_compare_keys(p[i][1], q[i][1]) : mori_compare(p[i][1], q[i][1]);
   }
   free(p);
   free(q);

@@ -67,6 +67,7 @@ let counts =
   [
     "List.length()";
     "String.length()";
+    "Bytes.length()";
     "List.count(_:)";
     "List[Int].sum()";
     "iter.succ";

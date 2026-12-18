@@ -26,6 +26,18 @@ mv mori_list_new(uint32_t n);
 /* Appends `x` to `xs`, which it consumes, growing it in place when it is unique. */
 mv mori_list_push(mv xs, mv x);
 
+/* Iteration, membership and equality all use the same inclusive bounds. Only a
+   nonempty exclusive range has a predecessor to compute at its upper end. */
+static inline bool mori_range_ends(mv v, int64_t *first, int64_t *last) {
+  const mori_range *r = (const mori_range *)(uintptr_t)v;
+  *first = r->start;
+  *last = r->stop;
+  if (r->h.aux) return *first <= *last;
+  if (*first >= *last) return false;
+  (*last)--;
+  return true;
+}
+
 /* Text built a piece at a time, then made a String. */
 typedef struct { char *data; size_t len, cap; } mori_buffer;
 void mori_buffer_add(mori_buffer *b, const char *data, size_t len);
@@ -48,7 +60,7 @@ void mori_map_release(mori_block *b, void (*drop)(mv));
    0 to 4 for `+ - * / %`. */
 mv mori_number_arith(int op, mv a, mv b, const char *site);
 mv mori_number_neg(mv a);
-mv mori_big_pow(mv a, int64_t n, const char *site);
+mv mori_number_pow(mv a, int64_t n, const char *site);
 int mori_number_compare(mv a, mv b);
 uint64_t mori_number_hash(mv v);
 mv mori_number_show(mv v);

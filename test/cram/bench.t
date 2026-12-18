@@ -12,6 +12,10 @@ working. With one outer iteration, `loops` adds no random offset.
 
 The runtime's own benchmarks print what they did, never how long it took.
 
+  $ mori run slices.mori 128 10
+  10
+  $ mori run map-key.mori 128
+  Some(1)
   $ mori run supervise.mori 50
   supervising 50 workers, 0 restarts
   $ mori run search.mori 100 5

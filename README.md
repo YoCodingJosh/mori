@@ -59,7 +59,7 @@ five seconds. Its handler can still finish, so a retry could count the same shap
 The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
 run and test Mori programs today. Actors run on a single-threaded scheduler, and
 std/http serves and sends requests over plain HTTP, each request in a process of its own.
-`mori build` compiles the pure core of the language to a native binary through C, and the
+`mori build` compiles a subset of single-process programs to native binaries through C. The
 [milestone plan](PLAN.md) tracks the rest of native code generation.
 
 On macOS with Homebrew, install GMP and pkg-config for Zarith with
@@ -87,9 +87,10 @@ Use `run` for a script or a program with `main`. Use `test` for files like
 [chat-room.mori](examples/chat-room.mori) that define tests without a script to run.
 The [examples guide](examples/README.md) explains the inputs and expected outputs.
 
-`build` compiles a program to a binary with the system's C compiler, `$CC` or `cc`. It
-compiles programs with one process that use numbers, text, lists and their own types, such
-as the benchmarks, and gives error E0108 for anything else, which `run` still runs.
+`build` uses the system's C compiler, `$CC` or `cc`. It supports user-defined types,
+numbers including `Decimal` and `BigInt`, text, bytes, lists, maps and ranges. For features
+such as regexes, binary patterns and actors, use `run`. [E0108](docs/errors/E0108.md)
+points to the first use of each unsupported feature.
 
 ```sh
 dune exec mori -- build bench/fibonacci.mori -o fibonacci

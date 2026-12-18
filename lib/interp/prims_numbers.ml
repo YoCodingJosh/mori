@@ -116,20 +116,19 @@ let entries : entry list =
              V.of_option
                (Option.map (fun d -> V.Decimal d) (Decimal.of_string (String.trim (V.to_string s))))));
       pure "Decimal.places()" (A1 (fun d -> int (decimal d).places));
-      with_rt "Decimal.to_fixed(_:)" (fun rt ->
+      rt_at "Decimal.to_fixed(_:)" (fun rt at ->
           A2
             (fun d n ->
-              let places = max 0 (Int64.to_int (V.to_int n)) in
               (* Its digits, as a number and then as text (D0086). *)
-              Rt.reserve rt.st (2.0 *. Float.of_int places);
+              let places = fixed_places rt at ~bytes:2.0 n in
               str (Decimal.to_string (Decimal.round (decimal d) places))));
       pure "List[Decimal].sum()"
         (A1
            (fun xs ->
              V.Decimal
-               (Array.fold_left
+               (Pvec.fold_left
                   (fun acc x -> Decimal.add acc (decimal x))
-                  (Decimal.of_int 0L) (V.to_list xs))));
+                  (Decimal.of_int 0L) (V.to_vec xs))));
       pure "Decimal.to_json" (A1 (fun d -> raw_number (Decimal.to_string (decimal d))));
       pure "Decimal.from_json"
         (A1

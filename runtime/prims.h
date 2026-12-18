@@ -12,7 +12,7 @@
 mv mori_p_show(mv v);
 mv mori_p_sized_to_int(mv v, const char *site);
 mv mori_p_float_sqrt(mv f);
-mv mori_p_float_to_fixed(mv f, mv places);
+mv mori_p_float_to_fixed(mv f, mv places, const char *site);
 mv mori_p_int_to_float(mv n);
 
 /* Text, input and output, and capabilities (rt_text.c). */
@@ -31,7 +31,7 @@ mv mori_p_script_stdin(void);
 mv mori_p_stdio_print(mv stdio, mv s);
 mv mori_p_stdio_lines(mv stdio);
 _Noreturn mv mori_p_main_failed(mv message);
-mv mori_p_random_string(mv random, mv length, mv alphabet);
+mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site);
 mv mori_p_string_trim(mv s);
 mv mori_p_string_trim_end(mv s);
 mv mori_p_string_lower(mv s);
@@ -41,7 +41,7 @@ mv mori_p_string_take(mv s, mv count);
 mv mori_p_string_drop_last(mv s, mv count);
 mv mori_p_string_starts_with(mv s, mv prefix);
 mv mori_p_string_ends_with(mv s, mv suffix);
-mv mori_p_string_repeat(mv s, mv count);
+mv mori_p_string_repeat(mv s, mv count, const char *site);
 mv mori_p_string_split(mv s, mv sep);
 mv mori_p_string_replace(mv s, mv target, mv replacement);
 mv mori_p_string_lines(mv s);
@@ -76,7 +76,7 @@ mv mori_p_list_sum_int(mv xs, const char *site);
 mv mori_p_list_sum_float(mv xs);
 mv mori_p_range_exclusive(mv a, mv b);
 mv mori_p_range_inclusive(mv a, mv b);
-mv mori_p_range_map(mv r, mv f);
+mv mori_p_range_map(mv r, mv f, const char *site);
 mv mori_p_range_contains(mv r, mv n);
 mv mori_p_list_take(mv xs, mv count);
 mv mori_p_list_drop(mv xs, mv count);
@@ -98,13 +98,13 @@ mv mori_p_list_remove_at(mv xs, mv i, const char *site);
 mv mori_p_list_sorted_by(mv dict, mv xs, mv key);
 mv mori_p_range_filter(mv r, mv f);
 mv mori_p_range_fold(mv r, mv init, mv f);
-mv mori_p_range_to_list(mv r);
+mv mori_p_range_to_list(mv r, const char *site);
 
 /* BigInts and Decimals (rt_big.c). */
 mv mori_p_int_to_decimal(mv n);
 mv mori_p_int_to_big_int(mv n);
 mv mori_p_decimal_places(mv d);
-mv mori_p_decimal_to_fixed(mv d, mv places);
+mv mori_p_decimal_to_fixed(mv d, mv places, const char *site);
 mv mori_p_string_to_decimal(mv s);
 mv mori_p_list_sum_decimal(mv xs);
 

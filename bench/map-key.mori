@@ -1,0 +1,10 @@
+// The same entries in opposite insertion orders must find the same map key.
+let length = env.args.get(0)?.to_int() ?? 12_000
+var descending: Map[Int, Int] = %{}
+var ascending: Map[Int, Int] = %{}
+for i in 0..<length {
+  descending[length - i] = i
+  ascending[i + 1] = length - 1 - i
+}
+let table = %{ descending => 1 }
+print("#{table.get(ascending)}")

@@ -10,6 +10,11 @@ open Mori_syntax
 module Def = Mori_resolve.Def
 open Ast
 
+(* Hole suggestions run after the enclosing block has been checked. *)
+let hole (ctx : Ctx.t) (e : expr) t =
+  if ctx.depth > 0 then Hashtbl.replace ctx.env.hole_depths (e.span.file, e.id) ctx.depth;
+  t
+
 let rec infer (ctx : Ctx.t) (e : expr) : Ty.t =
   let t = infer_kind ctx e in
   Env.record ctx.env e.span e.id t;
@@ -42,7 +47,7 @@ and check_kind ctx (e : expr) expected =
   | E_if i -> Stmts.if_ ctx e.span i (Ctx.Check expected)
   | E_match { scrutinee; arms } -> Stmts.match_ ctx scrutinee arms (Ctx.Check expected)
   | E_unsafe b -> Stmts.body ctx b (Ctx.Check expected)
-  | E_todo -> expected
+  | E_todo -> hole ctx e expected
   | E_call { callee; args; trailing } ->
       let args = Option.value args ~default:[] in
       let t = Calls.call ctx ~expected ~piped:None callee args trailing in
@@ -93,7 +98,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       name ctx e.span
   | E_self -> name ctx e.span
   | E_constructor q -> name ctx q.name.span
-  | E_todo -> Ctx.fresh ctx
+  | E_todo -> hole ctx e (Ctx.fresh ctx)
   | E_unit -> Ty.unit
   | E_paren inner -> infer ctx inner
   | E_tuple es -> Ty.Tuple (List.map (infer ctx) es)

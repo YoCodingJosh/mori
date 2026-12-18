@@ -29,16 +29,15 @@ let[@inline] tail_offset size = if size < width then 0 else ((size - 1) lsr bits
 
 (* The walks down the tree are top-level functions, not local ones: a local function that
    uses [i] would be a closure allocated at every read. *)
-let rec get_below node i level =
+let rec leaf_below node i level =
   match node with
-  | Branch children -> get_below children.((i lsr level) land mask) i (level - bits)
-  | Leaf items -> items.(i land mask)
+  | Branch children -> leaf_below children.((i lsr level) land mask) i (level - bits)
+  | Leaf items -> items
+
+let[@inline] leaf v i = if i >= tail_offset v.size then v.tail else leaf_below v.root i v.shift
 
 let[@inline] get v i =
-  if i < 0 || i >= v.size then invalid_arg "Pvec.get"
-  else
-    let t = tail_offset v.size in
-    if i >= t then v.tail.(i - t) else get_below v.root i v.shift
+  if i < 0 || i >= v.size then invalid_arg "Pvec.get" else (leaf v i).(i land mask)
 
 let rec set_below node i x level =
   match node with
@@ -104,19 +103,42 @@ let group nodes =
     ((n + width - 1) / width)
     (fun g -> Branch (Array.sub nodes (g * width) (min width (n - (g * width)))))
 
-let of_array a =
-  let size = Array.length a in
+(* Build each leaf in order, including the tail last. A range's map can call user
+   code in [chunk], so the order is observable. *)
+let of_chunks size chunk =
   if size = 0 then empty
   else
     let off = tail_offset size in
-    let tail = Array.sub a off (size - off) in
-    let leaves = Array.init (off / width) (fun l -> Leaf (Array.sub a (l * width) width)) in
+    let leaves = Array.init (off / width) (fun l -> Leaf (chunk (l * width) width)) in
+    let tail = chunk off (size - off) in
     let rec build nodes shift =
       if Array.length nodes <= width then (Branch nodes, shift)
       else build (group nodes) (shift + bits)
     in
     let root, shift = build leaves bits in
     { size; shift; root; tail }
+
+let of_array a = of_chunks (Array.length a) (Array.sub a)
+let init size f = of_chunks size (fun pos n -> Array.init n (fun i -> f (pos + i)))
+
+(* Read only the leaves the slice needs. Aligned whole leaves can be shared because
+   updates always copy the path. An unaligned chunk spans at most two leaves. *)
+let sub v start size =
+  if start < 0 || size < 0 || start > v.size - size then invalid_arg "Pvec.sub";
+  if size = v.size then v
+  else
+    of_chunks size (fun pos n ->
+        let i = start + pos in
+        let items = leaf v i and off = i land mask in
+        if off = 0 && n = Array.length items then items
+        else if off + n <= width then Array.sub items off n
+        else begin
+          let out = Array.make n items.(off) in
+          let first = width - off in
+          Array.blit items off out 0 first;
+          Array.blit (leaf v (i + first)) 0 out first (n - first);
+          out
+        end)
 
 let to_array v =
   if v.size = 0 then [||]

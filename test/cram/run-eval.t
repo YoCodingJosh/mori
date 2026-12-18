@@ -308,6 +308,26 @@ its numbers without building their list, so it holds nothing.
   code.mori: Err(OutOfBudget(16000000 bytes))
   folds.mori: Ok("500000500000")
 
+Even a count beyond the host's integer range is charged before narrowing. The
+full inclusive range has one more element than fits in an unsigned 64-bit count.
+
+  $ echo '"a".repeat(9223372036854775807)' > wide-repeat.mori
+  $ echo '1.0.to_fixed(9223372036854775807)' > wide-float.mori
+  $ echo '1d.to_fixed(9223372036854775807)' > wide-decimal.mori
+  $ echo '"#{(-9223372036854775808..=9223372036854775807).to_list()}"' > wide-list.mori
+  $ echo '"#{0.00000000000000001d ** 1000000}"' > many-places.mori
+  $ cat > wide-random.mori <<'MORI'
+  > import std/random
+  > env.random.string(length: 9223372036854775807, from: random.UrlSafe)
+  > MORI
+  $ mori run sizes.mori wide-repeat.mori wide-float.mori wide-decimal.mori wide-list.mori many-places.mori wide-random.mori
+  wide-repeat.mori: Err(OutOfBudget(16000000 bytes))
+  wide-float.mori: Err(OutOfBudget(16000000 bytes))
+  wide-decimal.mori: Err(OutOfBudget(16000000 bytes))
+  wide-list.mori: Err(OutOfBudget(16000000 bytes))
+  many-places.mori: Err(OutOfBudget(16000000 bytes))
+  wide-random.mori: Err(OutOfBudget(16000000 bytes))
+
 Compile-time code's memory is the plugin's, as its time is: this constant keeps a million
 numbers while it is computed, though it gives only their count. What the compiler allocates
 while checking the plugin is not counted.

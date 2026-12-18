@@ -76,9 +76,51 @@ as a key by another map with its entries.
   > sets[b] = 2
   > sets[c] = 3
   > print("#{sets} #{sets[%{1 => "a", 3 => "c"}]}")
+  > var descending: Map[Int, Int] = %{}
+  > var ascending: Map[Int, Int] = %{}
+  > for i in 0..<512 {
+  >   descending[512 - i] = i
+  >   ascending[i + 1] = 511 - i
+  > }
+  > let table = %{descending => 1}
+  > print("#{table.get(ascending)} #{descending.keys().take(2)}")
   > MORI
   $ mori run keys.mori > run.txt 2>&1
   $ mori build --check-leaks keys.mori && ./keys > built.txt 2>&1 && cat built.txt
   true true
   {{1: "a", 2: "b"}: 2, {1: "a", 3: "c"}: 3} 3
+  Some(1) [512, 511]
   $ diff run.txt built.txt
+
+Keys compare by value. An equal replacement keeps its position and supplies the
+new key as well as the new value, including when grouping a list. Hashing an empty
+exclusive range never subtracts from the smallest Int.
+
+  $ cat > groups.mori <<'MORI'
+  > let lo = -9223372036854775807 - 1
+  > let keys = %{(lo..<lo) => "empty", (1..=3) => "three"}
+  > print("#{keys[0..<0]} #{keys[1..<4]}")
+  > print("#{[1.0d, 3.0d, 1.00d].group_by { it }}")
+  > print("#{[1..<3, 1..=2].group_by { it }.keys()}")
+  > MORI
+  $ mori run groups.mori > run.txt
+  $ mori build --check-leaks groups.mori && ./groups > built.txt && cat built.txt
+  empty three
+  {1.00: [1.0, 1.00], 3.0: [3.0]}
+  [1..=2]
+  $ diff run.txt built.txt
+
+A missing compound key crashes at the lookup without needing a Show implementation.
+
+  $ cat > missing.mori <<'MORI'
+  > let m = %{(1, 2) => "ok"}
+  > print(m[(2, 1)])
+  > MORI
+  $ mori run missing.mori
+  crash: key is not in the map
+    at missing.mori:2:7
+  [101]
+  $ mori build --check-leaks missing.mori && ./missing
+  crash: key is not in the map
+    at missing.mori:2:7
+  [101]

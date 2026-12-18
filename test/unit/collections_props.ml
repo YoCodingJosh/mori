@@ -53,6 +53,21 @@ let vec_persists ops =
        v ops);
   Pvec.to_array v = before
 
+(* Include tail boundaries and a second level of branches, and check that a slice
+   can itself be edited and extended without changing the original. *)
+let slice_agrees (n, a, b) =
+  let start = a mod (n + 1) in
+  let size = b mod (n - start + 1) in
+  let v = Pvec.init n Fun.id in
+  let sub = Pvec.sub v start size in
+  let model = Array.init size (fun i -> start + i) in
+  let pushed = Pvec.push sub (-1) in
+  let changed = Pvec.set pushed 0 (-2) in
+  Pvec.to_array sub = model
+  && Pvec.to_array pushed = Array.append model [| -1 |]
+  && Pvec.get changed 0 = -2
+  && Pvec.to_array v = Array.init n Fun.id
+
 (** {1 Trees} *)
 
 type tree_op = Add of int * int | Remove of int
@@ -112,6 +127,9 @@ let%test_unit "persistent collections agree with their models" =
     [
       QCheck.Test.make ~count:300 ~name:"vectors" (QCheck.make vec_ops) vec_agrees;
       QCheck.Test.make ~count:100 ~name:"vectors persist" (QCheck.make vec_ops) vec_persists;
+      QCheck.Test.make ~count:500 ~name:"vector slices"
+        QCheck.(triple (int_bound 4096) nat nat)
+        slice_agrees;
       QCheck.Test.make ~count:300 ~name:"trees" (QCheck.make tree_ops) tree_agrees;
       QCheck.Test.make ~count:300 ~name:"ordered maps" (QCheck.make tree_ops) map_agrees;
     ]

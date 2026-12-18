@@ -54,6 +54,8 @@ type t = {
   depths : (int, int) Hashtbl.t;
       (** how many blocks enclose each local binding, so an assignment can tell a captured one
           (D0043) *)
+  hole_depths : (int * int, int) Hashtbl.t;
+      (** block depth of holes inside closures, by file and node id (D0043) *)
   actor_fns : (int, Def.t) Hashtbl.t;
       (** each actor's private functions, by id, with their actor: only called, outside any block
           (D0077) *)
@@ -101,6 +103,7 @@ let create prog =
     its = Hashtbl.create 64;
     block_results = Hashtbl.create 64;
     depths = Hashtbl.create 1024;
+    hole_depths = Hashtbl.create 8;
     actor_fns = Hashtbl.create 16;
     nodes = Hashtbl.create 4096;
     literals = [];

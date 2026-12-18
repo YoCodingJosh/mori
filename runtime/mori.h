@@ -131,7 +131,7 @@ static inline void mori_drop(mv v) {
 static inline bool mori_none_are_blocks(const mv *vs, uint32_t n) {
   mv a = 1, b = 1, c = 1, d = 1;
   uint32_t i = 0;
-  for (; i + 4 <= n; i += 4) {
+  for (; n - i >= 4; i += 4) {
     a &= vs[i] | (vs[i] >> 1);
     b &= vs[i + 1] | (vs[i + 1] >> 1);
     c &= vs[i + 2] | (vs[i + 2] >> 1);
@@ -146,7 +146,7 @@ static inline bool mori_none_are_blocks(const mv *vs, uint32_t n) {
 static inline bool mori_copy_values(mv *restrict to, const mv *restrict from, uint32_t n) {
   mv a = 1, b = 1;
   uint32_t i = 0;
-  for (; i + 2 <= n; i += 2) {
+  for (; n - i >= 2; i += 2) {
     mv x = from[i], y = from[i + 1];
     to[i] = x;
     to[i + 1] = y;

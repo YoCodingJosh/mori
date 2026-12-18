@@ -31,6 +31,45 @@ never becomes a Float or a Decimal (D0031).
   
   [1]
 
+`**` takes a number and an `Int` (D0045). Either the context or a later use can give a
+base its type. Time arithmetic only admits the operations in D0042.
+
+  $ cat > powers.mori <<'MORI'
+  > let small: UInt8 = 2 ** 3
+  > let large: BigInt = 2 ** 100
+  > let square = { x -> x ** 2 }
+  > let area: Decimal = square(1.50d)
+  > let now = env.clock.now()
+  > let elapsed: Duration = (now + 1s) - now
+  > let count: Int = elapsed * 3 / 1s
+  > MORI
+  $ mori check powers.mori
+  $ cat > operators.mori <<'MORI'
+  > fn square[T](x: T) -> T { x ** 2 }
+  > let text = "forest" ** 2
+  > let power = 2d ** 0.5
+  > let later = { x -> x ** 2 }
+  > let flag = later(true)
+  > let now = env.clock.now()
+  > let scaled = now * 3
+  > let rest = 5s % 2s
+  > MORI
+  $ mori check operators.mori > report 2>&1
+  [1]
+  $ grep -E '^error|-->' report
+  error[E0057]: expected a number, found `T`
+   --> operators.mori:1:27
+  error[E0057]: expected a number, found `String`
+   --> operators.mori:2:12
+  error[E0057]: expected `Int`, found `Float`
+   --> operators.mori:3:19
+  error[E0057]: expected a number, found `Bool`
+   --> operators.mori:4:20
+  error[E0057]: `Instant` does not support `*`
+   --> operators.mori:7:18
+  error[E0057]: `Duration` does not support `%`
+   --> operators.mori:8:15
+
 A generic type takes as many type arguments as it declares (D0005), and only a function,
 constructor or block can be called.
 

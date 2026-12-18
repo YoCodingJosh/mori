@@ -93,6 +93,26 @@ first use, and no binary. Reading the clock is reported once, as time.
   $ test -e lacks || echo "no binary"
   no binary
 
+An unsupported binary pattern is reported separately from regexes.
+
+  $ cat > binary.mori <<'MORI'
+  > match "ab".to_utf8() {
+  >   <<first: u8, rest: bytes>> -> print("#{first}")
+  >   _ -> print("empty")
+  > }
+  > print(<<1, 2>>.to_hex())
+  > print("#{"forest" =~ /tree/}")
+  > let words = "forest".scan(/[a-z]+/)
+  > let replaced = "forest".replace(matches: /f/, with: { it.text() })
+  > MORI
+  $ mori build binary.mori > report 2>&1
+  [1]
+  $ grep -E '^error|first use' report
+  error[E0108]: `mori build` cannot compile binary literals and patterns yet
+    = note: this is the first use, which needs the primitive `Bytes.match`
+  error[E0108]: `mori build` cannot compile regexes yet
+    = note: this is the first use, which needs the primitive `=~`
+
 When the missing piece is in code the program did not write, the error points to where the
 program reached it: here the `derive` that asked for a method.
 
@@ -362,6 +382,69 @@ the loop in the checked copy, and an index past the end crashes where it did.
   [0, 1, 1, 1, 2, 2, 3, 3, 4, 4]
   $ diff run.txt built.txt
 
+The loop's first check cannot cover a list that gains a second reference before a write,
+even on a path to `break`. A write at a boxed index (the closure's parameter) can put a
+wide Int into a flat list. A replacement list can change both its contents and its length.
+
+  $ cat > rebind.mori <<'MORI'
+  > var xs = [1, 2]
+  > var snapshot = [0]
+  > for i in 0..<2 {
+  >   if i == 1 {
+  >     snapshot = xs
+  >     xs[i] = 9
+  >     break
+  >   }
+  > }
+  > print("#{xs} #{snapshot}")
+  > let sums = [0].map { n ->
+  >   var items = [1, 2]
+  >   var total = 0
+  >   for i in 0..<2 {
+  >     items[n] = 4611686018427387904
+  >     total += items[i]
+  >   }
+  >   total
+  > }
+  > print("#{sums}")
+  > var row = [1, 2, 3]
+  > for i in 0..<3 {
+  >   print("#{row[i]}")
+  >   row = [4, 4611686018427387904]
+  > }
+  > MORI
+  $ mori run rebind.mori > run.txt
+  crash: index 2 is out of bounds for a list of length 2
+    at rebind.mori:23:12
+  [101]
+  $ mori build --check-leaks rebind.mori && ./rebind > built.txt
+  crash: index 2 is out of bounds for a list of length 2
+    at rebind.mori:23:12
+  [101]
+  $ cat built.txt
+  [1, 9] [1, 2]
+  [4611686018427387906]
+  1
+  4611686018427387904
+  $ diff run.txt built.txt
+
+An index can use the same terms many times. Expanding this one as a tree would visit
+`a0` over a billion times. Bounds recognizes the constant offset by visiting each binding
+once.
+
+  $ cat > index.mori <<'MORI'
+  > let xs = [42]
+  > for i in 0..<1 {
+  >   let a0 = 0
+  > MORI
+  $ awk 'BEGIN {for (i = 1; i <= 30; i++) printf "  let a%d = a%d + a%d\n", i, i-1, i-1}' >> index.mori
+  $ cat >> index.mori <<'MORI'
+  >   print("#{xs[i + a30]}")
+  > }
+  > MORI
+  $ mori build --emit-c index.mori > index.c
+  $ grep -q 'mori_span(' index.c
+
 A match that takes apart a value nothing else holds builds its result in the same memory
 (Reuse, D0096). `bump` reads the fields of `c` without counting them, and resets `c`: if
 nothing else holds it, its other fields are dropped and the new link is built in its cell; if
@@ -522,3 +605,112 @@ When the C compiler fails, its own messages come first, then the command that fa
   $ CC=false mori build rc.mori
   mori build: `false` failed with status 1
   [1]
+
+Two reads of one field give independent values, even when the record is unique and
+the runtime can hand its reference to one of them (D0096).
+
+  $ cat > fields.mori <<'MORI'
+  > type Cell = { row: List[Int] }
+  > let c = Cell { row: [1, 2] }
+  > var a = c.row
+  > let b = c.row
+  > a[0] = 42
+  > print("#{a[0]} #{b[0]}")
+  > MORI
+  $ mori run fields.mori > run.txt
+  $ mori build --check-leaks fields.mori && ./fields > built.txt && cat built.txt
+  42 1
+  $ diff run.txt built.txt
+
+A range ending before the smallest Int is empty, whether written at the loop or
+passed as a value. A nonempty range may start or finish at either extreme (D0032).
+
+  $ cat > endpoints.mori <<'MORI'
+  > let hi = 9223372036854775807
+  > let lo = -hi - 1
+  > let empty = lo..<lo
+  > for n in 0..<lo {
+  >   print("unexpected #{n}")
+  > }
+  > for n in empty {
+  >   print("unexpected #{n}")
+  > }
+  > print("#{empty == (0..<0)} #{empty.contains(lo)} #{empty.to_list()} #{empty.map { it }}")
+  > print("#{(lo..<(lo + 2)).to_list()} #{((hi - 1)..=hi).to_list()}")
+  > print("#{(lo..=hi).contains(hi)} #{(lo..=hi).contains(lo)}")
+  > MORI
+  $ mori run endpoints.mori > run.txt
+  $ mori build --check-leaks endpoints.mori && ./endpoints > built.txt && cat built.txt
+  true false [] []
+  [-9223372036854775808, -9223372036854775807] [9223372036854775806, 9223372036854775807]
+  true true
+  $ diff run.txt built.txt
+
+The full range has 2^64 elements. Its count must never wrap to zero when building a list.
+
+  $ cat > huge.mori <<'MORI'
+  > let hi = 9223372036854775807
+  > let lo = -hi - 1
+  > print("#{(lo..=hi).map { it }.length()}")
+  > MORI
+  $ mori run huge.mori
+  crash: out of memory
+    at huge.mori:3:10
+  [101]
+  $ mori build --check-leaks huge.mori && ./huge
+  crash: out of memory
+    at huge.mori:3:10
+  [101]
+
+Slice counts clamp before conversion to a machine index. Strings count scalars and
+Bytes count bytes. Updating a slice leaves the source intact, even for a whole slice.
+
+  $ cat > slices.mori <<'MORI'
+  > let hi = 9223372036854775807
+  > let lo = -hi - 1
+  > let s = "森🌳x"
+  > let bytes = s.to_utf8()
+  > let xs = [s, "tree", "leaf"]
+  > for n in [lo, -1, 0, 1, 2, 3, hi] {
+  >   print("#{s.take(n)}|#{s.drop_last(n)}|#{bytes.take(n).length()}|#{xs.take(n).length()}|#{xs.drop(n).length()}|#{xs.drop_last(n).length()}")
+  > }
+  > print("#{bytes.take(3).to_list()}|#{s.repeat(3)}|#{s.repeat(lo)}|#{"".repeat(hi)}")
+  > print("#{s.pad_right(lo)}|#{s.pad_right(4)}|#{1.5.to_fixed(lo)}|#{1.5d.to_fixed(lo)}")
+  > var copy = xs.take(hi)
+  > var tail = xs.drop(1)
+  > copy[1] = "new"
+  > tail[0] = "other"
+  > print("#{xs} #{copy} #{tail}")
+  > let wide = [hi, lo, 1].drop_last(1)
+  > print("#{wide} #{wide.take(1).sum()}")
+  > MORI
+  $ mori run slices.mori > run.txt
+  $ mori build --check-leaks slices.mori && ./slices > built.txt && cat built.txt
+  |森🌳x|0|0|3|3
+  |森🌳x|0|0|3|3
+  |森🌳x|0|0|3|3
+  森|森🌳|1|1|2|2
+  森🌳|森|2|2|1|1
+  森🌳x||3|3|0|0
+  森🌳x||8|3|0|0
+  [230, 163, 174]|森🌳x森🌳x森🌳x||
+  森🌳x|森🌳x |2|2
+  ["森🌳x", "tree", "leaf"] ["森🌳x", "new", "leaf"] ["other", "leaf"]
+  [9223372036854775807, -9223372036854775808] 9223372036854775807
+  $ diff run.txt built.txt
+
+Two UInt32s can have a product beyond the largest signed 64-bit number. Overflow
+still crashes at the multiplication.
+
+  $ cat > product.mori <<'MORI'
+  > let n: UInt32 = 4294967295
+  > print("#{n * n}")
+  > MORI
+  $ mori run product.mori
+  crash: integer overflow
+    at product.mori:2:10
+  [101]
+  $ mori build --check-leaks product.mori && ./product
+  crash: integer overflow
+    at product.mori:2:10
+  [101]

@@ -62,3 +62,40 @@ The empty literal `<<>>` builds no bytes, and the empty pattern matches only the
   > MORI
   $ mori run empty.mori
   empty, 1 bytes, <<>>
+
+A length that cannot fit the input fails the pattern before conversion to a byte
+index. An unsigned literal in the pattern can use all 64 bits.
+
+  $ cat > lengths.mori <<'MORI'
+  > fn classify(_ b: Bytes) -> String {
+  >   match b {
+  >     <<size: u64be, _: bytes(size)>> -> "fits"
+  >     <<_: bytes(9223372036854775807)>> -> "too many"
+  >     <<18446744073709551615: u64be>> -> "max"
+  >     _ -> "short"
+  >   }
+  > }
+  > let n: UInt64 = 9223372036854775808
+  > let max: UInt64 = 18446744073709551615
+  > print(classify(<<n: u64be>>))
+  > print(classify(<<max: u64be>>))
+  > print(classify(<<1: u64be, 42>>))
+  > MORI
+  $ mori run lengths.mori
+  short
+  max
+  fits
+
+Any integer type can supply an integer segment when its value fits (D0030).
+
+  $ cat > big-bytes.mori <<'MORI'
+  > let n: BigInt = 18446744073709551615
+  > let low: BigInt = -128
+  > print(<<n: u64be, low: i8>>.to_hex())
+  > print(<<n: i64be>>.to_hex())
+  > MORI
+  $ mori run big-bytes.mori
+  ffffffffffffffff80
+  crash: 18446744073709551615 does not fit in an i64be segment
+    at big-bytes.mori:4:7
+  [101]

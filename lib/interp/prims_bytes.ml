@@ -7,7 +7,7 @@ open Prim
 module V = Value
 
 type int_kind = { signed : bool; bits : int; big_endian : bool }
-type kind = Integer of int_kind | Rest | Count of int | Count_of of int
+type kind = Integer of int_kind | Rest | Count of int64 | Count_of of int
 
 let int_kind text =
   let signed = text.[0] = 'i' in
@@ -26,7 +26,8 @@ let kind text =
       let inner = String.sub text (i + 1) (String.length text - i - 2) in
       match inner.[0] with
       | '@' -> Count_of (int_of_string (String.sub inner 1 (String.length inner - 1)))
-      | _ -> Count (int_of_string inner))
+      (* A length larger than any string cannot match. *)
+      | _ -> Count (Option.value ~default:(-1L) (Int64.of_string_opt inner)))
 
 (* The value an integer segment reads: its sized type, or an [Int] for 64 signed bits. *)
 let sized_value k n : V.t =
@@ -42,7 +43,11 @@ let sized_value k n : V.t =
 
 (* An integer's 64 bits, whatever its type. *)
 let raw (v : V.t) =
-  match v with Int _ | Wide _ -> V.to_int v | Sized (_, n) -> n | v -> V.wrong "an integer" v
+  match v with
+  | Int _ | Wide _ -> V.to_int v
+  | Sized (_, n) -> n
+  | Big n -> if Z.sign n < 0 then Z.to_int64 n else Z.to_int64_unsigned n
+  | v -> V.wrong "an integer" v
 
 (** {1 Building} *)
 
@@ -50,6 +55,9 @@ let raw (v : V.t) =
 let fits k (v : V.t) =
   match v with
   | Sized (U64, n) when n < 0L -> (not k.signed) && k.bits = 64
+  | Big n ->
+      if k.signed then Z.numbits (if Z.sign n < 0 then Z.lognot n else n) < k.bits
+      else Z.sign n >= 0 && Z.numbits n <= k.bits
   | Int _ | Wide _ | Sized _ ->
       let n = raw v in
       if k.bits = 64 then k.signed || n >= 0L
@@ -64,6 +72,7 @@ let int_text (v : V.t) =
   | Int n -> Int.to_string n
   | Wide n -> Int64.to_string n
   | Sized (s, n) -> Num.sized_text s n
+  | Big n -> Z.to_string n
   | v -> V.wrong "an integer" v
 
 let add_int b k n =
@@ -84,7 +93,10 @@ let build at spec values =
       let v = values.(i) in
       match kind text with
       | Integer k ->
-          if not (fits k v) then V.crash at "%s does not fit in a %s segment" (int_text v) text;
+          if not (fits k v) then
+            V.crash at "%s does not fit in %s %s segment" (int_text v)
+              (if k.signed then "an" else "a")
+              text;
           add_int b k (raw v)
       | Rest | Count _ | Count_of _ -> (
           match v with V.Bytes s -> Buffer.add_string b s | v -> V.wrong "Bytes" v))
@@ -105,8 +117,6 @@ let read_int s pos k =
     if Int64.logand !n sign <> 0L then Int64.sub !n (Int64.shift_left 1L k.bits) else !n
   else !n
 
-let size_of (v : V.t) = Int64.to_int (raw v)
-
 (* [Some] of what the segments bind, if [s] holds exactly what [spec] lays out. *)
 let match_ s spec =
   let segments = Array.of_list (segments spec) in
@@ -124,16 +134,22 @@ let match_ s spec =
     if i = Array.length segments then if pos = len then Some (List.rev bound) else None
     else
       let k, action = split segments.(i) in
+      (* A UInt64 size above Int64.max_int has its sign bit set. Neither that nor
+         a negative signed length can fit the remaining input. *)
+      let take n =
+        if n < 0L || n > Int64.of_int (len - pos) then None
+        else
+          let width = Int64.to_int n in
+          Some (V.Bytes (String.sub s pos width), width)
+      in
       let taken =
         match kind k with
         | Integer k ->
             let width = k.bits / 8 in
             if pos + width > len then None else Some (sized_value k (read_int s pos k), width)
         | Rest -> Some (V.Bytes (String.sub s pos (len - pos)), len - pos)
-        | Count n -> if n < 0 || pos + n > len then None else Some (V.Bytes (String.sub s pos n), n)
-        | Count_of j ->
-            let n = size_of read.(j) in
-            if n < 0 || pos + n > len then None else Some (V.Bytes (String.sub s pos n), n)
+        | Count n -> take n
+        | Count_of j -> take (raw read.(j))
       in
       match taken with
       | None -> None
@@ -141,7 +157,12 @@ let match_ s spec =
           read.(i) <- v;
           match action with
           | `Equal text ->
-              let want = Int64.of_string text in
+              (* The checker also permits decimal UInt64 patterns beyond Int64.max_int. *)
+              let want =
+                match Int64.of_string_opt text with
+                | Some n -> n
+                | None -> Int64.of_string ("0u" ^ text)
+              in
               let got = raw v in
               if want = got then go (i + 1) (pos + width) bound else None
           | `Bind -> go (i + 1) (pos + width) (v :: bound)
@@ -244,8 +265,8 @@ let entries : entry list =
         (A2
            (fun b n ->
              let s = bytes b in
-             let n = max 0 (min (String.length s) (Int64.to_int (V.to_int n))) in
-             V.Bytes (String.sub s 0 n)));
+             let n = clamp (String.length s) (V.to_int n) in
+             if n = String.length s then b else V.Bytes (String.sub s 0 n)));
       pure "Bytes.to_list()"
         (A1
            (fun b ->

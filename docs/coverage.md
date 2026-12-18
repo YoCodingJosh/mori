@@ -186,6 +186,10 @@ Every row now has a program. `env.os` was cut at the gate (D0051).
 These are the library names the corpus calls, so the M7 prelude and `std` modules know what
 to provide. Each entry names its first user.
 
+The slice methods listed below clamp their count to the interval from zero through the
+input length. Strings count Unicode scalar values, lists count elements and `Bytes`
+counts bytes.
+
 ### Script scope and `Env`
 
 - `print(text: String)` writes a line to standard output. It takes a `String` only; use
@@ -219,20 +223,23 @@ to provide. Each entry names its first user.
 ### String
 
 - `length() -> Int` counts Unicode scalar values. (hello)
-- `lower()`, `trim()`, `trim_end()`, `is_empty()`, `capitalized()` (the first scalar value
-  uppercased). (word-count, calc, inventory, lib/inflect)
+- `lower()`, `trim()`, `trim_end()`, `is_empty()`, `capitalized()`. Case conversion affects
+  ASCII letters only. `capitalized()` uppercases just the first scalar if it is an ASCII
+  letter. (word-count, calc, inventory, lib/inflect)
 - `take(_ count: Int)` and `drop_last(_ count: Int)`, counting scalar values. (string-ext,
   lib/inflect)
 - `to_duration() -> Duration?` reads a duration literal such as `2500ms`. (rate-limiter)
 - `ends_with(_ suffix: String) -> Bool`. (chat-room)
-- `repeat(_ times: Int) -> String`. (json-pretty)
+- `repeat(_ times: Int) -> String` returns the empty string for zero or negative counts.
+  (json-pretty)
 - `pad_right(_ width: Int) -> String` adds spaces up to `width` scalar values.
   (bank-transfer)
-- `replace(_ target: String, with: String) -> String` replaces every occurrence.
-  (csv-to-json)
+- `replace(_ target: String, with: String) -> String` replaces non-overlapping occurrences
+  from left to right. An empty target leaves the text unchanged. (csv-to-json)
 - `chars() -> List[String]`, one string per Unicode scalar value (D0018). (json-pretty)
-- `split(_ separator: String) -> List[String]`, keeping empty pieces, and
-  `lines() -> List[String]`, as `stdin.lines()` splits. (markdown-lite, todo-cli)
+- `split(_ separator: String) -> List[String]` keeps empty pieces. `split("")` gives the
+  same result as `chars()`. `lines() -> List[String]` splits like `stdin.lines()`.
+  (markdown-lite, todo-cli)
 - `strip_suffix(_ suffix: String) -> String?`, `None` when the text does not end with it.
   (markdown-lite)
 - `replace(matches pattern: Regex, with: (Match) -> String) -> String` replaces every
@@ -272,8 +279,8 @@ to provide. Each entry names its first user.
 - `index_of(_ item: T) -> Int?` for `T: Eq`, the first position. (game-of-life)
 - `enumerate() -> List[(Int, T)]`, counting from 0. (grep-lite)
 - `zip(_ other: List[U]) -> List[(T, U)]`, as long as the shorter list. (csv-to-json)
-- `group_by(_ key: (T) -> K) -> Map[K, List[T]]`, keys in the order they first appear.
-  (log-analyzer)
+- `group_by(_ key: (T) -> K) -> Map[K, List[T]]` for `K: Eq` keeps groups in first-seen
+  order and elements in input order. Each group uses the last equal key. (log-analyzer)
 - `sum()` on lists of `Int`, `Float` and `Decimal`; `max() -> T?` for `T: Ord`. (shapes,
   log-analyzer, inventory)
 - `join(_ separator: String) -> String` on `List[String]`. (json-pretty)
@@ -283,8 +290,9 @@ to provide. Each entry names its first user.
 - `get(_ key: K) -> V?` and `get(_ key: K, default: V) -> V`. (word-count)
 - `entries() -> List[(K, V)]` and `values() -> List[V]` in insertion order, and `length()`.
   (word-count, json-pretty, bank-transfer)
-- `Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]`. A repeated key keeps its first
-  position and its last value. (bank-transfer)
+- `Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]`. As with index assignment, an entry
+  keeps its first position and takes the last key and value. For example, inserting
+  `1.0d` then `1.00d` leaves one key, shown as `1.00`. (bank-transfer)
 - `contains_key(_ key: K) -> Bool`. (inventory)
 - `keys() -> List[K]` in insertion order. (chat-room)
 - `remove(_ key: K) -> V?` is a `var self` method that returns the value it removed.
@@ -302,6 +310,9 @@ to provide. Each entry names its first user.
 ### Numbers and tuples
 
 - `Int` division `/` truncates toward zero; dividing by zero crashes. (calc)
+- `x ** n` returns the base's type and takes an `Int` exponent. Decimal powers keep
+  the places of repeated multiplication. Only Float permits negative powers.
+  See [Numbers and collections](design.md#numbers-and-collections) for bounds.
 - `Float`: `sqrt()`, `to_fixed(_ places: Int) -> String` (rounding the exact binary value
   to nearest, ties to even), and the constant `pi` (D0059). `Float` implements `Ord` by
   IEEE 754 total order, so sorting by a Float never fails. (shapes)
@@ -313,9 +324,9 @@ to provide. Each entry names its first user.
   `to_float()`. Their arithmetic is overflow-checked; `wrapping_add(_ other: Self) -> Self`
   wraps instead. (frame-parser)
 - Tuples implement `Ord` lexicographically, so they work as sort keys. (word-count)
-- A `Range` (D0032) iterates in `for` and has the copying list methods, plus
-  `contains(_ n: Int) -> Bool`. (game-of-life, lib/inflect) It folds as a list does.
-  (plugin-sandbox)
+- A `Range` (D0032) supports `for` and `contains(_ n: Int) -> Bool`. Its `map`, `filter`
+  and `to_list` methods return lists. (game-of-life, lib/inflect) Its `fold` visits the
+  numbers in order without building a list. (plugin-sandbox)
 - `min(_ a: T, _ b: T) -> T` and `max` for `T: Ord` are prelude functions. (rate-limiter)
 - `BigInt` has the arithmetic operators (D0045) and shows in decimal. An integer literal
   becomes a `BigInt` when the context asks for one (D0031), and

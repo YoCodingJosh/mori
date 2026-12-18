@@ -107,13 +107,14 @@ static int64_t sized_op(uint8_t which, op o, int64_t a, int64_t b, const char *s
     }
   }
   if (o == REM) return int_op(REM, a, b, site);
-  /* Narrower than 64 bits, so the exact result fits an int64 and is checked against the
-     type's range. */
+  /* A product of two UInt32s can exceed even INT64_MAX. */
   int64_t r;
   switch (o) {
   case ADD: r = a + b; break;
   case SUB: r = a - b; break;
-  case MUL: r = a * b; break;
+  case MUL:
+    if (__builtin_mul_overflow(a, b, &r)) overflow(site);
+    break;
   case DIV: r = int_op(DIV, a, b, site); break;
   case REM: r = 0; break;
   }
@@ -194,20 +195,23 @@ int64_t mori_ipow(int64_t base, int64_t n, const char *site) {
   return acc;
 }
 
-/* [a ** n] by squaring, as Num.pow; a negative exponent crashes. */
+/* Sized powers check every product in the base's type, including UInt64. */
 mv mori_pow(mv a, mv b, const char *site) {
-  if (is_kind(a, MK_FLOAT) && is_int(b))
-    return mori_float_new(pow(mori_float_value(a), (double)mori_int_value(b)));
-  if (is_kind(a, MK_BIG) && is_int(b)) return mori_big_pow(a, mori_int_value(b), site);
-  if (!is_int(a) || !is_int(b)) mori_wrong("a number", a);
-  int64_t base = mori_int_value(a), n = mori_int_value(b), acc = 1;
+  if (!is_int(b)) mori_wrong("an Int", b);
+  int64_t n = mori_int_value(b);
+  if (is_int(a)) return mori_int(mori_ipow(mori_int_value(a), n, site));
+  if (is_kind(a, MK_FLOAT)) return mori_float_new(pow(mori_float_value(a), (double)n));
+  if (is_kind(a, MK_BIG) || is_kind(a, MK_DECIMAL)) return mori_number_pow(a, n, site);
+  if (!is_kind(a, MK_SIZED)) mori_wrong("a number", a);
+  uint8_t which = MORI_BLOCK(a)->aux;
+  int64_t base = ((mori_int64 *)(uintptr_t)a)->i, acc = 1;
   if (n < 0) mori_crash(site, "negative exponent %" PRId64, n);
   while (n != 0) {
-    if (n & 1) acc = int_op(MUL, acc, base, site);
-    n = (int64_t)((uint64_t)n >> 1);
-    if (n != 0) base = int_op(MUL, base, base, site);
+    if (n & 1) acc = sized_op(which, MUL, acc, base, site);
+    n >>= 1;
+    if (n != 0) base = sized_op(which, MUL, base, base, site);
   }
-  return mori_int(acc);
+  return mori_sized_new(which, acc);
 }
 
 /* {1 Equality and order} */
@@ -229,18 +233,6 @@ static int compare_text(mv a, mv b) {
   int c = memcmp(mori_text(a), mori_text(b), n < m ? n : m);
   if (c != 0) return c < 0 ? -1 : 1;
   return compare_ints((int64_t)n, (int64_t)m);
-}
-
-static bool range_ends(mv r, int64_t *first, int64_t *last) {
-  mori_range *g = (mori_range *)(uintptr_t)r;
-  if (g->h.aux) {
-    *first = g->start;
-    *last = g->stop;
-    return g->start <= g->stop;
-  }
-  *first = g->start;
-  *last = g->stop - 1;
-  return g->start < g->stop;
 }
 
 static int compare(mv a, mv b, bool keys);
@@ -288,7 +280,7 @@ static int compare(mv a, mv b, bool keys) {
   case MK_RANGE: {
     /* By the numbers they hold, so 1..=3 equals 1..<4 and every empty range is equal. */
     int64_t f1, l1, f2, l2;
-    bool some1 = range_ends(a, &f1, &l1), some2 = range_ends(b, &f2, &l2);
+    bool some1 = mori_range_ends(a, &f1, &l1), some2 = mori_range_ends(b, &f2, &l2);
     if (!some1 || !some2) return compare_ints(some1, some2);
     if (f1 != f2) return compare_ints(f1, f2);
     return compare_ints(l1, l2);
@@ -430,13 +422,14 @@ mv mori_p_int_to_float(mv n) { return mori_float_new((double)mori_int_value(n));
 
 /* C's `%.*f` rounds the exact binary value to nearest, ties to even, as the interpreter's
    Printf does. */
-mv mori_p_float_to_fixed(mv f, mv places) {
+mv mori_p_float_to_fixed(mv f, mv places, const char *site) {
   int64_t p = mori_int_value(places);
   if (p < 0) p = 0;
   /* printf takes an int, and text that long could not be allocated anyway. */
-  if (p > INT32_MAX / 2) mori_crash(NULL, "out of memory");
+  if (p > INT32_MAX / 2) mori_crash(site, "out of memory");
   double d = mori_float_value(f);
   int len = snprintf(NULL, 0, "%.*f", (int)p, d);
+  if (len < 0) mori_crash(site, "out of memory");
   mv s = mori_string_alloc((size_t)len);
   snprintf(MORI_STRING(s)->data, (size_t)len + 1, "%.*f", (int)p, d);
   return s;

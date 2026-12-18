@@ -14,3 +14,7 @@
   (glob_files %{project_root}/bench/*.mori)
   (env_var CC)
   (env_var CFLAGS)))
+
+(cram
+ (applies_to design)
+ (deps %{project_root}/docs/design.md %{project_root}/docs/diagnostics.md))

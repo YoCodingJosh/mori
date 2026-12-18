@@ -61,12 +61,12 @@ let entries =
       prim "max(_:_:)" "mori_max";
       (* Numbers. *)
       prim "Float.sqrt()" "mori_p_float_sqrt";
-      prim "Float.to_fixed(_:)" "mori_p_float_to_fixed";
+      prim ~site:true "Float.to_fixed(_:)" "mori_p_float_to_fixed";
       prim "Int.to_float()" "mori_p_int_to_float";
       prim "Int.to_decimal()" "mori_p_int_to_decimal";
       prim "Int.to_big_int()" "mori_p_int_to_big_int";
       prim "Decimal.places()" "mori_p_decimal_places";
-      prim "Decimal.to_fixed(_:)" "mori_p_decimal_to_fixed";
+      prim ~site:true "Decimal.to_fixed(_:)" "mori_p_decimal_to_fixed";
       prim "String.to_decimal()" "mori_p_string_to_decimal";
       prim "List[Decimal].sum()" "mori_p_list_sum_decimal";
       (* Text. *)
@@ -88,7 +88,7 @@ let entries =
       prim "String.drop_last(_:)" "mori_p_string_drop_last";
       prim "String.starts_with(_:)" "mori_p_string_starts_with";
       prim "String.ends_with(_:)" "mori_p_string_ends_with";
-      prim "String.repeat(_:)" "mori_p_string_repeat";
+      prim ~site:true "String.repeat(_:)" "mori_p_string_repeat";
       prim "String.split(_:)" "mori_p_string_split";
       prim "String.replace(_:with:)" "mori_p_string_replace";
       prim "String.lines()" "mori_p_string_lines";
@@ -113,7 +113,7 @@ let entries =
       prim "Stdio.lines()" "mori_p_stdio_lines";
       prim "Stdio.read_all()" "mori_p_stdio_read_all";
       prim "main.failed" "mori_p_main_failed";
-      prim "random.Random.string(length:from:)" "mori_p_random_string";
+      prim ~site:true "random.Random.string(length:from:)" "mori_p_random_string";
       (* Lists: those that change a list consume it, so a unique one changes in place. *)
       prim "List.of" ~consumes:All ~variadic:true "mori_p_list_of";
       prim "List.index" ~site:true "mori_list_index_fast";
@@ -166,11 +166,11 @@ let entries =
       (* Ranges. *)
       prim "Range.exclusive" "mori_p_range_exclusive";
       prim "Range.inclusive" "mori_p_range_inclusive";
-      prim "Range.map(_:)" "mori_p_range_map";
+      prim ~site:true "Range.map(_:)" "mori_p_range_map";
       prim "Range.contains(_:)" "mori_p_range_contains";
       prim "Range.filter(_:)" "mori_p_range_filter";
       prim "Range.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_range_fold";
-      prim "Range.to_list()" "mori_p_range_to_list";
+      prim ~site:true "Range.to_list()" "mori_p_range_to_list";
     ]
 
 module Smap = Map.Make (String)

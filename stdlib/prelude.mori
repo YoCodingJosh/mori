@@ -130,7 +130,9 @@ pub fn String.repeat(self, _ times: Int) -> String
 
 /// The text with spaces added up to `width` scalar values.
 pub fn String.pad_right(self, _ width: Int) -> String {
-  "#{self}#{" ".repeat(width - self.length())}"
+  let length = self.length()
+  return self if width <= length
+  "#{self}#{" ".repeat(width - length)}"
 }
 
 /// The text with every occurrence of `target` replaced.

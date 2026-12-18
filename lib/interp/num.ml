@@ -35,15 +35,15 @@ let rem at a b =
 let neg at a = if a = Int64.min_int then overflow at else Int64.neg a
 
 (* [a ** n], by squaring; a negative exponent crashes. *)
-let pow at a n =
+let pow at ~multiply a n =
   if n < 0L then V.crash at "negative exponent %Ld" n
   else
     let rec go acc base n =
       if n = 0L then acc
       else
-        let acc = if Int64.logand n 1L = 1L then mul at acc base else acc in
+        let acc = if Int64.logand n 1L = 1L then multiply acc base else acc in
         let n = Int64.shift_right_logical n 1 in
-        if n = 0L then acc else go acc (mul at base base) n
+        if n = 0L then acc else go acc (multiply base base) n
     in
     go 1L a n
 

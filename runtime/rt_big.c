@@ -399,7 +399,8 @@ static mv decimal_add(mv a, mv b, bool subtract) {
   return make_decimal(r, n);
 }
 
-static mv decimal_mul(mv a, mv b) {
+static mv decimal_mul(mv a, mv b, const char *site) {
+  if (places_of(a) > INT32_MAX - places_of(b)) mori_crash(site, "out of memory");
   big x = big_of(a), y = big_of(b);
   big r = big_mul(x, y);
   big_free(&x);
@@ -447,7 +448,7 @@ static mv decimal_div(mv a, mv b) {
   int32_t limit = least > MAX_PLACES ? least : MAX_PLACES;
   big au = big_of(a), bu = big_of(b);
   big d = big_scale(bu, places_of(a));
-  for (int32_t p = least; p <= limit; p++) {
+  for (int64_t p = least; p <= limit; p++) {
     big n = big_scale(au, (int64_t)p + places_of(b));
     big q, r;
     big_divrem(n, d, &q, &r);
@@ -458,7 +459,7 @@ static mv decimal_div(mv a, mv b) {
       big_free(&au);
       big_free(&bu);
       big_free(&d);
-      return make_decimal(q, p);
+      return make_decimal(q, (int32_t)p);
     }
     big_free(&q);
   }
@@ -490,7 +491,7 @@ mv mori_number_arith(int op, mv a, mv b, const char *site) {
   if (decimal) switch (op) {
     case 0: return decimal_add(a, b, false);
     case 1: return decimal_add(a, b, true);
-    case 2: return decimal_mul(a, b);
+    case 2: return decimal_mul(a, b, site);
     case 3: return decimal_div(a, b);
     default: return decimal_rem(a, b);
     }
@@ -523,9 +524,13 @@ mv mori_number_neg(mv a) {
   return make(r, MORI_BLOCK(a)->kind, places_of(a));
 }
 
-/* A BigInt to a power from 0 to a million, as Prims.pow allows. */
-mv mori_big_pow(mv a, int64_t n, const char *site) {
-  if (n < 0 || n > 1000000) mori_crash(site, "BigInt power %" PRId64 " is out of range", n);
+/* A Decimal power keeps the places of the corresponding repeated multiplication. */
+mv mori_number_pow(mv a, int64_t n, const char *site) {
+  uint8_t kind = MORI_BLOCK(a)->kind;
+  if (n < 0 || n > 1000000)
+    mori_crash(site, "%s power %" PRId64 " is out of range", kind == MK_BIG ? "BigInt" : "Decimal", n);
+  int64_t places = n * places_of(a);
+  if (places > INT32_MAX) mori_crash(site, "out of memory");
   big base = big_of(a), acc = big_of_i64(1);
   while (n != 0) {
     if (n & 1) {
@@ -541,7 +546,7 @@ mv mori_big_pow(mv a, int64_t n, const char *site) {
     }
   }
   big_free(&base);
-  return make_big(acc);
+  return make(acc, kind, (int32_t)places);
 }
 
 /* {1 Equality, order and hashing} */
@@ -590,10 +595,10 @@ mv mori_p_int_to_decimal(mv n) { return make_decimal(big_of_i64(mori_int_value(n
 mv mori_p_int_to_big_int(mv n) { return make_big(big_of_i64(mori_int_value(n))); }
 mv mori_p_decimal_places(mv d) { return mori_int(places_of(d)); }
 
-mv mori_p_decimal_to_fixed(mv d, mv places) {
+mv mori_p_decimal_to_fixed(mv d, mv places, const char *site) {
   int64_t n = mori_int_value(places);
   if (n < 0) n = 0;
-  if (n > INT32_MAX / 2) mori_crash(NULL, "out of memory");
+  if (n > INT32_MAX / 2) mori_crash(site, "out of memory");
   mv r = decimal_round(d, (int32_t)n);
   mv s = text_of(r);
   mori_drop(r);

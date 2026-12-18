@@ -2270,3 +2270,34 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   elements, an outer loop, and a loop whose lists escape run as before. The `const` claim
   rests on strings never changing in place; a runtime that changed one would have to
   drop it.
+
+## D0098 · Powers of sized integers and Decimals
+
+- **Status** proposed (awaiting Josh)
+- **Context** D0045 reserves `**` for numbers. The checker accepted `"x" ** 2` and
+  both runtimes failed internally on `let x: UInt8 = 3 ** 5` and `1.20d ** 2`.
+  D0072 specifies the places of a product but leaves powers implicit.
+- **Decision** The base must have a numeric type. The exponent is an `Int`, and the
+  result has the base's type. Sized integers check each multiplication in that
+  type and reject negative exponents, as `Int` does. A Decimal power multiplies
+  its places by the exponent, so `1.20d ** 2` gives `1.4400`. Any base raised to
+  zero gives one, with zero places for a Decimal. Decimal uses the existing
+  BigInt exponent bounds of 0 through 1,000,000. Only Float allows negative powers.
+- **Consequences** An invalid base or exponent type gives E0057. Overflow, a
+  negative integer exponent or a power outside the exact types' bounds crashes
+  at the expression. The interpreter checks the plugin's byte budget before
+  computing a BigInt or Decimal power (D0086).
+
+## D0099 · Which equal key a map keeps
+
+- **Status** proposed (awaiting Josh)
+- **Context** `1.0d` and `1.00d` are equal keys (D0072), but they print with
+  different numbers of places. Native `group_by` kept the first representation
+  while the interpreter and ordinary assignment kept the last.
+- **Decision** Assignment, map literals, `Map.from_list` and `group_by` keep the
+  position of the first occurrence and the key from the last. Assignment replaces
+  the value. Grouping retains every element in input order. Removing a key and
+  inserting it again creates a new entry at the end.
+- **Consequences** A group formed from `[1.0d, 3.0d, 1.00d]` by identity has keys
+  `[1.00d, 3.0d]`. The choice affects iteration and display. Map equality and
+  lookup still compare keys by value (D0071).

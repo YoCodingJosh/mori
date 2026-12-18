@@ -324,3 +324,16 @@ before it returns `self`.
   16 [6]
   [0] [[], [7]]
   1 [2]
+
+A nonempty separator matches left to right without overlap. Splitting at the empty
+string returns scalars, and replacing it leaves the input alone.
+
+  $ cat > pieces.mori <<'MORI'
+  > print("#{"aaaaa".split("aa")} #{"aaaaa".replace("aa", with: "b")}")
+  > print("#{"|a||".split("|")} #{"".split("|")}")
+  > print("#{"🌳森".split("")} #{"🌳森".replace("", with: "x")} #{"".split("")}")
+  > MORI
+  $ mori run pieces.mori
+  ["", "", "a"] bba
+  ["", "a", "", ""] [""]
+  ["🌳", "森"] 🌳森 []
