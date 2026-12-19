@@ -2361,7 +2361,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0102 · Regexes match whole scalar values
 
-- **Status:** proposed (awaiting Josh). Josh asked for the fix after the M15 review.
+- **Status:** accepted; Josh asked for the fix after the M15 review and approved it
 - **Context:** D0100 kept the `re` library's byte rules in both tiers. `re` treats
   Latin-1 letters as word bytes, so `\w` took the first byte of a UTF-8 character:
   `"café".scan(/\w+/)` gave `caf` followed by the byte `0xC3`, a `String` that is not
@@ -2390,7 +2390,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0103 · The design describes what exists and marks what is planned
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the M15 review
 - **Context:** `71cb6e0` rewrote much of `docs/design.md` with no record. Several
   passages described features no milestone had built as though they existed, and
   overstated what a signature guarantees. This record lists what changed, so each
