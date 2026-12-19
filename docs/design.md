@@ -390,7 +390,7 @@ A function type describes its inputs and result. A closure may also capture capa
 
 ### What needs no capability
 
-Pure computation, allocation, `spawn`, messages to refs you hold and `panic` need no additional capability. `dbg(value)` also works anywhere and writes to standard error. The planned `--release` build strips it (M16).
+Pure computation, allocation, `spawn`, messages to refs you hold and `panic` need no additional capability. `dbg(value)` also works anywhere and writes to standard error. `mori build --release` strips it, keeping the value (D0105).
 
 ### Script mode
 
@@ -541,7 +541,7 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori explain CODE` | Prints a diagnostic's explanation and suggested fixes |
 | `mori fmt` | Formats canonically, with `--check` for CI |
 | `mori query def`, `mori query type` | Find a definition or type at `FILE:LINE:COL` |
-| `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source. |
+| `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, and `--release` for a binary to ship. |
 | `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
 
 Planned tooling includes project and package management (`new`, `add`), live development (`dev`, `repl`, `attach`), automatic edits (`fix`), more queries (`callers`, `impls`), documentation (`doc`, `spec --compact`) and WASM output.

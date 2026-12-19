@@ -2475,3 +2475,28 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   rule against C function values is stricter than D0054 and could be relaxed when
   callbacks arrive. `Ptr` has no operations, so how it holds an address is not
   observable.
+
+
+## D0105 · A release build strips `dbg`, unused code and symbols
+
+- **Status:** proposed (awaiting Josh). It settles M16's `mori build --release`.
+- **Context:** PLAN.md says the release build "optimizes and strips `dbg`; overflow checks
+  stay". Every `mori build` already compiles its C at `-O3` (D0095), so a release build
+  needs its own meaning for "optimizes".
+- **Decision:**
+  - A release build lowers each `dbg(x)` to `x`: the argument still runs, and nothing is
+    written. Overflow, bounds and the other checks stay, and so do crash traces.
+  - The C is compiled at `-O3`, as every build's is. The linker drops the runtime code the
+    program never calls and the symbol table, which only a debugger or a profiler reads:
+    `-ffunction-sections -fdata-sections -Wl,--gc-sections -s`, or `-Wl,-dead_strip` with
+    Apple's linker, which strips symbols only with its own tool. `cc -dumpmachine` says
+    which linker the build has. `$CFLAGS` still comes last.
+  - The benchmarks' binaries drop from 145 KiB to 23 to 27, and run as fast, measured on
+    Linux at `1224e5c`.
+  - Link-time optimization stays off. It cut the binaries to about the same size, but made
+    levenshtein 15% slower on 60 words and 23% slower on 88, and fibonacci and loops no
+    faster.
+- **Consequences:** A dev build keeps its symbols, for `perf` and `gdb`. A release binary
+  behaves as a dev one does except for `dbg`, so a program's output does not depend on
+  which was built unless it writes with `dbg`.
+

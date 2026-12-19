@@ -218,12 +218,20 @@ let build_cmd =
             "Make a binary that frees everything it made when it ends, and exits with 102 if \
              anything was left: a test of the compiler's reference counting.")
   in
-  let run output emit_c check_leaks path =
-    Build_command.run { output; emit_c; dump = false; check_leaks } path
+  let release =
+    Arg.(
+      value & flag
+      & info [ "release" ]
+          ~doc:
+            "Make a binary to ship: each $(b,dbg) call gives its value and writes nothing. \
+             Overflow, bounds and the other checks stay, as do crash traces.")
+  in
+  let run output emit_c check_leaks release path =
+    Build_command.run { output; emit_c; dump = false; check_leaks; release } path
   in
   Cmd.v
     (Cmd.info "build" ~doc ~man ~exits:build_exits)
-    Term.(const run $ output $ emit_c $ check_leaks $ path)
+    Term.(const run $ output $ emit_c $ check_leaks $ release $ path)
 
 let dump_cmd =
   let doc = "Print what the compiler makes of a program, for tests." in
@@ -240,7 +248,9 @@ let dump_cmd =
       Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE" ~doc:"The program.")
     in
     let run path =
-      Build_command.run { output = None; emit_c = false; dump = true; check_leaks = false } path
+      Build_command.run
+        { output = None; emit_c = false; dump = true; check_leaks = false; release = false }
+        path
     in
     Cmd.v (Cmd.info "native" ~doc ~exits:parse_exits) Term.(const run $ path)
   in

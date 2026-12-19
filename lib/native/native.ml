@@ -8,9 +8,10 @@ let counted nir =
 
 (** The C for [program], whose source is [file], or why it cannot be compiled yet (E0108).
     [position] writes a span as a crash shows it, [file.mori:3:5], and [written] says whether a span
-    is in the program's own text, where a diagnostic can point. *)
-let compile ~position ~written ~file program =
-  match Lower.program ~position ~written program with
+    is in the program's own text, where a diagnostic can point. With [release], each `dbg` gives its
+    value and writes nothing (D0105). *)
+let compile ?release ~position ~written ~file program =
+  match Lower.program ?release ~position ~written program with
   | Error diagnostics -> Error diagnostics
   | Ok nir -> Ok (Emit.program ~file (counted nir))
 

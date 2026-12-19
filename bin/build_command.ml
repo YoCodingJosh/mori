@@ -9,6 +9,8 @@ type options = {
   emit_c : bool;  (** print the C instead of compiling it *)
   dump : bool;  (** print the Nir instead, for golden tests *)
   check_leaks : bool;  (** make a binary that fails if any block outlives the program *)
+  release : bool;
+      (** make a binary to ship: no `dbg`, and no unused runtime code or symbol table (D0105) *)
 }
 
 let words s = String.split_on_char ' ' s |> List.filter (fun w -> w <> "")
@@ -37,6 +39,30 @@ let libraries (program : Mori_core.Ir.program) =
       | Some _ | None -> seen)
     [] program.externs
 
+(* What a release build adds to the C compiler's flags (D0105): it drops the runtime code
+   the program never calls, and the symbol table, which only a debugger or a profiler reads.
+   A binary of 145 KiB becomes about 25, and runs as fast; crash traces need neither.
+   Apple's linker removes dead code its own way, and strips with its own tool, so there
+   only the first applies. [cc] is the compiler's command, whose target says which. *)
+let release_flags ~dir cc =
+  let machine = Filename.concat dir "machine.txt" in
+  let target =
+    match
+      Sys.command
+        (Filename.quote_command (List.hd cc) ~stdout:machine ~stderr:Filename.null
+           (List.tl cc @ [ "-dumpmachine" ]))
+    with
+    | 0 -> In_channel.with_open_bin machine In_channel.input_all
+    | _ -> ""
+  in
+  let has part =
+    let n = String.length part in
+    let rec at i = i + n <= String.length target && (String.sub target i n = part || at (i + 1)) in
+    at 0
+  in
+  if has "darwin" || has "apple" then [ "-Wl,-dead_strip" ]
+  else [ "-ffunction-sections"; "-fdata-sections"; "-Wl,--gc-sections"; "-s" ]
+
 (* Runs the C compiler on the runtime and [program]'s C, making [output] and linking
    [libraries]. The command's own messages go to standard error only when it fails. *)
 let compile_c ~options ~output ~libraries c =
@@ -56,6 +82,7 @@ let compile_c ~options ~output ~libraries c =
       let flags =
         [ "-std=gnu11"; "-O3"; "-pthread"; "-I"; dir ]
         @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
+        @ (if options.release then release_flags ~dir cc else [])
         @ env_words "CFLAGS" []
       in
       let errors = Filename.concat dir "cc.log" in
@@ -106,7 +133,7 @@ let run options path =
       let file = Filename.basename path in
       let compiled =
         if options.dump then Mori_native.Native.dump ~position ~written program
-        else Mori_native.Native.compile ~position ~written ~file program
+        else Mori_native.Native.compile ~release:options.release ~position ~written ~file program
       in
       match compiled with
       | Error diagnostics ->

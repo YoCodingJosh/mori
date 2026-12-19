@@ -55,6 +55,7 @@ type missed = {
 
 type ctx = {
   position : Span.t -> string;
+  release : bool;  (** a release build, whose `dbg` calls give their values and write nothing *)
   written : Span.t -> bool;  (** whether a span is in the program's own text *)
   mutable next_var : int;
   mutable next_label : int;
@@ -371,6 +372,9 @@ and primitive ctx env (e : Ir.expr) prim args k =
   | "Regex.compile", [ { e = Lit (String pattern); _ }; { e = Lit (String flags); _ } ] ->
       (* A regex literal, compiled now (D0100). *)
       let_ ctx env "regex" (Lit (Regex { pattern; flags })) k
+  | "dbg(_:)", [ _show; value; _where ] when ctx.release ->
+      (* A release build strips `dbg`, keeping the value it passes on (D0105). *)
+      conv ctx env value k
   | _ -> table_primitive ctx env e prim args k
 
 and table_primitive ctx env (e : Ir.expr) prim args k =
@@ -757,10 +761,11 @@ let diagnostic what { at; prim; indirect } =
 
 (** The program as Nir, or why it cannot be compiled. [position] writes a span as a crash shows it:
     [file.mori:3:5]. *)
-let program ~position ~written (p : Ir.program) =
+let program ?(release = false) ~position ~written (p : Ir.program) =
   let ctx =
     {
       position;
+      release;
       written;
       next_var = 0;
       next_label = 1;
