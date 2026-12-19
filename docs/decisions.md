@@ -2432,7 +2432,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0104 · C functions are only called, and the interpreter refuses them
 
-- **Status:** proposed (awaiting Josh). It settles what D0054 leaves open for M16.
+- **Status:** accepted; Josh approved it at the M16 gate. It settles what D0054 leaves open for M16.
 - **Context:** D0054 says that calling an extern function needs `unsafe`, and names the C
   types and `Ptr[T]`. It does not say whether a C function can be a value, what the
   interpreter does with a program that calls one, how wide the C integer types are at run
@@ -2479,7 +2479,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0105 · A release build strips `dbg`, unused code and symbols
 
-- **Status:** proposed (awaiting Josh). It settles M16's `mori build --release`.
+- **Status:** accepted; Josh approved it at the M16 gate. It settles M16's `mori build --release`.
 - **Context:** PLAN.md says the release build "optimizes and strips `dbg`; overflow checks
   stay". Every `mori build` already compiles its C at `-O3` (D0095), so a release build
   needs its own meaning for "optimizes".
@@ -2503,7 +2503,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0106 · `mori bindgen` writes what Mori can pass and lists the rest
 
-- **Status:** proposed (awaiting Josh). It settles M16's `mori bindgen header.h`.
+- **Status:** accepted; Josh approved it at the M16 gate. It settles M16's `mori bindgen header.h`.
 - **Context:** The design says `mori bindgen header.h` writes the declarations, and PLAN.md
   that it writes the functions whose types it can map and lists those it skipped. Neither
   says how the header is read, which of its functions count, or what each C type becomes.
