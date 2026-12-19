@@ -544,6 +544,8 @@ This milestone builds the backend end to end for programs with one process that 
 - The compiler translates regexes to static instructions for the C runtime (D0100). Both tiers use the same translation of UTF-8 classes. The native runtime keeps source locations on a call stack to print D0073 traces (D0101).
 - `dune build @test/cram/native` runs the native suite. CI repeats it with AddressSanitizer and UBSan.
 - The review after the gate found that a regex could split a UTF-8 character, since both tiers kept the `re` library's Latin-1 word bytes and case folding and stepped one byte after an empty match. D0102, proposed, makes `\w`, `\b` and `i` ASCII-only and keeps every match between scalar values. The interpreter now runs the compiled program on an OCaml port of the runtime's VM, and `re` is only a test's reference.
+- The trace stack costs each call a load and three stores. That makes fibonacci about 30% slower built and loop-heavy code barely slower, and the bench README's figures include it.
+- levenshtein's 60-word row slowed from 15.1 to 18.2 ms built, the best of thirty, in `71cb6e0`. gcc inlines `distance` into `main` less well since each loop computes its last element after checking that it has one; out of line, both take 15.5 ms. The row is 2.9× C at the best of thirty and 3.2× at the README's best of three, at the edge of the M14 gate.
 
 ### M16 · FFI and release builds
 

@@ -2356,6 +2356,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   for the pointers and touches pages as the stack grows. D0094's guard page remains
   a fallback. Exceptionally large C frames can exhaust the 1 GiB stack before the
   call limit, in which case the runtime reports stack overflow without a trace.
+  Each call costs a load and three stores: fibonacci(40) built went from 0.22 s to
+  0.29 s, while levenshtein, mostly loops, did not change measurably.
 
 ## D0102 · Regexes match whole scalar values
 
