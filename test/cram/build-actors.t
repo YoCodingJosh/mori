@@ -36,6 +36,40 @@ state beside its result. A cast waits for nothing.
   4
   [0]
 
+A protocol's dictionary is a constant computed the first time it is read, and every actor
+reads it without counting it (D0108).
+
+  $ cat > defaults.mori <<'MORI'
+  > protocol Named {
+  >   fn name(self) -> String
+  >   fn greeting(self) -> String {
+  >     "hello, #{self.name()}"
+  >   }
+  > }
+  > 
+  > type Cat = { called: String }
+  > 
+  > impl Named for Cat {
+  >   fn name(self) -> String {
+  >     self.called
+  >   }
+  > }
+  > 
+  > actor Greeter {
+  >   on greet(_ cat: Cat) -> String {
+  >     cat.greeting()
+  >   }
+  > }
+  > 
+  > print(Cat { called: "Ash" }.greeting())
+  > let greeter = spawn Greeter()
+  > print(greeter.greet(Cat { called: "Moss" }))
+  > MORI
+  $ both defaults
+  hello, Ash
+  hello, Moss
+  [0]
+
 A crash ends only the actor that crashed. The call it was handling fails, and so does a
 call sent after it ended. A call that fails inside a handler crashes that handler's actor.
 
