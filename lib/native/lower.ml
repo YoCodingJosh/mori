@@ -423,6 +423,10 @@ and primitive ctx env (e : Ir.expr) prim args k =
   | "Regex.compile", [ { e = Lit (String pattern); _ }; { e = Lit (String flags); _ } ] ->
       (* A regex literal, compiled now (D0100). *)
       let_ ctx env "regex" (Lit (Regex { pattern; flags })) k
+  | "link(_:)", [ target ] ->
+      (* A link's crash report says where it was made, without the function it is in. *)
+      let place = Ir.mk e.span (Lit (String (ctx.position e.span))) in
+      table_primitive ctx env e prim [ target; place ] k
   | "dbg(_:)", [ _show; value; _where ] when ctx.release ->
       (* A release build strips `dbg`, keeping the value it passes on (D0105). *)
       conv ctx env value k

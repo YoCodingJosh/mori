@@ -116,6 +116,15 @@ let entries =
       prim ~site:true "Task.await_all(_:)" "mori_p_task_await_all";
       prim "Ref.show" "mori_p_ref_show";
       prim "Ref.debug" "mori_p_ref_show";
+      (* Lower gives `link` where it was called, as its crash reports say it. *)
+      prim ~site:true "link(_:)" "mori_p_link";
+      prim ~site:true "monitor(_:)" "mori_p_monitor";
+      prim "demonitor(_:)" "mori_p_demonitor";
+      prim "Monitor.show" "mori_p_monitor_show";
+      prim "Monitor.debug" "mori_p_monitor_show";
+      prim ~site:true "supervisor.Supervisor.start(strategy:children:)" "mori_p_supervisor_start";
+      prim ~site:true "supervisor.Supervisor.init" "mori_p_supervisor_init";
+      prim "supervisor.Supervisor.restarts()" "mori_p_supervisor_restarts";
       prim "time.ManualClock.init" "mori_p_manual_clock_init";
       prim "time.ManualClock.now()" "mori_p_manual_clock_now";
       prim ~site:true "time.ManualClock.advance(by:)" "mori_p_manual_clock_advance";

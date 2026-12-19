@@ -161,6 +161,20 @@ typedef struct mori_proc {
   /* The calls it is inside, while another process runs (mori_calls). */
   const char **sites;
   uint32_t depth, cap;
+  /* Its life's ties (D0047): the links it has made or been given, newest first; the
+     supervisor that restarts it, in that one's life; its own children, if it supervises; and
+     the monitors on it, by number, oldest first. */
+  struct tie *links;
+  struct mori_proc *sup;
+  uint32_t sup_gen;
+  struct supervision *supervision;
+  uint32_t *watched_by;
+  uint32_t watchers, watch_room;
+  mv reason;        /* how its last life ended, once one has */
+  char *cause;      /* when a link ended its life: why, as its crash says */
+  const char *cause_site; /* and where the link was made */
+  bool made;        /* a supervisor's state is made by the process that starts it (D0084) */
+  const char *start_site; /* where Supervisor.start was called, for a supervisor */
 } mori_proc;
 
 #define PROC(v) ((mori_proc *)(uintptr_t)(v))
@@ -235,6 +249,12 @@ static struct {
   size_t zombie_size;
   void *zombie_sp;
   bool stuck; /* the main process can never go on */
+  bool main_ended; /* a link ended the main process's life, and so the run */
+  struct monitor *monitors; /* by number, from 1 */
+  uint32_t next_monitor, monitor_room;
+  struct exit_note *exits, *last_exit; /* children's ends their supervisors have yet to act on */
+  bool restarting;
+  mv supervisor_behavior; /* what Supervisor.start makes, once one is made */
 } run;
 
 /* A broken invariant of the runtime's own, which no program can cause. */
@@ -342,8 +362,9 @@ static void unmap(char *map, size_t size, char *used, char *high) {
    one running. */
 static void drop_stack(mori_proc *p) {
   if (p->map == NULL) return;
-  if (p == run.running) {
-    if (run.zombie != NULL) broken("two lives ended while running");
+  /* A process whose life ended while it ran goes on running on that life's stack until it
+     waits, and a life its supervisor gave it meanwhile has a stack of its own. */
+  if (p == run.running && run.zombie == NULL) {
     run.zombie = p->map;
     run.zombie_size = p->map_size;
     run.zombie_high = p->high;
@@ -456,7 +477,10 @@ static bool main_sleeps_on_manual_clock(void) {
    When none is ready, the run's clock moves on to the next timer. When no timer is left
    either, nothing can happen any more, and the main process, which can only be asleep on a
    manual clock then, crashes where it sleeps (Sched.drive). */
+_Noreturn static void main_linked(void);
+
 static mori_proc *next_ready(void) {
+  if (run.main_ended) main_linked();
   for (;;) {
     expire();
     while (run.len > 0) {
@@ -677,46 +701,423 @@ static void fail_call(mv reason, envelope *e) {
   if (e->reply != 0) answer(e->reply, FAILED, call_error_ended(mori_shared(reason)));
 }
 
-/* {1 Lives} */
+/* {1 Lives}
+
+   A life ends when a handler crashes, when a link ends it, or when its supervisor restarts it
+   beside a crashed sibling. When it ends, the call it was handling fails, its links end their
+   other ends with the same reason, a supervisor's children end with it, and its monitors send
+   `down`. An actor that has ended for good fails the calls left in its mailbox too; a
+   supervised one keeps them for the life its supervisor starts at once. A supervisor's work
+   happens in the process whose crash set it off, and restarts that one crash causes in turn
+   wait until those before them are done (Life). */
+
+typedef struct tie {
+  struct tie *next;
+  mori_proc *other;
+  uint32_t gen;     /* the other end's life */
+  const char *site; /* where `link` was called, or NULL for a supervisor's */
+} tie;
+
+/* std/supervisor's Strategy, by its constructors' tags. */
+enum { ONE_FOR_ONE, ONE_FOR_ALL, REST_FOR_ONE };
+
+typedef struct supervision {
+  int strategy;
+  mori_proc **children; /* in the order Supervisor.start listed them, each once */
+  uint32_t count;
+  uint32_t restarts; /* how many its life has made */
+  int64_t *recent;   /* when it made the latest ones, on the run's clock, oldest first */
+  uint32_t nrecent, room;
+} supervision;
+
+/* The end of `child`'s life `gen`, which the life `sup_gen` of its supervisor has yet to act
+   on. */
+typedef struct exit_note {
+  struct exit_note *next;
+  mori_proc *sup;
+  uint32_t sup_gen;
+  mori_proc *child;
+  uint32_t gen;
+  mv reason;
+} exit_note;
+
+/* A monitor: the life that asked for `down`, and the process it watches, or NULL once that
+   has ended or the monitor is cancelled. */
+typedef struct monitor {
+  mori_proc *watcher;
+  uint32_t watcher_gen;
+  mori_proc *watched;
+  bool active;
+} monitor;
+
+/* A Monitor value: its number, and its watcher's. */
+typedef struct {
+  mori_block h;
+  int64_t number;
+  uint32_t watcher;
+} mori_monitor;
+
+#define MONITOR(v) ((mori_monitor *)(uintptr_t)(v))
+
+/* The message the runtime sends when a monitored actor ends (D0047). */
+static const char DOWN[] = "down(_:reason:)";
+
+/* A supervisor restarts at most 3 times within 5 seconds of the run's clock (D0047). */
+#define WINDOW INT64_C(5000000000)
+static const char TOO_MANY[] = "more than 3 restarts within 5s";
 
 /* Whether `p`'s stack holds frames of its life: it has started, and is not between messages. */
 static bool holds_frames(mori_proc *p) {
   return p->behavior != 0 && p->alive && p->started && !p->idle;
 }
 
-/* `p`'s life ends with `reason`: the call it was handling fails, and so do those in its mailbox.
-   What the life held goes with it (Life.close). Consumes `reason`. */
-static void end_life(mori_proc *p, mv reason) {
+/* Whether link `l` still reaches the life it was made with. */
+static bool live_link(const tie *l) { return l->other->gen == l->gen && l->other->alive; }
+
+static bool supervised(const mori_proc *c) {
+  return c->sup != NULL && c->sup->gen == c->sup_gen && c->sup->alive;
+}
+
+static void free_supervision(supervision *sv) {
+  if (sv == NULL) return;
+  free(sv->children);
+  free(sv->recent);
+  free(sv);
+}
+
+static void add_link(mori_proc *p, mori_proc *other, const char *site) {
+  tie *l = record(sizeof *l);
+  l->other = other;
+  l->gen = other->gen;
+  l->site = site;
+  l->next = p->links;
+  p->links = l;
+}
+
+static void free_links(tie *l) {
+  while (l != NULL) {
+    tie *next = l->next;
+    free(l);
+    l = next;
+  }
+}
+
+static mv monitor_value(uint32_t number, uint32_t watcher) {
+  mori_monitor *m = mori_alloc(sizeof *m);
+  m->h = (mori_block){1, MK_MONITOR, 0, 0, 0, 0};
+  m->number = number;
+  m->watcher = watcher;
+  return MORI_VALUE(m);
+}
+
+/* Fires monitor `id` with `reason`, unless it was cancelled or its watcher's life is over. */
+static void down(mv reason, uint32_t id) {
+  monitor *m = &run.monitors[id];
+  if (!m->active) return;
+  m->active = false;
+  m->watched = NULL;
+  if (m->watcher->gen == m->watcher_gen && m->watcher->alive) {
+    envelope *e = record(sizeof *e);
+    e->message = DOWN;
+    e->args = mori_tuple2(monitor_value(id, m->watcher->pid), mori_shared(reason));
+    e->reply = 0;
+    deliver(m->watcher, e);
+  }
+}
+
+/* Why a link ends the other end's life, as the crash it causes says: malloc'd text. */
+static char *linked_text(mori_proc *from, mv reason) {
+  mori_buffer b = {0};
+  char head[128];
+  int len = snprintf(head, sizeof head, "linked to %s#%u, which ", from->name, from->pid);
+  mori_buffer_add(&b, head, (size_t)len);
+  reason_text(&b, reason);
+  mori_buffer_add(&b, "", 1);
+  return b.data;
+}
+
+static void end_life(mori_proc *p, mv reason);
+static void child_ended(mori_proc *sup, mori_proc *child, mv reason);
+
+/* A link to `from`, made at `site`, ends `q`'s life with `from`'s reason. */
+static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reason) {
+  char *why = linked_text(from, reason);
+  if (MORI_BLOCK(reason)->tag == 0 && q->behavior != 0) {
+    fflush(stdout);
+    fprintf(stderr, "crash in %s#%u: %s", q->name, q->pid, why);
+    if (site != NULL) fprintf(stderr, "\n  at %s", site);
+    fputc('\n', stderr);
+    fflush(stderr);
+  }
+  free(q->cause);
+  q->cause = why;
+  q->cause_site = site;
+  end_life(q, reason);
+}
+
+/* Ends `p`'s life with `reason`, which it borrows: the call it was handling fails, and unless
+   `keep`, so do those in its mailbox. Then its links end their other ends, a supervisor's
+   children end with it, and its monitors fire, oldest first. The main program's end is the
+   run's, which stops every actor without signals, so its links carry nothing (Life.close). */
+static void close_life(mori_proc *p, mv reason, bool keep) {
   if (holds_frames(p)) abandoned_frames = true;
+  tie *links = p->links;
+  if (p->behavior == 0) {
+    free_links(links);
+    links = NULL;
+  }
+  uint32_t *watched = p->watched_by;
+  uint32_t watchers = p->watchers;
+  supervision *sv = p->supervision;
+  uint32_t gen = p->gen;
   p->alive = false;
-  p->gen++;
+  p->gen = gen + 1;
+  p->links = NULL;
+  p->watched_by = NULL;
+  p->watchers = p->watch_room = 0;
+  p->sup = NULL;
+  p->supervision = NULL;
   p->receiving = false;
+  if (p->reason != 0) mori_drop(p->reason);
+  p->reason = mori_shared(reason);
   if (p->handling != NULL) {
     fail_call(reason, p->handling);
     free_envelope(p->handling);
     p->handling = NULL;
   }
-  for (envelope *e = p->mail, *next; e != NULL; e = next) {
+  if (!keep) {
+    for (envelope *e = p->mail, *next; e != NULL; e = next) {
+      next = e->next;
+      fail_call(reason, e);
+      free_envelope(e);
+    }
+    p->mail = p->mail_last = NULL;
+  }
+  if (p->state != 0) mori_drop(p->state);
+  p->state = 0;
+  drop_stack(p);
+  if (p->pid == 0) run.main_ended = true;
+  for (tie *l = links, *next; l != NULL; l = next) {
+    next = l->next;
+    if (live_link(l)) linked_end(l->other, p, l->site, reason);
+    free(l);
+  }
+  if (sv != NULL) {
+    for (uint32_t i = 0; i < sv->count; i++) {
+      mori_proc *c = sv->children[i];
+      if (c->alive && c->sup == p && c->sup_gen == gen) linked_end(c, p, NULL, reason);
+    }
+    free_supervision(sv);
+  }
+  for (uint32_t i = 0; i < watchers; i++) down(reason, watched[i]);
+  free(watched);
+}
+
+/* `p`'s life ends with `reason`, which it borrows. A supervisor still in the life `p` was
+   given to restarts it; otherwise it has ended for good. */
+static void end_life(mori_proc *p, mv reason) {
+  mori_proc *sup = p->sup;
+  if (supervised(p)) {
+    close_life(p, reason, true);
+    child_ended(sup, p, reason);
+  } else close_life(p, reason, false);
+}
+
+/* A child its supervisor will not restart: the calls waiting for its next life fail. */
+static void give_up(mori_proc *child, mv reason) {
+  for (envelope *e = child->mail, *next; e != NULL; e = next) {
     next = e->next;
     fail_call(reason, e);
     free_envelope(e);
   }
-  p->mail = p->mail_last = NULL;
-  if (p->state != 0) mori_drop(p->state);
-  p->state = 0;
-  mori_drop(reason);
-  drop_stack(p);
+  child->mail = child->mail_last = NULL;
+}
+
+/* Counts a restart, and says whether it is within the limit: no more than 3 in 5 seconds of
+   the run's clock. */
+static bool note_restart(supervision *sv) {
+  int64_t now = mori_run_clock();
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < sv->nrecent; i++)
+    if (now - sv->recent[i] < WINDOW) sv->recent[kept++] = sv->recent[i];
+  if (kept == sv->room) {
+    sv->room = sv->room ? 2 * sv->room : 4;
+    sv->recent = realloc(sv->recent, sv->room * sizeof *sv->recent);
+    if (sv->recent == NULL) mori_crash(NULL, "out of memory");
+  }
+  sv->recent[kept++] = now;
+  sv->nrecent = kept;
+  bool within = kept <= 3;
+  if (within) sv->restarts++;
+  return within;
+}
+
+static void start_life(mori_proc *p);
+static char *supervise(mori_proc *me, int strategy, mv children);
+
+/* Says, as a crash report, that `c` crashed as it started. */
+static void crashed_starting(mori_proc *c, char *text) {
+  fflush(stdout);
+  fprintf(stderr, "crash in %s#%u starting: %s\n", c->name, c->pid, text);
+  if (c->start_site != NULL) fprintf(stderr, "  at %s\n", c->start_site);
+  fflush(stderr);
+  mv why = crashed(text_value(text));
+  free(text);
+  end_life(c, why);
+  mori_drop(why);
+}
+
+/* Starts `c`'s next life under `sup`, with the mailbox its last one left. A supervisor's own
+   life takes its children again as it starts, here. */
+static void restart(mori_proc *sup, mori_proc *c) {
+  if (c->alive) return;
+  if (c->behavior == 0) broken("the main process has no supervisor");
+  free(c->cause);
+  c->cause = NULL;
+  c->alive = true;
+  c->sup = sup;
+  c->sup_gen = sup->gen;
+  if (c->made) {
+    char *error = supervise(c, MORI_BLOCK(MORI_FIELDS(c->header)[0])->tag,
+                            MORI_FIELDS(c->header)[1]);
+    if (error != NULL) {
+      crashed_starting(c, error);
+      return;
+    }
+  }
+  start_life(c);
+}
+
+/* The children a supervisor restarts when `child` crashes, in the order it lists them. */
+static mori_proc **chosen(supervision *sv, mori_proc *child, uint32_t *n) {
+  uint32_t from = 0, count = 1;
+  if (sv->strategy == ONE_FOR_ALL) count = sv->count;
+  else if (sv->strategy == REST_FOR_ONE) {
+    while (from < sv->count && sv->children[from] != child) from++;
+    count = sv->count - from;
+  }
+  mori_proc **again = record((count ? count : 1) * sizeof *again);
+  if (sv->strategy == ONE_FOR_ONE) again[0] = child;
+  else memcpy(again, sv->children + from, count * sizeof *again);
+  *n = count;
+  return again;
+}
+
+/* Whether `sup`'s own supervisor has yet to act on its end, and may restart it. */
+static bool restarts_later(mori_proc *sup) {
+  for (exit_note *e = run.exits; e != NULL; e = e->next)
+    if (e->child == sup) return true;
+  return false;
+}
+
+/* What `sup`'s strategy makes of a child's end, unless a restart already started a new life
+   for it: it restarts the child and the siblings its strategy names, or crashes when that
+   would be more than 3 restarts within 5 seconds (Life.restart_for). */
+static void restart_for(exit_note *e) {
+  mori_proc *sup = e->sup, *child = e->child;
+  supervision *sv = sup->supervision;
+  if (!child->alive && sv != NULL && child->gen == e->gen && sup->gen == e->sup_gen &&
+      sup->alive) {
+    if (note_restart(sv)) {
+      uint32_t n;
+      mori_proc **again = chosen(sv, child, &n);
+      for (uint32_t i = 0; i < n; i++)
+        if (again[i] != child && again[i]->alive) close_life(again[i], stopped(), true);
+      /* Stopping a sibling can end the supervisor, through a link to it. Then only a restart of
+         the supervisor, whose next life takes its children again, gives them another. */
+      if (sup->gen == e->sup_gen && sup->alive)
+        for (uint32_t i = 0; i < n; i++) restart(sup, again[i]);
+      else if (!restarts_later(sup))
+        for (uint32_t i = 0; i < n; i++) give_up(again[i], again[i] == child ? e->reason : stopped());
+      free(again);
+    } else {
+      give_up(child, e->reason);
+      fflush(stdout);
+      fprintf(stderr, "crash in %s#%u: %s\n", sup->name, sup->pid, TOO_MANY);
+      fflush(stderr);
+      mv why = crashed(text_value(TOO_MANY));
+      end_life(sup, why);
+      mori_drop(why);
+    }
+  } else if (!child->alive && child->gen == e->gen) give_up(child, e->reason);
+}
+
+/* `child`, in `sup`'s care, ended with `reason`, and waits for `sup` to restart it. */
+static void child_ended(mori_proc *sup, mori_proc *child, mv reason) {
+  exit_note *e = record(sizeof *e);
+  e->sup = sup;
+  e->sup_gen = sup->gen;
+  e->child = child;
+  e->gen = child->gen;
+  e->reason = mori_shared(reason);
+  if (run.last_exit != NULL) run.last_exit->next = e;
+  else run.exits = e;
+  run.last_exit = e;
+  if (run.restarting) return;
+  run.restarting = true;
+  while (run.exits != NULL) {
+    exit_note *x = run.exits;
+    run.exits = x->next;
+    if (run.exits == NULL) run.last_exit = NULL;
+    restart_for(x);
+    mori_drop(x->reason);
+    free(x);
+  }
+  run.restarting = false;
+}
+
+/* Makes `me` a supervisor of the actors `children` names, by `strategy` (D0047). A child that
+   has already ended is restarted at once. Every child is checked before any is taken, so a
+   mistake leaves the others as they were. Gives why it cannot, as malloc'd text, or NULL. */
+static char *supervise(mori_proc *me, int strategy, mv children) {
+  uint32_t n = MORI_BLOCK(children)->n;
+  for (uint32_t i = 0; i < n; i++) {
+    mori_proc *c = PROC(MORI_FIELDS(children)[i]);
+    if (supervised(c) && c->sup != me) {
+      char *text;
+      if (asprintf(&text, "%s#%u already has a supervisor, %s#%u", c->name, c->pid, c->sup->name,
+                   c->sup->pid) < 0)
+        text = NULL;
+      return text;
+    }
+  }
+  supervision *sv = record(sizeof *sv);
+  sv->strategy = strategy;
+  sv->children = record((n ? n : 1) * sizeof *sv->children);
+  for (uint32_t i = 0; i < n; i++) {
+    mori_proc *c = PROC(MORI_FIELDS(children)[i]);
+    bool seen = false;
+    for (uint32_t j = 0; j < sv->count; j++) seen = seen || sv->children[j] == c;
+    if (!seen) sv->children[sv->count++] = c;
+  }
+  free_supervision(me->supervision);
+  me->supervision = sv;
+  for (uint32_t i = 0; i < sv->count; i++) {
+    mori_proc *c = sv->children[i];
+    if (c->alive) {
+      c->sup = me;
+      c->sup_gen = me->gen;
+    } else if (note_restart(sv)) restart(me, c);
+    else return strdup(TOO_MANY);
+  }
+  return NULL;
 }
 
 /* The behavior tuple's fields: the actor's name, whether it takes `down`, its initializer,
    then each handler's message and code (Lower.behavior). */
 enum { B_NAME, B_TAKES_DOWN, B_INIT, B_HANDLERS };
 
-static mv handler_of(mori_proc *p, const char *message) {
+static mv find_handler(mori_proc *p, const char *message) {
   mv b = p->behavior;
   for (uint32_t i = B_HANDLERS; i + 1 < MORI_BLOCK(b)->n; i += 2)
     if (strcmp(mori_text(MORI_FIELDS(b)[i]), message) == 0) return MORI_FIELDS(b)[i + 1];
-  broken("`%s` has no handler `%s`", p->name, message);
+  return 0;
+}
+
+static mv handler_of(mori_proc *p, const char *message) {
+  mv code = find_handler(p, message);
+  if (code == 0) broken("`%s` has no handler `%s`", p->name, message);
+  return code;
 }
 
 /* A pair's two values, taking the pair. */
@@ -731,9 +1132,11 @@ static void take_pair(mv pair, mv *first, mv *second) {
   }
 }
 
-/* An actor's process: its state, then each message in turn, each to completion (Life.serve). */
+/* An actor's process: its state, unless it is made already, then each message in turn, each
+   to completion (Life.serve). */
 _Noreturn static void serve(mori_proc *p) {
-  p->state = mori_apply1(MORI_FIELDS(p->behavior)[B_INIT], mori_shared(p->header));
+  if (p->made) p->state = MORI_UNIT;
+  else p->state = mori_apply1(MORI_FIELDS(p->behavior)[B_INIT], mori_shared(p->header));
   for (;;) {
     envelope *e = receive(p);
     p->handling = e;
@@ -778,13 +1181,26 @@ bool mori_crash_heading(void) {
   return true;
 }
 
+/* An actor's handler crashed: its life ends, unless something ended it already while it ran,
+   and it runs no more. */
 void mori_crashed(char *text, size_t len) {
   mori_proc *p = run.running;
   if (p == NULL || p->behavior == 0) return;
-  mv why = mori_string_new(text, len);
+  mv why = crashed(mori_string_new(text, len));
   free(text);
-  end_life(p, crashed(why));
+  if (p->alive) end_life(p, why);
+  mori_drop(why);
   leave();
+}
+
+/* A link ended the main process's life, and so the run: it crashes where the link was made. */
+_Noreturn static void main_linked(void) {
+  mori_proc *main = run.procs[0];
+  fflush(stdout);
+  fprintf(stderr, "crash: %s\n", main->cause != NULL ? main->cause : "linked to an actor");
+  if (main->cause_site != NULL) fprintf(stderr, "  at %s\n", main->cause_site);
+  fflush(stderr);
+  _exit(101);
 }
 
 /* {1 Spawning and sending} */
@@ -858,6 +1274,173 @@ mv mori_p_task_await_all(mv tasks, const char *site) {
     MORI_FIELDS(results)[i] = result_of(mori_shared(task), site);
   }
   return results;
+}
+
+/* {1 Links, monitors and supervisors} */
+
+/* Ties the running process's life to that of the actor `target` names (D0047). `place` is where,
+   as a link's crash report says it. Linking to an actor that has ended crashes at once. */
+mv mori_p_link(mv target, mv place, const char *site) {
+  mori_proc *me = run.running, *p = PROC(target);
+  if (!p->alive) {
+    mori_buffer b = {0};
+    char head[160];
+    int len = snprintf(head, sizeof head, "cannot link to %s#%u, which has already ended: ",
+                       p->name, p->pid);
+    mori_buffer_add(&b, head, (size_t)len);
+    reason_text(&b, p->reason);
+    mori_crash_owned(site, b.data, b.len);
+  }
+  if (p != me) {
+    add_link(me, p, mori_text(place));
+    add_link(p, me, mori_text(place));
+  }
+  return target;
+}
+
+/* Asks for `down` when the actor `target` names ends, and gives the monitor. The running
+   process must be an actor that handles `down` as the runtime sends it. One that has already
+   ended is reported at once. */
+mv mori_p_monitor(mv target, const char *site) {
+  mori_proc *me = run.running;
+  if (me->behavior == 0)
+    mori_crash(site, "the main program takes no messages, so it cannot monitor an actor");
+  if (MORI_FIELDS(me->behavior)[B_TAKES_DOWN] != MORI_TRUE) {
+    if (find_handler(me, DOWN) != 0)
+      mori_crash(site,
+                 "%s's `down` does not take a `Monitor` and an `ExitReason`, so it cannot "
+                 "monitor an actor",
+                 me->name);
+    mori_crash(site, "%s has no `down` handler, so it cannot monitor an actor", me->name);
+  }
+  if (run.next_monitor == 0) run.next_monitor = 1;
+  uint32_t id = run.next_monitor++;
+  if (id >= run.monitor_room) {
+    run.monitor_room = run.monitor_room ? 2 * run.monitor_room : 16;
+    run.monitors = realloc(run.monitors, run.monitor_room * sizeof *run.monitors);
+    if (run.monitors == NULL) mori_crash(NULL, "out of memory");
+  }
+  monitor *m = &run.monitors[id];
+  *m = (monitor){me, me->gen, NULL, true};
+  mori_proc *p = PROC(target);
+  if (p->alive) {
+    m->watched = p;
+    if (p->watchers == p->watch_room) {
+      p->watch_room = p->watch_room ? 2 * p->watch_room : 4;
+      p->watched_by = realloc(p->watched_by, p->watch_room * sizeof *p->watched_by);
+      if (p->watched_by == NULL) mori_crash(NULL, "out of memory");
+    }
+    p->watched_by[p->watchers++] = id;
+  } else down(p->reason, id);
+  return monitor_value(id, me->pid);
+}
+
+/* Whether `e` is the `down` of monitor `id`. */
+static bool is_down(const envelope *e, uint32_t id) {
+  if (strcmp(e->message, DOWN) != 0 || !mori_is_ptr(e->args)) return false;
+  mv sent = MORI_FIELDS(e->args)[0];
+  return mori_is_ptr(sent) && MORI_BLOCK(sent)->kind == MK_MONITOR && MONITOR(sent)->number == id;
+}
+
+/* Cancels a monitor, and takes back the `down` it sent if its watcher has not handled it yet,
+   whichever process cancels it. */
+mv mori_p_demonitor(mv mon) {
+  uint32_t id = (uint32_t)MONITOR(mon)->number;
+  monitor *m = &run.monitors[id];
+  if (m->active) {
+    m->active = false;
+    mori_proc *p = m->watched;
+    if (p != NULL) {
+      uint32_t kept = 0;
+      for (uint32_t i = 0; i < p->watchers; i++)
+        if (p->watched_by[i] != id) p->watched_by[kept++] = p->watched_by[i];
+      p->watchers = kept;
+    }
+    m->watched = NULL;
+  }
+  mori_proc *w = run.procs[MONITOR(mon)->watcher];
+  w->mail_last = NULL;
+  for (envelope **e = &w->mail; *e != NULL;) {
+    envelope *x = *e;
+    if (is_down(x, id)) {
+      *e = x->next;
+      free_envelope(x);
+    } else {
+      w->mail_last = x;
+      e = &x->next;
+    }
+  }
+  return MORI_UNIT;
+}
+
+/* Numbered from 1 in the order the run made them. */
+mv mori_p_monitor_show(mv m) {
+  char text[32];
+  int len = snprintf(text, sizeof text, "Monitor#%lld", (long long)MONITOR(m)->number);
+  return mori_string_new(text, (size_t)len);
+}
+
+/* A supervisor's one handler counts its life's restarts. */
+static mv supervisor_restarts(mv self, mv state, mv header, mv args) {
+  (void)self;
+  mori_drop(header);
+  mori_drop(args);
+  supervision *sv = run.running->supervision;
+  if (sv == NULL) broken("the running process supervises nothing");
+  return mori_tuple2(state, mori_int(sv->restarts));
+}
+
+/* What Supervisor.start makes: its state is the runtime's, made by the process that starts it,
+   so it has no initializer (D0084). */
+static mv supervisor_behavior(void) {
+  if (run.supervisor_behavior == 0) {
+    mv b = mori_make(MK_TUPLE, 0, B_HANDLERS + 2);
+    MORI_FIELDS(b)[B_NAME] = text_value("Supervisor");
+    MORI_FIELDS(b)[B_TAKES_DOWN] = MORI_FALSE;
+    MORI_FIELDS(b)[B_INIT] = MORI_UNIT;
+    MORI_FIELDS(b)[B_HANDLERS] = text_value("restarts()");
+    MORI_FIELDS(b)[B_HANDLERS + 1] = mori_closure((void *)(uintptr_t)supervisor_restarts, 0);
+    run.supervisor_behavior = b;
+  }
+  return run.supervisor_behavior;
+}
+
+/* Starts a supervisor of the actors `children` names, by `strategy`, and gives its Ref once it
+   has taken them, so a child that crashes from then on is restarted in place. Each of its lives
+   takes them as it starts, in the process that starts it. */
+mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
+  mv b = supervisor_behavior();
+  mori_proc *p = new_proc(mori_text(MORI_FIELDS(b)[B_NAME]));
+  p->behavior = mori_shared(b);
+  p->header = mori_tuple2(mori_shared(strategy), mori_shared(children));
+  p->start_site = site;
+  p->made = true;
+  p->alive = true;
+  char *error = supervise(p, MORI_BLOCK(strategy)->tag, children);
+  if (error != NULL) {
+    mv why = crashed(text_value(error));
+    close_life(p, why, false);
+    mori_drop(why);
+    mori_crash_owned(site, error, strlen(error));
+  }
+  start_life(p);
+  return MORI_VALUE(&p->ref);
+}
+
+/* `spawn Supervisor()` makes a supervisor of nothing. */
+mv mori_p_supervisor_init(const char *site) {
+  mv none = mori_list_new(0);
+  char *error = supervise(run.running, ONE_FOR_ONE, none);
+  mori_drop(none);
+  if (error != NULL) mori_crash_owned(site, error, strlen(error));
+  return MORI_UNIT;
+}
+
+mv mori_p_supervisor_restarts(mv state) {
+  (void)state;
+  supervision *sv = run.running->supervision;
+  if (sv == NULL) broken("the running process supervises nothing");
+  return mori_int(sv->restarts);
 }
 
 /* {1 Time} */
@@ -965,12 +1548,18 @@ bool mori_procs_finish(void) {
     if (p->state != 0) mori_drop(p->state);
     mori_drop(p->header);
     if (p->behavior != 0) mori_drop(p->behavior);
+    if (p->reason != 0) mori_drop(p->reason);
     p->mail = p->handling = NULL;
     p->state = 0;
     p->header = MORI_UNIT;
     p->behavior = 0;
+    p->reason = 0;
 #endif
   }
+#ifdef MORI_CHECK_LEAKS
+  if (run.supervisor_behavior != 0) mori_drop(run.supervisor_behavior);
+  run.supervisor_behavior = 0;
+#endif
 #ifdef MORI_CHECK_LEAKS
   while (run.timers != NULL) {
     timer *t = run.timers;
