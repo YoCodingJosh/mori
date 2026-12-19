@@ -1,0 +1,6 @@
+; `mori bindgen`: Mori declarations from a C header the preprocessor has read (D0106).
+; It reads C, not Mori, so it depends only on syntax, for the words Mori reserves.
+
+(library
+ (name mori_bindgen)
+ (libraries mori_syntax))

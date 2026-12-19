@@ -2500,3 +2500,50 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   behaves as a dev one does except for `dbg`, so a program's output does not depend on
   which was built unless it writes with `dbg`.
 
+
+## D0106 · `mori bindgen` writes what Mori can pass and lists the rest
+
+- **Status:** proposed (awaiting Josh). It settles M16's `mori bindgen header.h`.
+- **Context:** The design says `mori bindgen header.h` writes the declarations, and PLAN.md
+  that it writes the functions whose types it can map and lists those it skipped. Neither
+  says how the header is read, which of its functions count, or what each C type becomes.
+- **Decision:**
+  - The C compiler's preprocessor reads the header, `$CC -E` with `$CFLAGS`, so macros,
+    includes and conditionals are those a build sees. bindgen then reads C's declaration
+    syntax itself; GNU and Clang extensions that say nothing about C types, such as
+    `__attribute__`, nullability and `restrict`, are dropped.
+  - It writes the functions the header itself declares, as its line markers say, not those
+    of the headers it includes, which belong to other libraries. Typedefs are followed
+    wherever they are declared. So glibc's `math.h`, whose functions are declared in a
+    header it includes, gives none.
+  - It prints, to standard output, a comment naming the header, one `extern "C" from
+    "LIBRARY"` block in which each function has a doc comment holding its C declaration,
+    and a comment listing each function it did not write with why. `--from` names the
+    library, as `-l` does; without it, the header's name is used, as for `png.h` and `-lpng`.
+    `--from c` writes a block with no `from`, which means C's own library.
+  - Types map as D0104 settles them: `int` to `CInt`, `long` to `CLong`, `size_t` to
+    `CSize`, `intN_t` and `uintN_t` to the sized integers, `short` and `long long` to
+    `Int16` and `Int64`, `double` to `Float`, `_Bool` to `Bool`, and a pointer to `Ptr` of
+    its element. `void *` and `char *` become `Ptr[UInt8]`, the pointer `bytes.ptr()` gives.
+    `size_t` and the fixed-width names are kept as names, because what they stand for
+    differs by platform; other typedefs are followed to what they stand for on the
+    machine running bindgen.
+  - A function is not written when it takes or returns a struct, union or enum, a pointer
+    to one, a function pointer, `float`, `long double` or a plain `char`, whose signedness
+    differs by platform. Nor is one that takes a pointer to non-`const` data, since C may
+    write through it and Mori's values never change (D0054); one that takes varargs or has
+    `()` as its parameters; one the header defines or declares `static`, which no library
+    holds; one whose `asm` label gives it another symbol; and one whose name begins with a
+    capital letter, is a Mori keyword or begins with `__`.
+  - A parameter keeps its C name, without leading underscores and with its first letter
+    lowercase, and a Mori keyword gets a `_` after it. An unnamed parameter is `arg1`,
+    `arg2` and so on.
+  - A C function is private to the module that declares it, since the parser refuses
+    `pub` on one. The block is therefore meant for the module whose safe functions wrap
+    each `unsafe` call, as zlib-crc's are.
+- **Consequences:** On zlib.h, bindgen writes zlib-crc's `crc32` declaration and a dozen
+  more, and lists the stream and `gzFile` functions, which need structs, as not written.
+  A library whose functions are declared across several headers is bound one header at a
+  time. `pub extern "C" { ... }` parses and makes nothing public; whether it should export
+  the C functions or be refused is left to a later record.
+

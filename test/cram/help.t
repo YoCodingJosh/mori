@@ -13,6 +13,9 @@ The help lists every subcommand.
          implemented yet exit with code 2.
   
   COMMANDS
+         bindgen [--from=LIBRARY] [OPTION]… HEADER
+             Write Mori declarations for the functions a C header declares.
+  
          build [OPTION]… FILE
              Compile a program to a native binary, through C.
   

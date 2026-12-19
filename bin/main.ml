@@ -233,6 +233,33 @@ let build_cmd =
     (Cmd.info "build" ~doc ~man ~exits:build_exits)
     Term.(const run $ output $ emit_c $ check_leaks $ release $ path)
 
+let bindgen_cmd =
+  let doc = "Write Mori declarations for the functions a C header declares." in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Prints an $(b,extern \"C\") block for each function $(i,HEADER) itself declares whose C \
+         types Mori can pass, and lists the others after it with why. The C compiler's \
+         preprocessor reads the header ($(b,\\$CC -E) with $(b,\\$CFLAGS)), so its macros are the \
+         ones $(b,mori build) sees.";
+    ]
+  in
+  let header =
+    Arg.(required & pos 0 (some string) None & info [] ~docv:"HEADER" ~doc:"The C header.")
+  in
+  let from =
+    Arg.(
+      value
+      & opt (some string) None
+      & info [ "from" ] ~docv:"LIBRARY"
+          ~doc:
+            "The library the functions are in, as $(b,-l) names it: $(b,z) for zlib. By default, \
+             the header's name; $(b,c) is C's own library.")
+  in
+  let run from header = Bindgen_command.run ~from header in
+  Cmd.v (Cmd.info "bindgen" ~doc ~man) Term.(const run $ from $ header)
+
 let dump_cmd =
   let doc = "Print what the compiler makes of a program, for tests." in
   let core_cmd =
@@ -303,6 +330,7 @@ let main_cmd =
       query_cmd;
       run_cmd;
       build_cmd;
+      bindgen_cmd;
       test_cmd;
       dump_cmd;
       explain_cmd;

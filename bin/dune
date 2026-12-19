@@ -12,7 +12,8 @@
   mori_types
   mori_core
   mori_interp
-  mori_native))
+  mori_native
+  mori_bindgen))
 
 ; The version lives once, in dune-project; this rule copies it into the binary.
 

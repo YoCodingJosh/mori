@@ -464,7 +464,7 @@ Source → parse → resolve → type-check → Core
 
 The [Phase 3 plan](../PLAN.md#scope-josh-settled-at-the-m13-gate) keeps the tree-walking interpreter for development, simulations and `Mori.eval`. Native code generation currently covers a subset of single-process programs. [E0108](errors/E0108.md) identifies unsupported operations. The native runtime uses C11 with GNU extensions (D0093).
 
-The release plan adds C interop through `extern "C"`, `unsafe` and `mori bindgen` (D0054). The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
+Built programs call C through `extern "C"` and `unsafe` (D0054, D0104), and `mori bindgen` writes the declarations from a header (D0106). The interpreter cannot call C, so a program that does runs only built. The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
 
 ## Built for agents and humans
 
@@ -542,6 +542,7 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori fmt` | Formats canonically, with `--check` for CI |
 | `mori query def`, `mori query type` | Find a definition or type at `FILE:LINE:COL` |
 | `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, and `--release` for a binary to ship. |
+| `mori bindgen HEADER` | Writes an `extern "C"` block for the functions a C header declares |
 | `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
 
 Planned tooling includes project and package management (`new`, `add`), live development (`dev`, `repl`, `attach`), automatic edits (`fix`), more queries (`callers`, `impls`), documentation (`doc`, `spec --compact`) and WASM output.
