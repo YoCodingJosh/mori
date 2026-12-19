@@ -2304,7 +2304,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0100 · A compiled program for each regex literal
 
-- **Status** accepted (Josh approved at the M15 gate)
+- **Status** accepted (Josh approved at the M15 gate). D0102 supersedes its byte
+  sets, its case folding and its one-byte step after an empty match.
 - **Context** A native program needs the same matches and named captures as the
   interpreter's `re` library. M15 calls for compilation at build time. Generating a
   separate C matcher for each pattern duplicates the matching logic, and a backtracking
@@ -2355,3 +2356,32 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   for the pointers and touches pages as the stack grows. D0094's guard page remains
   a fallback. Exceptionally large C frames can exhaust the 1 GiB stack before the
   call limit, in which case the runtime reports stack overflow without a trace.
+
+## D0102 · Regexes match whole scalar values
+
+- **Status:** proposed (awaiting Josh). Josh asked for the fix after the M15 review.
+- **Context:** D0100 kept the `re` library's byte rules in both tiers. `re` treats
+  Latin-1 letters as word bytes, so `\w` took the first byte of a UTF-8 character:
+  `"café".scan(/\w+/)` gave `caf` followed by the byte `0xC3`, a `String` that is not
+  UTF-8. The `i` flag folded Latin-1 bytes, so `/é/i` matched half of U+3A40 and never
+  matched `É`. After an empty match the search moved on one byte, so
+  `"né".replace(matches: /x*/, with: { _ -> "-" })` put `-` between the bytes of `é`.
+  `re` judges `\b` by its own word bytes, so the interpreter could not fix this while
+  it matched with `re`.
+- **Decision:**
+  - `\w` is ASCII letters, digits and `_`, and `\W` is every other scalar value. `\b`
+    and `\B` judge the scalar values on either side by `\w`. The `i` flag folds ASCII
+    letters only, as `String.lower()` and `upper()` change only ASCII letters.
+  - A match starts and ends only between scalar values. After an empty match,
+    `find_all`, `scan` and `replace(matches:with:)` move on by one scalar value.
+  - Both tiers run the program that `lib/core/regex_prog.ml` compiles. The interpreter
+    runs it on `lib/interp/regex_vm.ml`, a port of `rt_regex.c`'s machine, and no longer
+    uses `re`. A property test checks the program against `re` on ASCII text, where the
+    old rules and these agree.
+- **Consequences:** Every match and capture is valid UTF-8. A non-ASCII letter is
+  never a word character, so `/\bcaf\b/` matches in `cafés`, and `/é/i` does not match
+  `É`. Unicode letters and case folding need tables of Unicode properties and are left
+  for later. The interpreter's matcher steps through each byte with every live thread,
+  where `re` built a DFA as it went. It skips text where no match can start, but a
+  1.4 MB log searched with `\w+`, a date and a `^` pattern took 0.18 s in `mori run`
+  against 0.04 s with `re`, and 0.09 s built.

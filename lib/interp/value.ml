@@ -31,7 +31,8 @@ type t =
       (** a function the runtime provides, such as a capability's method *)
   | Handle of handle  (** a capability *)
   | Regex of regex
-  | Match of { groups : Re.Group.t; regex : regex }
+  | Match of { regex : regex; text : string; slots : int array }
+      (** a match in [text]: its capture slots, as Regex_vm gives them *)
   | Ref of proc_ref  (** an actor, which takes messages (D0041) *)
   | Task of reply  (** a call whose reply is awaited later (D0041) *)
   | Monitor of monitor_ref  (** a monitor (D0047) *)
@@ -70,14 +71,7 @@ and answer =
 and call_error = Timeout | Ended of exit_reason
 
 and exit_reason = Crashed of string | Stopped
-
-and regex = {
-  re : Re.re;
-  source : string;  (** as written, flags included: [/a+/i] *)
-  names : (string * int option) list;
-      (** each capture, in the order the groups open, with its group number; [None] when `re`
-          dropped the group, as it drops one inside [{0}], so it never takes text *)
-}
+and regex = Mori_core.Regex_prog.program
 
 and map = { entries : (t * t) option Pvec.t; index : (t, int) Ptree.t; size : int }
 (** A map keeps its entries in insertion order, each at a position in [entries], and finds a key's

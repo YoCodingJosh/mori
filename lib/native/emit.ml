@@ -179,6 +179,7 @@ let binary_block block spec pattern =
 (* A regex literal's program (rt_regex.c), as the static arrays it points to and the
    mori_regex itself. *)
 let regex_block block pattern flags =
+  let module Regex_prog = Mori_core.Regex_prog in
   let p = Regex_prog.compile pattern flags in
   let check : Regex_prog.assertion -> string = function
     | Bol -> "R_BOL"
@@ -218,7 +219,7 @@ let regex_block block pattern flags =
         name
         (array (Array.to_list (Array.map inst p.code)))
         name
-        (array (List.map set p.sets))
+        (array (Array.to_list (Array.map set p.sets)))
         name
         (array (List.map c_string p.names))
         name name name name (c_string p.source) (String.length p.source) (Array.length p.code)

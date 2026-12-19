@@ -1,74 +1,95 @@
 (* The primitives for regexes and their matches (coverage.md, Regex and matches). A
    pattern in a match arm finds the first match anywhere in the text, as `=~` does; its
-   anchors say where it may start and end. *)
+   anchors say where it may start and end. Regex_vm does the matching (D0102). *)
 
 open Prim
 module V = Value
 
 let regex = function V.Regex r -> r | v -> V.wrong "a Regex" v
-let find (r : V.regex) s = Re.exec_opt r.re s
-let as_match (r : V.regex) groups = V.Match { groups; regex = r }
-let groups_of = function V.Match m -> (m.groups, m.regex) | v -> V.wrong "a Match" v
+let as_match regex text slots = V.Match { regex; text; slots }
+
+let match_of = function
+  | V.Match { regex; text; slots } -> (regex, text, slots)
+  | v -> V.wrong "a Match" v
+
+let whole text slots = String.sub text slots.(0) (slots.(1) - slots.(0))
+
+(* The text capture [name] took in a match, if it took any. *)
+let capture m name =
+  let regex, text, slots = match_of m in
+  Regex_vm.group_text text slots (Regex_vm.group regex (V.to_string name))
 
 let entries : entry list =
   [
     pure "Regex.compile"
-      (A2 (fun p f -> V.Regex (Regex_rt.compile (V.to_string p) (V.to_string f))));
+      (A2 (fun p f -> V.Regex (Mori_core.Regex_prog.compile (V.to_string p) (V.to_string f))));
     pure "Regex.show" (A1 (fun r -> str (regex r).source));
     pure "Regex.debug" (A1 (fun r -> str (regex r).source));
-    pure "=~" (A2 (fun s r -> bool (Re.execp (regex r).re (V.to_string s))));
+    pure "=~" (A2 (fun s r -> bool (Regex_vm.matches (regex r) (V.to_string s))));
     pure "Regex.find(_:)"
       (A2
          (fun r s ->
-           let r = regex r in
-           V.of_option (Option.map (as_match r) (find r (V.to_string s)))));
+           let r = regex r and s = V.to_string s in
+           V.of_option (Option.map (as_match r s) (Regex_vm.find r s))));
     pure "Regex.find_all(_:)"
       (A2
          (fun r s ->
-           let r = regex r in
-           V.of_list (List.map (as_match r) (Re.all r.re (V.to_string s)))));
-    pure "Match.text()" (A1 (fun m -> str (Re.Group.get (fst (groups_of m)) 0)));
-    pure "Match.start()" (A1 (fun m -> int (Re.Group.start (fst (groups_of m)) 0)));
+           let r = regex r and s = V.to_string s in
+           V.of_list (List.map (as_match r s) (Regex_vm.all r s))));
+    pure "Match.text()"
+      (A1
+         (fun m ->
+           let _, text, slots = match_of m in
+           str (whole text slots)));
+    pure "Match.start()"
+      (A1
+         (fun m ->
+           let _, _, slots = match_of m in
+           int slots.(0)));
     pure "Match.capture"
       (A2
          (fun m name ->
-           let groups, r = groups_of m in
-           match Regex_rt.capture r groups (V.to_string name) with
+           match capture m name with
            | Some text -> str text
            | None -> Mori_diag.Ice.fail "a capture that every match sets was not set"));
-    pure "Match.optional_capture"
-      (A2
-         (fun m name ->
-           let groups, r = groups_of m in
-           V.of_option (Option.map str (Regex_rt.capture r groups (V.to_string name)))));
+    pure "Match.optional_capture" (A2 (fun m name -> V.of_option (Option.map str (capture m name))));
     pure "String.scan(_:)"
       (A2
          (fun s r ->
-           V.of_list
-             (List.map (fun g -> str (Re.Group.get g 0)) (Re.all (regex r).re (V.to_string s)))));
+           let s = V.to_string s in
+           V.of_list (List.map (fun slots -> str (whole s slots)) (Regex_vm.all (regex r) s))));
+    (* Copy the text from the end of the last match, any scalar value skipped after an
+       empty match included. *)
     with_rt "String.replace(matches:with:)" (fun rt ->
         A3
           (fun s r f ->
-            let r = regex r in
-            str
-              (Re.replace r.re
-                 ~f:(fun g -> V.to_string (call1 rt f (as_match r g)))
-                 (V.to_string s))));
+            let r = regex r and s = V.to_string s in
+            let out = Buffer.create (String.length s) in
+            let from =
+              List.fold_left
+                (fun from slots ->
+                  Buffer.add_substring out s from (slots.(0) - from);
+                  Buffer.add_string out (V.to_string (call1 rt f (as_match r s slots)));
+                  slots.(1))
+                0 (Regex_vm.all r s)
+            in
+            Buffer.add_substring out s from (String.length s - from);
+            str (Buffer.contents out)));
     (* A pattern: [Some] of its captures in order, each optional or not as [optional] says
        with a '1' or a '0', or [None] when it does not match. *)
     pure "Regex.match_pattern"
       (A3
          (fun r s optional ->
-           let r = regex r and optional = V.to_string optional in
-           match find r (V.to_string s) with
+           let r = regex r and s = V.to_string s and optional = V.to_string optional in
+           match Regex_vm.find r s with
            | None -> V.none
-           | Some groups ->
+           | Some slots ->
                V.some
                  (V.Tuple
                     (Array.of_list
                        (List.mapi
-                          (fun i (_, n) ->
-                            let text = Regex_rt.group_text groups n in
+                          (fun i _ ->
+                            let text = Regex_vm.group_text s slots (i + 1) in
                             if i < String.length optional && optional.[i] = '1' then
                               V.of_option (Option.map str text)
                             else str (Option.value text ~default:""))

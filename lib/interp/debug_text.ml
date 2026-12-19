@@ -60,5 +60,5 @@ let rec value (v : V.t) =
   | Ref r -> V.ref_text r
   | Task _ -> "<task>"
   | Monitor m -> V.monitor_text m
-  | Regex r -> r.source
+  | Regex r -> r.Mori_core.Regex_prog.source
   | Match _ -> "<match>"

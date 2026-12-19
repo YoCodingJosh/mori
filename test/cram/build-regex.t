@@ -1,7 +1,6 @@
-Regexes, built as run (M15, D0100). Each literal compiles to a program that the runtime's
-Pike VM runs, and its matches and captures are those the interpreter's `re` finds: `\w`
-takes Latin-1's letters as bytes, `$` holds before a newline that ends the text, and the
-`i` flag folds ASCII and Latin-1 letters.
+Regexes, built as run (M15, D0100, D0102). Each literal compiles to one program, which the
+interpreter's Pike VM and the runtime's both run, so the two tiers find the same matches
+and captures. `$` holds before a newline that ends the text, as in Perl.
 
   $ cat > regex.mori <<'MORI'
   > let date = /(?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)/
@@ -67,7 +66,7 @@ takes Latin-1's letters as bytes, `$` holds before a newline that ends the text,
   ["", "", "", ""]
   ["", "", "", ""]
   ["héllo", "wörld", "ünïcode"]
-  ["68c3", "6c6c6f", "77c3", "726c64"]
+  ["68", "6c6c6f", "77", "726c64"]
   ["Hello", "HELLO", "hello"]
   ["line", "line", "last"]
   ["one", "two", "last"]
@@ -94,8 +93,8 @@ takes Latin-1's letters as bytes, `$` holds before a newline that ends the text,
   ["a", "b"]
   ["cat", "category"]
 
-Where `re` differs from a backtracker, the build follows `re`. Alternatives that start
-alike share their start, so the second alternative's capture is the one set here. A
+Where the `re` library differs from a backtracker, the program follows `re`, which the
+interpreter matched with until D0102. Alternatives that start alike share their start, so the second alternative's capture is the one set here. A
 greedy loop tries each way through its body that takes text before it leaves, and leaves
 with the captures of an iteration that took none. A group inside `{0}` never takes text,
 and a negated class excludes whole scalars. Ranges can span the surrogate gap.
@@ -134,6 +133,35 @@ and a negated class excludes whole scalars. Ranges can span the surrogate gap.
   ["3"]
   ["é", "森", "😀"]
   _b_
+
+Matches are whole scalar values (D0102). `\w`, `\b` and the `i` flag know ASCII only, as
+String's case conversions do, so `é` is not a word character and `É` is not `é` in another
+case. No match starts or ends inside a scalar value, not even an empty one.
+
+  $ cat > scalars.mori <<'MORI'
+  > print("#{"café über naïve".scan(/\w+/)}")
+  > print("#{"café über".scan(/\b\w+\b/)}")
+  > print("#{"cafés" =~ /\bcaf\b/} #{"cafe" =~ /\bcaf\b/}")
+  > print("#{"é".scan(/\W/)} #{"aé".scan(/\B/).length()}")
+  > print("#{"É" =~ /é/i} #{"Straße STRASSE" =~ /straße/i} #{"ÉCOLE école".scan(/école/i)}")
+  > print("#{"aA".scan(/[^a]/i)} #{"x\u{3a40}y" =~ /é/i}")
+  > print("#{"né😀".replace(matches: /x*/, with: { _ -> "-" })}")
+  > print("#{/x*/.find_all("é😀").map { it.start() }}")
+  > print("#{"aé".scan(/\b/).length()} #{"éa".replace(matches: /\b/, with: { _ -> "|" })}")
+  > MORI
+  $ mori run scalars.mori > run.txt 2>&1
+  $ mori build --check-leaks scalars.mori && ./scalars > built.txt 2>&1
+  $ diff run.txt built.txt
+  $ cat built.txt
+  ["caf", "ber", "na", "ve"]
+  ["caf", "ber"]
+  true false
+  ["é"] 1
+  false true ["école"]
+  [] false
+  -n-é-😀-
+  [0, 2, 6]
+  2 é|a|
 
 Matching takes time linear in the text, with no backtracking to blow up.
 

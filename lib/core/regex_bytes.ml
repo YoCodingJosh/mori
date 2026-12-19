@@ -1,6 +1,7 @@
-(* Regex atoms on UTF-8 (D0100). Both matchers work on bytes. Keeping this translation
-   here lets the interpreter build Re combinators and the native compiler build its own
-   program without duplicating the rules for classes, complements and scalar values. *)
+(* Regex atoms on UTF-8 (D0100, D0102): scalar values, classes and their complements as
+   sequences of byte sets, each taking one whole scalar value. Regex_prog builds its
+   program from them; a test builds `re` combinators from them to check the program
+   against `re` on ASCII text. *)
 
 module R = Mori_syntax.Regex
 

@@ -45,24 +45,22 @@ let read_file path = In_channel.with_open_bin path In_channel.input_all
 (* `UrlSafe`: the characters a URL carries without escaping (RFC 4648's base64url). *)
 let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
-(* A duration as a literal writes it: digits, maybe a fraction, then a unit. *)
-let duration_text = Re.compile (Re.Perl.re "^([0-9][0-9_]*(?:\\.[0-9][0-9_]*)?)(ns|us|ms|s|m|h)$")
+(* A duration as a literal writes it: digits, maybe a fraction, then a unit. The match
+   must reach the end, since `$` also holds before a final newline. *)
+let duration_text =
+  Mori_core.Regex_prog.compile
+    "^(?<amount>[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?)(?<unit>ns|us|ms|s|m|h)$" ""
 
 let read_duration text =
-  match Re.exec_opt duration_text text with
-  | None -> None
-  | Some g ->
-      let amount = String.concat "" (String.split_on_char '_' (Re.Group.get g 1)) in
+  match Regex_vm.find duration_text text with
+  | Some slots when slots.(1) = String.length text ->
+      let group g = Option.get (Regex_vm.group_text text slots g) in
+      let amount = String.concat "" (String.split_on_char '_' (group 1)) in
       let unit : Mori_syntax.Token.time_unit =
-        match Re.Group.get g 2 with
-        | "ns" -> Ns
-        | "us" -> Us
-        | "ms" -> Ms
-        | "s" -> S
-        | "m" -> M
-        | _ -> H
+        match group 2 with "ns" -> Ns | "us" -> Us | "ms" -> Ms | "s" -> S | "m" -> M | _ -> H
       in
       Some (Mori_core.Lbasic.nanoseconds amount unit)
+  | Some _ | None -> None
 
 let entries : entry list =
   [

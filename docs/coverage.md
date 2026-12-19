@@ -259,6 +259,9 @@ counts bytes.
 - A match has one field per named group, plus the methods `text() -> String` and
   `start() -> Int`, its byte offset in the searched string. (grep-lite, calc)
 - Matching is leftmost-first, as in Perl (`docs/grammar.md`). (csv-to-json)
+- A match starts and ends between scalar values, and an empty match steps on by one scalar
+  value. `\w` is `[A-Za-z0-9_]`, `\b` judges the characters beside it by `\w`, and the `i`
+  flag folds ASCII letters only (D0102).
 
 ### List
 

@@ -1,11 +1,12 @@
-/* Regexes and their matches (D0100).
+/* Regexes and their matches (D0100, D0102).
 
-   The compiler turns each regex literal into a program (lib/native/regex_prog.ml) that C
-   holds as static data, a mori_regex. This file runs it as a Pike VM: it steps through the
-   text once, keeping each thread that is still matching, in priority order, at most one
-   to an instruction. The first thread to reach R_MATCH is the match backtracking would
-   find, so matches are leftmost-first, as the interpreter's `re` finds them, and the time
-   is linear in the text.
+   The compiler turns each regex literal into a program (lib/core/regex_prog.ml) that C
+   holds as static data, a mori_regex. This file runs it as a Pike VM, as the interpreter's
+   Regex_vm does, so keep the two in step: it steps through the text once, keeping each
+   thread that is still matching, in priority order, at most one to an instruction. The
+   first thread to reach R_MATCH is the match backtracking would find, so matches are
+   leftmost-first, and the time is linear in the text. A match starts only between scalar
+   values, and the program reads whole scalar values, so a match never splits one.
 
    A Match is a record block: the regex, the text, and then each capture slot's byte
    offset as an Int, the whole match first, with -1 for a group the match did not reach. */
@@ -19,16 +20,15 @@
 
 /* {1 Assertions}
 
-   What a byte at either side of a position is, as `re`'s Category says: no byte at all, a
-   word byte, a newline (and whether it ends the text), or something else. */
+   What a byte at either side of a position is: no byte at all, a word byte, a newline (and
+   whether it ends the text), or something else. A position is between scalar values, so a
+   byte of a longer UTF-8 sequence beside it counts as something else. */
 
 enum { C_NONE = 1, C_LETTER = 2, C_OTHER = 4, C_NEWLINE = 8, C_LAST_NEWLINE = 16 };
 
-/* `re`'s word bytes: ASCII letters, digits and `_`, and Latin-1's letters. */
+/* `\w`'s bytes: ASCII letters, digits and `_`. */
 static bool word_byte(uint8_t c) {
-  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' ||
-         c == 170 || c == 181 || c == 186 || (c >= 192 && c <= 214) || (c >= 216 && c <= 246) ||
-         c >= 248;
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
 }
 
 static int category(const char *s, size_t len, size_t at, bool before) {
@@ -57,10 +57,9 @@ static bool holds(int32_t check, const char *s, size_t len, size_t at) {
 /* {1 The machine}
 
    The threads at a position wait at instructions that read a byte or end a match, at most
-   one at each: a later, lower-priority thread that arrives at one is dropped, as `re`
-   drops a state it already holds. Getting there, through splits, saves, assertions and
-   loops, is worked out afresh for each thread, as `re` works out each state's step on its
-   own; an instruction met twice within that is gone over once. A loop's body starts over
+   one at each: a later, lower-priority thread that arrives at one is dropped. Getting
+   there, through splits, saves, assertions and loops, is worked out afresh for each
+   thread; an instruction met twice within that is gone over once. A loop's body starts over
    with each iteration, so entering the loop forgets which of the body's instructions were
    met. */
 
@@ -256,14 +255,27 @@ static bool reads(const mori_regex *re, const mori_rinst *in, uint8_t c) {
   return in->op == R_SET && (re->sets[in->x][c >> 3] >> (c & 7)) & 1;
 }
 
+/* Whether a scalar value starts at `at`, or the text ends there. */
+static bool boundary(const char *s, size_t len, size_t at) {
+  return at >= len || ((uint8_t)s[at] & 0xc0) != 0x80;
+}
+
+/* Where the scalar value after the one at `at` starts. */
+static size_t next_scalar(const char *s, size_t len, size_t at) {
+  do at++;
+  while (!boundary(s, len, at));
+  return at;
+}
+
 /* The leftmost-first match that starts at `from` or later, into `out`'s slots. A new
-   thread starts at each position, after every older one, until a match is found. */
+   thread starts at each scalar value's start, after every older one, until a match is
+   found. */
 static bool search(vm *m, size_t from, int64_t *out) {
   threads *now = &m->now, *next = &m->next;
   clear(now);
   bool found = false;
   for (size_t at = from;; at++) {
-    if (!found) {
+    if (!found && boundary(m->s, m->len, at)) {
       for (uint32_t i = 0; i < m->nslots; i++) m->caps[i] = -1;
       add(m, now, 0, at);
     }
@@ -357,9 +369,9 @@ mv mori_p_regex_find(mv r, mv text) {
   return result;
 }
 
-/* Each match in turn, as `Re.all` finds them: the next search starts where a match ended,
-   one byte further after an empty one, and an empty match right where the last one ended
-   does not count. `each` takes the slots, and the text between matches is left to it. */
+/* Each match in turn: the next search starts where a match ended, one scalar value
+   further after an empty one, and an empty match right where the last one ended does not
+   count. `each` takes the slots, and the text between matches is left to it. */
 static void each_match(mv r, mv text, void (*each)(vm *m, const int64_t *slots, void *env), void *env) {
   vm m;
   vm_init(&m, r, text);
@@ -369,12 +381,12 @@ static void each_match(mv r, mv text, void (*each)(vm *m, const int64_t *slots, 
   while (pos <= m.len && search(&m, pos, slots)) {
     size_t p1 = (size_t)slots[0], p2 = (size_t)slots[1];
     if (after_match && p1 == pos && p1 == p2) {
-      pos++;
+      pos = next_scalar(m.s, m.len, pos);
       after_match = false;
       continue;
     }
     each(&m, slots, env);
-    pos = p1 == p2 ? p2 + 1 : p2;
+    pos = p1 == p2 ? next_scalar(m.s, m.len, p2) : p2;
     after_match = p1 != p2;
   }
   vm_free(&m);
@@ -400,8 +412,8 @@ mv mori_p_string_scan(mv text, mv r) {
   return c.out;
 }
 
-/* Copy from the end of the last replacement, including any byte skipped after an
-   empty match. This keeps the match order identical to find_all and scan. */
+/* Copy from the end of the last replacement, including any scalar value skipped after
+   an empty match. This keeps the match order identical to find_all and scan. */
 typedef struct { mv r, text, f; mori_buffer buf; size_t from; } replacement;
 
 static void replace_one(vm *m, const int64_t *slots, void *env) {

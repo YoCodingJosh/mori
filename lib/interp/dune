@@ -6,7 +6,6 @@
   mori_resolve
   mori_syntax
   mori_diag
-  re
   unix
   yojson
   zarith))

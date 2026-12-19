@@ -249,7 +249,7 @@ An assignment first evaluates the indexes in its target from left to right, once
 ### Text, regex and binaries
 
 - **Strings** are immutable UTF-8 with `#{}` interpolation (from Ruby and Elixir), which never collides with JSON braces. Triple-quoted strings strip indentation, and `r"..."` strings are raw.
-- **Regex literals** are checked at compile time. A named capture has type `String` if every match binds it, and `String?` otherwise (D0067).
+- **Regex literals** are checked at compile time. A named capture has type `String` if every match binds it, and `String?` otherwise (D0067). A match takes whole scalar values, and `\w`, `\b` and the `i` flag know only ASCII letters, as `String.lower()` does (proposed D0102).
 - **Binary patterns** come from Erlang's bit syntax, for parsing protocols and file formats without hand-counted offsets.
 - **Sigils** are literals checked at compile time: `~d"2026-12-05"`, `~u"https://example.com"`, `~v"1.4.0"`. A user-defined sigil is a `comptime` function, so a bad literal fails the build rather than the program.
 

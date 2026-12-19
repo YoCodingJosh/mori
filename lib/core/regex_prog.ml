@@ -1,19 +1,18 @@
-(* A regex literal compiled at build time to a program for the runtime's matcher (rt_regex.c),
-   which C writes as static data, so a built program needs no regex library and parses no
-   pattern when it runs.
+(* A regex literal compiled to a program for a Pike VM. Both tiers run the same program:
+   the interpreter in Regex_vm, a built program in rt_regex.c, which C holds as static data,
+   so a binary needs no regex library and parses no pattern when it runs (D0100).
 
-   The interpreter matches with the `re` library (Regex_rt), and a built program must find the
-   same matches. So the tree becomes the bytes `re` would match, built as Regex_rt builds its
-   combinators: a scalar value is its UTF-8 bytes, `.` and a negated class take one whole
-   scalar value, and `\d \w \s` are `re`'s byte sets, whose letters include Latin-1's. The `i`
-   flag closes each set under `re`'s case folding, ASCII's and Latin-1's, as `Re.no_case`
-   does, before any set is subtracted from another.
+   The program reads UTF-8 bytes, and every way through it that reads text reads whole
+   scalar values: a scalar value is its UTF-8 bytes, `.` and a negated class take one whole
+   scalar value, and `\d \w \s` and the `i` flag's case folding cover ASCII only, as
+   String's case conversions do (D0102). The VMs start matches only between scalar values,
+   so a match never splits one.
 
-   The program is a Pike VM's (Thompson's construction, as RE2 runs it): a thread for each
-   instruction it can be at, in priority order, so the first match found is the leftmost-
-   first one, in time linear in the text. Where `re` differs from a backtracker, in loops
-   whose body can take no text and in alternatives that start alike, the program follows
-   `re` (D0100). *)
+   The VM keeps a thread for each instruction it can be at, in priority order, so the first
+   match found is the leftmost-first one, in time linear in the text (Thompson's
+   construction, as RE2 runs it). In loops whose body can take no text and in alternatives
+   that start alike, the program follows the `re` library, which the interpreter matched
+   with until D0102. *)
 
 module R = Mori_syntax.Regex
 
@@ -40,33 +39,17 @@ let single c = range c c
 let union a b = of_pred (fun c -> mem a c || mem b c)
 let diff a b = of_pred (fun c -> mem a c && not (mem b c))
 
-(* `re`'s Cset: [upper] and [clower] drive case folding; [alnum] is `Re.alnum`. *)
-let in_ranges ranges c = List.exists (fun (lo, hi) -> c >= lo && c <= hi) ranges
-let upper = of_pred (in_ranges [ (65, 90); (192, 214); (216, 222) ])
-let clower = of_pred (in_ranges [ (97, 122); (224, 246); (248, 254) ])
+(* `\w`'s bytes: ASCII letters, digits and `_` (D0102). *)
+let word =
+  of_pred (fun c -> (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c = 95)
 
-let alnum =
-  of_pred
-    (in_ranges
-       [
-         (48, 57);
-         (65, 90);
-         (97, 122);
-         (170, 170);
-         (181, 181);
-         (186, 186);
-         (192, 214);
-         (216, 246);
-         (248, 255);
-       ])
-
-(* `Cset.case_insens`: each upper letter adds its lower, and each lower its upper. *)
+(* The `i` flag's folding: each ASCII letter adds its other case. A byte of a longer UTF-8
+   sequence is never a letter, so folding keeps every sequence whole. *)
 let case_insens s =
-  let from d c = c + d >= 0 && c + d <= 255 && mem s (c + d) in
-  of_pred (fun c ->
-      mem s c || (from (-32) c && mem upper (c - 32)) || (from 32 c && mem clower (c + 32)))
+  let letter c = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) in
+  of_pred (fun c -> mem s c || (letter c && mem s (c lxor 32)))
 
-(** {1 The bytes `re` matches} *)
+(** {1 The bytes a regex matches} *)
 
 type assertion = Bol | Eol | Bos | Leol | Bow | Eow | Not_bound
 
@@ -78,8 +61,8 @@ type re =
   | Group of int * re
   | Assert of assertion
 
-(* A set as `re` keeps it until it compiles: case folding applies at the leaves, before a
-   difference is taken (Ast.handle_case_cset). *)
+(* A set as written, until it compiles: case folding applies at the leaves, before a
+   difference is taken, so [[^a]] under `i` takes neither `a` nor `A`. *)
 and set_term = Leaf of set | Union of set_term list | Diff of set_term * set_term
 
 let rec resolve ~fold = function
@@ -109,17 +92,17 @@ let set_of = function
   | Seq _ | Alt _ | Rep _ | Group _ | Assert _ ->
       Mori_diag.Ice.fail "Regex_prog.set_of: a difference of something that is not a set"
 
-module Atom = Mori_core.Regex_bytes.Make (struct
+module Atom = Regex_bytes.Make (struct
   type t = re
 
   let range a b = leaf (range a b)
   let seq = seq
   let alt = alt
   let diff a b = Set (Diff (set_of a, set_of b))
-  let word = alt [ leaf alnum; byte (Char.code '_') ]
+  let word = leaf word
 end)
 
-(* Capture groups are numbered as they open, from 1, as `re` numbers them. *)
+(* Capture groups are numbered as they open, from 1. *)
 let rec node ~multiline ~dotall ~next (n : R.node) : re =
   let node = node ~multiline ~dotall ~next in
   match n with
@@ -180,12 +163,43 @@ type inst =
 
 type program = {
   code : inst array;
-  sets : set list;
+  sets : set array;
   groups : int;  (** capture groups, not counting the whole match *)
   loops : int;
   names : string list;  (** each group's name, in order *)
   source : string;  (** as written, flags included: [/a+/i] *)
+  first : set option;
+      (** the bytes a match can start with, or [None] when a match can take no text; a search may
+          skip the text no match starts in *)
 }
+
+(* The bytes the instructions reachable from the start without reading can read. Taking
+   every assertion to hold can only add bytes. A loop's end met without reading text goes
+   no further, and the loop's own exit is followed from the loop. *)
+let first_bytes code sets =
+  let seen = Array.make (Array.length code) false and bytes = empty () in
+  let rec go pc =
+    if seen.(pc) then true
+    else begin
+      seen.(pc) <- true;
+      match code.(pc) with
+      | Byte c ->
+          add bytes c;
+          true
+      | Set_at i ->
+          for c = 0 to 255 do
+            if mem sets.(i) c then add bytes c
+          done;
+          true
+      | Match -> false
+      | Jump x -> go x
+      | Split (x, y) -> go x && go y
+      | Save _ | Check _ -> go (pc + 1)
+      | Loop { exit; _ } -> go (pc + 1) && go exit
+      | Loop_end _ -> true
+    end
+  in
+  if go 0 then Some bytes else None
 
 let compile pattern flags =
   let parsed = R.parse ~file:0 ~offset:0 pattern in
@@ -270,11 +284,13 @@ let compile pattern flags =
   go re;
   ignore (emit (Save 1));
   ignore (emit Match);
+  let code = Array.sub !code 0 !count and sets = Array.of_list !sets in
   {
-    code = Array.sub !code 0 !count;
-    sets = !sets;
+    code;
+    sets;
     groups = !next - 1;
     loops = !loops;
     names = R.capture_names parsed;
     source = "/" ^ pattern ^ "/" ^ flags;
+    first = first_bytes code sets;
   }

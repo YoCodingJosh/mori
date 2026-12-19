@@ -544,6 +544,7 @@ This milestone builds the backend end to end for programs with one process that 
 - D0098 specifies powers of sized integers and Decimals. D0099 settles how maps handle equal keys. They keep the first position and the last key.
 - The compiler translates regexes to static instructions for the C runtime (D0100). Both tiers use the same translation of UTF-8 classes. The native runtime keeps source locations on a call stack to print D0073 traces (D0101).
 - `dune build @test/cram/native` runs the native suite. CI repeats it with AddressSanitizer and UBSan.
+- The review after the gate found that a regex could split a UTF-8 character, since both tiers kept the `re` library's Latin-1 word bytes and case folding and stepped one byte after an empty match. D0102, proposed, makes `\w`, `\b` and `i` ASCII-only and keeps every match between scalar values. The interpreter now runs the compiled program on an OCaml port of the runtime's VM, and `re` is only a test's reference.
 
 ### M16 · FFI and release builds
 

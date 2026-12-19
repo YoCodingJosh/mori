@@ -36,9 +36,10 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
         (if inclusive then "Range.inclusive" else "Range.exclusive")
         [ lit (Int start); lit (Int stop) ]
   | Regex r ->
-      let slash = String.rindex r.source '/' in
-      let pattern = String.sub r.source 1 (slash - 1) in
-      let flags = String.sub r.source (slash + 1) (String.length r.source - slash - 1) in
+      let source = r.Mori_core.Regex_prog.source in
+      let slash = String.rindex source '/' in
+      let pattern = String.sub source 1 (slash - 1) in
+      let flags = String.sub source (slash + 1) (String.length source - slash - 1) in
       prim "Regex.compile" [ lit (String pattern); lit (String flags) ]
   | Instant _ -> raise (Not_data "an Instant")
   | Closure _ | Native _ -> raise (Not_data "a function")

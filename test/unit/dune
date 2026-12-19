@@ -24,4 +24,5 @@
   mori_core
   mori_interp
   mori_native
+  re
   qcheck-core))
