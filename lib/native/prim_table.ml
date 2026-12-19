@@ -11,13 +11,14 @@ type entry = {
   c : string;  (** the C function *)
   consumes : consumes;
   site : bool;  (** whether it takes the call's site, after its arguments *)
+  callback : bool;  (** whether it may call into Mori, so the trace keeps the call's site *)
   variadic : bool;  (** whether it takes its arguments as a count and an array *)
 }
 
 let consumed entry i = match entry.consumes with All -> true | Positions ps -> List.mem i ps
 
-let prim ?(consumes = Positions []) ?(site = false) ?(variadic = false) name c =
-  { name; c; consumes; site; variadic }
+let prim ?(consumes = Positions []) ?(site = false) ?(callback = false) ?(variadic = false) name c =
+  { name; c; consumes; site; callback; variadic }
 
 let sized_types = [ "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64" ]
 
@@ -38,8 +39,42 @@ let sized_methods =
       ])
     sized_types
 
+(* The prelude's sigils have a checked literal, a parser, and Show and Json dictionaries. *)
+let sigils =
+  List.concat_map
+    (fun (t, sigil) ->
+      let c = "mori_p_" ^ String.lowercase_ascii t in
+      [
+        prim ("~" ^ sigil) (c ^ "_literal");
+        prim (t ^ ".parse(_:)") (c ^ "_parse");
+        prim (t ^ ".show") "mori_p_sigil_show";
+        prim (t ^ ".debug") "mori_p_sigil_show";
+        prim (t ^ "Error.show") "mori_p_sigil_show";
+        prim (t ^ "Error.debug") "mori_p_sigil_show";
+        prim (t ^ ".to_json") "mori_p_sigil_to_json";
+        prim (t ^ ".from_json") (c ^ "_from_json");
+      ])
+    [ ("Url", "u"); ("Version", "v"); ("Date", "d") ]
+
+(* Integer member names are their digits. Conversion back checks the key type's
+   range just as for a JSON number (D0076). *)
+let integer_json =
+  List.concat_map
+    (fun t ->
+      let read = "mori_p_" ^ String.lowercase_ascii t ^ "_from_json" in
+      let write =
+        if t = "Int" || t = "Int64" then "mori_p_int_to_json" else "mori_p_number_to_json"
+      in
+      [
+        prim (t ^ ".to_json") write;
+        prim (t ^ ".from_json") read;
+        prim (t ^ ".to_json_key") "mori_p_show";
+        prim (t ^ ".from_json_key") (read ^ "_key");
+      ])
+    ("Int" :: "BigInt" :: sized_types)
+
 let entries =
-  shows @ sized_methods
+  shows @ sized_methods @ sigils
   @ [
       (* Operators: the checked arithmetic and the comparisons have inline paths for two
          small Ints (mori.h). *)
@@ -69,6 +104,19 @@ let entries =
       prim ~site:true "Decimal.to_fixed(_:)" "mori_p_decimal_to_fixed";
       prim "String.to_decimal()" "mori_p_string_to_decimal";
       prim "List[Decimal].sum()" "mori_p_list_sum_decimal";
+      (* Regexes and matches. *)
+      prim "Regex.show" "mori_p_regex_show";
+      prim "Regex.debug" "mori_p_regex_show";
+      prim "=~" "mori_p_regex_matches";
+      prim "Regex.find(_:)" "mori_p_regex_find";
+      prim "Regex.find_all(_:)" "mori_p_regex_find_all";
+      prim "Regex.match_pattern" "mori_p_regex_match_pattern";
+      prim "Match.text()" "mori_p_match_text";
+      prim "Match.start()" "mori_p_match_start";
+      prim "Match.capture" "mori_p_match_capture";
+      prim "Match.optional_capture" "mori_p_match_optional_capture";
+      prim "String.scan(_:)" "mori_p_string_scan";
+      prim ~callback:true "String.replace(matches:with:)" "mori_p_string_replace_matches";
       (* Text. *)
       prim "String.show" "mori_p_string_show";
       prim "String.debug" "mori_p_string_debug";
@@ -95,6 +143,10 @@ let entries =
       prim "String.to_float()" "mori_p_string_to_float";
       prim "String.from_utf8(_:)" "mori_p_string_from_utf8";
       (* Bytes. *)
+      (* Reify embeds comptime Bytes in a length-delimited string, including any NULs. *)
+      prim "Bytes.raw" "mori_p_string_to_utf8";
+      prim "Bytes.build" ~variadic:true ~site:true "mori_p_bytes_build";
+      prim "Bytes.match" "mori_p_bytes_match";
       prim "Bytes.length()" "mori_p_bytes_length";
       prim "Bytes.take(_:)" "mori_p_bytes_take";
       prim "Bytes.to_hex()" "mori_p_bytes_to_hex";
@@ -102,9 +154,9 @@ let entries =
       prim "Bytes.show" "mori_p_bytes_show";
       prim "Bytes.debug" "mori_p_bytes_show";
       (* Showing. *)
-      prim "Tuple.show" ~variadic:true "mori_p_tuple_show";
-      prim "Tuple.debug" ~variadic:true "mori_p_tuple_show";
-      prim "dbg(_:)" "mori_p_dbg";
+      prim ~callback:true "Tuple.show" ~variadic:true "mori_p_tuple_show";
+      prim ~callback:true "Tuple.debug" ~variadic:true "mori_p_tuple_show";
+      prim ~callback:true "dbg(_:)" "mori_p_dbg";
       (* A script's scope, standard input and output, and `main`'s error. *)
       prim "script.print(_:)" "mori_p_script_print";
       prim "script.env" "mori_p_script_env";
@@ -113,20 +165,26 @@ let entries =
       prim "Stdio.lines()" "mori_p_stdio_lines";
       prim "Stdio.read_all()" "mori_p_stdio_read_all";
       prim "main.failed" "mori_p_main_failed";
+      prim "Vars.get(_:)" "mori_p_vars_get";
+      prim "Fs.dir(_:)" "mori_p_fs_dir";
+      prim "fs.Dir.read_only()" "mori_p_dir_read_only";
+      prim "fs.Dir.read(_:)" "mori_p_dir_read";
+      prim "fs.Dir[ReadWrite].create()" "mori_p_dir_create";
+      prim "fs.Dir[ReadWrite].write(_:text:)" "mori_p_dir_write";
       prim ~site:true "random.Random.string(length:from:)" "mori_p_random_string";
       (* Lists: those that change a list consume it, so a unique one changes in place. *)
       prim "List.of" ~consumes:All ~variadic:true "mori_p_list_of";
       prim "List.index" ~site:true "mori_list_index_fast";
       prim "List.set" ~consumes:(Positions [ 0; 2 ]) ~site:true "mori_list_set";
       prim "List.get(_:)" "mori_p_list_get";
-      prim "List.show" "mori_p_list_show";
-      prim "List.debug" "mori_p_list_show";
+      prim ~callback:true "List.show" "mori_p_list_show";
+      prim ~callback:true "List.debug" "mori_p_list_show";
       prim "Option.is_some" "mori_p_option_is_some";
       prim "List.length()" "mori_p_list_length";
       prim "List.append(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_p_list_append";
-      prim "List.map(_:)" "mori_p_list_map";
-      prim "List.count(_:)" "mori_p_list_count";
-      prim "List.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_list_fold";
+      prim ~callback:true "List.map(_:)" "mori_p_list_map";
+      prim ~callback:true "List.count(_:)" "mori_p_list_count";
+      prim ~callback:true "List.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_list_fold";
       prim "List.enumerate()" "mori_p_list_enumerate";
       prim "List.index_of(_:)" "mori_p_list_index_of";
       prim "List[Int].sum()" ~site:true "mori_p_list_sum_int";
@@ -137,19 +195,19 @@ let entries =
       prim "List.reversed()" "mori_p_list_reversed";
       prim "List.last()" "mori_p_list_last";
       prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_p_list_appended";
-      prim "List.filter(_:)" "mori_p_list_filter";
-      prim "List.filter_map(_:)" "mori_p_list_filter_map";
-      prim "List.find(_:)" "mori_p_list_find";
-      prim "List.all(_:)" "mori_p_list_all";
-      prim "List.any(_:)" "mori_p_list_any";
+      prim ~callback:true "List.filter(_:)" "mori_p_list_filter";
+      prim ~callback:true "List.filter_map(_:)" "mori_p_list_filter_map";
+      prim ~callback:true "List.find(_:)" "mori_p_list_find";
+      prim ~callback:true "List.all(_:)" "mori_p_list_all";
+      prim ~callback:true "List.any(_:)" "mori_p_list_any";
       prim "List.zip(_:)" "mori_p_list_zip";
       prim "List.contains(_:)" "mori_p_list_contains";
       prim "List.max()" "mori_p_list_max";
       prim "List.min()" "mori_p_list_min";
       prim "List[List[T]].flatten()" "mori_p_list_flatten";
       prim "List.remove(at:)" ~consumes:(Positions [ 0 ]) ~site:true "mori_p_list_remove_at";
-      prim "List.sorted_by(_:)" "mori_p_list_sorted_by";
-      prim "List.group_by(_:)" "mori_p_list_group_by";
+      prim ~callback:true "List.sorted_by(_:)" "mori_p_list_sorted_by";
+      prim ~callback:true "List.group_by(_:)" "mori_p_list_group_by";
       (* Maps: those that change a map consume it, so a unique one changes in place. *)
       prim "Map.of" ~consumes:All ~variadic:true "mori_p_map_of";
       prim "Map.index" ~site:true "mori_p_map_index";
@@ -161,17 +219,47 @@ let entries =
       prim "Map.values()" "mori_p_map_values";
       prim "Map.entries()" "mori_p_map_entries";
       prim "Map.remove(_:)" ~consumes:(Positions [ 0 ]) "mori_p_map_remove";
-      prim "Map.show" "mori_p_map_show";
-      prim "Map.debug" "mori_p_map_show";
+      prim ~callback:true "Map.show" "mori_p_map_show";
+      prim ~callback:true "Map.debug" "mori_p_map_show";
       (* Ranges. *)
       prim "Range.exclusive" "mori_p_range_exclusive";
       prim "Range.inclusive" "mori_p_range_inclusive";
-      prim ~site:true "Range.map(_:)" "mori_p_range_map";
+      prim ~callback:true ~site:true "Range.map(_:)" "mori_p_range_map";
       prim "Range.contains(_:)" "mori_p_range_contains";
-      prim "Range.filter(_:)" "mori_p_range_filter";
-      prim "Range.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_range_fold";
+      prim ~callback:true "Range.filter(_:)" "mori_p_range_filter";
+      prim ~callback:true "Range.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_range_fold";
       prim ~site:true "Range.to_list()" "mori_p_range_to_list";
+      (* JSON. *)
+      prim "json.parse(_:)" "mori_p_json_parse";
+      prim ~callback:true "json.encode(_:)" "mori_p_json_encode";
+      prim ~callback:true "json.decode(_:)" "mori_p_json_decode";
+      prim ~callback:true "json.from_value(_:)" "mori_p_json_from_value";
+      prim "json.Error.show" "mori_p_json_error_show";
+      prim "json.Error.debug" "mori_p_json_error_show";
+      prim ~variadic:true ~consumes:All "json.object" "mori_p_json_object";
+      prim ~callback:true "json.record" "mori_p_json_record";
+      prim "json.variant" "mori_p_json_variant";
+      prim ~callback:true "json.variant_of" "mori_p_json_variant_of";
+      prim "Bool.to_json" "mori_p_bool_to_json";
+      prim "Bool.from_json" "mori_p_bool_from_json";
+      prim "String.to_json" "mori_p_string_to_json";
+      prim "String.from_json" "mori_p_string_from_json";
+      prim "String.to_json_key" "mori_p_string_show";
+      prim "String.from_json_key" "mori_p_string_from_json_key";
+      prim "Float.to_json" "mori_p_float_to_json";
+      prim "Float.from_json" "mori_p_float_from_json";
+      prim "Decimal.to_json" "mori_p_number_to_json";
+      prim "Decimal.from_json" "mori_p_decimal_from_json";
+      prim ~callback:true "Option.to_json" "mori_p_option_to_json";
+      prim ~callback:true "Option.from_json" "mori_p_option_from_json";
+      prim ~callback:true "List.to_json" "mori_p_list_to_json";
+      prim ~callback:true "List.from_json" "mori_p_list_from_json";
+      prim ~callback:true ~variadic:true "Tuple.to_json" "mori_p_tuple_to_json";
+      prim ~callback:true ~variadic:true "Tuple.from_json" "mori_p_tuple_from_json";
+      prim ~callback:true "Map.to_json" "mori_p_map_to_json";
+      prim ~callback:true "Map.from_json" "mori_p_map_from_json";
     ]
+  @ integer_json
 
 module Smap = Map.Make (String)
 

@@ -18,3 +18,20 @@
 (cram
  (applies_to design)
  (deps %{project_root}/docs/design.md %{project_root}/docs/diagnostics.md))
+
+; CI runs the native suite again with AddressSanitizer and UBSan in CFLAGS.
+
+(alias
+ (name native)
+ (deps
+  (alias build)
+  (alias build-binary)
+  (alias build-corpus)
+  (alias build-io)
+  (alias build-json)
+  (alias build-maps)
+  (alias build-numbers)
+  (alias build-regex)
+  (alias build-sigils)
+  (alias build-text)
+  (alias build-trace)))

@@ -2,8 +2,10 @@
 
 The bootstrap compiler checks all 26 programs in the [plan](../PLAN.md).
 The [corpus tests](../test/cram/run-corpus.t) run 25 of them; the zlib example calls C,
-which waits for Phase 3. The [coverage guide](../docs/coverage.md) maps each language
-feature to the programs that use it.
+which waits for M16. The [native corpus tests](../test/cram/build-corpus.t) build and
+run the 16 single-process executables and compare both tiers with the expected output.
+The [coverage guide](../docs/coverage.md) maps each language feature to the programs
+that use it.
 
 From the repository root, try a script with its sample input or run a library's tests.
 

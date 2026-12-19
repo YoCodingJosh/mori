@@ -115,7 +115,7 @@ let reserve_fn ctx =
 let define ctx (f : Nir.fn) = Hashtbl.replace ctx.fns f.index f
 
 (* What a primitive the backend lacks belongs to, as a reader would name it, so a program
-   that uses regexes hears about regexes once rather than about each primitive. *)
+   that uses a clock hears about time once rather than about each primitive. *)
 let family prim =
   let has prefix = String.starts_with ~prefix prim in
   let contains part =
@@ -123,12 +123,7 @@ let family prim =
     let rec at i = i + n <= String.length prim && (String.sub prim i n = part || at (i + 1)) in
     at 0
   in
-  if
-    has "Regex." || has "Match." || prim = "=~" || prim = "!~" || prim = "String.scan(_:)"
-    || prim = "String.replace(matches:with:)"
-  then "regexes"
-  else if has "Bytes.match" || has "Bytes.build" then "binary literals and patterns"
-  else if contains "json" then "JSON"
+  if contains "json" then "JSON"
   else if has "~" then "sigils"
   else if has "Map." || has "Map[" then "maps"
   else if has "Decimal" || contains "[Decimal]" then "`Decimal`"
@@ -155,7 +150,11 @@ let missing ?prim ctx env what (at : Span.t) =
 
 let site ctx env (at : Span.t) =
   let place = ctx.position at in
-  match env.where with Some w -> place ^ " in " ^ w | None -> place
+  match env.where with
+  | Some "block" -> place ^ " in a block"
+  | Some "forall" -> place ^ " in a forall"
+  | Some w -> place ^ " in " ^ w
+  | None -> place
 
 let lookup env (v : Ir.var) =
   match Ints.find_opt v.id env.bind with
@@ -302,7 +301,7 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
       let outer, inner = capture env (Ir.free_vars e) in
       let index = lambda ctx ~via:env.via ~name ~outer ~inner ~params ~body in
       let_ ctx env "closure" (Closure { fn = index; captured = outer }) k
-  | App { fn; args } -> call ctx env fn args k
+  | App { fn; args } -> call ctx env e.span fn args k
   | Prim { prim; args } -> primitive ctx env e prim args k
   | Let { var; value; body } ->
       conv ctx env value (K (fun env v -> conv ctx (bind ctx env var v) body k))
@@ -364,11 +363,35 @@ and leave_loop env label =
   | None -> Ice.fail "Lower.conv: `break` or `continue` outside a loop"
 
 and primitive ctx env (e : Ir.expr) prim args k =
+  match (prim, args) with
+  | "Regex.compile", [ { e = Lit (String pattern); _ }; { e = Lit (String flags); _ } ] ->
+      (* A regex literal, compiled now (D0100). *)
+      let_ ctx env "regex" (Lit (Regex { pattern; flags })) k
+  | _ -> table_primitive ctx env e prim args k
+
+and table_primitive ctx env (e : Ir.expr) prim args k =
   match Prim_table.find prim with
-  | Some entry ->
-      let at = if entry.site then Some (site ctx env e.span) else None in
-      conv_list ctx env args (fun env vs ->
-          let_ ctx env "p" (Prim { prim = entry; args = vs; site = at }) k)
+  | Some entry -> (
+      let at = if entry.site || entry.callback then Some (site ctx env e.span) else None in
+      let invoke env vs = let_ ctx env "p" (Prim { prim = entry; args = vs; site = at }) k in
+      (* Lbinary gives both primitives a constant layout. Decode it in Emit, so a loop
+         taking a packet apart never parses a segment description. *)
+      match (prim, args) with
+      | "Bytes.build", { e = Lit (String spec); _ } :: values ->
+          let_ ctx env "layout"
+            (Lit (Binary { spec; pattern = false }))
+            (K
+               (fun env layout ->
+                 conv_list ctx env values (fun env vs -> invoke env (layout :: vs))))
+      | "Bytes.match", [ bytes; { e = Lit (String spec); _ } ] ->
+          conv ctx env bytes
+            (K
+               (fun env v ->
+                 let_ ctx env "layout"
+                   (Lit (Binary { spec; pattern = true }))
+                   (K (fun env layout -> invoke env [ v; layout ]))))
+      | ("Bytes.build" | "Bytes.match"), _ -> Ice.fail "Lower.primitive: missing binary layout"
+      | _ -> conv_list ctx env args invoke)
   | None ->
       let what = family prim in
       missing ctx env what e.span ?prim:(if what = "`" ^ prim ^ "`" then None else Some prim);
@@ -376,13 +399,14 @@ and primitive ctx env (e : Ir.expr) prim args k =
 
 (* A call: to a top-level function or a lifted local one directly, starting the function
    again when it calls itself in tail position (D0020), or else through a closure. *)
-and call ctx env (fn : Ir.expr) args k =
+and call ctx env span (fn : Ir.expr) args k =
+  let at = site ctx env span in
   let direct index extra self =
     conv_list ctx env args (fun env vs ->
         match (k, env.self) with
         | Tail, Some s when s = self -> Nir.Jump { label = 0; args = extra @ vs }
         | (Tail | K _), (Some _ | None) ->
-            let_ ctx env "r" (Call { fn = index; args = extra @ vs }) k)
+            let_ ctx env "r" (Call { fn = index; args = extra @ vs; site = Some at }) k)
   in
   match fn.e with
   | Global g when Hashtbl.mem ctx.fn_of_global g.gid ->
@@ -398,7 +422,7 @@ and call ctx env (fn : Ir.expr) args k =
         (K
            (fun env f ->
              conv_list ctx env args (fun env vs ->
-                 let_ ctx env "r" (Apply { closure = f; args = vs }) k)))
+                 let_ ctx env "r" (Apply { closure = f; args = vs; site = at }) k)))
 
 and switch ctx env scrutinee cases default k =
   conv ctx env scrutinee
@@ -633,7 +657,7 @@ and wrapper ctx fn =
       let params = List.init shape.arity (fun i -> fresh ctx (Printf.sprintf "arg%d" i)) in
       let result = fresh ctx "r" in
       let rec read i = function
-        | [] -> Nir.Let (result, Call { fn; args = slots @ params }, Return result)
+        | [] -> Nir.Let (result, Call { fn; args = slots @ params; site = None }, Return result)
         | v :: rest -> Let (v, Captured i, read (i + 1) rest)
       in
       define ctx
@@ -807,6 +831,7 @@ let program ~position ~written (p : Ir.program) =
         Nir.fns;
         globals = ctx.globals;
         entry = 0;
+        runs_main = p.runs_main;
         statics = Hashtbl.fold Nir.Ints.add ctx.statics Nir.Ints.empty;
         reps = Nir.Ints.empty;
         next_var = ctx.next_var;

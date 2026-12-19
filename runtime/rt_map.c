@@ -89,6 +89,8 @@ uint64_t mori_hash(mv v) {
   case MK_BIG:
   case MK_DECIMAL:
     return mix(mori_number_hash(v));
+  case MK_REGEX:
+  case MK_LAYOUT:
   case MK_CLOSURE:
     break;
   }

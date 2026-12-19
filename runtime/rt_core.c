@@ -127,11 +127,7 @@ mv mori_tuple2(mv a, mv b) {
 }
 
 /* Option's and Result's constructors, by their place in the prelude's declarations. */
-mv mori_some(mv v) {
-  mv o = mori_make(MK_CON, 0, 1);
-  MORI_FIELDS(o)[0] = v;
-  return o;
-}
+mv mori_some(mv v) { return mori_con1(0, v); }
 
 mv mori_none(void) { return mori_nullary(1); }
 
@@ -216,6 +212,8 @@ static void release(mori_block *b) {
   case MK_HANDLE:
   case MK_BIG:
   case MK_DECIMAL:
+  case MK_REGEX:
+  case MK_LAYOUT:
     break;
   }
   live_blocks--;
@@ -242,28 +240,76 @@ void mori_free(mori_block *b) {
 
 /* {1 Crashing} */
 
+mori_trace mori_calls;
+
+typedef struct {
+  const char *site;
+  unsigned times;
+} trace_line;
+
+static void print_line(trace_line line) {
+  fprintf(stderr, "  at %s", line.site);
+  if (line.times > 1) fprintf(stderr, " (%u times)", line.times);
+  fputc('\n', stderr);
+}
+
+/* As in the interpreter's Trace: count consecutive repetitions first, then shorten
+   traces longer than 24 lines to their first 16 and last 4. Keep just those ends even
+   when a million calls alternate between two functions. Emit interns identical sites. */
+static void print_trace(const char *site) {
+  trace_line first[24], last[4];
+  unsigned n = 0, i = mori_calls.depth;
+  if (site != NULL) mori_calls.sites[i++] = site;
+  while (i > 0) {
+    const char *at = mori_calls.sites[--i];
+    if (at == NULL) continue;
+    unsigned start = i;
+    while (i > 0 && mori_calls.sites[i - 1] == at) i--;
+    trace_line line = {at, start - i + 1};
+    if (n < 24) first[n] = line;
+    last[n % 4] = line;
+    n++;
+  }
+  for (unsigned j = 0; j < (n > 24 ? 16 : n); j++) print_line(first[j]);
+  if (n > 24) {
+    fprintf(stderr, "  ... %u more calls\n", n - 20);
+    for (unsigned j = n - 4; j < n; j++) print_line(last[j % 4]);
+  }
+}
+
 /* Prints a crash and ends the program where it stands. Nothing it holds is freed, and the
    C compiler need not keep alive what only code after the crash would have used, so no leak
    check may run: _exit skips the sanitizer's, which runs at exit. */
-_Noreturn static void crash_exit(const char *site, const char *message) {
+static void crash_start(void) {
   fflush(stdout);
-  if (site != NULL) fprintf(stderr, "crash: %s\n  at %s\n", message, site);
-  else fprintf(stderr, "crash: %s\n", message);
+  fputs("crash: ", stderr);
+}
+
+_Noreturn static void crash_exit(const char *site) {
+  fputc('\n', stderr);
+  print_trace(site);
   fflush(stderr);
   _exit(101);
 }
 
 _Noreturn void mori_crash(const char *site, const char *fmt, ...) {
-  char message[1024];
+  /* A bad key or an out-of-range BigInt can be longer than any fixed buffer. */
+  crash_start();
   va_list args;
   va_start(args, fmt);
-  vsnprintf(message, sizeof message, fmt, args);
+  vfprintf(stderr, fmt, args);
   va_end(args);
-  crash_exit(site, message);
+  crash_exit(site);
 }
 
 _Noreturn void mori_panic(mv message, const char *site) {
-  crash_exit(site, MORI_STRING(message)->data);
+  crash_start();
+  const mori_string *s = MORI_STRING(message);
+  for (size_t i = 0; i < s->len; i++) {
+    fputc(s->data[i], stderr);
+    if (s->data[i] == '\n') fputs("  ", stderr);
+  }
+  crash_exit(site);
 }
 
 /* {1 Globals} */

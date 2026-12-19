@@ -24,6 +24,10 @@ type lit =
   | Bool of bool
   | Unit
   | String of string
+  | Binary of { spec : string; pattern : bool }
+      (** the static layout of a binary literal or pattern (D0030) *)
+  | Regex of { pattern : string; flags : string }
+      (** a regex literal, which C holds as the program Regex_prog compiles it to *)
 
 (** What a block of values is. *)
 type shape = Con of int  (** a constructor, by its tag *) | Record | Tuple
@@ -35,8 +39,11 @@ type expr =
       (** borrows [target], and gives its own reference to the field unless [borrow], when the field
           is only looked at while [target] is still held (Borrow) *)
   | Update of { target : var; index : int; value : var }  (** consumes both *)
-  | Call of { fn : int; args : var list }  (** a known function, by its index; consumes [args] *)
-  | Apply of { closure : var; args : var list }  (** borrows [closure]; consumes [args] *)
+  | Call of { fn : int; args : var list; site : string option }
+      (** a known function, by its index; consumes [args]. A closure wrapper forwards a call without
+          adding a site of its own. *)
+  | Apply of { closure : var; args : var list; site : string }
+      (** borrows [closure]; consumes [args] *)
   | Closure of { fn : int; captured : var list }  (** consumes [captured] *)
   | Fn_value of int  (** a top-level function as a value: a static closure *)
   | Prim of { prim : Prim_table.entry; args : var list; site : string option }
@@ -97,6 +104,7 @@ type program = {
   fns : fn list;  (** by [index] *)
   globals : global list;
   entry : int;  (** the function that runs the program *)
+  runs_main : bool;  (** whether the entry calls a module's [main] on the runtime's behalf *)
   statics : static Ints.t;  (** what Core's types say, by variable; [S_other] when absent *)
   reps : rep Ints.t;  (** each variable's rep, from Rep; [Boxed] when absent *)
   next_var : int;  (** more than any variable's id, so a pass can make new ones *)
@@ -126,7 +134,7 @@ let expr_vars (e : expr) =
   | Reuse { token; args; _ } -> token :: args
   | Proj { target; _ } -> [ target ]
   | Update { target; value; _ } -> [ target; value ]
-  | Apply { closure; args } -> closure :: args
+  | Apply { closure; args; _ } -> closure :: args
   | Closure { captured; _ } -> captured
   | Fn_value _ | Global _ | Captured _ -> []
 
@@ -147,6 +155,8 @@ let lit_text (l : lit) =
   | Bool b -> string_of_bool b
   | Unit -> "()"
   | String s -> Printf.sprintf "%S" s
+  | Binary { spec; pattern = _ } -> "<<" ^ spec ^ ">>"
+  | Regex { pattern; flags } -> "/" ^ pattern ^ "/" ^ flags
 
 let shape_text = function
   | Con tag -> Printf.sprintf "con#%d" tag
@@ -166,8 +176,8 @@ let expr_text (e : expr) =
       Printf.sprintf "%s%s.%d" (if borrow then "borrow " else "") (var_name target) index
   | Update { target; index; value } ->
       Printf.sprintf "(update %s.%d %s)" (var_name target) index (var_name value)
-  | Call { fn; args } -> form (Printf.sprintf "call f%d" fn) args
-  | Apply { closure; args } -> form "apply" (closure :: args)
+  | Call { fn; args; _ } -> form (Printf.sprintf "call f%d" fn) args
+  | Apply { closure; args; _ } -> form "apply" (closure :: args)
   | Closure { fn; captured } -> form (Printf.sprintf "closure f%d" fn) captured
   | Fn_value fn -> Printf.sprintf "(fn f%d)" fn
   | Prim { prim; args; site = _ } -> form ("%" ^ prim.name) args

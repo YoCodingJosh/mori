@@ -48,6 +48,8 @@ enum mori_kind {
   MK_MAP,       /* a map, in rt_map.c; `n` is its count of entries */
   MK_BIG,       /* a BigInt, laid out as mori_big; `n` is its count of limbs */
   MK_DECIMAL,   /* a Decimal, laid out as mori_big (rt_big.c, D0072) */
+  MK_REGEX,     /* a regex's program, laid out as mori_regex; always static (rt_regex.c) */
+  MK_LAYOUT,    /* a binary literal or pattern's static layout (rt_bytes.c) */
 };
 
 typedef struct mori_block {
@@ -78,6 +80,43 @@ typedef struct {
   int32_t negative;
   uint32_t limbs[];
 } mori_big;
+
+/* A regex literal, compiled by the compiler to a program for rt_regex.c's matcher (D0100).
+   An instruction reads the byte `x` (R_BYTE) or a byte in set `x` (R_SET), goes on at `x`
+   and then at `y` (R_SPLIT), goes to `x` (R_JUMP), notes the position in capture slot `x`
+   (R_SAVE), goes on only where assertion `x` holds (R_CHECK), or ends a match (R_MATCH).
+   R_LOOP and R_LOOP_LAZY start loop `x`, whose body follows and which leaves to `y`;
+   R_LOOP_END ends loop `x`'s body, which starts at `y`. */
+enum mori_rop {
+  R_BYTE, R_SET, R_SPLIT, R_JUMP, R_SAVE, R_CHECK, R_LOOP, R_LOOP_LAZY, R_LOOP_END, R_MATCH
+};
+enum mori_rcheck { R_BOL, R_EOL, R_BOS, R_LEOL, R_BOW, R_EOW, R_NOT_BOUND };
+typedef struct { int32_t op, x, y; } mori_rinst;
+typedef struct {
+  mori_block h;
+  const mori_rinst *code;
+  const uint8_t (*sets)[32]; /* 256 bits each, byte c at bit c % 8 of byte c / 8 */
+  const char *const *names;  /* each capture group's name, in the order the groups open */
+  const char *source;        /* as written: /pattern/flags */
+  size_t source_len;
+  uint32_t ninst, ngroups, nloops;
+} mori_regex;
+
+/* A binary layout (D0030). A segment is an integer of 'width' bytes, all the
+   remaining bytes, a fixed number of bytes, or as many as an earlier binding.
+   'arg' is the integer to match, the byte count or the index of that binding. */
+enum mori_segment_kind { B_INT, B_REST, B_COUNT, B_BOUND };
+enum mori_segment_action { B_PUT, B_SKIP, B_BIND, B_EQUAL };
+typedef struct {
+  uint8_t kind, action, width;
+  bool is_signed, big_endian;
+  uint64_t arg;
+} mori_segment;
+typedef struct {
+  mori_block h;
+  const mori_segment *segments;
+  uint32_t bindings;
+} mori_layout;
 
 /* The sized integers' `aux`, in the order lowering names them. */
 enum mori_sized { MS_I8, MS_I16, MS_I32, MS_U8, MS_U16, MS_U32, MS_U64 };
@@ -225,11 +264,32 @@ static inline mv mori_reuse(mv token, uint8_t kind, uint16_t tag, uint32_t n) {
 
 /* {1 Crashing}
 
-   A crash prints its message and where it happened, then ends the program with status
-   101, as `mori run` does. `site` reads "file.mori:3:5 in fn(_:)". */
+   A crash prints its message and the calls it happened inside, then ends the program
+   with status 101, as `mori run` does. `site` reads "file.mori:3:5 in fn(_:)". */
 
 _Noreturn void mori_crash(const char *site, const char *fmt, ...);
 _Noreturn void mori_panic(mv message, const char *site);
+
+/* Call sites are static strings, numbered from the outermost call. The runtime's own
+   call of main counts towards the limit but has no site. The extra slot is for the
+   place that crashed, even when the trace is full (D0073). */
+#define MORI_MAX_CALLS 1000000
+typedef struct {
+  unsigned depth;
+  const char *sites[MORI_MAX_CALLS + 1];
+} mori_trace;
+extern mori_trace mori_calls;
+
+static inline unsigned mori_enter(const char *site) {
+  unsigned depth = mori_calls.depth;
+  if (MORI_UNLIKELY(depth == MORI_MAX_CALLS))
+    mori_crash(site, "the stack overflowed: more than %d calls inside one another", MORI_MAX_CALLS);
+  mori_calls.sites[depth] = site;
+  mori_calls.depth = depth + 1;
+  return depth;
+}
+
+static inline void mori_leave(unsigned depth) { mori_calls.depth = depth; }
 
 /* {1 Globals}
 

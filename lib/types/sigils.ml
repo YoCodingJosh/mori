@@ -42,7 +42,9 @@ let identifiers s =
               id)
        (String.split_on_char '.' s)
 
-let version text =
+(* Keep the numbers the interpreter will store so the checker enforces the very same
+   Int bounds on literals as Version.parse does on input. *)
+let version_parts text =
   let core, build =
     match String.index_opt text '+' with
     | Some i -> (String.sub text 0 i, Some (String.sub text (i + 1) (String.length text - i - 1)))
@@ -55,13 +57,16 @@ let version text =
   in
   let fine = function None -> true | Some s -> identifiers s in
   match String.split_on_char '.' core with
-  | [ major; minor; patch ]
-    when List.for_all number [ major; minor; patch ] && fine pre && fine build ->
-      Ok ()
+  | [ major; minor; patch ] as parts when List.for_all number parts && fine pre && fine build -> (
+      match (Int64.of_string_opt major, Int64.of_string_opt minor, Int64.of_string_opt patch) with
+      | Some major, Some minor, Some patch -> Ok (major, minor, patch, pre)
+      | _ -> Error (Printf.sprintf "`%s` has a number too large for an `Int`" text))
   | [ _; _; _ ] as parts when List.for_all all_digits parts && fine pre && fine build ->
       let zero = List.find (fun p -> not (number p)) parts in
       Error (Printf.sprintf "`%s` has a leading zero in `%s`" text zero)
   | _ -> Error (Printf.sprintf "`%s` is not a version written `MAJOR.MINOR.PATCH`" text)
+
+let version text = Result.map ignore (version_parts text)
 
 (** {1 URLs: [~u"https://example.com"]} *)
 

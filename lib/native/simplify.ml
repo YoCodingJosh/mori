@@ -161,7 +161,7 @@ let reached (p : Nir.program) =
     end
   and expr (e : Nir.expr) =
     match e with
-    | Call { fn = f; args = _ } | Closure { fn = f; captured = _ } | Fn_value f -> fn f
+    | Call { fn = f; _ } | Closure { fn = f; captured = _ } | Fn_value f -> fn f
     | Global g ->
         Hashtbl.replace seen_globals g ();
         fn (Hashtbl.find inits g)

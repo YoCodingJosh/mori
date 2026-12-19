@@ -31,6 +31,8 @@ static const char *kind_name(mv v) {
   case MK_MAP: return "a Map";
   case MK_BIG: return "a BigInt";
   case MK_DECIMAL: return "a Decimal";
+  case MK_REGEX: return "a Regex";
+  case MK_LAYOUT: return "a binary layout";
   }
   return "an unknown value";
 }
@@ -78,9 +80,12 @@ static int64_t int_op(op o, int64_t a, int64_t b, const char *site) {
 static const int64_t sized_lo[] = {INT8_MIN, INT16_MIN, INT32_MIN, 0, 0, 0, 0};
 static const int64_t sized_hi[] = {INT8_MAX, INT16_MAX, INT32_MAX, UINT8_MAX, UINT16_MAX, UINT32_MAX, 0};
 
+bool mori_sized_fits(uint8_t which, int64_t n) {
+  return which == MS_U64 || (sized_lo[which] <= n && n <= sized_hi[which]);
+}
+
 static int64_t sized_check(uint8_t which, int64_t n, const char *site) {
-  if (which == MS_U64) return n;
-  if (n < sized_lo[which] || n > sized_hi[which]) overflow(site);
+  if (!mori_sized_fits(which, n)) overflow(site);
   return n;
 }
 
@@ -293,6 +298,8 @@ static int compare(mv a, mv b, bool keys) {
   case MK_HANDLE:
     return compare_ints(x->tag, y->tag);
   case MK_WIDE:
+  case MK_REGEX:
+  case MK_LAYOUT:
   case MK_CLOSURE:
     break;
   }
@@ -338,6 +345,8 @@ bool mori_equal(mv a, mv b) {
   case MK_SIZED:
   case MK_RANGE:
   case MK_HANDLE:
+  case MK_REGEX:
+  case MK_LAYOUT:
   case MK_CLOSURE:
     return mori_compare(a, b) == 0;
   }

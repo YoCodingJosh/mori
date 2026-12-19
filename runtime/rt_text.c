@@ -15,6 +15,8 @@
 /* {1 Strings} */
 
 void mori_buffer_add(mori_buffer *b, const char *data, size_t len) {
+  /* memcpy may not take an empty buffer's null pointer, even for no bytes. */
+  if (len == 0) return;
   if (b->len + len > b->cap) {
     size_t cap = b->cap ? b->cap : 64;
     while (cap < b->len + len) cap *= 2;

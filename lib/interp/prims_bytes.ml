@@ -5,29 +5,7 @@
 
 open Prim
 module V = Value
-
-type int_kind = { signed : bool; bits : int; big_endian : bool }
-type kind = Integer of int_kind | Rest | Count of int64 | Count_of of int
-
-let int_kind text =
-  let signed = text.[0] = 'i' in
-  let digits, endian =
-    match String.length text with
-    | 2 -> (String.sub text 1 1, "be")
-    | n -> (String.sub text 1 (n - 3), String.sub text (n - 2) 2)
-  in
-  { signed; bits = int_of_string digits; big_endian = endian = "be" }
-
-let kind text =
-  match String.index_opt text '(' with
-  | None when text = "bytes" -> Rest
-  | None -> Integer (int_kind text)
-  | Some i -> (
-      let inner = String.sub text (i + 1) (String.length text - i - 2) in
-      match inner.[0] with
-      | '@' -> Count_of (int_of_string (String.sub inner 1 (String.length inner - 1)))
-      (* A length larger than any string cannot match. *)
-      | _ -> Count (Option.value ~default:(-1L) (Int64.of_string_opt inner)))
+open Mori_core.Binary_spec
 
 (* The value an integer segment reads: its sized type, or an [Int] for 64 signed bits. *)
 let sized_value k n : V.t =
@@ -83,9 +61,6 @@ let add_int b k n =
       (Char.unsafe_chr (Int64.to_int (Int64.logand (Int64.shift_right_logical n shift) 0xffL)))
   done
 
-(* A spec's segment kinds, which Core writes joined by commas: none for [<<>>]. *)
-let segments spec = if spec = "" then [] else String.split_on_char ',' spec
-
 let build at spec values =
   let b = Buffer.create 16 in
   List.iteri
@@ -122,14 +97,6 @@ let match_ s spec =
   let segments = Array.of_list (segments spec) in
   let read = Array.make (Array.length segments) V.Unit in
   let len = String.length s in
-  let split text =
-    match String.index_from_opt text 1 '=' with
-    | Some i -> (String.sub text 0 i, `Equal (String.sub text (i + 1) (String.length text - i - 1)))
-    | None -> (
-        let n = String.length text in
-        let k = String.sub text 0 (n - 1) in
-        match text.[n - 1] with '?' -> (k, `Bind) | _ -> (k, `Skip))
-  in
   let rec go i pos bound =
     if i = Array.length segments then if pos = len then Some (List.rev bound) else None
     else
@@ -156,15 +123,7 @@ let match_ s spec =
       | Some (v, width) -> (
           read.(i) <- v;
           match action with
-          | `Equal text ->
-              (* The checker also permits decimal UInt64 patterns beyond Int64.max_int. *)
-              let want =
-                match Int64.of_string_opt text with
-                | Some n -> n
-                | None -> Int64.of_string ("0u" ^ text)
-              in
-              let got = raw v in
-              if want = got then go (i + 1) (pos + width) bound else None
+          | `Equal text -> if integer text = raw v then go (i + 1) (pos + width) bound else None
           | `Bind -> go (i + 1) (pos + width) (v :: bound)
           | `Skip -> go (i + 1) (pos + width) bound)
   in

@@ -38,41 +38,22 @@ let identifier s =
   else V.Con { tag = 1; name = "Word"; args = [| V.Str s |] }
 
 let version text =
-  match Sigils.version text with
+  match Sigils.version_parts text with
   | Error m -> Error m
-  | Ok () -> (
-      let without_build =
-        match String.index_opt text '+' with Some i -> String.sub text 0 i | None -> text
+  | Ok (major, minor, patch, pre) ->
+      let pre =
+        match pre with
+        | Some s ->
+            let ids = Array.of_list (List.map identifier (String.split_on_char '.' s)) in
+            V.Con { tag = 0; name = "Pre"; args = [| V.list ids |] }
+        | None -> V.Con { tag = 1; name = "Release"; args = [||] }
       in
-      let core, pre =
-        match String.index_opt without_build '-' with
-        | Some i ->
-            ( String.sub without_build 0 i,
-              V.Con
-                {
-                  tag = 0;
-                  name = "Pre";
-                  args =
-                    [|
-                      V.list
-                        (Array.of_list
-                           (List.map identifier
-                              (String.split_on_char '.'
-                                 (String.sub without_build (i + 1)
-                                    (String.length without_build - i - 1)))));
-                    |];
-                } )
-        | None -> (without_build, V.Con { tag = 1; name = "Release"; args = [||] })
-      in
-      match List.map Int64.of_string_opt (String.split_on_char '.' core) with
-      | [ Some major; Some minor; Some patch ] ->
-          Ok
-            (V.Record
-               {
-                 type_name = "Version";
-                 fields = [| V.int64 major; V.int64 minor; V.int64 patch; pre; V.Str text |];
-               })
-      | _ -> Error (Printf.sprintf "`%s` has a number too large for an `Int`" text))
+      Ok
+        (V.Record
+           {
+             type_name = "Version";
+             fields = [| V.int64 major; V.int64 minor; V.int64 patch; pre; V.Str text |];
+           })
 
 let text_of = function
   | V.Record { type_name = "Url" | "UrlError" | "VersionError" | "DateError"; fields = [| Str s |] }

@@ -13,21 +13,10 @@ The M13 gate: the three CPU benchmarks print what `mori run` prints in bench.t.
   times: 12
   min_distance: 3
 
-And three corpus programs give their .out, built as run.
+The three M13 corpus programs also run in build-corpus.t.
 
-  $ for p in hello shapes game-of-life; do
-  >   cp ../../examples/$p.* .
-  >   test -f $p.in || touch $p.in
-  >   mori build --check-leaks $p.mori -o $p.bin || continue
-  >   ./$p.bin < $p.in > $p.got; echo "$p exited with $?"
-  >   cmp -s $p.out $p.got || diff $p.out $p.got
-  > done
-  hello exited with 0
-  shapes exited with 0
-  game-of-life exited with 0
-
-A built program crashes as it would run, with the place of the crash, though not yet the
-calls that led there.
+A built program crashes as it would run, with the place of the crash and the calls
+that led there.
 
   $ cat > crash.mori <<'MORI'
   > fn pick(_ xs: List[Int], _ i: Int) -> Int {
@@ -46,10 +35,11 @@ calls that led there.
   2
   crash: index 3 is out of bounds for a list of length 3
     at crash.mori:2:3 in pick(_:_:)
+    at crash.mori:5:10
   [101]
 
-Calls are not counted, as `mori run` counts them (D0073): a built program crashes when it
-overflows its stack of 1 GiB.
+Recursion that never ends hits D0073's limit. Consecutive calls from one place have
+one line, with their count.
 
   $ cat > deep.mori <<'MORI'
   > fn forever(_ n: Int) -> Int {
@@ -60,7 +50,9 @@ overflows its stack of 1 GiB.
   > MORI
   $ mori build --check-leaks deep.mori && ./deep
   before
-  crash: the stack overflowed
+  crash: the stack overflowed: more than 1000000 calls inside one another
+    at deep.mori:2:3 in forever(_:) (1000000 times)
+    at deep.mori:5:10
   [101]
 
 A program using something the backend lacks gets E0108 for each missing piece, at its
@@ -92,26 +84,6 @@ first use, and no binary. Reading the clock is reported once, as time.
   [1]
   $ test -e lacks || echo "no binary"
   no binary
-
-An unsupported binary pattern is reported separately from regexes.
-
-  $ cat > binary.mori <<'MORI'
-  > match "ab".to_utf8() {
-  >   <<first: u8, rest: bytes>> -> print("#{first}")
-  >   _ -> print("empty")
-  > }
-  > print(<<1, 2>>.to_hex())
-  > print("#{"forest" =~ /tree/}")
-  > let words = "forest".scan(/[a-z]+/)
-  > let replaced = "forest".replace(matches: /f/, with: { it.text() })
-  > MORI
-  $ mori build binary.mori > report 2>&1
-  [1]
-  $ grep -E '^error|first use' report
-  error[E0108]: `mori build` cannot compile binary literals and patterns yet
-    = note: this is the first use, which needs the primitive `Bytes.match`
-  error[E0108]: `mori build` cannot compile regexes yet
-    = note: this is the first use, which needs the primitive `=~`
 
 When the missing piece is in code the program did not write, the error points to where the
 program reached it: here the `derive` that asked for a method.
@@ -285,7 +257,8 @@ tagged, and the checked arithmetic crashes where the interpreter's does.
   -9223372036854775808 -9223372036854775808 true 0
   crash: integer overflow
     at ints.mori:13:17 in total(_:)
-  $ head -7 run.txt | diff - built.txt
+    at ints.mori:27:10
+  $ diff run.txt built.txt
 
 A list known to hold no block is copied and freed without counting its elements (D0095).
 Writing a block into one, here an `Int` beyond 63 bits, in place or into a shared copy, by

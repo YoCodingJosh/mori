@@ -88,13 +88,16 @@ Use `run` for a script or a program with `main`. Use `test` for files like
 The [examples guide](examples/README.md) explains the inputs and expected outputs.
 
 `build` uses the system's C compiler, `$CC` or `cc`. It supports user-defined types,
-numbers including `Decimal` and `BigInt`, text, bytes, lists, maps and ranges. For features
-such as regexes, binary patterns and actors, use `run`. [E0108](docs/errors/E0108.md)
+numbers including `Decimal` and `BigInt`, text, bytes, lists, maps and ranges. You can
+also build scripts that use regexes, binary patterns, JSON, files and the environment.
+For time, networking, actors and `Mori.eval`, use `run`. [E0108](docs/errors/E0108.md)
 points to the first use of each unsupported feature.
 
 ```sh
 dune exec mori -- build bench/fibonacci.mori -o fibonacci
 ./fibonacci 37
+dune exec mori -- build examples/frame-parser.mori -o frame-parser
+./frame-parser < examples/frame-parser.in
 ```
 
 ## Simulating concurrent tests

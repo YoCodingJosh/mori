@@ -2273,7 +2273,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0098 · Powers of sized integers and Decimals
 
-- **Status** proposed (awaiting Josh)
+- **Status** accepted (Josh approved at the M15 gate)
 - **Context** D0045 reserves `**` for numbers. The checker accepted `"x" ** 2` and
   both runtimes failed internally on `let x: UInt8 = 3 ** 5` and `1.20d ** 2`.
   D0072 specifies the places of a product but leaves powers implicit.
@@ -2290,7 +2290,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0099 · Which equal key a map keeps
 
-- **Status** proposed (awaiting Josh)
+- **Status** accepted (Josh approved at the M15 gate)
 - **Context** `1.0d` and `1.00d` are equal keys (D0072), but they print with
   different numbers of places. Native `group_by` kept the first representation
   while the interpreter and ordinary assignment kept the last.
@@ -2301,3 +2301,57 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences** A group formed from `[1.0d, 3.0d, 1.00d]` by identity has keys
   `[1.00d, 3.0d]`. The choice affects iteration and display. Map equality and
   lookup still compare keys by value (D0071).
+
+## D0100 · A compiled program for each regex literal
+
+- **Status** accepted (Josh approved at the M15 gate)
+- **Context** A native program needs the same matches and named captures as the
+  interpreter's `re` library. M15 calls for compilation at build time. Generating a
+  separate C matcher for each pattern duplicates the matching logic, and a backtracking
+  implementation can take exponential time on a failed search.
+- **Decision**
+  - `lib/native/regex_prog.ml` compiles a literal to instructions for a Pike VM.
+    Generated C holds static arrays of instructions, byte sets and capture names.
+    `runtime/rt_regex.c` executes them. The binary parses no patterns and links no
+    regex library.
+  - `lib/core/regex_bytes.ml` translates scalar values and character classes for both
+    tiers. A range splits at UTF-8 width boundaries and around the surrogate gap.
+    Consecutive characters with the same leading bytes share a prefix, so even
+    `[\u{80}-\u{10ffff}]` takes few instructions. For a negated class we subtract
+    excluded scalar ranges before translating the remaining ranges to UTF-8.
+  - Both tiers keep `re`'s byte sets, case folding and anchors. For example, `\w` treats
+    Latin-1 letters as word bytes, so it can take part of a UTF-8 character. The `i`
+    flag folds ASCII and Latin-1 letters before set subtraction. Without `m`, `$`
+    can also match just before a final newline.
+  - The VM keeps threads in priority order, with at most one waiting at each read
+    or match instruction. Each thread follows its own splits, saves, assertions and
+    loop exits to reach those instructions. This gives leftmost-first matches and
+    linear search time in the input length for a fixed pattern.
+  - As in `re`, adjacent alternatives that start alike share their start. An empty
+    iteration of an unbounded repetition cannot loop again. A greedy loop tries
+    ways to take text first, then exits with the captures of the first empty
+    iteration. A lazy loop tries to exit first. After an empty match, `find_all`,
+    `scan` and `replace(matches:with:)` advance by one byte.
+- **Consequences** A negated class now excludes its non-ASCII items in both tiers.
+  Previously `[^é]` raised an exception in the interpreter, and `[^aé]` ignored
+  `é`. A named group inside `{0}` remains available as an optional capture that
+  is always `None`, even though `re` drops the group. The native tests exercise
+  these cases and compare the two matchers.
+
+## D0101 · Native crash traces
+
+- **Status** accepted (Josh approved at the M15 gate)
+- **Context** D0094 printed the innermost source location. M15 asks for D0073's
+  full trace, including calls through closures and built-ins. C stack frames can
+  disappear during optimization and do not describe calls in Mori source.
+- **Decision** Generated code pushes a pointer to the source location just before
+  each call and restores the previous depth on return. A primitive that calls
+  Mori keeps its site for the callback. A self tail call jumps within the current
+  frame. The runtime's call to `main` counts toward depth but has no source line.
+  The stack holds up to one million calls, plus one slot for the crash itself.
+  Repeated locations print once with a count. Above 24 distinct runs of locations,
+  the report keeps the first 16 and last four with the omitted count between them.
+- **Consequences** The single-process runtime reserves about 8 MB of address space
+  for the pointers and touches pages as the stack grows. D0094's guard page remains
+  a fallback. Exceptionally large C frames can exhaust the 1 GiB stack before the
+  call limit, in which case the runtime reports stack overflow without a trace.

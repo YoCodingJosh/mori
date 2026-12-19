@@ -12,6 +12,15 @@ int mori_argc(void);
 char **mori_argv(void);
 void mori_random_seed(void);
 
+/* A unary constructor takes ownership of its field. In Result, Ok is first. */
+static inline mv mori_con1(uint16_t tag, mv x) {
+  mv v = mori_make(MK_CON, tag, 1);
+  MORI_FIELDS(v)[0] = x;
+  return v;
+}
+static inline mv mori_ok(mv x) { return mori_con1(0, x); }
+static inline mv mori_err(mv x) { return mori_con1(1, x); }
+
 /* A string's text, or the text a crash shows for a value that should have been one. */
 static inline const char *mori_text(mv s) { return MORI_STRING(s)->data; }
 static inline size_t mori_text_len(mv s) { return MORI_STRING(s)->len; }
@@ -64,6 +73,8 @@ mv mori_number_pow(mv a, int64_t n, const char *site);
 int mori_number_compare(mv a, mv b);
 uint64_t mori_number_hash(mv v);
 mv mori_number_show(mv v);
+mv mori_number_parse(const char *t, size_t n, uint8_t kind, int shift);
+bool mori_sized_fits(uint8_t which, int64_t n);
 
 /* Text for an Int or a Float, as `show` writes it. */
 mv mori_show_int(mv n);

@@ -59,7 +59,7 @@ let numeric gs =
   else if List.mem Unknown gs then Unknown
   else Known Boxed
 
-let comparisons = [ "=="; "!="; "<"; "<="; ">"; ">="; "not" ]
+let comparisons = [ "=="; "!="; "<"; "<="; ">"; ">="; "not"; "=~" ]
 
 (* Primitives whose result is an `Int` whatever their operands: counts, positions, and a
    sized integer widened. *)
@@ -68,6 +68,7 @@ let counts =
     "List.length()";
     "String.length()";
     "Bytes.length()";
+    "Match.start()";
     "List.count(_:)";
     "List[Int].sum()";
     "iter.succ";
@@ -97,9 +98,9 @@ let expr ctx guess (e : Nir.expr) =
   match e with
   | Lit (Int _) -> Known Nir.Int
   | Lit (Bool _ | Unit) -> Known Immediate
-  | Lit (Sized _ | Float _ | Decimal _ | Big _ | String _) -> Known Boxed
+  | Lit (Sized _ | Float _ | Decimal _ | Big _ | String _ | Regex _ | Binary _) -> Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
-  | Call { fn; args = _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
+  | Call { fn; _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
       Known Boxed
   | Reset _ | Reuse _ -> Ice.fail "Rep.expr: reuse comes after this pass"

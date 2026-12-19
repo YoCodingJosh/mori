@@ -25,6 +25,7 @@ type ctx = {
   statics : Buffer.t;  (** literals, sites and globals *)
   mutable next_static : int;
   sites : (string, string) Hashtbl.t;  (** each crash site's C name *)
+  runtime_entry : int option;  (** the runtime's call of a module's main, omitted from traces *)
   fns : (int, Nir.fn) Hashtbl.t;
   values : (int, unit) Hashtbl.t;  (** the functions used as values *)
   globals : (int, Nir.global) Hashtbl.t;
@@ -138,6 +139,91 @@ let big_block block kind (n : Z.t) places =
         (if Z.sign n < 0 then 1 else 0)
         (match ls with [] -> "0" | _ -> String.concat ", " (List.map (fun l -> l ^ "u") ls)))
 
+(* Binary layouts (rt_bytes.c). Replace the segment index in bytes(@i) with its
+   index in the result tuple. Only bindings then need to be kept while matching. *)
+let binary_block block spec pattern =
+  let open Mori_core.Binary_spec in
+  let parts = segments spec in
+  let bound = Array.make (List.length parts) (-1) and count = ref 0 in
+  let segment i text =
+    let k, action = if pattern then split text else (text, `Put) in
+    let action, arg =
+      match action with
+      | `Put -> ("B_PUT", 0L)
+      | `Skip -> ("B_SKIP", 0L)
+      | `Equal n -> ("B_EQUAL", integer n)
+      | `Bind ->
+          bound.(i) <- !count;
+          incr count;
+          ("B_BIND", 0L)
+    in
+    let tag, width, signed, be, arg =
+      match kind k with
+      | Integer k -> ("B_INT", k.bits / 8, k.signed, k.big_endian, arg)
+      | Rest -> ("B_REST", 0, false, false, 0L)
+      | Count n -> ("B_COUNT", 0, false, false, n)
+      | Count_of j ->
+          if j >= i || bound.(j) < 0 then
+            Ice.fail "Emit.binary_block: segment %d cannot supply a byte count" j;
+          ("B_BOUND", 0, false, false, Int64.of_int bound.(j))
+    in
+    Printf.sprintf "{%s, %s, %d, %b, %b, UINT64_C(0x%Lx)}" tag action width signed be arg
+  in
+  let data = match List.mapi segment parts with [] -> "{0}" | xs -> String.concat ", " xs in
+  block (fun name ->
+      Printf.sprintf
+        "static const mori_segment %s_parts[] = {%s};\n\
+         static mori_layout %s = {{0, MK_LAYOUT, 0, 0, %d, 0}, %s_parts, %d};"
+        name data name (List.length parts) name !count)
+
+(* A regex literal's program (rt_regex.c), as the static arrays it points to and the
+   mori_regex itself. *)
+let regex_block block pattern flags =
+  let p = Regex_prog.compile pattern flags in
+  let check : Regex_prog.assertion -> string = function
+    | Bol -> "R_BOL"
+    | Eol -> "R_EOL"
+    | Bos -> "R_BOS"
+    | Leol -> "R_LEOL"
+    | Bow -> "R_BOW"
+    | Eow -> "R_EOW"
+    | Not_bound -> "R_NOT_BOUND"
+  in
+  let inst : Regex_prog.inst -> string = function
+    | Byte c -> Printf.sprintf "{R_BYTE, %d, 0}" c
+    | Set_at i -> Printf.sprintf "{R_SET, %d, 0}" i
+    | Split (x, y) -> Printf.sprintf "{R_SPLIT, %d, %d}" x y
+    | Jump x -> Printf.sprintf "{R_JUMP, %d, 0}" x
+    | Save n -> Printf.sprintf "{R_SAVE, %d, 0}" n
+    | Check a -> Printf.sprintf "{R_CHECK, %s, 0}" (check a)
+    | Loop { greedy; id; exit } ->
+        Printf.sprintf "{%s, %d, %d}" (if greedy then "R_LOOP" else "R_LOOP_LAZY") id exit
+    | Loop_end { id; start } -> Printf.sprintf "{R_LOOP_END, %d, %d}" id start
+    | Match -> "{R_MATCH, 0, 0}"
+  in
+  let set s =
+    "{"
+    ^ String.concat ", " (List.init 32 (fun i -> string_of_int (Char.code (Bytes.get s i))))
+    ^ "}"
+  in
+  (* C has no empty arrays: an unused element stands in. *)
+  let array = function [] -> "{0}" | xs -> "{" ^ String.concat ", " xs ^ "}" in
+  block (fun name ->
+      Printf.sprintf
+        "static const mori_rinst %s_code[] = %s;\n\
+         static const uint8_t %s_sets[][32] = %s;\n\
+         static const char *const %s_names[] = %s;\n\
+         static mori_regex %s = {{0, MK_REGEX, 0, 0, 0, 0}, %s_code, %s_sets, %s_names, %s, %d, \
+         %d, %d, %d};"
+        name
+        (array (Array.to_list (Array.map inst p.code)))
+        name
+        (array (List.map set p.sets))
+        name
+        (array (List.map c_string p.names))
+        name name name name (c_string p.source) (String.length p.source) (Array.length p.code)
+        p.groups p.loops)
+
 (* A literal's value as a C expression, defining a static block for it when it needs one. *)
 let lit ctx (l : Nir.lit) =
   let block decl =
@@ -176,6 +262,8 @@ let lit ctx (l : Nir.lit) =
       let units, places = decimal_parts text in
       big_block block "MK_DECIMAL" units places
   | Big digits -> big_block block "MK_BIG" (Z.of_string digits) 0
+  | Binary { spec; pattern } -> binary_block block spec pattern
+  | Regex { pattern; flags } -> regex_block block pattern flags
 
 (** {1 Reps} *)
 
@@ -483,7 +571,7 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   | Update { target; index; value } ->
       assign ctx x
         (Owned (Printf.sprintf "mori_update(%s, %d, %s)" (var target) index (boxed ctx value)))
-  | Call { fn; args = vs } ->
+  | Call { fn; args = vs; _ } ->
       let g = find_fn ctx fn in
       if List.length g.params <> List.length vs then
         Ice.fail "Emit.expr: a call to f%d with the wrong number of arguments" fn;
@@ -512,7 +600,7 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
         List.iter (fun (t, _) -> pr ctx "  mori_drop(%s);\n" t) temps;
         pr ctx "  }\n"
       end
-  | Apply { closure; args = vs } ->
+  | Apply { closure; args = vs; _ } ->
       let types = String.concat ", " (List.init (List.length vs + 1) (fun _ -> "mv")) in
       assign ctx x
         (Owned
@@ -527,7 +615,9 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   | Prim { prim; args = vs; site = at } -> (
       match unboxed ctx x prim vs at with
       | Some v -> assign ctx x v
-      | None -> generic ctx x prim vs at)
+      | None ->
+          (* A primitive that calls Mori already has its site on the trace. *)
+          generic ctx x prim vs (if prim.callback then None else at))
   | Global g ->
       let name = (Hashtbl.find ctx.globals g).gname in
       (* Borrowed (Rc): the global's cell holds its value until the program ends. *)
@@ -537,6 +627,26 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       match f.self with
       | Some s -> assign ctx x (Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%d]" (var s) (i + 1)))
       | None -> Ice.fail "Emit.expr: a captured value outside a closure's code")
+
+(* Keep each call's site while it runs. A callback from a primitive such as List.map is
+   called from the map's site. Arguments are already evaluated, so a crash in one cannot
+   name a call it never made. A self tail call is a jump and leaves the trace alone. *)
+let traced_expr ctx (f : Nir.fn) x (e : Nir.expr) =
+  let at =
+    match e with
+    | Call { site; _ } | Prim { prim = { callback = true; _ }; site; _ } -> site
+    | Apply { site; _ } -> Some site
+    | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _
+    | Reset _ | Reuse _ ->
+        None
+  in
+  match at with
+  | None -> expr ctx f x e
+  | Some _ ->
+      let at = if ctx.runtime_entry = Some f.index then None else at in
+      pr ctx "  {\n  unsigned depth = mori_enter(%s);\n" (site ctx at);
+      expr ctx f x e;
+      pr ctx "  mori_leave(depth);\n  }\n"
 
 (* The variables a body binds, each once, for the function's declarations. *)
 let rec bound acc (b : Nir.body) =
@@ -596,6 +706,7 @@ let lit_test ctx scrutinee (l : Nir.lit) =
   | Unit -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Int _ | Sized _ | Float _ | Decimal _ | Big _ | String _ ->
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
+  | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
 
 let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   let recur = body ctx f targets copy in
@@ -603,10 +714,10 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   | Let (x, e, rest) ->
       (match copy with
       | General p ->
-          expr ctx f x e;
+          traced_expr ctx f x e;
           if Nir.Vars.mem x.id p.unchecked && leaves ctx e then pr ctx " A%d:;\n" x.id
-      | Fast p -> if not (fast ctx p x e) then expr ctx f x e
-      | Plain -> expr ctx f x e);
+      | Fast p -> if not (fast ctx p x e) then traced_expr ctx f x e
+      | Plain -> traced_expr ctx f x e);
       recur rest
   | Join { label; body = first; handler; params = _ } -> (
       recur first;
@@ -719,6 +830,7 @@ let program ~file (p : Nir.program) =
       statics = Buffer.create 4096;
       next_static = 0;
       sites = Hashtbl.create 64;
+      runtime_entry = (if p.runs_main then Some p.entry else None);
       fns = Hashtbl.create 64;
       values = Hashtbl.create 8;
       globals = Hashtbl.create 16;

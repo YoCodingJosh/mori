@@ -34,8 +34,8 @@ jobs:
       # The M5 gate: every corpus program resolves cleanly.
       - run: opam exec -- dune exec mori -- check examples/*.mori examples/lib/*.mori
 
-      # The M13 gate: built programs free every block, and AddressSanitizer and UBSan report
+      # The M13 and M15 gates: built programs free every block, and AddressSanitizer and UBSan report
       # nothing. The build tests depend on CFLAGS, so this runs them again with them (D0094).
-      - run: opam exec -- dune build @test/cram/build @test/cram/build-text @test/cram/build-maps @test/cram/build-numbers
+      - run: opam exec -- dune build @test/cram/native
         env:
           CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer

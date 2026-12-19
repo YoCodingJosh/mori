@@ -107,3 +107,113 @@ mv mori_p_sized_wrapping_add(mv a, mv b) {
   uint8_t which = MORI_BLOCK(a)->aux;
   return mori_sized_new(which, wrap(which, n));
 }
+
+/* {1 Binary literals and patterns (D0030)}
+
+   Each layout is static. The compiler has already read the segment kinds, integer
+   literals, and references to preceding bindings (Emit.binary_block). */
+
+/* Check the sign and magnitude before taking the low bits. A positive UInt64 and
+   a negative Int can have identical bits, and a BigInt may have more than 64. */
+static uint64_t segment_bits(mv value, const mori_segment *s, const char *site) {
+  bool negative;
+  uint64_t magnitude;
+  if (mori_is_ptr(value) && MORI_BLOCK(value)->kind == MK_BIG) {
+    const mori_big *b = (const mori_big *)(uintptr_t)value;
+    if (b->h.n > 2) goto overflow;
+    negative = b->negative;
+    magnitude = b->h.n ? b->limbs[0] : 0;
+    if (b->h.n == 2) magnitude |= (uint64_t)b->limbs[1] << 32;
+  } else {
+    int64_t n = raw(value);
+    negative = n < 0 && !(is_sized(value) && MORI_BLOCK(value)->aux == MS_U64);
+    magnitude = negative ? 0 - (uint64_t)n : (uint64_t)n;
+  }
+  unsigned bits = 8 * s->width;
+  if (s->is_signed) {
+    uint64_t half = UINT64_C(1) << (bits - 1);
+    if (negative ? magnitude > half : magnitude >= half) goto overflow;
+  } else if (negative || (bits < 64 && magnitude >= (UINT64_C(1) << bits))) {
+    goto overflow;
+  }
+  return negative ? 0 - magnitude : magnitude;
+
+overflow:
+  mori_crash(site, "%s does not fit in %s%u%s segment", mori_text(mori_p_show(value)),
+             s->is_signed ? "an i" : "a u", 8u * s->width,
+             s->width == 1 ? "" : s->big_endian ? "be" : "le");
+}
+
+/* Offset of byte i, counting from the least significant. */
+static unsigned byte_at(const mori_segment *s, unsigned i) {
+  return s->big_endian ? s->width - 1 - i : i;
+}
+
+mv mori_p_bytes_build(uint32_t n, const mv *args, const char *site) {
+  const mori_layout *layout = (const mori_layout *)(uintptr_t)args[0];
+  mori_buffer b = {0};
+  for (uint32_t i = 1; i < n; i++) {
+    const mori_segment *s = &layout->segments[i - 1];
+    if (s->kind == B_INT) {
+      uint64_t bits = segment_bits(args[i], s, site);
+      char bytes[8];
+      for (unsigned j = 0; j < s->width; j++)
+        bytes[byte_at(s, j)] = (char)(bits >> (8 * j));
+      mori_buffer_add(&b, bytes, s->width);
+    } else {
+      mori_buffer_text(&b, args[i]);
+    }
+  }
+  mv result = mori_buffer_string(&b);
+  MORI_BLOCK(result)->kind = MK_BYTES;
+  return result;
+}
+
+static mv bind_integer(const mori_segment *s, uint64_t bits) {
+  if (s->is_signed && s->width == 8) return mori_int((int64_t)bits);
+  static const uint8_t signed_types[] = {[1] = MS_I8, [2] = MS_I16, [4] = MS_I32};
+  static const uint8_t unsigned_types[] = {[1] = MS_U8, [2] = MS_U16, [4] = MS_U32, [8] = MS_U64};
+  uint8_t type = (s->is_signed ? signed_types : unsigned_types)[s->width];
+  return mori_sized_new(type, (int64_t)bits);
+}
+
+mv mori_p_bytes_match(mv bytes, mv spec) {
+  const mori_layout *layout = (const mori_layout *)(uintptr_t)spec;
+  const char *p = mori_text(bytes);
+  size_t left = mori_text_len(bytes);
+  mv tuple = mori_make(MK_TUPLE, 0, layout->bindings);
+  mv *fields = MORI_FIELDS(tuple);
+  uint32_t bound = 0;
+  for (uint32_t i = 0; i < layout->h.n; i++) {
+    const mori_segment *s = &layout->segments[i];
+    uint64_t width = s->width;
+    switch ((enum mori_segment_kind)s->kind) {
+    case B_INT: break;
+    case B_REST: width = left; break;
+    case B_COUNT: width = s->arg; break;
+    case B_BOUND: width = (uint64_t)raw(fields[s->arg]); break;
+    }
+    /* Negative lengths and UInt64s past Int.max both exceed the remaining input. */
+    if (width > left) goto mismatch;
+    if (s->kind == B_INT && s->action != B_SKIP) {
+      uint64_t bits = 0;
+      for (unsigned j = 0; j < s->width; j++)
+        bits |= (uint64_t)(uint8_t)p[byte_at(s, j)] << (8 * j);
+      unsigned size = 8 * s->width;
+      if (s->is_signed && size < 64 && (bits >> (size - 1))) bits |= UINT64_MAX << size;
+      if (s->action == B_EQUAL && bits != s->arg) goto mismatch;
+      if (s->action == B_BIND) fields[bound++] = bind_integer(s, bits);
+    } else if (s->action == B_BIND) {
+      fields[bound++] = mori_bytes_new(p, width);
+    }
+    p += width;
+    left -= width;
+  }
+  if (left == 0) return mori_some(tuple);
+
+mismatch:
+  /* Only the fields bound before the first mismatch hold references. */
+  MORI_BLOCK(tuple)->n = bound;
+  mori_drop(tuple);
+  return mori_none();
+}

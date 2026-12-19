@@ -74,7 +74,9 @@ and exit_reason = Crashed of string | Stopped
 and regex = {
   re : Re.re;
   source : string;  (** as written, flags included: [/a+/i] *)
-  names : (string * int) list;  (** each capture's group number *)
+  names : (string * int option) list;
+      (** each capture, in the order the groups open, with its group number; [None] when `re`
+          dropped the group, as it drops one inside [{0}], so it never takes text *)
 }
 
 and map = { entries : (t * t) option Pvec.t; index : (t, int) Ptree.t; size : int }

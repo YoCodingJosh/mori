@@ -1,0 +1,39 @@
+The M15 gate covers the 16 single-process executables, including M13's hello, shapes
+and game-of-life. Give both tiers the same input and arguments, an empty environment
+and separate fresh directories (examples/README.md). Compare stdout, since calc uses
+dbg. A leaked block makes the executable fail even if its output is right.
+
+  $ ex=$(cd ../../examples && pwd)
+  $ mori=$(command -v mori)
+  $ check() {
+  >   name=$1
+  >   set --
+  >   if [ -f "$ex/$name.args" ]; then
+  >     while IFS= read -r a; do set -- "$@" "$a"; done < "$ex/$name.args"
+  >   fi
+  >   input=/dev/null
+  >   if [ -f "$ex/$name.in" ]; then input="$ex/$name.in"; fi
+  >   mkdir "$name.run" "$name.built" || return 1
+  >   "$mori" build --check-leaks "$ex/$name.mori" -o "$name.bin" || return 1
+  >   (cd "$name.run" && env -i "$mori" run "$ex/$name.mori" "$@") < "$input" > run.txt 2> run.err ||
+  >     { cat run.err; return 1; }
+  >   (cd "$name.built" && env -i "../$name.bin" "$@") < "$input" > built.txt 2> built.err ||
+  >     { cat built.err; return 1; }
+  >   diff "$ex/$name.out" run.txt && diff run.txt built.txt
+  > }
+  $ check hello
+  $ check grep-lite
+  $ check word-count
+  $ check calc
+  $ check bank-transfer
+  $ check config-loader
+  $ check inventory
+  $ check json-pretty
+  $ check shapes
+  $ check csv-to-json
+  $ check frame-parser
+  $ check todo-cli
+  $ check log-analyzer
+  $ check markdown-lite
+  $ check game-of-life
+  $ check string-ext

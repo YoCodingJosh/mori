@@ -353,9 +353,9 @@ static mv text_of(mv v) {
 
 mv mori_number_show(mv v) { return text_of(v); }
 
-/* Reads `-12.50` or `7`, with underscores allowed between digits as a literal writes them,
-   keeping the places written, as Decimal.of_string; 0 when the text is not one. */
-static mv decimal_of_text(const char *t, size_t n) {
+/* Reads `-12.50` or `7`, keeping the places written, as Decimal.of_string; 0 when
+   the text is not a number. A Decimal's JSON exponent shifts the point (D0090). */
+mv mori_number_parse(const char *t, size_t n, uint8_t kind, int shift) {
   char *clean = mori_grow(NULL, n + 1);
   size_t len = 0;
   for (size_t i = 0; i < n; i++)
@@ -370,7 +370,7 @@ static mv decimal_of_text(const char *t, size_t n) {
   while (i < len && clean[i] >= '0' && clean[i] <= '9') i++;
   size_t whole_len = i - whole;
   size_t frac = i, frac_len = 0;
-  bool point = i < len && clean[i] == '.';
+  bool point = kind == MK_DECIMAL && i < len && clean[i] == '.';
   if (point) {
     frac = ++i;
     while (i < len && clean[i] >= '0' && clean[i] <= '9') i++;
@@ -382,7 +382,15 @@ static mv decimal_of_text(const char *t, size_t n) {
     for (size_t k = 0; k < frac_len; k++) mag_mul_add(&u, 10, (uint32_t)(clean[frac + k] - '0'));
     trim(&u);
     u.neg = negative && u.n > 0;
-    r = make_decimal(u, (int32_t)frac_len);
+    int64_t places = (int64_t)frac_len - shift;
+    if (places < 0) {
+      big scaled = big_scale(u, -places);
+      big_free(&u);
+      u = scaled;
+      places = 0;
+    }
+    if (places > INT32_MAX) mori_crash(NULL, "out of memory");
+    r = make(u, kind, (int32_t)places);
   }
   free(clean);
   return r;
@@ -611,7 +619,7 @@ mv mori_p_string_to_decimal(mv s) {
   size_t from = 0, to = mori_text_len(s);
   while (from < to && (t[from] == ' ' || t[from] == '\t' || t[from] == '\n' || t[from] == '\r' || t[from] == '\f')) from++;
   while (to > from && (t[to - 1] == ' ' || t[to - 1] == '\t' || t[to - 1] == '\n' || t[to - 1] == '\r' || t[to - 1] == '\f')) to--;
-  mv d = decimal_of_text(t + from, to - from);
+  mv d = mori_number_parse(t + from, to - from, MK_DECIMAL, 0);
   return d == 0 ? mori_none() : mori_some(d);
 }
 

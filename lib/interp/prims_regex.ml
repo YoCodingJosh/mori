@@ -63,15 +63,14 @@ let entries : entry list =
            match find r (V.to_string s) with
            | None -> V.none
            | Some groups ->
-               let names = List.sort (fun (_, a) (_, b) -> Int.compare a b) r.names in
                V.some
                  (V.Tuple
                     (Array.of_list
                        (List.mapi
                           (fun i (_, n) ->
-                            let text = Re.Group.get_opt groups n in
+                            let text = Regex_rt.group_text groups n in
                             if i < String.length optional && optional.[i] = '1' then
                               V.of_option (Option.map str text)
                             else str (Option.value text ~default:""))
-                          names)))));
+                          r.names)))));
   ]

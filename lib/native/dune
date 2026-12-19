@@ -3,4 +3,4 @@
 
 (library
  (name mori_native)
- (libraries mori_core mori_types mori_resolve mori_diag zarith))
+ (libraries mori_syntax mori_core mori_types mori_resolve mori_diag zarith))

@@ -49,7 +49,7 @@ let consumed ~borrows (e : Nir.expr) =
   in
   (match e with
   | Make { args; _ } -> List.iter consume args
-  | Call { fn; args } -> List.iteri (fun i v -> if not (borrows fn i) then consume v) args
+  | Call { fn; args; _ } -> List.iteri (fun i v -> if not (borrows fn i) then consume v) args
   | Update { target; value; _ } -> List.iter consume [ target; value ]
   | Apply { args; _ } -> List.iter consume args
   | Closure { captured; _ } -> List.iter consume captured

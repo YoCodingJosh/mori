@@ -51,7 +51,30 @@ mv mori_p_stdio_read_all(mv stdio);
 mv mori_p_dbg(mv dict, mv value, mv where);
 mv mori_p_tuple_show(uint32_t n, const mv *args);
 
+/* Environment variables and directory handles (rt_io.c). */
+mv mori_p_vars_get(mv vars, mv name);
+mv mori_p_fs_dir(mv fs, mv path);
+mv mori_p_dir_read_only(mv dir);
+mv mori_p_dir_read(mv dir, mv name);
+mv mori_p_dir_create(mv dir);
+mv mori_p_dir_write(mv dir, mv name, mv text);
+
+/* Prelude types with sigils (rt_sigils.c). */
+mv mori_p_url_literal(mv text);
+mv mori_p_version_literal(mv text);
+mv mori_p_date_literal(mv text);
+mv mori_p_url_parse(mv text);
+mv mori_p_version_parse(mv text);
+mv mori_p_date_parse(mv text);
+mv mori_p_sigil_show(mv value);
+mv mori_p_sigil_to_json(mv value);
+mv mori_p_url_from_json(mv value);
+mv mori_p_version_from_json(mv value);
+mv mori_p_date_from_json(mv value);
+
 /* Bytes and sized integers (rt_bytes.c). */
+mv mori_p_bytes_build(uint32_t n, const mv *args, const char *site);
+mv mori_p_bytes_match(mv bytes, mv layout);
 mv mori_p_bytes_length(mv b);
 mv mori_p_bytes_take(mv b, mv count);
 mv mori_p_bytes_to_hex(mv b);
@@ -108,6 +131,19 @@ mv mori_p_decimal_to_fixed(mv d, mv places, const char *site);
 mv mori_p_string_to_decimal(mv s);
 mv mori_p_list_sum_decimal(mv xs);
 
+/* Regexes and matches (rt_regex.c). */
+mv mori_p_regex_show(mv r);
+mv mori_p_regex_matches(mv text, mv r);
+mv mori_p_regex_find(mv r, mv text);
+mv mori_p_regex_find_all(mv r, mv text);
+mv mori_p_regex_match_pattern(mv r, mv text, mv optional);
+mv mori_p_match_text(mv match);
+mv mori_p_match_start(mv match);
+mv mori_p_match_capture(mv match, mv name);
+mv mori_p_match_optional_capture(mv match, mv name);
+mv mori_p_string_scan(mv text, mv r);
+mv mori_p_string_replace_matches(mv text, mv r, mv f);
+
 /* Maps (rt_map.c). */
 mv mori_p_map_of(uint32_t n, const mv *kvs);
 mv mori_p_map_index(mv m, mv k, const char *site);
@@ -121,5 +157,54 @@ mv mori_p_map_entries(mv m);
 mv mori_p_map_remove(mv m, mv k);
 mv mori_p_map_show(mv kdict, mv vdict, mv m);
 mv mori_p_list_group_by(mv dict, mv xs, mv key);
+
+/* JSON and the Json and JsonKey dictionaries (rt_json.c, rt_json_parse.c). */
+mv mori_p_json_parse(mv text);
+mv mori_p_json_encode(mv dict, mv value);
+mv mori_p_json_decode(mv dict, mv text);
+mv mori_p_json_from_value(mv dict, mv value);
+mv mori_p_json_error_show(mv e);
+mv mori_p_json_object(uint32_t n, const mv *kvs);
+mv mori_p_json_record(mv v, mv fields, mv make);
+mv mori_p_json_variant(mv name, mv parts);
+mv mori_p_json_variant_of(mv v, mv specs);
+mv mori_p_bool_to_json(mv b);
+mv mori_p_bool_from_json(mv v);
+mv mori_p_string_to_json(mv s);
+mv mori_p_string_from_json(mv v);
+mv mori_p_string_from_json_key(mv s);
+mv mori_p_float_to_json(mv f);
+mv mori_p_float_from_json(mv v);
+mv mori_p_int_to_json(mv n);
+mv mori_p_number_to_json(mv v);
+mv mori_p_decimal_from_json(mv v);
+mv mori_p_bigint_from_json(mv v);
+mv mori_p_int_from_json(mv v);
+mv mori_p_int8_from_json(mv v);
+mv mori_p_int16_from_json(mv v);
+mv mori_p_int32_from_json(mv v);
+mv mori_p_int64_from_json(mv v);
+mv mori_p_uint8_from_json(mv v);
+mv mori_p_uint16_from_json(mv v);
+mv mori_p_uint32_from_json(mv v);
+mv mori_p_uint64_from_json(mv v);
+mv mori_p_bigint_from_json_key(mv s);
+mv mori_p_int_from_json_key(mv s);
+mv mori_p_int8_from_json_key(mv s);
+mv mori_p_int16_from_json_key(mv s);
+mv mori_p_int32_from_json_key(mv s);
+mv mori_p_int64_from_json_key(mv s);
+mv mori_p_uint8_from_json_key(mv s);
+mv mori_p_uint16_from_json_key(mv s);
+mv mori_p_uint32_from_json_key(mv s);
+mv mori_p_uint64_from_json_key(mv s);
+mv mori_p_option_to_json(mv dict, mv o);
+mv mori_p_option_from_json(mv dict, mv v);
+mv mori_p_list_to_json(mv dict, mv xs);
+mv mori_p_list_from_json(mv dict, mv v);
+mv mori_p_tuple_to_json(uint32_t n, const mv *args);
+mv mori_p_tuple_from_json(uint32_t n, const mv *args);
+mv mori_p_map_to_json(mv kd, mv vd, mv map);
+mv mori_p_map_from_json(mv kd, mv vd, mv v);
 
 #endif

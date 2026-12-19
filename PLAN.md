@@ -537,6 +537,14 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** every corpus program with one process gives its `.out` built as run.
 
+**Passed locally, pending CI.** Josh approved D0098–D0101 at the M15 gate.
+
+- [build-corpus.t](test/cram/build-corpus.t) compares the 16 single-process executables with `mori run` and their `.out` files, with leak checks on. The two libraries stay on `mori test`. The scope settled at M13 leaves zlib-crc for M16, actors and HTTP for M17 and M18, and plugin-sandbox on the interpreter.
+- The C runtime now covers the prelude operations above, the date, URL and version sigils, and binary literals and patterns. A binary layout records a length bound earlier in the pattern by its position in the result tuple. JSON decoding keeps the original number text for exact conversions (D0090).
+- D0098 specifies powers of sized integers and Decimals. D0099 settles how maps handle equal keys. They keep the first position and the last key.
+- The compiler translates regexes to static instructions for the C runtime (D0100). Both tiers use the same translation of UTF-8 classes. The native runtime keeps source locations on a call stack to print D0073 traces (D0101).
+- `dune build @test/cram/native` runs the native suite. CI repeats it with AddressSanitizer and UBSan.
+
 ### M16 · FFI and release builds
 
 - `extern "C"` and `unsafe` as D0054 settles them: the C types, `Ptr[T]`, `bytes.ptr()`, and linking each `from` library. `mori run` on a program with `extern` says it needs `mori build`.
