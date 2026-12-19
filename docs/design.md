@@ -448,9 +448,9 @@ These costs assume constant-time key comparison and hashing. A string or composi
 
 ### Scheduling and messages
 
-The interpreter runs actors on a single thread and uses OCaml's garbage collector. Calls and loop steps count toward the current process's time slice. Simulation uses a seeded scheduler and a simulated clock (D0081, D0083).
+The interpreter runs actors on a single thread and uses OCaml's garbage collector. Calls and loop steps count toward the current process's time slice, and a slice's end wakes the processes whose time has come, so a busy actor cannot starve the rest. Simulation uses a seeded scheduler and a simulated clock (D0081, D0083).
 
-Native actors are planned for M17 and M18. The design gives each actor its own heap. A message moves when the sender owns it uniquely and is copied otherwise. Large binaries can be shared through atomic reference counts. The planned scheduler uses work stealing with one scheduler thread per core and a separate pool for blocking FFI calls.
+Native actors run on one thread, each process on a stack of its own that the runtime switches to (D0107). Each actor owns its heap: a message moves when the sender owns it uniquely and is copied otherwise (D0108). Planned for M18: large binaries shared through atomic reference counts, and a scheduler that uses work stealing with one scheduler thread per core and a separate pool for blocking FFI calls.
 
 ### Compilation
 

@@ -2547,3 +2547,80 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   time. `pub extern "C" { ... }` parses and makes nothing public; whether it should export
   the C functions or be refused is left to a later record.
 
+
+## D0107 · Native processes run on stacks of their own
+
+- **Status:** proposed at the M17 gate. It settles M17's processes, stacks and switching.
+- **Context:** PLAN.md gives each process a stack with a guard page and a few instructions
+  of assembly to switch between them, so a process that waits parks and no function is
+  colored. It does not say how large a stack is, how the next process is chosen, or what
+  becomes of a handler's frames when its actor crashes.
+- **Decision:**
+  - The main process stays on the 1 GiB thread stack the runtime starts the program on
+    (D0073). Each life of an actor gets a stack of its own: 256 MiB reserved with
+    `MAP_NORESERVE` and a guard page below it, so only the pages it touches cost memory.
+    A deep recursion in an actor crashes at D0073's million calls, as the interpreter's
+    does, unless its frames are large enough to reach the guard page first, which reports
+    the same crash.
+  - `mori_switch` saves the callee-saved registers and the stack pointer and loads the next
+    process's, in assembly for x86-64 and arm64. A process that waits switches straight to
+    the next ready one, with no scheduler loop between, and an ended life's stack is freed
+    by the process that runs after it.
+  - The generated code counts a reduction at each function's entry and each loop step,
+    only in a program that spawns actors. After 2000, the processes whose time has come
+    wake, and the running one yields if another is ready, as the interpreter's slice does
+    (Proc.slice). Both tiers used to look only for processes already ready, so an actor
+    that never waited kept a sleeping process asleep for good, against the design's
+    promise that a busy actor cannot starve the rest; both now wake the sleepers first.
+  - Call deadlines, sleeps and a supervisor's 5 second window read the run's monotonic
+    clock, the time since the program started.
+  - On x86-64, a program with actors is compiled with `-fcf-protection=branch`, so its
+    binary is not marked as supporting shadow stacks. The kernel can then never turn them
+    on for it: a shadow stack would see `mori_switch` return on another stack and kill the
+    process. Upstream glibc leaves shadow stacks off unless asked, but a distribution can
+    turn them on for every marked binary.
+  - A crash in a handler abandons the handler's frames: the process switches away and never
+    returns to them. What only those frames held is never freed. A leak-checked build
+    excuses what such a process left (D0108), and under AddressSanitizer the run ends
+    without its leak check, since the C compiler may already have dropped a frame's
+    pointer to a value no later code reads.
+- **Consequences:** A thousand idle actors reserve 256 GiB of address space and use a few
+  pages each. A crash leaks what its handler's frames held, which a long-running program
+  with a supervisor restarting a child that keeps crashing would notice; unwinding the
+  frames, or giving each life an arena, is left for later. M18 moves processes between
+  threads, so the switch and its stacks carry over and only the choice of the next process
+  changes.
+
+## D0108 · Each actor owns its heap
+
+- **Status:** proposed at the M17 gate. It settles M17's "a message moves when the sender
+  holds it alone and is copied otherwise".
+- **Context:** Counts stay non-atomic only if no counted block is reachable from two
+  processes, so that M18 can run them on different threads. The design says a message
+  moves or is copied (design.md, Native actors), but not which values count as messages,
+  what crosses as it is, or how a build can tell that the rule holds.
+- **Decision:**
+  - Each counted block is in one process's heap. A value that crosses to another process
+    as a message, a reply, a spawn's header or a monitor's `down` moves the blocks the
+    sender held alone, and copies, with all they hold, those it shares with something it
+    keeps. A copy does not keep the sharing within a value: a list holding one string twice
+    arrives holding two strings, as in Erlang.
+  - Static blocks, literals and constructors without fields, cross as they are. A Task and a
+    capability, `ManualClock` included, are where processes meet rather than values of one,
+    and cross as they are too. A Task's reply is in its caller's heap; an actor that awaits
+    a Task it was sent gets a copy.
+  - What a constant computes at run time, such as an actor's behavior or a protocol's
+    dictionary, is made static once computed, so every process reads it uncounted. Most
+    constants are computed while compiling and are literals already.
+  - The runtime frees what a process held, its state and its mailbox, in that process's
+    heap, whichever process runs when that life ends. The runtime's own records, such as
+    how each actor's last life ended, are in a heap of their own.
+  - A leak-checked build writes each block's owner before it and counts each owner's live
+    blocks. Each count checks that the process counting a block owns it, and fails the
+    run otherwise, naming both. At the end, the blocks of processes that abandoned frames
+    (D0107) are excused, and every other block must be freed.
+- **Consequences:** Sending a large value the sender keeps costs a copy, and moving one
+  costs a walk over it, as Erlang's sends do. M18's large `Bytes` and `String` values with
+  atomic counts would cross as they are, as a Task does, and a Task and a `ManualClock` need
+  locks or atomic counts once processes run on threads of their own. Every actor case in
+  the cram tests, and kv-store, builds with leak checks.
