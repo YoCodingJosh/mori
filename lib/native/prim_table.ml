@@ -111,6 +111,15 @@ let entries =
       prim "String.to_duration()" "mori_p_string_to_duration";
       prim "Clock.now()" "mori_p_clock_now";
       prim ~site:true "Clock.sleep(for:)" "mori_p_clock_sleep";
+      (* Actors (rt_proc.c). Sends and spawns are Lower's, below. *)
+      prim ~site:true "Task.await()" "mori_p_task_await";
+      prim ~site:true "Task.await_all(_:)" "mori_p_task_await_all";
+      prim "Ref.show" "mori_p_ref_show";
+      prim "Ref.debug" "mori_p_ref_show";
+      prim "time.ManualClock.init" "mori_p_manual_clock_init";
+      prim "time.ManualClock.now()" "mori_p_manual_clock_now";
+      prim ~site:true "time.ManualClock.advance(by:)" "mori_p_manual_clock_advance";
+      prim "time.ManualClock.clock()" "mori_p_manual_clock_clock";
       prim ~site:true "Float.to_fixed(_:)" "mori_p_float_to_fixed";
       prim "Int.to_float()" "mori_p_int_to_float";
       prim "Int.to_decimal()" "mori_p_int_to_decimal";
@@ -290,6 +299,19 @@ let iter_last = prim "iter.last" "mori_iter_last"
 let iter_at = prim "iter.at" "mori_iter_at"
 let iter_succ = prim "iter.succ" "mori_iter_succ"
 let equal = prim "==" "mori_eq"
+
+(** What Lower emits for actors (rt_proc.c): a spawn takes the actor's behavior and its header's
+    values as a tuple, and a send takes the target, the message's name and its arguments as a tuple,
+    both of which it consumes. A call that fails crashes at its site. *)
+let spawn = prim ~consumes:(Positions [ 1 ]) "spawn" "mori_p_spawn"
+
+let cast = prim ~consumes:(Positions [ 2 ]) "send (cast)" "mori_p_cast"
+let call = prim ~consumes:(Positions [ 2 ]) ~site:true "send (call)" "mori_p_call"
+let try_call = prim ~consumes:(Positions [ 2 ]) "send (try)" "mori_p_try_call"
+let async = prim ~consumes:(Positions [ 2 ]) "send (async)" "mori_p_async"
+
+(** One call or loop step, in a program that spawns actors (mori.h). *)
+let tick = prim "tick" "mori_tick"
 
 (** `List.index` whose element is only looked at while the list is still held, so it is not counted
     (Borrow). *)

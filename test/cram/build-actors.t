@@ -1,0 +1,362 @@
+Actors, built as run (M17). Each process runs on a stack of its own, so one that waits for
+a message, a reply or time keeps its place, and the next ready process runs. A busy one lets
+the others run once it has made its slice of calls and loop steps. Built and run, each
+program prints the same, standard error and exit status included. Those whose actors end
+between messages build with leak checks too: a crash abandons its frames, and what they hold.
+
+  $ both() {
+  >   mori run "$1.mori" > run.txt 2>&1; echo "[$?]" >> run.txt
+  >   mori build $2 "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
+  >   diff run.txt built.txt && cat built.txt
+  > }
+
+A handler takes the state, then the header's values and the message's, and gives back the
+state beside its result. A cast waits for nothing.
+
+  $ cat > counter.mori <<'MORI'
+  > actor Counter(step: Int) {
+  >   state count: Int = 0
+  > 
+  >   on bump() -> Int {
+  >     add()
+  >     count
+  >   }
+  > 
+  >   fn add() {
+  >     count += step
+  >   }
+  > }
+  > 
+  > let counter = spawn Counter(step: 2)
+  > send counter.bump()
+  > print("#{counter.bump()}")
+  > MORI
+  $ both counter --check-leaks
+  4
+  [0]
+
+A crash ends only the actor that crashed. The call it was handling fails, and so does a
+call sent after it ended. A call that fails inside a handler crashes that handler's actor.
+
+  $ cat > crash.mori <<'MORI'
+  > actor Counter {
+  >   state count: Int = 0
+  > 
+  >   on bump() -> Int {
+  >     count += 1
+  >     count
+  >   }
+  > }
+  > 
+  > actor Fragile {
+  >   on divide(_ n: Int, by d: Int) -> Int {
+  >     n / d
+  >   }
+  > 
+  >   on poke() {
+  >     panic("poked")
+  >   }
+  > }
+  > 
+  > let counter = spawn Counter()
+  > let fragile = spawn Fragile()
+  > print("#{fragile.divide(6, by: 3)}")
+  > match try fragile.divide(1, by: 0) {
+  >   Ok(n)    -> print("got #{n}")
+  >   Err(why) -> print("divide failed: #{why}")
+  > }
+  > print("counter: #{counter.bump()}")
+  > match try fragile.divide(6, by: 2) {
+  >   Ok(n)    -> print("got #{n}")
+  >   Err(why) -> print("after the crash: #{why}")
+  > }
+  > fragile.poke()
+  > print("counter: #{counter.bump()}")
+  > print("#{fragile.divide(1, by: 1)}")
+  > print("not reached")
+  > MORI
+  $ both crash
+  2
+  crash in Fragile#2 handling divide(_:by:): division by zero
+    at crash.mori:12:5 in Fragile.divide(_:by:)
+  divide failed: crashed: division by zero
+  counter: 1
+  after the crash: stopped
+  counter: 2
+  crash: the call to Fragile#2's divide(_:by:) failed: stopped
+    at crash.mori:34:10
+  [101]
+
+  $ cat > cascade.mori <<'MORI'
+  > actor Parser {
+  >   state seen: Int = 1 / 0
+  > 
+  >   on parse(_ text: String) -> Int {
+  >     seen
+  >   }
+  > }
+  > 
+  > actor Front(parser: Ref[Parser]) {
+  >   on handle(_ text: String) -> Int {
+  >     parser.parse(text) + 1
+  >   }
+  > }
+  > 
+  > let front = spawn Front(parser: spawn Parser())
+  > match try front.handle("x") {
+  >   Ok(n)    -> print("#{n}")
+  >   Err(why) -> print("front: #{why}")
+  > }
+  > MORI
+  $ both cascade
+  crash in Parser#1 starting: division by zero
+    at cascade.mori:2:21 in Parser
+  crash in Front#2 handling handle(_:): the call to Parser#1's parse(_:) failed: stopped
+    at cascade.mori:11:5 in Front.handle(_:)
+  front: crashed: the call to Parser#1's parse(_:) failed: stopped
+  [0]
+
+A crash inside a callback, here `List.map`'s, has the handler's calls in its trace and no
+others: each process keeps its own.
+
+  $ cat > callback.mori <<'MORI'
+  > actor Divider {
+  >   on split(_ total: Int, among counts: List[Int]) -> List[Int] {
+  >     counts.map { total / it }
+  >   }
+  > }
+  > 
+  > let d = spawn Divider()
+  > print("#{d.split(12, among: [1, 2, 3])}")
+  > match try d.split(12, among: [4, 0]) {
+  >   Ok(parts) -> print("#{parts}")
+  >   Err(why)  -> print("split failed: #{why}")
+  > }
+  > MORI
+  $ both callback
+  [12, 6, 4]
+  crash in Divider#1 handling split(_:among:): division by zero
+    at callback.mori:3:18 in a block
+    at callback.mori:3:5 in Divider.split(_:among:)
+  split failed: crashed: division by zero
+  [0]
+
+A spinner that never stops cannot starve the rest, since self tail calls count. A sleep on a
+manual clock waits until another process moves it, and one that nothing can end crashes
+where it sleeps.
+
+  $ cat > busy.mori <<'MORI'
+  > import std/time.{ManualClock}
+  > 
+  > actor Spinner {
+  >   /// Never returns: it calls itself forever, in constant stack (D0020).
+  >   on spin() {
+  >     forever(0)
+  >   }
+  > 
+  >   fn forever(_ n: Int) {
+  >     forever(n + 1)
+  >   }
+  > }
+  > 
+  > actor Echo {
+  >   on echo(_ text: String) -> String {
+  >     text
+  >   }
+  > }
+  > 
+  > actor Waiter(clock: Clock) {
+  >   state start: Instant = clock.now()
+  > 
+  >   on wait(for span: Duration) -> String {
+  >     clock.sleep(for: span)
+  >     "woke at #{clock.now() - start}"
+  >   }
+  > }
+  > 
+  > let spinner = spawn Spinner()
+  > let echo = spawn Echo()
+  > spinner.spin()
+  > print(echo.echo("still answering while the spinner spins"))
+  > 
+  > let time = spawn ManualClock()
+  > let waiter = spawn Waiter(clock: time.clock())
+  > let start = time.now()
+  > let woken = async waiter.wait(for: 3s)
+  > time.advance(by: 2s)
+  > print("advanced to #{time.now() - start}")
+  > time.advance(by: 2s)
+  > print(woken.await())
+  > 
+  > let tasks = [async echo.echo("one"), async echo.echo("two")]
+  > print(Task.await_all(tasks).join(", "))
+  > MORI
+  $ both busy
+  still answering while the spinner spins
+  advanced to 2s
+  woke at 4s
+  one, two
+  [0]
+
+  $ cat > stuck.mori <<'MORI'
+  > import std/time.{ManualClock}
+  > 
+  > let time = spawn ManualClock()
+  > print("sleeping on a clock nothing moves")
+  > time.clock().sleep(for: 1s)
+  > print("not reached")
+  > MORI
+  $ both stuck
+  sleeping on a clock nothing moves
+  crash: this sleep never ends: it waits for a manual clock to move, and every process that could move it is waiting too
+    at stuck.mori:5:1
+  [101]
+
+A `Ref` to a protocol reaches whichever actor it refers to; one sender's messages arrive in
+order; a `Ref` shows as its actor's name and number, and equals only itself.
+
+  $ cat > paths.mori <<'MORI'
+  > protocol Counts {
+  >   on bump(by step: Int) -> Int
+  > }
+  > 
+  > actor Tally(start: Int): Counts {
+  >   state total: Int = start
+  >   state log: List[String] = []
+  > 
+  >   on bump(by step: Int) -> Int {
+  >     note("bump #{step}")
+  >     total = add(double(step))
+  >     total
+  >   }
+  > 
+  >   on history() -> String {
+  >     log.join("; ")
+  >   }
+  > 
+  >   on note_twice(_ text: String) {
+  >     text |> note
+  >     note(text)
+  >   }
+  > 
+  >   fn double(_ n: Int) -> Int {
+  >     note("double #{n}")
+  >     n * 2
+  >   }
+  > 
+  >   fn add(_ n: Int) -> Int {
+  >     total + n
+  >   }
+  > 
+  >   fn note(_ text: String) {
+  >     log.append(text)
+  >   }
+  > }
+  > 
+  > fn bump_all(_ counters: List[Ref[Counts]]) -> List[Int] {
+  >   counters.map { it.bump(by: 1) }
+  > }
+  > 
+  > let a = spawn Tally(start: 10)
+  > let b = spawn Tally(start: 100)
+  > print("#{bump_all([a, b])}")
+  > let maybe: Ref[Tally]? = Some(a)
+  > let none: Ref[Tally]? = None
+  > print("#{maybe?.bump(by: 5)} #{none?.bump(by: 5)}")
+  > send a.note_twice("cast")
+  > a.note_twice("plain")
+  > print(a.history())
+  > print("#{a} #{b} #{a == a} #{a == b}")
+  > MORI
+  $ both paths --check-leaks
+  [12, 102]
+  Some(22) None
+  bump 1; double 1; bump 5; double 5; cast; cast; plain; plain
+  Tally#1 Tally#2 true false
+  [0]
+
+A sleep on the program's clock lets the others run, the main process included, and
+`Task.await_all` gives the results in the tasks' order.
+
+  $ cat > naps.mori <<'MORI'
+  > actor Napper(clock: Clock, name: String) {
+  >   state naps: Int = 0
+  > 
+  >   on nap(for span: Duration) -> String {
+  >     let start = clock.now()
+  >     clock.sleep(for: span)
+  >     naps += 1
+  >     "#{name} slept #{naps} time(s), long enough: #{clock.now() - start >= span}"
+  >   }
+  > }
+  > 
+  > let a = spawn Napper(clock: env.clock, name: "a")
+  > let b = spawn Napper(clock: env.clock, name: "b")
+  > let tasks = [async a.nap(for: 30ms), async b.nap(for: 10ms), async a.nap(for: 10ms)]
+  > var sum = 0
+  > for i in 0..<100000 {
+  >   sum += i
+  > }
+  > print("main counted to #{sum} meanwhile")
+  > print(Task.await_all(tasks).join("\n"))
+  > MORI
+  $ both naps --check-leaks
+  main counted to 4999950000 meanwhile
+  a slept 1 time(s), long enough: true
+  b slept 1 time(s), long enough: true
+  a slept 2 time(s), long enough: true
+  [0]
+
+A call times out 5 seconds after it was sent (D0087). The reply that comes later is
+dropped, and the actor goes on to its next message.
+
+  $ cat > late.mori <<'MORI'
+  > import std/time.{ManualClock}
+  > 
+  > actor Slow(clock: Clock) {
+  >   on answer() -> Int {
+  >     clock.sleep(for: 1s)
+  >     42
+  >   }
+  > }
+  > 
+  > let time = spawn ManualClock()
+  > let slow = spawn Slow(clock: time.clock())
+  > match try slow.answer() {
+  >   Ok(n)    -> print("first: #{n}")
+  >   Err(why) -> print("first: #{why}")
+  > }
+  > let second = async slow.answer()
+  > time.advance(by: 1s)
+  > time.advance(by: 1s)
+  > print("second: #{second.await()}")
+  > MORI
+  $ both late --check-leaks
+  first: timed out
+  second: 42
+  [0]
+
+Each actor in a chain of 200 waits for the next one's reply, each on its own stack.
+
+  $ cat > chain.mori <<'MORI'
+  > actor Link(next: Ref[Link]?, depth: Int) {
+  >   on depth() -> Int {
+  >     match next {
+  >       Some(n) -> n.depth() + 1
+  >       None    -> depth
+  >     }
+  >   }
+  > }
+  > 
+  > var last: Ref[Link]? = None
+  > for i in 0..<200 {
+  >   last = Some(spawn Link(next: last, depth: i))
+  > }
+  > match last {
+  >   Some(l) -> print("the chain is #{l.depth()} links long")
+  >   None    -> print("no chain")
+  > }
+  > MORI
+  $ both chain --check-leaks
+  the chain is 199 links long
+  [0]

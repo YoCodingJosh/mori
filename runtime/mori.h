@@ -52,6 +52,9 @@ enum mori_kind {
   MK_LAYOUT,    /* a binary literal or pattern's static layout (rt_bytes.c) */
   MK_DURATION,  /* a Duration, in nanoseconds, laid out as mori_int64 (rt_time.c) */
   MK_INSTANT,   /* an Instant, in nanoseconds since its clock began, laid out the same way */
+  MK_REF,       /* a Ref: always static, the first member of its process (rt_proc.c) */
+  MK_TASK,      /* a call's reply, which `await` waits for (rt_proc.c) */
+  MK_MONITOR,   /* a Monitor, laid out as mori_int64: its number (rt_proc.c) */
 };
 
 typedef struct mori_block {
@@ -124,7 +127,11 @@ typedef struct {
 enum mori_sized { MS_I8, MS_I16, MS_I32, MS_U8, MS_U16, MS_U32, MS_U64 };
 
 /* The capabilities' `tag`. */
-enum mori_handle { MH_FS, MH_NET, MH_CLOCK, MH_RANDOM, MH_STDIO, MH_VARS };
+enum mori_handle { MH_FS, MH_NET, MH_CLOCK, MH_RANDOM, MH_STDIO, MH_VARS, MH_MANUAL };
+
+/* A ManualClock's state and the Clock it hands out (MH_MANUAL), which every reader shares:
+   the time it has been moved to, in nanoseconds since its zero (rt_proc.c). */
+typedef struct { mori_block h; int64_t now; } mori_manual;
 
 /* {1 Immediates} */
 
@@ -292,6 +299,19 @@ static inline unsigned mori_enter(const char *site) {
 }
 
 static inline void mori_leave(unsigned depth) { mori_calls.depth = depth; }
+
+/* {1 Reductions}
+
+   A program that spawns actors counts each call and loop step, as the interpreter does: a
+   process that has made its slice of them lets the others run (rt_proc.c). */
+
+extern int32_t mori_reductions;
+void mori_yield(void);
+
+static inline mv mori_tick(void) {
+  if (MORI_UNLIKELY(--mori_reductions <= 0)) mori_yield();
+  return MORI_UNIT;
+}
 
 /* {1 Globals}
 

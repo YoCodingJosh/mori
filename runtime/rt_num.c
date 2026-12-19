@@ -35,6 +35,9 @@ static const char *kind_name(mv v) {
   case MK_LAYOUT: return "a binary layout";
   case MK_DURATION: return "a Duration";
   case MK_INSTANT: return "an Instant";
+  case MK_REF: return "a Ref";
+  case MK_TASK: return "a Task";
+  case MK_MONITOR: return "a Monitor";
   }
   return "an unknown value";
 }
@@ -326,7 +329,13 @@ static int compare(mv a, mv b, bool keys) {
     return compare_ints(x->tag, y->tag);
   case MK_DURATION:
   case MK_INSTANT:
+  case MK_MONITOR:
     return compare_ints(mori_nanoseconds(a), mori_nanoseconds(b));
+  case MK_REF:
+    return compare_ints(mori_ref_number(a), mori_ref_number(b));
+  case MK_TASK:
+    /* Tasks have no order; this one only says whether they are the same. */
+    return compare_ints((int64_t)(uintptr_t)a, (int64_t)(uintptr_t)b);
   case MK_WIDE:
   case MK_REGEX:
   case MK_LAYOUT:
@@ -380,6 +389,9 @@ bool mori_equal(mv a, mv b) {
   case MK_CLOSURE:
   case MK_DURATION:
   case MK_INSTANT:
+  case MK_REF:
+  case MK_TASK:
+  case MK_MONITOR:
     return mori_compare(a, b) == 0;
   }
   return false;

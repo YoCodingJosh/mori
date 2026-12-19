@@ -88,7 +88,12 @@ uint64_t mori_hash(mv v) {
     return mix(b->tag);
   case MK_DURATION:
   case MK_INSTANT:
+  case MK_MONITOR:
     return mix((uint64_t)mori_nanoseconds(v));
+  case MK_REF:
+    return mix(mori_ref_number(v));
+  case MK_TASK:
+    return mix((uint64_t)(uintptr_t)v);
   case MK_BIG:
   case MK_DECIMAL:
     return mix(mori_number_hash(v));

@@ -25,6 +25,7 @@
  (name native)
  (deps
   (alias build)
+  (alias build-actors)
   (alias build-binary)
   (alias build-corpus)
   (alias build-ffi)

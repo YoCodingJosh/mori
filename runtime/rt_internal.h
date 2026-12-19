@@ -5,6 +5,15 @@
 
 #include "mori.h"
 
+/* Whether AddressSanitizer is on, as gcc and clang each say it. */
+#if defined(__SANITIZE_ADDRESS__)
+#define MORI_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define MORI_ASAN 1
+#endif
+#endif
+
 void *mori_alloc(size_t size);
 void *mori_grow(void *p, size_t size);
 
@@ -37,6 +46,23 @@ int64_t mori_nanoseconds(mv v);
 mv mori_duration_show(int64_t ns);
 void mori_clock_start(void);
 int64_t mori_run_clock(void);
+
+/* Crashes with `text`, which the crash takes: it came from malloc and is `len` bytes long. */
+_Noreturn void mori_crash_owned(const char *site, char *text, size_t len);
+
+/* Processes (rt_proc.c). A crash in an actor names it and what it was doing, then ends its life
+   rather than the program: mori_crash_heading writes "crash in Name#n handling m: " and says
+   whether it did, and mori_crashed ends the life, taking `text`, and returns only in the main
+   process. */
+bool mori_crash_heading(void);
+void mori_crashed(char *text, size_t len);
+void mori_procs_start(char *low, char *high);
+bool mori_procs_finish(void);
+bool mori_proc_guard(const char *at);
+void mori_task_release(mori_block *b, void (*drop)(mv));
+uint32_t mori_ref_number(mv r);
+void mori_sleep(int64_t ns);
+void mori_manual_sleep(mv clock, int64_t ns, const char *site);
 
 /* A list of `n` elements, to be filled in by the caller. */
 mv mori_list_new(uint32_t n);

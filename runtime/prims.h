@@ -25,6 +25,21 @@ mv mori_p_string_to_duration(mv s);
 mv mori_p_clock_now(mv clock);
 mv mori_p_clock_sleep(mv clock, mv duration, const char *site);
 
+/* Actors (rt_proc.c). A send takes its message's name and its arguments as a tuple, or ()
+   when there are none. */
+mv mori_p_spawn(mv behavior, mv header);
+mv mori_p_cast(mv target, mv message, mv args);
+mv mori_p_call(mv target, mv message, mv args, const char *site);
+mv mori_p_try_call(mv target, mv message, mv args);
+mv mori_p_async(mv target, mv message, mv args);
+mv mori_p_task_await(mv task, const char *site);
+mv mori_p_task_await_all(mv tasks, const char *site);
+mv mori_p_ref_show(mv r);
+mv mori_p_manual_clock_init(void);
+mv mori_p_manual_clock_now(mv clock);
+mv mori_p_manual_clock_advance(mv clock, mv step, const char *site);
+mv mori_p_manual_clock_clock(mv clock);
+
 /* Text, input and output, and capabilities (rt_text.c). */
 mv mori_p_string_show(mv s);
 mv mori_p_string_debug(mv s);

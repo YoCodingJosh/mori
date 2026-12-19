@@ -38,6 +38,21 @@ dbg. A leaked block makes the executable fail even if its output is right.
   $ check game-of-life
   $ check string-ext
 
+The M17 gate: actors on one thread. Each actor runs on a stack of its own, and its actors
+end between messages, so nothing is abandoned and every block is freed.
+
+  $ check rate-limiter
+  $ check job-queue
+  $ check traffic-light
+  hole[H0001]: `todo` needs a value of type `Light`
+    --> /workspace_root/examples/traffic-light.mori:86:5
+     |
+  86 |     todo
+     |     ^^^^ expected Light
+     = in scope: light: Light
+     = candidates: light.next(), Red, Green, Yellow, FlashingRed
+  
+
 The M16 gate: zlib-crc calls zlib's `crc32` through `extern "C"`, so only its binary runs
 it (D0104). `mori build` links `-lz`, and the binary prints exactly its `.out`.
 

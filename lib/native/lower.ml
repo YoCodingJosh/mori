@@ -13,7 +13,14 @@
 
    Only the definitions the program reaches are lowered, so an unused prelude function
    that needs something the backend lacks does not stop a build. Anything the backend
-   cannot compile yet is reported once, as E0108, at its first use. *)
+   cannot compile yet is reported once, as E0108, at its first use.
+
+   An actor (M17) is a global holding its behavior, a tuple the runtime reads: its name,
+   whether it takes `down`, and closures that start it and handle each of its messages. Each
+   closure's function takes the header's values, and a handler's the message's, packed in a
+   tuple, and calls the actor's own code with them. A spawn and a send are primitives
+   (rt_proc.c). In a program that spawns actors, every call and loop step counts towards the
+   running process's slice, as the interpreter counts them. *)
 
 open Mori_diag
 module Ir = Mori_core.Ir
@@ -72,6 +79,8 @@ type ctx = {
   statics : (int, Nir.static) Hashtbl.t;  (** what Core's types say of each Nir variable *)
   mutable globals : Nir.global list;
   missing : (string, missed) Hashtbl.t;  (** what the backend lacks, at its first use *)
+  behaviors : (int, int) Hashtbl.t;  (** each actor's behavior's global, by the actor's id *)
+  ticks : bool;  (** whether calls and loop steps count, as they do once a program spawns *)
 }
 
 let fresh ctx name =
@@ -116,6 +125,12 @@ let reserve_fn ctx =
   i
 
 let define ctx (f : Nir.fn) = Hashtbl.replace ctx.fns f.index f
+
+(* [body], after counting one call or loop step when the program spawns actors. *)
+let tick ctx body =
+  if ctx.ticks then
+    Nir.Let (fresh ctx "tick", Prim { prim = Prim_table.tick; args = []; site = None }, body)
+  else body
 
 (* What a primitive the backend lacks belongs to, as a reader would name it, so a program
    that uses a clock hears about time once rather than about each primitive. *)
@@ -349,9 +364,38 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
   | Panic message ->
       let where = site ctx env e.span in
       conv ctx env message (K (fun _ m -> Panic { message = m; site = where }))
-  | Spawn _ | Send _ ->
-      missing ctx env "actors" e.span;
-      let_ ctx env "unit" (Lit Unit) k
+  | Spawn { actor; args } ->
+      let behavior =
+        match Hashtbl.find_opt ctx.behaviors actor.gid with
+        | Some g -> g
+        | None -> Ice.fail "Lower.conv: actor `%s` was never defined" actor.gname
+      in
+      conv_list ctx env args (fun env vs ->
+          let_ ctx env "behavior" (Global behavior)
+            (K
+               (fun env b ->
+                 packed ctx env vs (fun env header ->
+                     let_ ctx env "spawned"
+                       (Prim { prim = Prim_table.spawn; args = [ b; header ]; site = None })
+                       k))))
+  | Send { target; message; args; reply } ->
+      let prim, at =
+        match reply with
+        | Cast -> (Prim_table.cast, None)
+        | Call -> (Prim_table.call, Some (site ctx env e.span))
+        | Try -> (Prim_table.try_call, None)
+        | Async -> (Prim_table.async, None)
+      in
+      (* The target, then the arguments, as the interpreter computes them. *)
+      conv ctx env target
+        (K
+           (fun env t ->
+             conv_list ctx env args (fun env vs ->
+                 let_ ctx env "message" (Lit (String message))
+                   (K
+                      (fun env m ->
+                        packed ctx env vs (fun env a ->
+                            let_ ctx env "sent" (Prim { prim; args = [ t; m; a ]; site = at }) k))))))
 
 and conv_list ctx env es f =
   match es with
@@ -361,6 +405,13 @@ and conv_list ctx env es f =
 
 and make ctx env shape args k =
   conv_list ctx env args (fun env vs -> let_ ctx env "made" (Make { shape; args = vs }) k)
+
+(* Values a spawn or a send passes, as one tuple, or () when there are none. *)
+and packed ctx env vs f =
+  let v = fresh ctx "packed" in
+  match vs with
+  | [] -> Nir.Let (v, Lit Unit, f env v)
+  | _ :: _ -> Nir.Let (v, Make { shape = Tuple; args = vs }, f env v)
 
 and leave_loop env label =
   match env.loop with
@@ -511,11 +562,12 @@ and loop ctx env ~var ~collection ~body k =
     in
     let benv = { lenv with loop = Some { break_ = exit_label; next = next_label; carried } } in
     let each =
-      element lenv i (fun benv' x ->
-          conv ctx
-            (bind ctx { benv' with loop = benv.loop } var x)
-            body
-            (K (fun env _ -> Jump { label = next_label; args = current env carried })))
+      tick ctx
+        (element lenv i (fun benv' x ->
+             conv ctx
+               (bind ctx { benv' with loop = benv.loop } var x)
+               body
+               (K (fun env _ -> Jump { label = next_label; args = current env carried }))))
     in
     Nir.Join
       {
@@ -628,7 +680,7 @@ and function_ ctx ~index ~name ~self ~env ~leading ~params ~body : Nir.fn =
     name;
     self;
     params = leading @ pvars;
-    body = conv ctx env body Tail;
+    body = tick ctx (conv ctx env body Tail);
     returns = Boxed;
     borrowed = [];
   }
@@ -714,26 +766,104 @@ let rec globals_in acc (e : Ir.expr) =
   | For { collection; body; _ } -> all acc [ collection; body ]
   | Send { target; args; _ } -> all acc (target :: args)
 
-(* The definitions [main] reaches, in the program's order, each with where the program's own
-   code first reached it: the reference itself when the program wrote it, or else where the
-   program reached the definition the reference is in. *)
+(* An actor's code: its initializer, then its handlers. *)
+let actor_code (a : Ir.actor) = a.init :: List.map (fun (h : Ir.handler) -> h.code) a.handlers
+
+(* The definitions and actors [main] reaches, in the program's order, each with where the
+   program's own code first reached it: the reference itself when the program wrote it, or else
+   where the program reached the definition the reference is in. *)
 let reachable ~written (p : Ir.program) =
-  let defs = Hashtbl.create 256 in
-  List.iter (fun ((g : Ir.global), e) -> Hashtbl.replace defs g.gid e) p.defs;
+  let code = Hashtbl.create 256 in
+  List.iter (fun ((g : Ir.global), e) -> Hashtbl.replace code g.gid [ e ]) p.defs;
+  List.iter (fun ((g : Ir.global), a) -> Hashtbl.replace code g.gid (actor_code a)) p.actors;
   let via = Hashtbl.create 256 in
   let rec visit outer (gid, (at : Span.t)) =
     if not (Hashtbl.mem via gid) then begin
       let reached = match outer with Some o when not (written at) -> o | Some _ | None -> at in
       Hashtbl.replace via gid reached;
       Option.iter
-        (fun e -> List.iter (visit (Some reached)) (List.rev (globals_in [] e)))
-        (Hashtbl.find_opt defs gid)
+        (List.iter (fun e -> List.iter (visit (Some reached)) (List.rev (globals_in [] e))))
+        (Hashtbl.find_opt code gid)
     end
   in
   List.iter (visit None) (List.rev (globals_in [] p.main));
-  List.filter_map
-    (fun ((g : Ir.global), e) -> Option.map (fun at -> (g, e, at)) (Hashtbl.find_opt via g.gid))
-    p.defs
+  let reached list =
+    List.filter_map
+      (fun ((g : Ir.global), x) -> Option.map (fun at -> (g, x, at)) (Hashtbl.find_opt via g.gid))
+      list
+  in
+  (reached p.defs, reached p.actors)
+
+(** {1 Actors} *)
+
+(* [from]'s first [n] fields, each a variable of its own, for [k]. *)
+let unpack ctx ~from n k =
+  let vars = List.init n (fun i -> fresh ctx (Printf.sprintf "field%d" i)) in
+  let rec go i = function
+    | [] -> k vars
+    | v :: rest -> Nir.Let (v, Proj { target = from; index = i; borrow = false }, go (i + 1) rest)
+  in
+  go 0 vars
+
+(* What starts an actor: its header's values, from their tuple, given to its initializer [fn]. *)
+let starter ctx ~index ~fn ~header : Nir.fn =
+  let h = fresh ctx "header" and state = fresh ctx "state" in
+  {
+    index;
+    name = "start";
+    self = None;
+    params = [ h ];
+    body =
+      unpack ctx ~from:h header (fun hs ->
+          Let (state, Call { fn; args = hs; site = None }, Return state));
+    returns = Boxed;
+    borrowed = [];
+  }
+
+(* What handles one of an actor's messages: the state, then the header's values and the
+   message's, from their tuples, given to the handler's code [fn]. *)
+let handler ctx ~index ~fn ~header ~args : Nir.fn =
+  let state = fresh ctx "state" and h = fresh ctx "header" and a = fresh ctx "args" in
+  let handled = fresh ctx "handled" in
+  {
+    index;
+    name = "handle";
+    self = None;
+    params = [ state; h; a ];
+    body =
+      unpack ctx ~from:h header (fun hs ->
+          unpack ctx ~from:a args (fun xs ->
+              Let (handled, Call { fn; args = (state :: hs) @ xs; site = None }, Return handled)));
+    returns = Boxed;
+    borrowed = [];
+  }
+
+(* An actor's behavior (rt_proc.c): its name, whether it takes `down`, what starts it, then each
+   message and what handles it. *)
+let behavior ctx ~index (a : Ir.actor) ~starts ~handles : Nir.fn =
+  let bind name e k =
+    let v = fresh ctx name in
+    Nir.Let (v, e, k v)
+  in
+  let rec fields acc = function
+    | [] -> bind "behavior" (Make { shape = Tuple; args = List.rev acc }) (fun b -> Nir.Return b)
+    | ((h : Ir.handler), fn) :: rest ->
+        bind "message" (Lit (String h.message)) (fun m ->
+            bind "handler" (Fn_value fn) (fun f -> fields (f :: m :: acc) rest))
+  in
+  {
+    index;
+    name = a.actor_name;
+    self = None;
+    params = [];
+    body =
+      bind "name" (Lit (String a.actor_name)) (fun name ->
+          bind "takes_down" (Lit (Bool a.takes_down)) (fun down ->
+              bind "starts" (Fn_value starts) (fun start ->
+                  fields [ start; down; name ] (List.combine a.handlers handles))));
+    returns = Boxed;
+    borrowed = [];
+  }
 
 let diagnostic what { at; prim; indirect } =
   let needs =
@@ -781,6 +911,8 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
       statics = Hashtbl.create 256;
       globals = [];
       missing = Hashtbl.create 8;
+      behaviors = Hashtbl.create 8;
+      ticks = p.actors <> [];
     }
   in
   (* A C function borrows its arguments, as a primitive does, and gives a value of its own. *)
@@ -789,7 +921,7 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
       Hashtbl.replace ctx.c_functions x.ext.gid
         (Prim_table.prim ("C " ^ x.c_name) (Nir.c_wrapper x)))
     p.externs;
-  let defs = reachable ~written p in
+  let defs, actors = reachable ~written p in
   (* Every definition has its index before any is lowered, since any may call any other. *)
   let planned =
     List.map
@@ -806,6 +938,17 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
             ctx.globals <- ctx.globals @ [ { Nir.gindex; gname = g.gname; init } ];
             (g, e, None, init, via))
       defs
+  in
+  (* Each actor's behavior is a global, made the first time something spawns the actor. *)
+  let actors =
+    List.map
+      (fun ((g : Ir.global), (a : Ir.actor), via) ->
+        let made = reserve_fn ctx in
+        let gindex = List.length ctx.globals in
+        Hashtbl.replace ctx.behaviors g.gid gindex;
+        ctx.globals <- ctx.globals @ [ { Nir.gindex; gname = a.actor_name; init = made } ];
+        (a, via, made))
+      actors
   in
   List.iter
     (fun ((g : Ir.global), e, parts, index, via) ->
@@ -826,6 +969,32 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
               borrowed = [];
             })
     planned;
+  List.iter
+    (fun ((a : Ir.actor), via, made) ->
+      (* The actor's own code, as functions, and how many values each takes. *)
+      let code (e : Ir.expr) =
+        match lambda_parts e with
+        | Some (params, body, name) ->
+            let index = reserve_fn ctx in
+            let env = empty_env ~via:(Some via) (Some name) in
+            define ctx (function_ ctx ~index ~name ~self:None ~env ~leading:[] ~params ~body);
+            (index, List.length params)
+        | None -> Ice.fail "Lower.program: actor `%s`'s code is not a function" a.actor_name
+      in
+      let init, header = code a.init in
+      let starts = reserve_fn ctx in
+      define ctx (starter ctx ~index:starts ~fn:init ~header);
+      let handles =
+        List.map
+          (fun (h : Ir.handler) ->
+            let fn, arity = code h.code in
+            let index = reserve_fn ctx in
+            define ctx (handler ctx ~index ~fn ~header ~args:(arity - 1 - header));
+            index)
+          a.handlers
+      in
+      define ctx (behavior ctx ~index:made a ~starts ~handles))
+    actors;
   define ctx
     {
       index = 0;

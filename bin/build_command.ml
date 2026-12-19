@@ -39,12 +39,9 @@ let libraries (program : Mori_core.Ir.program) =
       | Some _ | None -> seen)
     [] program.externs
 
-(* What a release build adds to the C compiler's flags (D0105): it drops the runtime code
-   the program never calls, and the symbol table, which only a debugger or a profiler reads.
-   A binary of 145 KiB becomes about 25, and runs as fast; crash traces need neither.
-   Apple's linker removes dead code its own way, and strips with its own tool, so there
-   only the first applies. [cc] is the compiler's command, whose target says which. *)
-let release_flags ~dir cc =
+(* Whether the target of [cc], the compiler's command, names [part], as in
+   `x86_64-linux-gnu`. *)
+let targets ~dir cc =
   let machine = Filename.concat dir "machine.txt" in
   let target =
     match
@@ -55,17 +52,28 @@ let release_flags ~dir cc =
     | 0 -> In_channel.with_open_bin machine In_channel.input_all
     | _ -> ""
   in
-  let has part =
+  fun part ->
     let n = String.length part in
     let rec at i = i + n <= String.length target && (String.sub target i n = part || at (i + 1)) in
     at 0
-  in
+
+(* What a release build adds to the C compiler's flags (D0105): it drops the runtime code
+   the program never calls, and the symbol table, which only a debugger or a profiler reads.
+   A binary of 145 KiB becomes about 25, and runs as fast; crash traces need neither.
+   Apple's linker removes dead code its own way, and strips with its own tool, so there
+   only the first applies. *)
+let release_flags has =
   if has "darwin" || has "apple" then [ "-Wl,-dead_strip" ]
   else [ "-ffunction-sections"; "-fdata-sections"; "-Wl,--gc-sections"; "-s" ]
 
+(* What a program with actors adds on x86-64 (D0107): the runtime switches stacks, which the
+   processor's shadow stack would take for an attack, so the binary is not marked as keeping
+   one, and the system never turns it on. Indirect branches are still checked. *)
+let stack_flags has = if has "x86_64" || has "amd64" then [ "-fcf-protection=branch" ] else []
+
 (* Runs the C compiler on the runtime and [program]'s C, making [output] and linking
    [libraries]. The command's own messages go to standard error only when it fails. *)
-let compile_c ~options ~output ~libraries c =
+let compile_c ~options ~output ~libraries ~actors c =
   with_temp_dir (fun dir ->
       List.iter (fun (name, text) -> write (Filename.concat dir name) text) Runtime_files.all;
       write (Filename.concat dir "program.c") c;
@@ -79,10 +87,12 @@ let compile_c ~options ~output ~libraries c =
       let cc = env_words "CC" [ "cc" ] in
       (* -O3 rather than -O2 (D0095): with overflow checked, gcc gets recursion like
          fibonacci's fast only by inlining it into itself. *)
+      let has = if options.release || actors then targets ~dir cc else fun _ -> false in
       let flags =
         [ "-std=gnu11"; "-O3"; "-pthread"; "-I"; dir ]
         @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
-        @ (if options.release then release_flags ~dir cc else [])
+        @ (if options.release then release_flags has else [])
+        @ (if actors then stack_flags has else [])
         @ env_words "CFLAGS" []
       in
       let errors = Filename.concat dir "cc.log" in
@@ -152,4 +162,6 @@ let run options path =
             Printf.eprintf "mori build: the binary would replace %s; name it with -o\n%!" path;
             1
           end
-          else compile_c ~options ~output ~libraries:(libraries program) c)
+          else
+            compile_c ~options ~output ~libraries:(libraries program) ~actors:(program.actors <> [])
+              c)

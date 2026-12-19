@@ -120,22 +120,18 @@ int64_t mori_run_clock(void) {
   return (int64_t)(now.tv_sec - started.tv_sec) * 1000000000 + (now.tv_nsec - started.tv_nsec);
 }
 
+/* A ManualClock's Clock reads the time the actor moved it to (rt_proc.c). */
+static bool manual(mv clock) { return MORI_BLOCK(clock)->tag == MH_MANUAL; }
+
 mv mori_p_clock_now(mv clock) {
-  (void)clock;
+  if (manual(clock)) return mori_instant(((mori_manual *)(uintptr_t)clock)->now);
   return mori_instant(mori_run_clock());
 }
 
-/* Waits [ns] on the run's clock. */
-static void sleep_for(int64_t ns) {
-  struct timespec span = {.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000};
-  while (nanosleep(&span, &span) != 0 && errno == EINTR) {
-  }
-}
-
+/* Only the sleeping process waits; the others run meanwhile. */
 mv mori_p_clock_sleep(mv clock, mv duration, const char *site) {
-  (void)clock;
-  (void)site;
   int64_t ns = mori_nanoseconds(duration);
-  if (ns > 0) sleep_for(ns);
+  if (manual(clock)) mori_manual_sleep(clock, ns, site);
+  else mori_sleep(ns);
   return MORI_UNIT;
 }

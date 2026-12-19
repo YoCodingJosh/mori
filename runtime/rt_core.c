@@ -203,6 +203,9 @@ static void release(mori_block *b) {
   case MK_MAP:
     mori_map_release(b, drop_inner);
     break;
+  case MK_TASK:
+    mori_task_release(b, drop_inner);
+    break;
   case MK_STRING:
   case MK_BYTES:
   case MK_FLOAT:
@@ -216,6 +219,8 @@ static void release(mori_block *b) {
   case MK_LAYOUT:
   case MK_DURATION:
   case MK_INSTANT:
+  case MK_REF:
+  case MK_MONITOR:
     break;
   }
   live_blocks--;
@@ -279,39 +284,46 @@ static void print_trace(const char *site) {
   }
 }
 
-/* Prints a crash and ends the program where it stands. Nothing it holds is freed, and the
-   C compiler need not keep alive what only code after the crash would have used, so no leak
-   check may run: _exit skips the sanitizer's, which runs at exit. */
-static void crash_start(void) {
+/* Prints a crash and ends the program where it stands, or in an actor ends the actor's life
+   (rt_proc.c). Nothing it holds is freed, and the C compiler need not keep alive what only
+   code after the crash would have used, so no leak check may run: _exit skips the
+   sanitizer's, which runs at exit. A message's later lines are indented under its first, as
+   the interpreter's Trace writes them. */
+_Noreturn void mori_crash_owned(const char *site, char *text, size_t len) {
   fflush(stdout);
-  fputs("crash: ", stderr);
-}
-
-_Noreturn static void crash_exit(const char *site) {
+  if (!mori_crash_heading()) fputs("crash: ", stderr);
+  for (size_t i = 0; i < len; i++) {
+    fputc(text[i], stderr);
+    if (text[i] == '\n') fputs("  ", stderr);
+  }
   fputc('\n', stderr);
   print_trace(site);
   fflush(stderr);
+  mori_crashed(text, len);
   _exit(101);
 }
 
 _Noreturn void mori_crash(const char *site, const char *fmt, ...) {
   /* A bad key or an out-of-range BigInt can be longer than any fixed buffer. */
-  crash_start();
   va_list args;
   va_start(args, fmt);
-  vfprintf(stderr, fmt, args);
+  char *text;
+  int len = vasprintf(&text, fmt, args);
   va_end(args);
-  crash_exit(site);
+  if (len < 0) {
+    static char unformatted[] = "out of memory";
+    text = unformatted;
+    len = sizeof unformatted - 1;
+  }
+  mori_crash_owned(site, text, (size_t)len);
 }
 
 _Noreturn void mori_panic(mv message, const char *site) {
-  crash_start();
   const mori_string *s = MORI_STRING(message);
-  for (size_t i = 0; i < s->len; i++) {
-    fputc(s->data[i], stderr);
-    if (s->data[i] == '\n') fputs("  ", stderr);
-  }
-  crash_exit(site);
+  char *text = malloc(s->len + 1);
+  if (text == NULL) mori_crash(site, "out of memory");
+  memcpy(text, s->data, s->len);
+  mori_crash_owned(site, text, s->len);
 }
 
 /* {1 Globals} */
@@ -343,6 +355,7 @@ void mori_global_release(mori_global *g) {
 #define STACK_SIZE ((size_t)1 << 30)
 
 static char *guard_low, *guard_high;
+static char *main_low, *main_high; /* the main process's stack, when the runtime made it */
 static int saved_argc;
 static char **saved_argv;
 static mv (*program_main)(void);
@@ -362,7 +375,7 @@ __attribute__((no_sanitize_address))
 static void on_fault(int sig, siginfo_t *info, void *context) {
   (void)context;
   char *at = info->si_addr;
-  if (at >= guard_low && at < guard_high) {
+  if ((at >= guard_low && at < guard_high) || mori_proc_guard(at)) {
     static const char message[] = "crash: the stack overflowed\n";
     fflush(stdout);
     if (write(2, message, sizeof message - 1) < 0) _exit(101);
@@ -385,8 +398,13 @@ static void catch_overflow(void) {
   sigaction(SIGBUS, &sa, NULL);
 }
 
+/* Ends the run once the main process returns. When an actor's frames were abandoned, by a
+   crash or because the run ended in the middle of a handler, what only their later code would
+   have used need not have been kept, so AddressSanitizer's leak check, which runs at exit, is
+   skipped. */
 static void finish(void) {
   fflush(stdout);
+  bool abandoned = mori_procs_finish();
 #ifdef MORI_CHECK_LEAKS
   program_release();
   if (live_blocks != 0) {
@@ -396,11 +414,22 @@ static void finish(void) {
 #else
   (void)program_release;
 #endif
+#ifdef MORI_ASAN
+  if (abandoned) {
+    fflush(NULL);
+    _exit(0);
+  }
+#else
+  (void)abandoned;
+#endif
 }
 
 static void *run(void *unused) {
   (void)unused;
   catch_overflow();
+  char here;
+  mori_procs_start(main_low != NULL ? main_low : &here - ((size_t)8 << 20),
+                   main_high != NULL ? main_high : &here);
   mori_drop(program_main());
   finish();
   exit(0);
@@ -419,13 +448,17 @@ void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)
   pthread_attr_t attr;
   pthread_t thread;
   if (stack != MAP_FAILED && mprotect(stack, page, PROT_NONE) == 0 &&
-      pthread_attr_init(&attr) == 0 &&
-      pthread_attr_setstack(&attr, stack, STACK_SIZE) == 0 &&
-      pthread_create(&thread, &attr, run, NULL) == 0) {
+      pthread_attr_init(&attr) == 0 && pthread_attr_setstack(&attr, stack, STACK_SIZE) == 0) {
+    /* Set before the thread starts, which reads them. */
     guard_low = stack;
     guard_high = stack + page;
-    pthread_join(thread, NULL);
-    exit(0);
+    main_low = guard_high;
+    main_high = stack + STACK_SIZE;
+    if (pthread_create(&thread, &attr, run, NULL) == 0) {
+      pthread_join(thread, NULL);
+      exit(0);
+    }
+    guard_low = guard_high = main_low = main_high = NULL;
   }
   /* Without a stack of its own the program still runs, on the main thread's. */
   run(NULL);
