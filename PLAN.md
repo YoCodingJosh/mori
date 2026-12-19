@@ -577,8 +577,20 @@ This milestone builds the backend end to end for programs with one process that 
 - One scheduler thread per core, each with its own run queue, stealing work when idle. Blocking FFI calls and name lookups run on a separate pool, as BEAM's dirty schedulers do.
 - `Bytes` and `String` values large enough to share between actors carry atomic counts.
 - Sockets wait in the platform's poller (epoll or kqueue), and std/http's server and client work as D0092 settles them.
+- A program can keep an actor on the main thread, with its C calls, for libraries that must be called from one thread, as OpenGL and macOS windowing must. The blocking pool never runs those calls. A decision record settles how a program says so.
 
-**Gate:** url-shortener and http-retry give their `.out` built; the actor programs give the same output on one thread and on all of them; and a stress test of 100,000 actors messaging across threads is clean under ThreadSanitizer.
+**Gate:** url-shortener and http-retry give their `.out` built; the actor programs give the same output on one thread and on all of them; a stress test of 100,000 actors messaging across threads is clean under ThreadSanitizer; and a C library that checks its thread sees every call from an actor kept on the main thread while other actors run on every core.
+
+### M19 · C libraries for games
+
+A small game is the program that D0054 says structs, callbacks and writable buffers wait for. raylib passes its structs by value, event loops write into memory the caller gives them, and audio libraries call back. The design covers none of these, so each needs a decision record that Josh approves before its work starts.
+
+- C structs: an `extern` block declares a C struct's fields, and a C function takes or returns one by value or through a const pointer. `mori bindgen` writes the structs that a header's functions use.
+- Buffers C writes into: a call gives C memory to fill and returns the filled value, since Mori values never change.
+- Callbacks: C can call a Mori function on the thread that made the call.
+- `mori run` and `mori test` call C, revising D0104. The interpreter compiles the wrappers `mori build` writes into a shared library linked to each `from` library, loads it, and calls in through a stub in `native/` with its own decision record. The C compiler handles calling conventions, so the compiler needs no libffi. The libraries must be shared (`.so` or `.dylib`). Comptime code and `Mori.eval` still refuse C (E0113), so a plugin cannot reach C whatever it was granted, and the playground's build leaves the stub out.
+
+**Gate:** a small raylib game in the corpus plays a round scripted by its `.in` in a virtual display, Xvfb in CI, and gives its `.out` built as run. A cram test's C library takes and returns structs, fills a buffer and calls back, in both tiers. zlib-crc gives its `.out` run as well as built.
 
 ### Phase 3 gate
 
