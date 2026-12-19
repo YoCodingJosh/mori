@@ -960,7 +960,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0054 · `extern "C"` and `unsafe`
 
-- **Status:** accepted
+- **Status:** accepted. D0104 settles what it left open, and replaces its `requires: phase3`
+  marker: a program that calls C runs only built.
 - **Context:** The design says `extern "C"` declares C functions, `mori bindgen header.h`
   writes the declarations, and undefined behavior is possible only inside `unsafe` blocks.
   Josh asked for a 26th corpus program to show them, and zlib-crc calls zlib's `crc32`.
@@ -2461,6 +2462,13 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     returns is its address, held as an `Int`.
   - A program's Core lists the C functions it calls, each with its C types and library,
     beside its definitions, which hold none of them.
+  - `mori build` calls each through a wrapper that takes and gives Mori values, borrowing
+    its arguments as a primitive does. The generated C declares the C function under a
+    name of its own, bound to its symbol by an `asm` label, so a name a header the runtime
+    includes already declares, such as `strlen`, does not clash. Each library `from` names
+    is linked once, as `-l` and the name, in the order first used.
+  - A program that calls C runs only built, so zlib-crc drops `requires: phase3` and the
+    built corpus runs it; `mori run` on it is E0113.
 - **Consequences:** D0054's promise that a pointer stays valid while its `Bytes` is bound
   now holds under reference counting. zlib-crc's `data` is last used by `data.ptr()`, so
   without the pointer holding it, its bytes would be freed before `crc32` reads them. The

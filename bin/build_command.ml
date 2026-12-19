@@ -27,9 +27,19 @@ let with_temp_dir f =
 
 let write path text = Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
 
-(* Runs the C compiler on the runtime and [program]'s C, making [output]. The command's own
-   messages go to standard error only when it fails. *)
-let compile_c ~options ~output c =
+(* The libraries [program]'s C functions come from, each once, in the order first used: `from "z"`
+   links `-lz` (D0054). C's own library needs no flag. *)
+let libraries (program : Mori_core.Ir.program) =
+  List.fold_left
+    (fun seen (x : Mori_core.Ir.extern_fn) ->
+      match x.library with
+      | Some l when not (List.mem l seen) -> seen @ [ l ]
+      | Some _ | None -> seen)
+    [] program.externs
+
+(* Runs the C compiler on the runtime and [program]'s C, making [output] and linking
+   [libraries]. The command's own messages go to standard error only when it fails. *)
+let compile_c ~options ~output ~libraries c =
   with_temp_dir (fun dir ->
       List.iter (fun (name, text) -> write (Filename.concat dir name) text) Runtime_files.all;
       write (Filename.concat dir "program.c") c;
@@ -51,7 +61,9 @@ let compile_c ~options ~output c =
       let errors = Filename.concat dir "cc.log" in
       let command =
         Filename.quote_command (List.hd cc) ~stderr:errors
-          (List.tl cc @ flags @ sources @ [ "-o"; output; "-lm" ])
+          (List.tl cc @ flags @ sources @ [ "-o"; output ]
+          @ List.map (fun l -> "-l" ^ l) libraries
+          @ [ "-lm" ])
       in
       match Sys.command command with
       | 0 -> 0
@@ -113,4 +125,4 @@ let run options path =
             Printf.eprintf "mori build: the binary would replace %s; name it with -o\n%!" path;
             1
           end
-          else compile_c ~options ~output c)
+          else compile_c ~options ~output ~libraries:(libraries program) c)

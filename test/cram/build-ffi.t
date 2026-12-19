@@ -31,3 +31,80 @@ number does not fit, as overflow does, and `to_int()` converts back. Both tiers 
   crash: integer overflow
     at wide.mori:1:10
   [101]
+
+`mori build` calls a C function through a wrapper that converts each argument to its C
+type and the result back, and links the library `from` names: here a static `libdemo.a`
+the test makes, found through `-L.` in `CFLAGS`. A function from C's own library needs no
+`from`. Each C function is declared under a name of its own bound to its symbol, so
+`strlen` and `sqrt` do not clash with the headers the generated C includes. A pointer C
+returns can be passed back to C, and a C result past `Int`'s largest crashes at
+`to_int()`.
+
+  $ cat > demo.c <<'C'
+  > #include <stdbool.h>
+  > #include <stddef.h>
+  > #include <stdint.h>
+  > 
+  > static int calls;
+  > 
+  > bool is_even(int64_t n) { return n % 2 == 0; }
+  > uint8_t low_byte(uint32_t n) { return (uint8_t)n; }
+  > int8_t negate8(int8_t n) { return (int8_t)-n; }
+  > double half(double x) { return x / 2; }
+  > void bump(void) { calls++; }
+  > int count(void) { return calls; }
+  > size_t sum(const unsigned char *bytes, size_t length) {
+  >   size_t total = 0;
+  >   for (size_t i = 0; i < length; i++) total += bytes[i];
+  >   return total;
+  > }
+  > const char *greeting(void) { return "hello"; }
+  > unsigned long largest(void) { return (unsigned long)-1; }
+  > C
+  $ ${CC:-cc} -c demo.c -o demo.o && ar rcs libdemo.a demo.o
+  $ cat > ffi.mori <<'MORI'
+  > extern "C" from "demo" {
+  >   fn is_even(n: Int64) -> Bool
+  >   fn low_byte(n: UInt32) -> UInt8
+  >   fn negate8(n: Int8) -> Int8
+  >   fn half(x: Float) -> Float
+  >   fn bump()
+  >   fn count() -> CInt
+  >   fn sum(bytes: Ptr[UInt8], length: CSize) -> CSize
+  >   fn greeting() -> Ptr[UInt8]
+  >   fn largest() -> CULong
+  > }
+  > 
+  > extern "C" {
+  >   fn abs(n: CInt) -> CInt
+  >   fn labs(n: CLong) -> CLong
+  >   fn strlen(s: Ptr[UInt8]) -> CSize
+  >   fn sqrt(x: Float) -> Float
+  > }
+  > 
+  > fn total(of bytes: Bytes) -> Int {
+  >   unsafe { sum(bytes.ptr(), length: CSize.from(bytes.length())) }.to_int()
+  > }
+  > 
+  > unsafe {
+  >   print("#{is_even(4)} #{is_even(7)} #{low_byte(258)} #{negate8(-5)} #{half(3.0)}")
+  >   bump()
+  >   bump()
+  >   print("#{count().to_int()} #{abs(CInt.from(-3)).to_int()} #{labs(CLong.from(-4)).to_int()}")
+  >   print("#{strlen(greeting()).to_int()} #{sqrt(2.0)} #{total(of: "abc".to_utf8())}")
+  > }
+  > print("#{unsafe { largest() }.to_int()}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks ffi.mori && ./ffi
+  true false 2 5 1.5
+  2 3 4
+  5 1.4142135623730951 294
+  crash: integer overflow
+    at ffi.mori:31:10
+  [101]
+  $ mori build --emit-c ffi.mori | grep -A3 '^/\* `sum`' | sed 's/mori_c[0-9][0-9]*_/mori_cN_/g'
+  /* `sum`, from the library `demo` (D0054). */
+  size_t mori_cN_sum_symbol(void *, size_t) __asm__(MORI_C_SYMBOL("sum"));
+  static mv mori_cN_sum(mv a0, mv a1) {
+    return mori_c_size(mori_cN_sum_symbol(mori_c_pointer(a0), (size_t)mori_c_integer(a1)));
+

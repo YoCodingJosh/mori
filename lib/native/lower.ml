@@ -63,6 +63,8 @@ type ctx = {
   shapes : (int, lifted) Hashtbl.t;  (** each lifted local function's extras and arity *)
   wrappers : (int, int) Hashtbl.t;  (** the closure code made for each lifted local function *)
   fn_of_global : (int, int) Hashtbl.t;  (** a function definition's index, by its global's id *)
+  c_functions : (int, Prim_table.entry) Hashtbl.t;
+      (** each C function's wrapper, which a call of it calls, by its global's id (D0054) *)
   value_of_global : (int, int) Hashtbl.t;  (** a constant's index, by its global's id *)
   names : (int, string) Hashtbl.t;  (** each Core variable's name, by id *)
   core_statics : (int, Nir.static) Hashtbl.t;  (** what each Core variable's type says, by id *)
@@ -296,6 +298,8 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
       with
       | Some fn, _ -> let_ ctx env g.gname (Fn_value fn) k
       | None, Some index -> let_ ctx env g.gname (Global index) k
+      | None, None when Hashtbl.mem ctx.c_functions g.gid ->
+          Ice.fail "Lower.conv: the C function `%s` used as a value (E0111)" g.gname
       | None, None -> Ice.fail "Lower.conv: global `%s` was never defined" g.gname)
   | Lam { params; body; name } ->
       let outer, inner = capture env (Ir.free_vars e) in
@@ -411,6 +415,10 @@ and call ctx env span (fn : Ir.expr) args k =
   match fn.e with
   | Global g when Hashtbl.mem ctx.fn_of_global g.gid ->
       direct (Hashtbl.find ctx.fn_of_global g.gid) [] (Self_global g.gid)
+  | Global g when Hashtbl.mem ctx.c_functions g.gid ->
+      let entry = Hashtbl.find ctx.c_functions g.gid in
+      conv_list ctx env args (fun env vs ->
+          let_ ctx env "c" (Prim { prim = entry; args = vs; site = None }) k)
   | Var v when match lookup env v with Known _ -> true | Value _ -> false -> (
       match lookup env v with
       | Known { fn; extra } -> direct fn extra (Self_local v.id)
@@ -761,6 +769,7 @@ let program ~position ~written (p : Ir.program) =
       shapes = Hashtbl.create 8;
       wrappers = Hashtbl.create 8;
       fn_of_global = Hashtbl.create 64;
+      c_functions = Hashtbl.create 8;
       value_of_global = Hashtbl.create 16;
       names = Hashtbl.create 256;
       core_statics = Hashtbl.create 256;
@@ -769,6 +778,12 @@ let program ~position ~written (p : Ir.program) =
       missing = Hashtbl.create 8;
     }
   in
+  (* A C function borrows its arguments, as a primitive does, and gives a value of its own. *)
+  List.iter
+    (fun (x : Ir.extern_fn) ->
+      Hashtbl.replace ctx.c_functions x.ext.gid
+        (Prim_table.prim ("C " ^ x.c_name) (Nir.c_wrapper x)))
+    p.externs;
   let defs = reachable ~written p in
   (* Every definition has its index before any is lowered, since any may call any other. *)
   let planned =
@@ -835,4 +850,5 @@ let program ~position ~written (p : Ir.program) =
         statics = Hashtbl.fold Nir.Ints.add ctx.statics Nir.Ints.empty;
         reps = Nir.Ints.empty;
         next_var = ctx.next_var;
+        externs = p.externs;
       }

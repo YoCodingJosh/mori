@@ -108,7 +108,13 @@ type program = {
   statics : static Ints.t;  (** what Core's types say, by variable; [S_other] when absent *)
   reps : rep Ints.t;  (** each variable's rep, from Rep; [Boxed] when absent *)
   next_var : int;  (** more than any variable's id, so a pass can make new ones *)
+  externs : Mori_core.Ir.extern_fn list;
+      (** the C functions the program calls, each through a wrapper Emit writes (D0054) *)
 }
+
+(** The C function that calls C function [x] on Mori values: it converts each argument to its C type
+    and the result back. The program calls it as a primitive. *)
+let c_wrapper (x : Mori_core.Ir.extern_fn) = Printf.sprintf "mori_c%d_%s" x.ext.gid x.c_name
 
 let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
 

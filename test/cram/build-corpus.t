@@ -37,3 +37,11 @@ dbg. A leaked block makes the executable fail even if its output is right.
   $ check markdown-lite
   $ check game-of-life
   $ check string-ext
+
+The M16 gate: zlib-crc calls zlib's `crc32` through `extern "C"`, so only its binary runs
+it (D0104). `mori build` links `-lz`, and the binary prints exactly its `.out`.
+
+  $ mkdir zlib-crc.built
+  $ "$mori" build --check-leaks "$ex/zlib-crc.mori" -o zlib-crc.bin
+  $ (cd zlib-crc.built && env -i ../zlib-crc.bin) < "$ex/zlib-crc.in" > built.txt
+  $ diff "$ex/zlib-crc.out" built.txt

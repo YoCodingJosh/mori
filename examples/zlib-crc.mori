@@ -1,8 +1,8 @@
-// requires: phase3
 // zlib-crc: prints the CRC-32 of each line on standard input, computed by zlib's `crc32`
 // through `extern "C"`. The call sits in an `unsafe` block inside a small safe function,
 // the one place where undefined behavior could enter the program. A CRC carried from line
-// to line, newlines included, must equal one call over the whole input.
+// to line, newlines included, must equal one call over the whole input. Only its binary
+// runs, since the interpreter cannot call C: `mori build` links zlib.
 
 /// What `mori bindgen zlib.h` would write for the one function this program needs. The
 /// functions come from the C library `libz`.

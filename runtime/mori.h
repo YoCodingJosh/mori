@@ -623,6 +623,43 @@ static inline bool mori_strings_equal_in_loop(mv a, mv b) {
   return (x->len == y->len) & (x->data[0] == y->data[0]);
 }
 
+/* {1 C functions}
+
+   A C function an `extern` block declares (D0054) is called through a wrapper the program's
+   C defines, which converts each argument to its C type and the result back. A C integer
+   type is a sized integer, or an Int where the C type is 64 bits and signed (D0104). A
+   pointer from `bytes.ptr()` is the bytes themselves; one that C gave is its address, held
+   as an Int. */
+
+#define MORI_C_QUOTE_(x) #x
+#define MORI_C_QUOTE(x) MORI_C_QUOTE_(x)
+/* The symbol of the C function [name] as the platform's assembler spells it: `_name` on
+   macOS. The program declares each C function under a name of its own bound to the symbol,
+   so a declaration that differs from a header's, or a name a header uses, does not clash. */
+#define MORI_C_SYMBOL(name) MORI_C_QUOTE(__USER_LABEL_PREFIX__) name
+
+static inline int64_t mori_c_integer(mv v) {
+  if (!mori_is_small(v) && MORI_BLOCK(v)->kind == MK_SIZED) return ((mori_int64 *)(uintptr_t)v)->i;
+  return mori_int_value(v);
+}
+
+static inline void *mori_c_pointer(mv v) {
+  if (!mori_is_small(v) && (MORI_BLOCK(v)->kind == MK_BYTES || MORI_BLOCK(v)->kind == MK_STRING))
+    return ((mori_string *)(uintptr_t)v)->data;
+  return (void *)(intptr_t)mori_int_value(v);
+}
+
+static inline mv mori_c_long(long n) {
+  return sizeof(long) == 8 ? mori_int((int64_t)n) : mori_sized_new(MS_I32, (int64_t)n);
+}
+static inline mv mori_c_ulong(unsigned long n) {
+  return mori_sized_new(sizeof(unsigned long) == 8 ? MS_U64 : MS_U32, (int64_t)n);
+}
+static inline mv mori_c_size(size_t n) {
+  return mori_sized_new(sizeof(size_t) == 8 ? MS_U64 : MS_U32, (int64_t)n);
+}
+static inline mv mori_c_address(void *p) { return mori_int((int64_t)(intptr_t)p); }
+
 /* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's
    entries, or a range's own numbers, from first to last without stepping past the last,
    which may be Int's largest. */
