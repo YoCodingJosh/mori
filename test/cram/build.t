@@ -335,13 +335,13 @@ the loop in the checked copy, and an index past the end crashes where it did.
   >   ahead[i] = ahead[i + 1]
   > }
   > MORI
-  $ mori build --emit-c bounds.mori | sed -n '/^static mv f1_sums(.*{$/,/^}/p' | grep -A5 '^  if (v[0-9]*_i <= '
-    if (v12_i <= v11_last
+  $ mori build --emit-c bounds.mori | sed -n '/^static mv f1_sums(.*{$/,/^}/p' | grep -A5 '^  if (MORI_LIKELY(v[0-9]*_i <= '
+    if (MORI_LIKELY(v12_i <= v11_last
         && mori_unique(v13_out) && MORI_BLOCK(v13_out)->aux == MORI_FLAT
         && MORI_BLOCK(v0_xs)->aux == MORI_FLAT
         && mori_span(v12_i, v11_last, 0, v0_xs)
         && mori_span(v12_i, v11_last, -1, v13_out)
-        && mori_span(v12_i, v11_last, 0, v13_out))
+        && mori_span(v12_i, v11_last, 0, v13_out)))
   $ mori run bounds.mori > run.txt
   crash: index 3 is out of bounds for a list of length 3
     at bounds.mori:30:14

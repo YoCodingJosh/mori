@@ -79,12 +79,11 @@ the built program. All six versions found a minimum distance of 7 over 7,656 ord
 pairs.
 
 Two changes since `6b35844` slowed the built programs. Crash traces (D0101) cost each
-call a load and three stores, which makes fibonacci about 30% slower. And since
-`71cb6e0` the 60-word levenshtein row takes 18.2 ms rather than 15.1, the best of
-thirty runs: gcc inlines `distance` into `main` less well now that each loop computes
-its last element only after checking that it has one. Kept out of line, `distance`
-takes 15.5 ms either way. That row is 2.9× C at the best of thirty and 3.2× at the
-best of three above, at the edge of the M14 gate.
+call a load and three stores, which makes fibonacci about 30% slower. And `71cb6e0`
+slowed the 60-word levenshtein row from 15.1 to 18.2 ms, the best of thirty runs, 2.9×
+C: gcc judged the fast copy of its inner loop (D0097) cold, so it stopped keeping the
+last cell written in a register. The copy's test is now marked likely, and the row
+takes 16.1 ms again, 2.5× C. The table above was measured before that fix.
 
 ## Interpreter results at M7 and after tuning
 

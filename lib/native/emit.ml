@@ -11,10 +11,10 @@
    value is untagged: at a call, a jump, a return, a block's field or a primitive's argument.
 
    A loop Bounds has a plan for is written twice (D0097). Its label tests the plan's
-   precondition and goes on to the fast copy, `L<n>f`, when it holds, or to the general
-   copy, `L<n>s`, which is the loop as it would be without a plan. The fast copy reads and
-   writes its lists without checks. A write that leaves its list holding a block goes on to
-   the same point of the general copy, `A<x>` after the let of [x], and the loop finishes
+   precondition, marked likely, and goes on to the fast copy, `L<n>f`, when it holds, or to
+   the general copy, `L<n>s`, which is the loop as it would be without a plan. The fast copy
+   reads and writes its lists without checks. A write that leaves its list holding a block goes
+   on to the same point of the general copy, `A<x>` after the let of [x], and the loop finishes
    there; that exit comes after the write, as gcc keeps a loop's values in registers only
    when nothing between a read and the next write can leave the loop for code that goes on. *)
 
@@ -724,8 +724,11 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       recur first;
       match (copy, Hashtbl.find_opt ctx.plans label) with
       | Plain, Some p ->
-          pr ctx " L%d:;\n  if (%s)\n    goto L%df;\n L%ds:;\n" label (precondition ctx p) label
-            label;
+          (* gcc guesses each `&&` of the precondition even odds, so without the hint it can
+             judge the fast copy cold and skip the optimizations it exists for, such as
+             keeping the last cell written in a register. *)
+          pr ctx " L%d:;\n  if (MORI_LIKELY(%s))\n    goto L%df;\n L%ds:;\n" label
+            (precondition ctx p) label label;
           body ctx f targets (General p) handler;
           pr ctx " L%df:;\n" label;
           body ctx f targets (Fast p) handler

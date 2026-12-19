@@ -2262,6 +2262,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A list literal sets D0095's flag when none of its elements is a block, as `map` does.
   - In `mori build --emit-c`, a versioned loop's copies are labelled `L<n>s` and `L<n>f`,
     and a write's way out of the fast copy `A<x>`.
+  - The test is marked likely. Without the hint gcc gives each of its conditions even
+    odds, and it can judge the fast copy cold and skip predictive commoning there: after
+    `71cb6e0` changed the shape of `main`'s loops, levenshtein's 60 words took 18.2 ms
+    rather than 15.1, until the hint brought them back to 16.1.
 - **Consequences:** Nothing a program prints changes, and a crash happens where it did:
   an index outside its list fails the test, and the general copy crashes at it. gcc now
   keeps `curr[j - 1]` in a register, and levenshtein runs at 2.2× on all 88 words and 2.4
