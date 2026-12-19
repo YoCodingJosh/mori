@@ -132,6 +132,8 @@ let plugin_body (rt : Rt.t) (pl : Proc.plugin) (p : Proc.process) ~(interp : int
     match Pipeline.lower ~script:true checked with
     | None ->
         Rejected_with (List.map (problem src) (List.filter Diagnostic.is_error checked.diagnostics))
+    | Some program when program.externs <> [] ->
+        Rejected_with (List.map (problem src) (No_c.calls ~who:"evaluated code" program))
     | Some program -> (
         let main = interp.prepare { rt with granted = Some (env_value given) } program in
         p.compiling <- false;

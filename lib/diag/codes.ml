@@ -169,6 +169,13 @@ let head_block = { id = "E0107"; title = "a trailing block in the head of `if`, 
 (* The native backend (M13, D0094). *)
 let not_compiled = { id = "E0108"; title = "something `mori build` cannot compile yet" }
 
+(* C interop (M16, D0054). *)
+let extern_abi = { id = "E0109"; title = "an ABI other than `\"C\"`" }
+let extern_outside_unsafe = { id = "E0110"; title = "a C function called outside `unsafe`" }
+let extern_value = { id = "E0111"; title = "a C function used as a value" }
+let c_type = { id = "E0112"; title = "a type C cannot take" }
+let run_c = { id = "E0113"; title = "`mori run` cannot call C" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -290,6 +297,11 @@ let all =
     return_outside;
     head_block;
     not_compiled;
+    extern_abi;
+    extern_outside_unsafe;
+    extern_value;
+    c_type;
+    run_c;
     plain_string_braces;
     unreachable_arm;
     catch_all;

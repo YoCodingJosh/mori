@@ -426,6 +426,35 @@ mv mori_p_sized_to_int(mv v, const char *site) {
   if (MORI_BLOCK(v)->aux == MS_U64 && n < 0) overflow(site);
   return mori_int(n);
 }
+
+/* {1 C integer types}
+
+   Each is a sized integer as wide as the platform's C type (D0054), or an Int where that is
+   64 bits and signed, as an Int64 is. `from` crashes when the number does not fit, as
+   overflow does; `to_int()` is mori_p_sized_to_int. */
+
+static mv c_integer(mv n, uint8_t which, const char *site) {
+  int64_t k = mori_int_value(n);
+  bool fits = which == MS_I32   ? k >= INT32_MIN && k <= INT32_MAX
+              : which == MS_U32 ? k >= 0 && k <= UINT32_MAX
+                                : k >= 0;
+  if (!fits) overflow(site);
+  return mori_sized_new(which, k);
+}
+
+mv mori_p_cint_from(mv n, const char *site) { return c_integer(n, MS_I32, site); }
+mv mori_p_cuint_from(mv n, const char *site) { return c_integer(n, MS_U32, site); }
+mv mori_p_clong_from(mv n, const char *site) {
+  if (sizeof(long) == 8) return mori_shared(n);
+  return c_integer(n, MS_I32, site);
+}
+mv mori_p_culong_from(mv n, const char *site) {
+  return c_integer(n, sizeof(unsigned long) == 8 ? MS_U64 : MS_U32, site);
+}
+mv mori_p_csize_from(mv n, const char *site) {
+  return c_integer(n, sizeof(size_t) == 8 ? MS_U64 : MS_U32, site);
+}
+
 mv mori_p_float_sqrt(mv f) { return mori_float_new(sqrt(mori_float_value(f))); }
 mv mori_p_int_to_float(mv n) { return mori_float_new((double)mori_int_value(n)); }
 

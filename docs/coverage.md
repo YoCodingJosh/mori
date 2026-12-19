@@ -370,7 +370,9 @@ counts bytes.
   with optional whitespace between bytes. (frame-parser)
 - `to_hex() -> String`, lowercase with no separators; `length()`, `is_empty()`,
   `take(_ count: Int) -> Bytes`, and `to_list() -> List[UInt8]`. (frame-parser)
-- `ptr() -> Ptr[UInt8]` and the C integer types are described in D0054. (zlib-crc)
+- `ptr() -> Ptr[UInt8]` gives C the bytes' address, and keeps them while the pointer lives
+  (D0104). The C integer types are as wide as the platform's, and convert with `from` and
+  `to_int()` (D0054). (zlib-crc)
 
 ### Built-in derives
 

@@ -593,8 +593,12 @@ pub type EvalError =
 /// capabilities granted. Its last statement is its value.
 pub fn Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result[T, EvalError]
 
-// C interop (D0054).
+// C interop (D0054). Each C integer type is as wide as the platform's C type: `CInt` and
+// `CUInt` are 32 bits, `CLong` and `CULong` 64 bits on Linux and macOS and 32 on Windows,
+// and `CSize` 64 bits. `from` crashes when the number does not fit, as overflow does, and
+// `to_int()` when a `CULong` or `CSize` is past `Int`'s largest.
 
+/// A raw C pointer, which may be null. Only C reads through it.
 pub type Ptr[T]
 pub type CInt
 pub type CUInt
@@ -608,4 +612,8 @@ pub fn CLong.from(_ n: Int) -> CLong
 pub fn CULong.from(_ n: Int) -> CULong
 pub fn CSize.from(_ n: Int) -> CSize
 
+pub fn CInt.to_int(self) -> Int
+pub fn CUInt.to_int(self) -> Int
+pub fn CLong.to_int(self) -> Int
 pub fn CULong.to_int(self) -> Int
+pub fn CSize.to_int(self) -> Int

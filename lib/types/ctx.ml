@@ -23,6 +23,7 @@ type t = {
   depth : int;  (** how many blocks enclose this position (D0043) *)
   comptime : bool;
       (** inside a [comptime fn], whose calls run as part of it rather than on their own (D0033) *)
+  unsafe : bool;  (** inside an `unsafe` block, where C functions may be called (D0054) *)
   walk : walk;
 }
 
@@ -34,7 +35,17 @@ and walk = {
 }
 
 let make env m ~walk =
-  { env; m; level = 0; result = None; in_loop = false; depth = 0; comptime = false; walk }
+  {
+    env;
+    m;
+    level = 0;
+    result = None;
+    in_loop = false;
+    depth = 0;
+    comptime = false;
+    unsafe = false;
+    walk;
+  }
 
 let infer ctx e = ctx.walk.infer ctx e
 let check ctx e t = ctx.walk.check ctx e t

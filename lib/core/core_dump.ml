@@ -83,9 +83,41 @@ let rec expr ~here (e : expr) =
 
 and reply_tag = function Cast -> "cast" | Call -> "call" | Try -> "try" | Async -> "async"
 
-(** A program: its definitions, one S-expression each, then what running it does. *)
+let c_type (t : Ir.c_type) =
+  match t with
+  | C_sized I8 -> "int8_t"
+  | C_sized I16 -> "int16_t"
+  | C_sized I32 -> "int32_t"
+  | C_sized U8 -> "uint8_t"
+  | C_sized U16 -> "uint16_t"
+  | C_sized U32 -> "uint32_t"
+  | C_sized U64 -> "uint64_t"
+  | C_int64 -> "int64_t"
+  | C_double -> "double"
+  | C_bool -> "bool"
+  | C_int -> "int"
+  | C_uint -> "unsigned"
+  | C_long -> "long"
+  | C_ulong -> "unsigned-long"
+  | C_size -> "size_t"
+  | C_ptr -> "ptr"
+  | C_void -> "void"
+
+(* A C function: its global, its library, and its C signature. *)
+let extern (x : Ir.extern_fn) =
+  S.to_string
+    (tagged "extern"
+       [
+         atom ("@" ^ x.ext.gname);
+         atom (match x.library with Some l -> Printf.sprintf "%S" l | None -> "libc");
+         tagged "fn" (List.map (fun t -> atom (c_type t)) x.c_params @ [ atom (c_type x.c_result) ]);
+       ])
+  ^ "\n"
+
+(** A program: its C functions and definitions, one S-expression each, then what running it does. *)
 let rec program ~here (p : program) =
-  definitions ~here p.defs
+  String.concat "" (List.map extern p.externs)
+  ^ definitions ~here p.defs
   ^ String.concat "" (List.map (actor ~here) p.actors)
   ^ S.to_string (tagged "main" [ expr ~here p.main ])
   ^ "\n"

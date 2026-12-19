@@ -1,0 +1,201 @@
+C interop (D0054). An `extern` block declares C functions, which only code inside `unsafe`
+may call, and only call: a function value could carry one out of the block. Their
+parameters and results are C types. The interpreter cannot call C, so code it would run
+that calls a C function is an error there; `mori build` links the library (build-ffi.t).
+
+The ABI must be C. The error is the parser's, and the fix names C.
+
+  $ cat > rust.mori <<'MORI'
+  > extern "Rust" from "checksums" {
+  >   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
+  > }
+  > MORI
+  $ mori check rust.mori
+  error[E0109]: Mori calls C functions only, not `Rust` ones
+   --> rust.mori:1:8
+    |
+  1 | extern "Rust" from "checksums" {
+    |        ^^^^^^ not `"C"`
+    = note: a library with another ABI usually also offers a C interface (D0054)
+    = help: use the C ABI
+  
+  [1]
+
+C takes the sized integers, `Float`, `Bool`, the C integer types and pointers to them, and
+gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
+
+  $ cat > types.mori <<'MORI'
+  > extern "C" {
+  >   fn strlen(s: String) -> Int
+  >   fn fill(buf: Ptr[Ptr[UInt8]], value: Float, ok: Bool)
+  >   fn rows(of table: Bytes) -> List[Int]
+  >   fn swap(self, by: CInt) -> CSize
+  > }
+  > MORI
+  $ mori check types.mori
+  error[E0112]: a C function cannot take a parameter of type `String`
+   --> types.mori:2:16
+    |
+  2 |   fn strlen(s: String) -> Int
+    |                ^^^^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
+  
+  error[E0112]: a C function cannot take a result of type `Int`
+   --> types.mori:2:27
+    |
+  2 |   fn strlen(s: String) -> Int
+    |                           ^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: an `Int` becomes a C integer with `CLong.from(n)` or a sibling such as `CUInt.from(n)`
+  
+  error[E0112]: a C function cannot take a parameter of type `Bytes`
+   --> types.mori:4:21
+    |
+  4 |   fn rows(of table: Bytes) -> List[Int]
+    |                     ^^^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
+  
+  error[E0112]: a C function cannot take a result of type `List[Int]`
+   --> types.mori:4:31
+    |
+  4 |   fn rows(of table: Bytes) -> List[Int]
+    |                               ^^^^^^^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+  
+  error[E0112]: a C function takes no `self`
+   --> types.mori:5:11
+    |
+  5 |   fn swap(self, by: CInt) -> CSize
+    |           ^^^^ not a C value
+    = note: an `extern` block declares plain functions (D0054)
+  
+  [1]
+
+A call outside `unsafe` is an error whose fix wraps the call in an `unsafe` block. A C
+function as a value is one even inside `unsafe`, and so is passing it to another function.
+
+  $ cat > calls.mori <<'MORI'
+  > extern "C" {
+  >   fn abs(n: CInt) -> CInt
+  > }
+  > let n = abs(CInt.from(-3)).to_int()
+  > let absolute = unsafe { abs }
+  > let m = unsafe { [CInt.from(-1)].map(abs) }
+  > let fine = unsafe { abs(CInt.from(-3)) }.to_int()
+  > MORI
+  $ mori check calls.mori
+  error[E0110]: calling the C function `abs` needs `unsafe`
+   --> calls.mori:4:9
+    |
+  4 | let n = abs(CInt.from(-3)).to_int()
+    |         ^^^ called outside `unsafe`
+    = note: C code can break any rule Mori keeps, so each call of it is marked (D0054)
+    = note: the usual shape is a small safe function around the `unsafe` block, which keeps the C function's rules so its callers need not
+    = help: call it inside `unsafe`
+  
+  error[E0111]: `abs` is a C function, so it can only be called
+   --> calls.mori:5:25
+    |
+  5 | let absolute = unsafe { abs }
+    |                         ^^^ used as a value
+    = note: a function value could carry it out of `unsafe` and be called anywhere (D0054)
+    = note: pass a Mori function that calls `abs` instead
+  
+  error[E0111]: `abs` is a C function, so it can only be called
+   --> calls.mori:6:38
+    |
+  6 | let m = unsafe { [CInt.from(-1)].map(abs) }
+    |                                      ^^^ used as a value
+    = note: a function value could carry it out of `unsafe` and be called anywhere (D0054)
+    = note: pass a Mori function that calls `abs` instead
+  
+  [1]
+  $ mori check --json calls.mori | grep -B6 '"replacement"' | grep -E '"offset"|replacement'
+                "start": { "offset": 49, "line": 4, "column": 9 },
+                "end": { "offset": 49, "line": 4, "column": 9 }
+              "replacement": "unsafe { "
+                "start": { "offset": 67, "line": 4, "column": 27 },
+                "end": { "offset": 67, "line": 4, "column": 27 }
+              "replacement": " }"
+
+The interpreter refuses each C function the code it runs would call, at its declaration:
+`mori run`, `mori test`, comptime code and `Mori.eval`, which rejects a plugin that calls C
+whatever it was granted. `mori check` runs nothing, so it has nothing to report.
+
+  $ cat > crc.mori <<'MORI'
+  > extern "C" from "z" {
+  >   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
+  >   fn adler32(adler: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
+  > }
+  > 
+  > fn crc(of data: Bytes) -> Int {
+  >   let length = CUInt.from(data.length())
+  >   unsafe { crc32(CULong.from(0), buf: data.ptr(), len: length) }.to_int()
+  > }
+  > 
+  > test "the check value" {
+  >   assert crc(of: "123456789".to_utf8()) == 0xcbf43926
+  > }
+  > 
+  > print("#{crc(of: "hello".to_utf8())}")
+  > MORI
+  $ mori check crc.mori
+  $ mori run crc.mori
+  error[E0113]: `mori run` cannot call the C function `crc32`
+   --> crc.mori:2:6
+    |
+  2 |   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
+    |      ^^^^^ a C function
+    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
+    = note: build it with `mori build crc.mori`, then run the binary
+  
+  [1]
+  $ mori test crc.mori
+  error[E0113]: `mori test` cannot call the C function `crc32`
+   --> crc.mori:2:6
+    |
+  2 |   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
+    |      ^^^^^ a C function
+    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
+    = note: build it with `mori build crc.mori`, then run the binary
+  
+  [1]
+  $ cat > comptime.mori <<'MORI'
+  > extern "C" {
+  >   fn abs(n: CInt) -> CInt
+  > }
+  > comptime fn absolute(_ n: Int) -> Int {
+  >   unsafe { abs(CInt.from(n)) }.to_int()
+  > }
+  > print("#{absolute(-3)}")
+  > MORI
+  $ mori check comptime.mori
+  error[E0113]: comptime code cannot call the C function `abs`
+   --> comptime.mori:2:6
+    |
+  2 |   fn abs(n: CInt) -> CInt
+    |      ^^^ a C function
+    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
+  
+  [1]
+  $ cat > host.mori <<'MORI'
+  > let dir = env.fs.dir(".").read_only()
+  > let budget = Budget { reductions: 100_000, bytes: 16_000_000 }
+  > for path in env.args {
+  >   match dir.read(path) {
+  >     Ok(code) -> print("#{path}: #{Mori.eval[String](code, caps: [], budget)}")
+  >     Err(e)   -> print("#{path}: #{e}")
+  >   }
+  > }
+  > MORI
+  $ printf 'extern "C" {\n  fn abs(n: CInt) -> CInt\n}\n"#{unsafe { abs(CInt.from(-3)) }.to_int()}"\n' > plugin.mori
+  $ mori run host.mori plugin.mori
+  plugin.mori: Err(Rejected([Diagnostic { line: 2, message: "evaluated code cannot call the C function `abs`" }]))
+
+A program that declares a C function and never calls it runs.
+
+  $ printf 'extern "C" {\n  fn abs(n: CInt) -> CInt\n}\nprint("no C here")\n' > unused.mori
+  $ mori run unused.mori
+  no C here

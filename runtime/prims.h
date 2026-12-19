@@ -11,6 +11,11 @@
 /* Numbers and showing them (rt_num.c). */
 mv mori_p_show(mv v);
 mv mori_p_sized_to_int(mv v, const char *site);
+mv mori_p_cint_from(mv n, const char *site);
+mv mori_p_cuint_from(mv n, const char *site);
+mv mori_p_clong_from(mv n, const char *site);
+mv mori_p_culong_from(mv n, const char *site);
+mv mori_p_csize_from(mv n, const char *site);
 mv mori_p_float_sqrt(mv f);
 mv mori_p_float_to_fixed(mv f, mv places, const char *site);
 mv mori_p_int_to_float(mv n);
@@ -24,6 +29,9 @@ mv mori_p_string_chars(mv s);
 mv mori_p_string_to_int(mv s);
 mv mori_p_string_to_utf8(mv s);
 mv mori_p_bytes_to_list(mv b);
+/* A pointer to [b]'s first byte, for C (D0054), is [b] itself, so the bytes last while it
+   does; a C call reads its address. */
+static inline mv mori_p_bytes_ptr(mv b) { return mori_shared(b); }
 mv mori_p_list_join(mv xs, mv sep);
 mv mori_p_script_print(mv s);
 mv mori_p_script_env(void);

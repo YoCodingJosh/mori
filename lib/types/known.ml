@@ -30,6 +30,10 @@ type t = {
   dir : Def.t;  (** std/fs's directory handle, whose argument may be left off (D0063) *)
   read_write : Def.t;
   integers : Def.t list;  (** what an integer literal can be (D0031) *)
+  c_scalars : Def.t list;
+      (** the types a C function takes and gives besides [Ptr]: the sized integers, [Float], [Bool]
+          and the C integer types such as [CUInt] (D0054) *)
+  ptr : Def.t;  (** a raw C pointer, [Ptr[T]] *)
   eq : Def.t;
   ord : Def.t;
   show : Def.t;
@@ -84,6 +88,26 @@ let make (prog : P.t) =
         [
           "Int"; "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64"; "BigInt";
         ];
+    c_scalars =
+      List.map find
+        [
+          "Int8";
+          "Int16";
+          "Int32";
+          "Int64";
+          "UInt8";
+          "UInt16";
+          "UInt32";
+          "UInt64";
+          "Float";
+          "Bool";
+          "CInt";
+          "CUInt";
+          "CLong";
+          "CULong";
+          "CSize";
+        ];
+    ptr = find "Ptr";
     eq = find "Eq";
     ord = find "Ord";
     show = find "Show";

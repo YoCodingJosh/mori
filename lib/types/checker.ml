@@ -15,6 +15,7 @@ let check ?returns (r : Mori_resolve.Resolver.result) =
   List.iter (Items.arities env) modules;
   List.iter (Items.declarations env) modules;
   List.iter (Items.signatures env) modules;
+  List.iter (Externs.signatures env) modules;
   Protocols.declare_all env modules;
   List.iter (Derives.check env) modules;
   List.iter (Actors.check env) modules;

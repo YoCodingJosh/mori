@@ -413,12 +413,20 @@ let const p : item_kind =
         I_const { const_owner; const_name; annot; value = Some (E.expr p) }
       end
 
-(* `extern "C" from "z" { ... }`. `from` is an ordinary name except here (D0054). *)
+(* `extern "C" from "z" { ... }`. `from` is an ordinary name except here (D0054). C is the
+   only ABI, so any other is reported and the block is read as if it named C. *)
 let extern p : item_kind =
   ignore (P.advance p);
   match C.plain_string p ~what:"an ABI string" with
   | None -> I_error
-  | Some (abi, _) ->
+  | Some (abi, span) ->
+      if abi <> "C" then
+        P.report p
+          (Diagnostic.error Codes.extern_abi span
+             (Printf.sprintf "Mori calls C functions only, not `%s` ones" abi)
+             ~label:"not `\"C\"`"
+             ~notes:[ "a library with another ABI usually also offers a C interface (D0054)" ]
+             ~fixes:[ Diagnostic.fix "use the C ABI" [ Diagnostic.replace span "\"C\"" ] ]);
       let library =
         match P.kind p with
         | Lower "from" ->

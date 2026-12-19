@@ -56,7 +56,7 @@ let add_to prog table (d : Def.t) =
 
 let is_pub (item : item) = Option.is_some item.pub
 
-let fn_kind (f : fn_def) ~owner : Def.kind =
+let fn_kind ?(extern = false) (f : fn_def) ~owner : Def.kind =
   let method_ =
     List.exists
       (fun (p : param) -> match p.param with Self_param _ -> true | Param _ -> false)
@@ -69,6 +69,7 @@ let fn_kind (f : fn_def) ~owner : Def.kind =
       method_;
       generic = f.type_params <> [];
       comptime = f.comptime;
+      extern;
     }
 
 (* A variant's fields at construction follow D0007: the first is unlabeled, and each later
@@ -204,7 +205,7 @@ let item prog (m : P.module_) (i : item) : pending list =
           | M_fn ({ fn_name = Fn_plain n; _ } as f) ->
               add_to prog m.values
                 (P.def prog m ~pub:(Option.is_some member.pub) ~site:n.span n.text
-                   (fn_kind f ~owner:None))
+                   (fn_kind f ~owner:None ~extern:true))
           | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error ->
               ())
         functions;

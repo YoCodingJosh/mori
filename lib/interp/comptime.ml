@@ -79,42 +79,45 @@ let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
   let constants = Hashtbl.create 16 in
   match distinct env.comptime with
   | [] -> { diagnostics = []; constants }
-  | sites ->
+  | sites -> (
       let program, lowered = Mori_core.Litems.comptime env prog m sites in
-      let rt =
-        match rt with
-        | Some rt -> rt
-        | None ->
-            let rt = Rt.create ~position:(position prog) ~args:[] () in
-            (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
-            rt.st.input <- Some "";
-            rt
-      in
-      let eval = load rt program in
-      let keep (site : Env.comptime_site) v =
-        let span = site.site.span in
-        match Reify.expr span v with
-        | e ->
-            Hashtbl.replace constants (span.file, span.start) e;
-            None
-        | exception Reify.Not_data held ->
-            Some
-              (failed prog site
-                 (Printf.sprintf "its value holds %s, which a program cannot store" held)
-                 ~crashed:None)
-      in
-      let diagnostics =
-        List.filter_map
-          (fun ((site : Env.comptime_site), code) ->
-            match Rt.catching rt (fun () -> eval code) with
-            | Error c -> Some (failed prog site c.message ~crashed:(Some c))
-            | Ok v -> (
-                match (site.kind, v) with
-                | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
-                | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->
-                    Some (rejected site d message)
-                | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
-                | (Comptime_call _ | Comptime_const _), v -> keep site v))
-          lowered
-      in
-      { diagnostics; constants }
+      match No_c.calls ~who:"comptime code" program with
+      | _ :: _ as errors -> { diagnostics = errors; constants }
+      | [] ->
+          let rt =
+            match rt with
+            | Some rt -> rt
+            | None ->
+                let rt = Rt.create ~position:(position prog) ~args:[] () in
+                (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
+                rt.st.input <- Some "";
+                rt
+          in
+          let eval = load rt program in
+          let keep (site : Env.comptime_site) v =
+            let span = site.site.span in
+            match Reify.expr span v with
+            | e ->
+                Hashtbl.replace constants (span.file, span.start) e;
+                None
+            | exception Reify.Not_data held ->
+                Some
+                  (failed prog site
+                     (Printf.sprintf "its value holds %s, which a program cannot store" held)
+                     ~crashed:None)
+          in
+          let diagnostics =
+            List.filter_map
+              (fun ((site : Env.comptime_site), code) ->
+                match Rt.catching rt (fun () -> eval code) with
+                | Error c -> Some (failed prog site c.message ~crashed:(Some c))
+                | Ok v -> (
+                    match (site.kind, v) with
+                    | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
+                    | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->
+                        Some (rejected site d message)
+                    | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
+                    | (Comptime_call _ | Comptime_const _), v -> keep site v))
+              lowered
+          in
+          { diagnostics; constants })

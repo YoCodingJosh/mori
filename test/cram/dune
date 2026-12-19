@@ -27,6 +27,7 @@
   (alias build)
   (alias build-binary)
   (alias build-corpus)
+  (alias build-ffi)
   (alias build-io)
   (alias build-json)
   (alias build-maps)

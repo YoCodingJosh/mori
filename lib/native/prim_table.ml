@@ -39,6 +39,17 @@ let sized_methods =
       ])
     sized_types
 
+(* The C integer types (D0054): each is a sized integer, or an Int, as wide as the platform's C
+   type, so converting back is a sized integer's conversion. *)
+let c_integers =
+  List.concat_map
+    (fun t ->
+      [
+        prim ~site:true (t ^ ".from(_:)") ("mori_p_" ^ String.lowercase_ascii t ^ "_from");
+        prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int";
+      ])
+    [ "CInt"; "CUInt"; "CLong"; "CULong"; "CSize" ]
+
 (* The prelude's sigils have a checked literal, a parser, and Show and Json dictionaries. *)
 let sigils =
   List.concat_map
@@ -74,7 +85,7 @@ let integer_json =
     ("Int" :: "BigInt" :: sized_types)
 
 let entries =
-  shows @ sized_methods @ sigils
+  shows @ sized_methods @ c_integers @ sigils
   @ [
       (* Operators: the checked arithmetic and the comparisons have inline paths for two
          small Ints (mori.h). *)
@@ -126,6 +137,7 @@ let entries =
       prim "String.to_int()" "mori_p_string_to_int";
       prim "String.to_utf8()" "mori_p_string_to_utf8";
       prim "Bytes.to_list()" "mori_p_bytes_to_list";
+      prim "Bytes.ptr()" "mori_p_bytes_ptr";
       prim "List[String].join(_:)" "mori_p_list_join";
       prim "String.trim()" "mori_p_string_trim";
       prim "String.trim_end()" "mori_p_string_trim_end";

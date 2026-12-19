@@ -116,6 +116,32 @@ type actor = {
 type test_case = { test_name : string; example : bool; test_span : Span.t; test_body : expr }
 (** A test or doc example (D0039, D0040), which `mori test` runs. *)
 
+(** How a C function takes or gives a value (D0054). The C integer types are as wide as the
+    platform's, which each backend knows: [C_long] is 64 bits on Linux and macOS and 32 on Windows.
+*)
+type c_type =
+  | C_sized of sized  (** an [Int8] to a [UInt64], as C's [int8_t] to [uint64_t] *)
+  | C_int64  (** an [Int64], which is an [Int] at run time *)
+  | C_double  (** a [Float] *)
+  | C_bool
+  | C_int
+  | C_uint
+  | C_long
+  | C_ulong
+  | C_size
+  | C_ptr  (** any [Ptr[T]] *)
+  | C_void  (** a result of [()] *)
+
+type extern_fn = {
+  ext : global;  (** what the program's calls name it by *)
+  c_name : string;  (** the C function's symbol: its Mori name (D0054) *)
+  library : string option;  (** the library `from` names, or [None] for C's own *)
+  c_params : c_type list;
+  c_result : c_type;
+  ext_span : Span.t;  (** its name in its `extern` block *)
+}
+(** A C function an `extern` block declares, which the program calls. *)
+
 type program = {
   defs : (global * expr) list;  (** in the order they were made; any may refer to any other *)
   actors : (global * actor) list;  (** the actors the program spawns, in the order first spawned *)
@@ -124,6 +150,8 @@ type program = {
       (** whether [main] calls a module's `main`, rather than running a script's statements, so a
           crash trace leaves out the runtime's own call *)
   tests : test_case list;  (** in file order; empty unless lowered for `mori test` *)
+  externs : extern_fn list;
+      (** the C functions the program calls, which no definition holds, in the order first used *)
 }
 
 (** {1 Free variables} *)

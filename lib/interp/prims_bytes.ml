@@ -201,9 +201,50 @@ let sized_methods =
       ("UInt64", Some U64);
     ]
 
+(* The C integer types (D0054) are sized integers as wide as this platform's C types: an
+   [int] is 32 bits, a [long] 32 bits on Windows and 64 elsewhere, and a [size_t] as wide as
+   a pointer. [None] is 64 signed bits, which an [Int] holds, as an [Int64]'s do. Making one
+   crashes when the number does not fit, as overflow does. *)
+let c_integers : (string * Mori_core.Ir.sized option) list =
+  let long, ulong =
+    if Sys.win32 then (Some Mori_core.Ir.I32, Some Mori_core.Ir.U32)
+    else (None, Some Mori_core.Ir.U64)
+  in
+  [
+    ("CInt", Some I32);
+    ("CUInt", Some U32);
+    ("CLong", long);
+    ("CULong", ulong);
+    ("CSize", if Sys.word_size = 64 then Some U64 else Some U32);
+  ]
+
+let c_methods =
+  List.concat_map
+    (fun (name, (s : Mori_core.Ir.sized option)) ->
+      [
+        at (name ^ ".from(_:)") (fun at ->
+            A1
+              (fun v ->
+                let n = raw v in
+                match s with
+                | None -> V.int64 n
+                | Some U64 -> if n < 0L then Num.overflow at else V.Sized (U64, n)
+                | Some s -> V.Sized (s, Num.check at s n)));
+        at (name ^ ".to_int()") (fun at ->
+            A1
+              (fun v ->
+                match (s, raw v) with
+                | Some U64, n when n < 0L -> Num.overflow at
+                | _, n -> V.int64 n));
+      ])
+    c_integers
+
 let entries : entry list =
-  sized_methods
+  sized_methods @ c_methods
   @ [
+      (* A pointer for C is the bytes themselves, as `mori build` makes it; nothing the
+         interpreter runs reads through it, since it cannot call C (D0054). *)
+      pure "Bytes.ptr()" (A1 (fun b -> b));
       at "Bytes.build" (fun at ->
           An
             (fun args -> build at (V.to_string args.(0)) (Array.sub args 1 (Array.length args - 1))));

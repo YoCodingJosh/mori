@@ -46,11 +46,11 @@ and check_kind ctx (e : expr) expected =
       t
   | E_if i -> Stmts.if_ ctx e.span i (Ctx.Check expected)
   | E_match { scrutinee; arms } -> Stmts.match_ ctx scrutinee arms (Ctx.Check expected)
-  | E_unsafe b -> Stmts.body ctx b (Ctx.Check expected)
+  | E_unsafe b -> Stmts.body { ctx with unsafe = true } b (Ctx.Check expected)
   | E_todo -> hole ctx e expected
   | E_call { callee; args; trailing } ->
       let args = Option.value args ~default:[] in
-      let t = Calls.call ctx ~expected ~piped:None callee args trailing in
+      let t = Calls.call ctx ~expected ~whole:e.span ~piped:None callee args trailing in
       Comptime.call ctx e callee args trailing;
       Errors.expect ctx e.span ~expected ~found:t;
       t
@@ -95,6 +95,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       Ctx.string ctx
   | E_name _ ->
       Actor_fns.as_value ctx e.span;
+      Externs.as_value ctx e.span;
       name ctx e.span
   | E_self -> name ctx e.span
   | E_constructor q -> name ctx q.name.span
@@ -132,10 +133,10 @@ and infer_kind ctx (e : expr) : Ty.t =
       | Some _ | None ->
           List.iter (fun (a : arg) -> ignore (infer ctx a.value)) args;
           Ty.Error)
-  | E_unsafe b -> Stmts.body ctx b Ctx.Infer
+  | E_unsafe b -> Stmts.body { ctx with unsafe = true } b Ctx.Infer
   | E_call { callee; args; trailing } ->
       let args = Option.value args ~default:[] in
-      let t = Calls.call ctx ~piped:None callee args trailing in
+      let t = Calls.call ctx ~whole:e.span ~piped:None callee args trailing in
       Comptime.call ctx e callee args trailing;
       t
   | E_index { target; args } -> Calls.index ctx e target args

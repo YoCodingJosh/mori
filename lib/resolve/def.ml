@@ -43,6 +43,8 @@ and fn_info = {
   method_ : bool;  (** whether [self] comes first *)
   generic : bool;  (** whether it takes type parameters, so [f[T]] applies them (D0005) *)
   comptime : bool;  (** runs only while compiling (D0033) *)
+  extern : bool;
+      (** a C function, declared in an `extern` block, which only `unsafe` calls (D0054) *)
 }
 
 (** What the kind is called in messages: "function", "type", ... *)

@@ -22,7 +22,9 @@ let expect_result (ctx : Ctx.t) ~expected result =
   | Some t when Solve.compatible result t -> ignore (Unify.unify (Ctx.known ctx) result t)
   | Some _ | None -> ()
 
-let rec call (ctx : Ctx.t) ?expected ~piped callee (args : arg list) trailing =
+(* [whole] is the call's own span, which a fix can wrap; a piped call has none, since its piped
+   value is outside it. *)
+let rec call (ctx : Ctx.t) ?expected ?whole ~piped callee (args : arg list) trailing =
   let supplied =
     (match piped with Some (t, span) -> [ Piped (t, span) ] | None -> [])
     @ List.map (fun (a : arg) -> Arg a.value) args
@@ -39,14 +41,19 @@ let rec call (ctx : Ctx.t) ?expected ~piped callee (args : arg list) trailing =
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
   | E_unary _ | E_message _ | E_binary _ | E_error ->
-      apply ctx ?expected ~callee (callee_type ctx callee) supplied
+      apply ctx ?expected ~callee (callee_type ctx ?whole callee) supplied
 
 (* The type of what a call calls. An actor's private function may be called, though not
    used as a value, so its name is typed here rather than by [infer] (D0077). *)
-and callee_type (ctx : Ctx.t) (callee : expr) =
+and callee_type (ctx : Ctx.t) ?whole (callee : expr) =
   match callee.expr with
   | E_name _ when Actor_fns.is_one ctx callee.span ->
       Actor_fns.called ctx callee.span;
+      let t = Ctx.name ctx callee.span in
+      Env.record ctx.env callee.span callee.id t;
+      t
+  | E_name _ when Externs.is_one ctx.env callee.span ->
+      Externs.called ctx callee.span ~whole;
       let t = Ctx.name ctx callee.span in
       Env.record ctx.env callee.span callee.id t;
       t

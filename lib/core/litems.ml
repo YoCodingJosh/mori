@@ -66,7 +66,11 @@ let index (st : L.state) =
                         (fun f -> add (fn_name f).span (L.Actor_fn_src (m, f, code)))
                         (member_fns members)
                   | None -> ())
-              | I_type _ | I_impl _ | I_derive _ | I_test _ | I_extern _ | I_error -> ()))
+              | I_extern { library; functions; abi = _ } ->
+                  List.iter
+                    (fun f -> add (fn_name f).span (L.Extern_src (m, library, f)))
+                    (member_fns functions)
+              | I_type _ | I_impl _ | I_derive _ | I_test _ | I_error -> ()))
         m.file.top)
     st.prog.order
 
@@ -290,7 +294,7 @@ let actor_prims (st : L.state) (d : Def.t) =
   match Hashtbl.find_opt st.sources d.id with
   | Some (Actor_src (_, code)) when is_built_in (sendable code) ->
       actor_prim code "init" :: List.map (fun h -> actor_prim code (message_of h)) (sendable code)
-  | Some (Actor_src _ | Fn_src _ | Const_src _ | Actor_fn_src _) | None -> []
+  | Some (Actor_src _ | Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _) | None -> []
 
 (* An actor, lowered when something spawns it: every handler a [Ref] can send to, since a
    [Ref] to a protocol reaches whichever actor it refers to. *)
@@ -317,7 +321,7 @@ let actor (st : L.state) (d : Def.t) : Ir.actor =
         handlers = List.map handler handlers;
         takes_down = Mori_types.Actors.takes_down st.env d;
       }
-  | Some (Fn_src _ | Const_src _ | Actor_fn_src _) | None ->
+  | Some (Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _) | None ->
       Ice.fail "Litems.actor: `%s` is not an actor" d.name
 
 let definition (st : L.state) (d : Def.t) =
@@ -334,6 +338,7 @@ let definition (st : L.state) (d : Def.t) =
       let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
       L.prim span (L.prim_key st d) []
   | Some (Actor_src _) -> Ice.fail "Litems.definition: actor `%s` is not a value" d.name
+  | Some (Extern_src _) -> Ice.fail "Litems.definition: C function `%s` has no Mori code" d.name
   | None -> Ice.fail "Litems.definition: `%s` has no code" d.name
 
 (* A default method takes the dictionary of the type it runs for, which its calls of the
@@ -479,6 +484,52 @@ let dictionary (st : L.state) (key : L.impl_key) (g : Ir.global) =
       | Written span -> written_dict ctx span g i.protocol i
       | Derived span -> Derive.dict ctx span i)
 
+(** {1 C functions} *)
+
+(* How a C function takes or gives a value of type [t], which the checker found C has
+   (Externs). The C types are the prelude's, so their names say which they are. *)
+let c_type (ctx : L.t) span t : Ir.c_type =
+  let k = ctx.st.env.known in
+  match Ty.repr t with
+  | Tuple [] -> C_void
+  | Con (d, [ _ ]) when Mori_types.Known.is d k.ptr -> C_ptr
+  | Con (d, []) when List.exists (Mori_types.Known.is d) k.c_scalars -> (
+      match d.name with
+      | "Int8" -> C_sized I8
+      | "Int16" -> C_sized I16
+      | "Int32" -> C_sized I32
+      | "Int64" -> C_int64
+      | "UInt8" -> C_sized U8
+      | "UInt16" -> C_sized U16
+      | "UInt32" -> C_sized U32
+      | "UInt64" -> C_sized U64
+      | "Float" -> C_double
+      | "Bool" -> C_bool
+      | "CInt" -> C_int
+      | "CUInt" -> C_uint
+      | "CLong" -> C_long
+      | "CULong" -> C_ulong
+      | "CSize" -> C_size
+      | name -> Ice.fail "Litems.c_type: the C type `%s` has no C form" name)
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+      Ice.fail "Litems.c_type: a C function's type at %d is not a C type" span.Span.start
+
+(* The C function [d], which the program calls by [g]. *)
+let extern_fn (ctx : L.t) (d : Def.t) g library : Ir.extern_fn =
+  let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
+  match (Lexpr.scheme ctx d).body with
+  | Fn (params, result) ->
+      {
+        ext = g;
+        c_name = d.name;
+        library;
+        c_params = List.map (c_type ctx span) params;
+        c_result = c_type ctx span result;
+        ext_span = span;
+      }
+  | Con _ | Tuple _ | Var _ | Param _ | Error ->
+      Ice.fail "Litems.extern_fn: C function `%s` has no function type" d.name
+
 (** {1 The program} *)
 
 (* Lowers what the entry uses, then what that uses, until nothing is left. *)
@@ -486,7 +537,11 @@ let rec drain (st : L.state) =
   match (Queue.take_opt st.pending, st.to_make) with
   | Some d, _ ->
       let g = L.global st d in
-      L.define st g (definition st d);
+      (match Hashtbl.find_opt st.sources d.id with
+      | Some (Extern_src (m, library, _)) ->
+          st.externs <- extern_fn (L.context st m) d g library :: st.externs
+      | Some (Fn_src _ | Const_src _ | Actor_src _ | Actor_fn_src _) | None ->
+          L.define st g (definition st d));
       drain st
   | None, (key, g) :: rest ->
       st.to_make <- rest;
@@ -590,6 +645,7 @@ let comptime env (prog : P.t) (m : P.module_) (sites : Env.comptime_site list) =
       main = L.unit m.file.span;
       runs_main = false;
       tests = [];
+      externs = List.rev st.externs;
     },
     lowered )
 
@@ -612,4 +668,11 @@ let program ?(tests = false) ?(script = false) ?constants env (prog : P.t) (m : 
       | stmts, _ -> (Lexpr.stmts ctx ~span:m.file.span stmts, false, [])
   in
   drain st;
-  { defs = List.rev st.defs; actors = List.rev st.actors; main; runs_main; tests }
+  {
+    defs = List.rev st.defs;
+    actors = List.rev st.actors;
+    main;
+    runs_main;
+    tests;
+    externs = List.rev st.externs;
+  }

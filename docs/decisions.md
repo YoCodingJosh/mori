@@ -2428,3 +2428,42 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   bytecode tier, WASM output or signature-level proof of effects. Restoring any of
   them, as a goal or a promise, needs a record of its own.
 
+
+## D0104 · C functions are only called, and the interpreter refuses them
+
+- **Status:** proposed (awaiting Josh). It settles what D0054 leaves open for M16.
+- **Context:** D0054 says that calling an extern function needs `unsafe`, and names the C
+  types and `Ptr[T]`. It does not say whether a C function can be a value, what the
+  interpreter does with a program that calls one, how wide the C integer types are at run
+  time, or how a pointer from `bytes.ptr()` keeps its bytes while reference counting frees
+  a value after its last use rather than at the end of its scope.
+- **Decision:**
+  - A C function can only be called, as an actor's private function can (D0077): used as
+    a value it is E0111, even inside `unsafe`, since the value could leave the block and
+    be called anywhere. A call outside `unsafe` is E0110, whose fix wraps the call.
+  - The ABI string is `"C"`; any other is E0109, from the parser, whose fix writes `"C"`.
+  - Parameters and results take the sized integers, `Float`, `Bool`, `CInt`, `CUInt`,
+    `CLong`, `CULong`, `CSize`, and `Ptr[T]` of one of those or of a `Ptr`. A result may
+    also be `()`, C's `void`. Anything else, `Int` included, is E0112, as is `self`: an
+    `Int`'s width is Mori's, not the platform's, so the declaration says which C type it
+    means.
+  - The interpreter runs `mori run`, `mori test`, comptime code and `Mori.eval`. Before
+    any of them starts, each C function the code would call is E0113, at its declaration,
+    so a plugin cannot reach C whatever it was granted. Declaring a C function that is
+    never called is no error, and `mori check`, which runs nothing, reports none.
+  - `CInt` is an `Int32` at run time and `CUInt` a `UInt32`. `CLong` is an `Int64`, which
+    is an `Int`, on Linux and macOS, and an `Int32` on Windows; `CULong` is a `UInt64` or a
+    `UInt32` to match. `CSize` is unsigned and as wide as a pointer. `from` crashes with
+    "integer overflow" when the number does not fit, and `to_int()` when a `CULong` or
+    `CSize` is past `Int`'s largest.
+  - The `Ptr[UInt8]` that `bytes.ptr()` gives is the `Bytes` value itself, and a C call
+    reads its address, so the bytes live as long as the pointer does. A pointer that C
+    returns is its address, held as an `Int`.
+  - A program's Core lists the C functions it calls, each with its C types and library,
+    beside its definitions, which hold none of them.
+- **Consequences:** D0054's promise that a pointer stays valid while its `Bytes` is bound
+  now holds under reference counting. zlib-crc's `data` is last used by `data.ptr()`, so
+  without the pointer holding it, its bytes would be freed before `crc32` reads them. The
+  rule against C function values is stricter than D0054 and could be relaxed when
+  callbacks arrive. `Ptr` has no operations, so how it holds an address is not
+  observable.

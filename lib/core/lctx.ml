@@ -32,6 +32,8 @@ type source =
   | Actor_src of P.module_ * actor_code  (** an actor (D0041) *)
   | Actor_fn_src of P.module_ * Ast.fn_def * actor_code
       (** a function private to an actor, which runs inside it (D0077) *)
+  | Extern_src of P.module_ * string option * Ast.fn_def
+      (** a C function, with the library its `extern` block names (D0054) *)
 
 and actor_code = { actor_def : Def.t; header : Ast.param list; members : Ast.member list }
 
@@ -63,6 +65,7 @@ type state = {
   mutable extra : (Ir.global * (unit -> Ir.expr)) list;
       (** globals that no definition names, to lower, such as default methods *)
   mutable actors : (Ir.global * Ir.actor) list;  (** the actors made, newest first *)
+  mutable externs : Ir.extern_fn list;  (** the C functions used, newest first *)
   actors_pending : Def.t Queue.t;  (** actors spawned and not lowered yet *)
   actor_globals : (int, Ir.global) Hashtbl.t;  (** each actor's global, by its definition's id *)
   constants : (int * int, Ir.expr) Hashtbl.t option;
@@ -109,6 +112,7 @@ let create ?constants env prog ~main =
     defaults = Hashtbl.create 16;
     extra = [];
     actors = [];
+    externs = [];
     actors_pending = Queue.create ();
     actor_globals = Hashtbl.create 8;
   }
@@ -335,7 +339,10 @@ let prim_key st (d : Def.t) =
 let built_in st (d : Def.t) =
   match Hashtbl.find_opt st.sources d.id with
   | Some (Fn_src (_, { fn_body = None; _ })) | Some (Const_src (_, None)) -> true
-  | Some (Fn_src (_, { fn_body = Some _; _ }) | Const_src (_, Some _) | Actor_src _ | Actor_fn_src _)
+  | Some
+      ( Fn_src (_, { fn_body = Some _; _ })
+      | Const_src (_, Some _)
+      | Actor_src _ | Actor_fn_src _ | Extern_src _ )
   | None ->
       false
 

@@ -34,6 +34,18 @@ let shell_word word =
   in
   if word <> "" && String.for_all plain word then word else Filename.quote word
 
+(* Whether [program] runs in the interpreter, which cannot call C. When it calls a C function, says
+   so, and that `mori build` makes a binary that can (D0054). *)
+let interpretable ~command ~sources ~path (program : Mori_core.Ir.program) =
+  let instead =
+    Printf.sprintf "build it with `mori build %s`, then run the binary" (shell_word path)
+  in
+  match Mori_interp.No_c.calls ~who:(Printf.sprintf "`mori %s`" command) ~instead program with
+  | [] -> true
+  | errors ->
+      Report.print Human ~sources errors;
+      false
+
 (* How many tests [m] has, when running it does nothing: it has no statements and no `main`. *)
 let idle (m : Mori_resolve.Program.module_) =
   let count (statements, tests) = function
@@ -83,6 +95,9 @@ let run ?replay = function
   | path :: args -> (
       match checked ~command:"run" path with
       | Error code -> code
+      | Ok (program, { sources; _ }) when not (interpretable ~command:"run" ~sources ~path program)
+        ->
+          1
       | Ok (program, { sources; main = m; _ }) -> (
           let rt =
             Mori_interp.Rt.create ~position:(position sources) ?replay
@@ -112,6 +127,9 @@ let test ?replay paths =
     let ok path =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
+      | Ok (program, { sources; _ }) when not (interpretable ~command:"test" ~sources ~path program)
+        ->
+          false
       | Ok (program, { sources; _ }) ->
           let rt =
             Mori_interp.Rt.create ~position:(position sources) ?replay
