@@ -44,12 +44,12 @@ let element : Nir.static -> guess = function
   | S_int | S_immediate | S_string | S_other -> Known Boxed
 
 (** The operands that say whether arithmetic, `min` or `max` works on `Int`s: all of them, since
-    they share one type, except that `*` and `**` go by the first alone, as a `Duration` times an
-    `Int` and a `Float` to an `Int`'s power do. [None] for any other primitive. *)
+    they share one type, except that `*`, `/` and `**` go by the first alone, as a `Duration` times
+    or divided by an `Int` and a `Float` to an `Int`'s power do. [None] for any other primitive. *)
 let deciding name (args : 'a list) =
   match (name, args) with
-  | ("+" | "-" | "/" | "%"), _ -> Some args
-  | ("*" | "**" | "neg"), first :: _ -> Some [ first ]
+  | ("+" | "-" | "%"), _ -> Some args
+  | ("*" | "/" | "**" | "neg"), first :: _ -> Some [ first ]
   | ("min(_:_:)" | "max(_:_:)"), _dict :: operands -> Some operands
   | _ -> None
 
@@ -98,7 +98,8 @@ let expr ctx guess (e : Nir.expr) =
   match e with
   | Lit (Int _) -> Known Nir.Int
   | Lit (Bool _ | Unit) -> Known Immediate
-  | Lit (Sized _ | Float _ | Decimal _ | Big _ | String _ | Regex _ | Binary _) -> Known Boxed
+  | Lit (Sized _ | Float _ | Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) ->
+      Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
   | Call { fn; _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->

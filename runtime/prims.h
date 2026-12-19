@@ -20,6 +20,11 @@ mv mori_p_float_sqrt(mv f);
 mv mori_p_float_to_fixed(mv f, mv places, const char *site);
 mv mori_p_int_to_float(mv n);
 
+/* Time (rt_time.c). */
+mv mori_p_string_to_duration(mv s);
+mv mori_p_clock_now(mv clock);
+mv mori_p_clock_sleep(mv clock, mv duration, const char *site);
+
 /* Text, input and output, and capabilities (rt_text.c). */
 mv mori_p_string_show(mv s);
 mv mori_p_string_debug(mv s);

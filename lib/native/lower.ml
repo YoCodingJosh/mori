@@ -282,7 +282,7 @@ let lit ctx env (l : Ir.lit) at : Nir.lit =
   | Unit -> Unit
   | Big b -> Big b
   | Decimal d -> Decimal d
-  | Duration _ -> lacks "`Duration` literals"
+  | Duration ns -> Duration ns
   | Type _ -> lacks "`Mori.eval`"
 
 let rec conv ctx env (e : Ir.expr) k : Nir.body =

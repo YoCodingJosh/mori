@@ -21,6 +21,7 @@ type lit =
   | Float of float
   | Decimal of string  (** as written, places and underscores included: [12_000.50] *)
   | Big of string  (** a BigInt's decimal digits *)
+  | Duration of int64  (** nanoseconds *)
   | Bool of bool
   | Unit
   | String of string
@@ -158,6 +159,7 @@ let lit_text (l : lit) =
   | Float f -> Printf.sprintf "%h" f
   | Decimal d -> d ^ "d"
   | Big b -> b ^ "n"
+  | Duration ns -> Int64.to_string ns ^ "ns"
   | Bool b -> string_of_bool b
   | Unit -> "()"
   | String s -> Printf.sprintf "%S" s

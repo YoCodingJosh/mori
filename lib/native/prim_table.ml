@@ -26,7 +26,7 @@ let sized_types = [ "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt3
 let shows =
   List.concat_map
     (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
-    ([ "Int"; "Float"; "Bool"; "Range"; "Decimal"; "BigInt" ] @ sized_types)
+    ([ "Int"; "Float"; "Bool"; "Range"; "Decimal"; "BigInt"; "Duration" ] @ sized_types)
 
 (* Each sized type's conversions; an Int64 is an Int at run time. *)
 let sized_methods =
@@ -107,6 +107,10 @@ let entries =
       prim "max(_:_:)" "mori_max";
       (* Numbers. *)
       prim "Float.sqrt()" "mori_p_float_sqrt";
+      (* Time: a Duration's arithmetic is the operators' (rt_time.c). *)
+      prim "String.to_duration()" "mori_p_string_to_duration";
+      prim "Clock.now()" "mori_p_clock_now";
+      prim ~site:true "Clock.sleep(for:)" "mori_p_clock_sleep";
       prim ~site:true "Float.to_fixed(_:)" "mori_p_float_to_fixed";
       prim "Int.to_float()" "mori_p_int_to_float";
       prim "Int.to_decimal()" "mori_p_int_to_decimal";

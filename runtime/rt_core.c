@@ -214,6 +214,8 @@ static void release(mori_block *b) {
   case MK_DECIMAL:
   case MK_REGEX:
   case MK_LAYOUT:
+  case MK_DURATION:
+  case MK_INSTANT:
     break;
   }
   live_blocks--;
@@ -410,6 +412,7 @@ void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)
   program_main = main;
   program_release = release_globals;
   mori_random_seed();
+  mori_clock_start();
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   char *stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);

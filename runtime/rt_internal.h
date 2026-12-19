@@ -29,6 +29,15 @@ static inline size_t mori_text_len(mv s) { return MORI_STRING(s)->len; }
    rules this out, so reaching it is a bug in the compiler. */
 _Noreturn void mori_wrong(const char *expected, mv v);
 
+/* Time (rt_time.c): a Duration or an Instant made from nanoseconds, the nanoseconds either
+   holds, a Duration's text, and the run's clock, in nanoseconds since mori_clock_start. */
+mv mori_duration(int64_t ns);
+mv mori_instant(int64_t ns);
+int64_t mori_nanoseconds(mv v);
+mv mori_duration_show(int64_t ns);
+void mori_clock_start(void);
+int64_t mori_run_clock(void);
+
 /* A list of `n` elements, to be filled in by the caller. */
 mv mori_list_new(uint32_t n);
 

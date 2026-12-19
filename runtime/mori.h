@@ -50,6 +50,8 @@ enum mori_kind {
   MK_DECIMAL,   /* a Decimal, laid out as mori_big (rt_big.c, D0072) */
   MK_REGEX,     /* a regex's program, laid out as mori_regex; always static (rt_regex.c) */
   MK_LAYOUT,    /* a binary literal or pattern's static layout (rt_bytes.c) */
+  MK_DURATION,  /* a Duration, in nanoseconds, laid out as mori_int64 (rt_time.c) */
+  MK_INSTANT,   /* an Instant, in nanoseconds since its clock began, laid out the same way */
 };
 
 typedef struct mori_block {

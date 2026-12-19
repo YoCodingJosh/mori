@@ -33,6 +33,8 @@ static const char *kind_name(mv v) {
   case MK_DECIMAL: return "a Decimal";
   case MK_REGEX: return "a Regex";
   case MK_LAYOUT: return "a binary layout";
+  case MK_DURATION: return "a Duration";
+  case MK_INSTANT: return "an Instant";
   }
   return "an unknown value";
 }
@@ -126,6 +128,25 @@ static int64_t sized_op(uint8_t which, op o, int64_t a, int64_t b, const char *s
   return sized_check(which, r, site);
 }
 
+/* Time arithmetic, as Prims.arith has it (D0042): Durations add and subtract, a Duration
+   scales by an Int, two Durations divide to an Int, an Instant moves by a Duration, and two
+   Instants subtract to the Duration between them. */
+static mv time_arith(op o, mv a, mv b, const char *site) {
+  int64_t x = mori_nanoseconds(a);
+  if (is_kind(a, MK_DURATION) && is_kind(b, MK_DURATION)) {
+    int64_t y = mori_nanoseconds(b);
+    if (o == ADD || o == SUB) return mori_duration(int_op(o, x, y, site));
+    if (o == DIV) return mori_int(int_op(DIV, x, y, site));
+  } else if (is_kind(a, MK_DURATION) && is_int(b)) {
+    if (o == MUL || o == DIV) return mori_duration(int_op(o, x, mori_int_value(b), site));
+  } else if (is_kind(a, MK_INSTANT) && is_kind(b, MK_DURATION)) {
+    if (o == ADD || o == SUB) return mori_instant(int_op(o, x, mori_nanoseconds(b), site));
+  } else if (is_kind(a, MK_INSTANT) && is_kind(b, MK_INSTANT)) {
+    if (o == SUB) return mori_duration(int_op(SUB, x, mori_nanoseconds(b), site));
+  }
+  mori_wrong("time arithmetic", a);
+}
+
 static mv arith(op o, mv a, mv b, const char *site) {
   if (is_int(a) && is_int(b)) return mori_int(int_op(o, mori_int_value(a), mori_int_value(b), site));
   if (is_kind(a, MK_FLOAT) && is_kind(b, MK_FLOAT)) {
@@ -145,6 +166,7 @@ static mv arith(op o, mv a, mv b, const char *site) {
   }
   if ((is_kind(a, MK_DECIMAL) && is_kind(b, MK_DECIMAL)) || (is_kind(a, MK_BIG) && is_kind(b, MK_BIG)))
     return mori_number_arith((int)o, a, b, site);
+  if (is_kind(a, MK_DURATION) || is_kind(a, MK_INSTANT)) return time_arith(o, a, b, site);
   mori_wrong("a number", a);
 }
 
@@ -176,6 +198,11 @@ mv mori_neg(mv a, const char *site) {
   }
   if (is_kind(a, MK_FLOAT)) return mori_float_new(-mori_float_value(a));
   if (is_kind(a, MK_DECIMAL) || is_kind(a, MK_BIG)) return mori_number_neg(a);
+  if (is_kind(a, MK_DURATION)) {
+    int64_t n = mori_nanoseconds(a);
+    if (n == INT64_MIN) overflow(site);
+    return mori_duration(-n);
+  }
   if (is_kind(a, MK_SIZED)) {
     uint8_t which = MORI_BLOCK(a)->aux;
     int64_t n = ((mori_int64 *)(uintptr_t)a)->i;
@@ -297,6 +324,9 @@ static int compare(mv a, mv b, bool keys) {
     return mori_number_compare(a, b);
   case MK_HANDLE:
     return compare_ints(x->tag, y->tag);
+  case MK_DURATION:
+  case MK_INSTANT:
+    return compare_ints(mori_nanoseconds(a), mori_nanoseconds(b));
   case MK_WIDE:
   case MK_REGEX:
   case MK_LAYOUT:
@@ -348,6 +378,8 @@ bool mori_equal(mv a, mv b) {
   case MK_REGEX:
   case MK_LAYOUT:
   case MK_CLOSURE:
+  case MK_DURATION:
+  case MK_INSTANT:
     return mori_compare(a, b) == 0;
   }
   return false;
@@ -411,6 +443,8 @@ mv mori_p_show(mv v) {
   case MK_BIG:
   case MK_DECIMAL:
     return mori_number_show(v);
+  case MK_DURATION:
+    return mori_duration_show(mori_nanoseconds(v));
   default: mori_wrong("a value with a built-in Show", v);
   }
 }

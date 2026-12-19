@@ -56,29 +56,30 @@ one line, with their count.
   [101]
 
 A program using something the backend lacks gets E0108 for each missing piece, at its
-first use, and no binary. Reading the clock is reported once, as time.
+first use, and no binary. Narrowing the network twice is reported once, as the network.
 
   $ cat > lacks.mori <<'MORI'
   > let lines = stdin.lines()
-  > let started = env.clock.now()
-  > let waits = lines.map { it.to_duration() }
-  > let ended = env.clock.now()
-  > print("#{lines.length()} #{waits.length()}")
+  > let local = env.net.only(hosts: ["localhost"])
+  > let answers = lines.map { Mori.eval[Int](it, caps: [], budget: Budget { reductions: 1000, bytes: 100000 }) }
+  > let again = env.net.only(hosts: ["example.com"])
+  > print("#{lines.length()} #{answers.length()}")
   > MORI
   $ mori build lacks.mori
-  error[E0108]: `mori build` cannot compile time yet
-   --> lacks.mori:2:15
+  error[E0108]: `mori build` cannot compile the network yet
+   --> lacks.mori:2:13
     |
-  2 | let started = env.clock.now()
-    |               ^^^^^^^^^^^^^^^ used here
-    = note: this is the first use, which needs the primitive `Clock.now()`
+  2 | let local = env.net.only(hosts: ["localhost"])
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ used here
+    = note: this is the first use, which needs the primitive `Net.only(hosts:)`
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
-  error[E0108]: `mori build` cannot compile `String.to_duration()` yet
-   --> lacks.mori:3:25
+  error[E0108]: `mori build` cannot compile `Mori.eval` yet
+   --> lacks.mori:3:27
     |
-  3 | let waits = lines.map { it.to_duration() }
-    |                         ^^^^^^^^^^^^^^^^ used here
+  3 | let answers = lines.map { Mori.eval[Int](it, caps: [], budget: Budget { reductions: 1000, bytes: 100000 }) }
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ used here
+    = note: this is the first use, which needs the primitive `Mori.eval(_:caps:budget:)`
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
   [1]
@@ -89,24 +90,19 @@ When the missing piece is in code the program did not write, the error points to
 program reached it: here the `derive` that asked for a method.
 
   $ cat > reached.mori <<'MORI'
-  > type Timer = { name: String, delay: Duration } derive(Show)
-  > print("#{Timer { name: "tea", delay: 3s }}")
+  > import std/http.{Status}
+  > 
+  > type Reply = { status: Status, note: String } derive(Show)
+  > print("#{Reply { status: Status { code: 404 }, note: "gone" }}")
   > MORI
   $ mori build reached.mori
-  error[E0108]: `mori build` cannot compile time yet
-   --> reached.mori:1:55
+  error[E0108]: `mori build` cannot compile the network yet
+   --> reached.mori:3:54
     |
-  1 | type Timer = { name: String, delay: Duration } derive(Show)
-    |                                                       ^^^^ reached from here
-    = note: this is the first use, which needs the primitive `Duration.show`
+  3 | type Reply = { status: Status, note: String } derive(Show)
+    |                                                      ^^^^ reached from here
+    = note: this is the first use, which needs the primitive `http.reason(_:)`
     = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
-    = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
-  
-  error[E0108]: `mori build` cannot compile `Duration` literals yet
-   --> reached.mori:2:38
-    |
-  2 | print("#{Timer { name: "tea", delay: 3s }}")
-    |                                      ^^ used here
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
   [1]

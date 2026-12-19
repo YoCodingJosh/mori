@@ -1,0 +1,141 @@
+/* Time (D0042): Durations, Instants and the clocks that read them, as the interpreter's
+   Prims and Sched have them.
+
+   A Duration and an Instant are nanoseconds, each a block of its own kind laid out as a
+   wide Int is (mori_int64). An Int that a Duration divides into is unboxed from them as from
+   a wide Int, so `elapsed / every` reads both counts directly (Emit's unboxed `/`). An
+   Instant counts from when its clock began: the start of the run for the program's own
+   clock, which reads the system's monotonic clock. */
+
+#define _GNU_SOURCE
+#include "mori.h"
+#include "rt_internal.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static mv time_block(uint8_t kind, int64_t ns) {
+  mori_int64 *b = mori_alloc(sizeof(mori_int64));
+  b->h.rc = 1;
+  b->h.kind = kind;
+  b->h.aux = 0;
+  b->h.tag = 0;
+  b->h.n = 0;
+  b->h.cap = 0;
+  b->i = ns;
+  return MORI_VALUE(b);
+}
+
+mv mori_duration(int64_t ns) { return time_block(MK_DURATION, ns); }
+mv mori_instant(int64_t ns) { return time_block(MK_INSTANT, ns); }
+int64_t mori_nanoseconds(mv v) { return ((const mori_int64 *)(uintptr_t)v)->i; }
+
+/* {1 Showing} */
+
+/* In the largest unit that holds it exactly, as Prims.duration_text writes it: 1500ms, 2m. */
+mv mori_duration_show(int64_t ns) {
+  static const struct { int64_t size; const char *name; } units[] = {
+      {INT64_C(3600000000000), "h"}, {INT64_C(60000000000), "m"}, {INT64_C(1000000000), "s"},
+      {INT64_C(1000000), "ms"},      {INT64_C(1000), "us"},
+  };
+  char text[40];
+  int len;
+  if (ns == 0) return mori_string_new("0s", 2);
+  for (size_t i = 0; i < sizeof units / sizeof units[0]; i++)
+    if (ns % units[i].size == 0) {
+      len = snprintf(text, sizeof text, "%" PRId64 "%s", ns / units[i].size, units[i].name);
+      return mori_string_new(text, (size_t)len);
+    }
+  len = snprintf(text, sizeof text, "%" PRId64 "ns", ns);
+  return mori_string_new(text, (size_t)len);
+}
+
+/* {1 Reading a Duration} */
+
+/* An amount in a unit as Lbasic.nanoseconds converts a literal's: exactly when it is a whole
+   number of nanoseconds, else through a Float, rounded half away from zero. A Float too
+   large for an Int gives Int's smallest, as OCaml's conversion does on x86-64. */
+static int64_t nanoseconds(const char *amount, double scale, bool whole_ns) {
+  if (whole_ns) {
+    errno = 0;
+    char *end;
+    long long n = strtoll(amount, &end, 10);
+    if (errno == 0 && *end == '\0') return (int64_t)n;
+  }
+  double r = round(strtod(amount, NULL) * scale);
+  if (!(r >= -9223372036854775808.0 && r < 9223372036854775808.0)) return INT64_MIN;
+  return (int64_t)r;
+}
+
+static bool digit(char c) { return c >= '0' && c <= '9'; }
+
+/* A duration as a literal writes it, and nothing else: digits, maybe a fraction, then one
+   of the units (Prims_caps.read_duration). Underscores between digits are dropped. */
+mv mori_p_string_to_duration(mv s) {
+  const char *text = mori_text(s);
+  size_t len = mori_text_len(s), i = 0;
+  char amount[64];
+  size_t n = 0;
+  bool point = false;
+  if (len == 0 || !digit(text[0])) return mori_none();
+  for (; i < len; i++) {
+    char c = text[i];
+    if (digit(c) || c == '_') {
+      if (c != '_') {
+        if (n + 1 >= sizeof amount) return mori_none();
+        amount[n++] = c;
+      }
+    } else if (c == '.' && !point && i + 1 < len && digit(text[i + 1])) {
+      point = true;
+      amount[n++] = '.';
+    } else break;
+  }
+  amount[n] = '\0';
+  static const struct { const char *name; double scale; } units[] = {
+      {"ns", 1.0}, {"us", 1e3}, {"ms", 1e6}, {"s", 1e9}, {"m", 60e9}, {"h", 3600e9},
+  };
+  for (size_t u = 0; u < sizeof units / sizeof units[0]; u++) {
+    size_t ulen = strlen(units[u].name);
+    if (len - i == ulen && memcmp(text + i, units[u].name, ulen) == 0)
+      return mori_some(mori_duration(nanoseconds(amount, units[u].scale, u == 0 && !point)));
+  }
+  return mori_none();
+}
+
+/* {1 Clocks} */
+
+static struct timespec started;
+
+void mori_clock_start(void) { clock_gettime(CLOCK_MONOTONIC, &started); }
+
+/* The run's clock: nanoseconds since the run began. */
+int64_t mori_run_clock(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)(now.tv_sec - started.tv_sec) * 1000000000 + (now.tv_nsec - started.tv_nsec);
+}
+
+mv mori_p_clock_now(mv clock) {
+  (void)clock;
+  return mori_instant(mori_run_clock());
+}
+
+/* Waits [ns] on the run's clock. */
+static void sleep_for(int64_t ns) {
+  struct timespec span = {.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000};
+  while (nanosleep(&span, &span) != 0 && errno == EINTR) {
+  }
+}
+
+mv mori_p_clock_sleep(mv clock, mv duration, const char *site) {
+  (void)clock;
+  (void)site;
+  int64_t ns = mori_nanoseconds(duration);
+  if (ns > 0) sleep_for(ns);
+  return MORI_UNIT;
+}

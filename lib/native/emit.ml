@@ -263,6 +263,10 @@ let lit ctx (l : Nir.lit) =
       let units, places = decimal_parts text in
       big_block block "MK_DECIMAL" units places
   | Big digits -> big_block block "MK_BIG" (Z.of_string digits) 0
+  | Duration ns ->
+      block (fun name ->
+          Printf.sprintf "static mori_int64 %s = {{0, MK_DURATION, 0, 0, 0, 0}, %s};" name
+            (int64 ns))
   | Binary { spec; pattern } -> binary_block block spec pattern
   | Regex { pattern; flags } -> regex_block block pattern flags
 
@@ -705,7 +709,7 @@ let lit_test ctx scrutinee (l : Nir.lit) =
   | Int n when is_int ctx scrutinee -> Printf.sprintf "%s == %s" s (int64_decimal n)
   | Int n when n >= small_min && n <= small_max -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Unit -> Printf.sprintf "%s == %s" s (lit ctx l)
-  | Int _ | Sized _ | Float _ | Decimal _ | Big _ | String _ ->
+  | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Duration _ | String _ ->
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
   | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
 
