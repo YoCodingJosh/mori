@@ -60,21 +60,21 @@ does. The earlier Python runs below copied a row element by element. The word li
 is ASCII, so comparing bytes in C gives the same distances as comparing characters.
 
 Wall-clock seconds, best of three, on a Ryzen AI MAX+ 395 running x86-64 Linux.
-Mori at `2001c04` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1 compiled
+Mori at `85349bf` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1 compiled
 Mori's output at `-O3` and the C programs at `-O2`. The other columns used CPython
 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11.
 
 | Benchmark   | Input               | `mori run` | Python |   Ruby | `mori build` |      C |     Go |
 | ----------- | ------------------- | ---------: | -----: | -----: | -----------: | -----: | -----: |
-| fibonacci   | 37                  |       2.03 |   2.65 |   2.20 |       0.0686 | 0.0371 | 0.1283 |
-| loops       | 40, 100 × 100,000   |      0.508 |  0.298 |  0.406 |       0.0163 | 0.0150 | 0.0157 |
-| loops       | 40, 1,000 × 10,000  |      0.529 |  0.300 |  0.407 |       0.0158 | 0.0152 | 0.0152 |
-| loops       | 40, 10,000 × 1,000  |      0.654 |  0.284 |  0.404 |       0.0150 | 0.0143 | 0.0151 |
-| levenshtein | First 60 words      |      0.685 |  0.456 |  0.654 |       0.0215 | 0.0067 | 0.0123 |
-| levenshtein | All 88 words        |      48.48 |  40.85 |  35.45 |        0.958 |  0.358 |  0.637 |
+| fibonacci   | 37                  |       2.03 |   2.67 |   2.23 |       0.0725 | 0.0379 | 0.1265 |
+| loops       | 40, 100 × 100,000   |      0.441 |  0.301 |  0.404 |       0.0171 | 0.0164 | 0.0158 |
+| loops       | 40, 1,000 × 10,000  |      0.453 |  0.302 |  0.406 |       0.0158 | 0.0144 | 0.0166 |
+| loops       | 40, 10,000 × 1,000  |      0.555 |  0.282 |  0.403 |       0.0159 | 0.0151 | 0.0152 |
+| levenshtein | First 60 words      |      0.660 |  0.457 |  0.646 |       0.0169 | 0.0066 | 0.0127 |
+| levenshtein | All 88 words        |      45.23 |  41.14 |  35.96 |        0.764 |  0.364 |  0.635 |
 
-On fibonacci the interpreter finished 8% ahead of Ruby, and the built program took
-about 53% of Go's time. On the full word list Ruby beat the interpreter and Go beat
+On fibonacci the interpreter took 91% of Ruby's time, and the built program about 57%
+of Go's. On the full word list Ruby beat the interpreter and Go beat
 the built program. All six versions found a minimum distance of 7 over 7,656 ordered
 pairs.
 
@@ -83,7 +83,7 @@ call a load and three stores, which makes fibonacci about 30% slower. And `71cb6
 slowed the 60-word levenshtein row from 15.1 to 18.2 ms, the best of thirty runs, 2.9×
 C: gcc judged the fast copy of its inner loop (D0097) cold, so it stopped keeping the
 last cell written in a register. The copy's test is now marked likely, and the row
-takes 16.1 ms again, 2.5× C. The table above was measured before that fix.
+takes 16.1 ms again, 2.5× C at the best of thirty and 2.6× in the table.
 
 ## Interpreter results at M7 and after tuning
 
