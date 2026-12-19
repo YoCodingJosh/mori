@@ -220,8 +220,9 @@ let exhausted st =
       match Proc.exhausted ~bytes_per_sample pl with Some why -> Some (pl, why) | None -> found)
     None (running_plugins st)
 
-(* The running process has used its slice: it lets the others run, if any are ready. If a plugin
-   it belongs to has used up its budget, the plugin ends, and the process stops here. *)
+(* The running process has used its slice: it lets the others run, if any are ready, those whose
+   time has come included. If a plugin it belongs to has used up its budget, the plugin ends, and
+   the process stops here. *)
 let yield_slice st =
   end_slice st;
   (match exhausted st with
@@ -230,6 +231,7 @@ let yield_slice st =
       raise V.Halted
   | None -> ());
   start_slice st (Proc.next_slice st.sched);
+  Proc.wake_due st.sched;
   if Proc.others_ready st.sched then Effect.perform (Proc.Suspend (fun wake -> wake ()))
 
 (** Charges about [bytes] to the running process's plugins before a primitive builds a value whose

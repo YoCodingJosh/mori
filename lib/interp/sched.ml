@@ -70,11 +70,8 @@ let start (s : Proc.t) (p : Proc.process) body =
 
 (** {1 Time} *)
 
-(** The run's clock: nanoseconds since the run began. *)
-let now (s : Proc.t) =
-  match s.mode with
-  | Plain { started } -> Int64.of_float ((Unix.gettimeofday () -. started) *. 1e9)
-  | Simulated { now; _ } -> now
+(** The run's clock: nanoseconds since the run began (Proc.now). *)
+let now = Proc.now
 
 (* Lets the run's clock reach [at]: real time passes, or simulated time jumps there. *)
 let wait_until (s : Proc.t) at =
@@ -87,9 +84,6 @@ let wait_until (s : Proc.t) at =
 (* The process running now. *)
 let running (s : Proc.t) =
   match s.running with Some p -> p | None -> Ice.fail "Sched.running: no process is running"
-
-(* Whether [t]'s process still waits for it, in the life that set it. *)
-let live_timer (t : Proc.timer) = t.owner.gen = t.owner_gen
 
 (* A timer for the running process, which waits for it. *)
 let add_timer (s : Proc.t) at fire =
@@ -105,51 +99,7 @@ let add_timer (s : Proc.t) at fire =
 
 let cancel (s : Proc.t) timer = s.timers <- List.filter (fun t -> t != timer) s.timers
 
-(* Fires each timer whose time has come, soonest first, after dropping those whose process has
-   gone on to another life. *)
-let expire (s : Proc.t) =
-  if s.timers <> [] then begin
-    s.timers <- List.filter live_timer s.timers;
-    let now = now s in
-    let rec go () =
-      match s.timers with
-      | t :: rest when Int64.compare t.at now <= 0 ->
-          s.timers <- rest;
-          t.fire ();
-          go ()
-      | _ :: _ | [] -> ()
-    in
-    go ()
-  end
-
 (** {1 Sockets} *)
-
-(* A socket wait whose process is still in the life that started it. *)
-let live_io (w : Proc.io_wait) = w.waiter.gen = w.waiter_gen
-
-(* Wakes each process whose socket is ready, oldest wait first, after waiting up to [timeout]
-   seconds for one, or until one is when [timeout] is negative. A wait whose process has gone
-   on to another life is dropped first, as a timer is. *)
-let poll (s : Proc.t) timeout =
-  s.io <- List.filter live_io s.io;
-  if s.io <> [] then begin
-    let fds writing =
-      List.filter_map
-        (fun (w : Proc.io_wait) -> if w.writing = writing then Some w.socket.fd else None)
-        s.io
-    in
-    match Unix.select (fds false) (fds true) [] timeout with
-    | readable, writable, _ ->
-        let is_ready (w : Proc.io_wait) =
-          List.mem w.socket.fd (if w.writing then writable else readable)
-        in
-        let ready, waiting = List.partition is_ready s.io in
-        s.io <- waiting;
-        List.iter (fun (w : Proc.io_wait) -> w.ready ()) (List.rev ready)
-    | exception Unix.Unix_error (EINTR, _, _) -> ()
-    | exception Unix.Unix_error (EBADF, _, _) ->
-        Ice.fail "Sched.poll: a process waits on a socket that was closed under it"
-  end
 
 (** What a socket wait ended with. *)
 type readiness = Ready | Timed_out
@@ -192,7 +142,7 @@ let close_socket (s : Proc.t) (socket : Proc.socket) =
     let waiting, others = List.partition (fun (w : Proc.io_wait) -> w.socket == socket) s.io in
     s.io <- others;
     (try Unix.close socket.fd with Unix.Unix_error _ -> ());
-    List.iter (fun (w : Proc.io_wait) -> if live_io w then w.ready ()) waiting
+    List.iter (fun (w : Proc.io_wait) -> if Proc.live_io w then w.ready ()) waiting
   end
 
 (** Closes the sockets [p] holds, as its life ends. *)
@@ -213,9 +163,8 @@ let never_finishes =
 let rec drive (st : Rt.state) (s : Proc.t) ~finished =
   if finished () then Ok ()
   else begin
-    expire s;
-    (* A process whose socket is ready takes its turn among the others. *)
-    if s.io <> [] then poll s 0.;
+    (* A process whose time has come or whose socket is ready takes its turn among the others. *)
+    Proc.wake_due s;
     match pick s with
     | Some task when task.gen <> task.proc.gen -> drive st s ~finished
     | Some task ->
@@ -230,7 +179,7 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
         drive st s ~finished
     | None -> (
         s.plugins <- List.filter (fun (pl : Proc.plugin) -> Option.is_none pl.ended) s.plugins;
-        s.io <- List.filter live_io s.io;
+        s.io <- List.filter Proc.live_io s.io;
         match (s.timers, s.settling, s.plugins) with
         | timers, _, _ when s.io <> [] ->
             (* Only a plain run uses sockets (D0092), so its clock is the real one. *)
@@ -239,7 +188,7 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
               | t :: _ -> Float.max 0. (Int64.to_float (Int64.sub t.at (now s)) /. 1e9)
               | [] -> -1.
             in
-            poll s timeout;
+            Proc.poll s timeout;
             drive st s ~finished
         | t :: _, _, _ ->
             wait_until s t.at;

@@ -265,6 +265,70 @@ let exhausted ~bytes_per_sample (pl : plugin) =
 (** Whether another process is ready to run, so yielding would let it. *)
 let others_ready s = not (Queue.is_empty s.ready)
 
+(** {1 Waking}
+
+    Timers and sockets wake the processes waiting for them when the scheduler looks, between
+    processes and at the end of a slice (Sched.drive, Rt.yield_slice). *)
+
+(** The run's clock: nanoseconds since the run began. *)
+let now (s : t) =
+  match s.mode with
+  | Plain { started } -> Int64.of_float ((Unix.gettimeofday () -. started) *. 1e9)
+  | Simulated { now; _ } -> now
+
+(* Whether [t]'s process still waits for it, in the life that set it. *)
+let live_timer (t : timer) = t.owner.gen = t.owner_gen
+
+(* Fires each timer whose time has come, soonest first, after dropping those whose process has
+   gone on to another life. *)
+let expire (s : t) =
+  if s.timers <> [] then begin
+    s.timers <- List.filter live_timer s.timers;
+    let now = now s in
+    let rec go () =
+      match s.timers with
+      | t :: rest when Int64.compare t.at now <= 0 ->
+          s.timers <- rest;
+          t.fire ();
+          go ()
+      | _ :: _ | [] -> ()
+    in
+    go ()
+  end
+
+(* A socket wait whose process is still in the life that started it. *)
+let live_io (w : io_wait) = w.waiter.gen = w.waiter_gen
+
+(* Wakes each process whose socket is ready, oldest wait first, after waiting up to [timeout]
+   seconds for one, or until one is when [timeout] is negative. A wait whose process has gone
+   on to another life is dropped first, as a timer is. *)
+let poll (s : t) timeout =
+  s.io <- List.filter live_io s.io;
+  if s.io <> [] then begin
+    let fds writing =
+      List.filter_map
+        (fun (w : io_wait) -> if w.writing = writing then Some w.socket.fd else None)
+        s.io
+    in
+    match Unix.select (fds false) (fds true) [] timeout with
+    | readable, writable, _ ->
+        let is_ready (w : io_wait) =
+          List.mem w.socket.fd (if w.writing then writable else readable)
+        in
+        let ready, waiting = List.partition is_ready s.io in
+        s.io <- waiting;
+        List.iter (fun (w : io_wait) -> w.ready ()) (List.rev ready)
+    | exception Unix.Unix_error (EINTR, _, _) -> ()
+    | exception Unix.Unix_error (EBADF, _, _) ->
+        Mori_diag.Ice.fail "Proc.poll: a process waits on a socket that was closed under it"
+  end
+
+(** Wakes, without waiting, each process whose timer is due or whose socket is ready, so that a busy
+    process's slice ends by letting them run. *)
+let wake_due s =
+  expire s;
+  if s.io <> [] then poll s 0.
+
 (** How many calls and loop steps a process makes before it lets others run, so a busy actor cannot
     starve the rest (design: Scheduling). *)
 let slice = 2000

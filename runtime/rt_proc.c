@@ -543,8 +543,11 @@ _Noreturn static void leave(void) {
   __builtin_unreachable();
 }
 
+/* The running process has made its slice of calls and loop steps: it lets the others run, if
+   any are ready, those whose time has come included (Rt.yield_slice). */
 void mori_yield(void) {
   mori_reductions = SLICE;
+  expire();
   if (run.len == 0) return;
   wake(run.running, run.running->gen);
   suspend();

@@ -213,6 +213,25 @@ where it sleeps.
     at stuck.mori:5:1
   [101]
 
+A busy actor that never waits does not keep a sleeping process asleep: the end of each slice
+wakes those whose time has come, before it looks for a process to run.
+
+  $ cat > starve.mori <<'MORI'
+  > actor Spinner {
+  >   on spin() { spin_forever(0) }
+  > 
+  >   fn spin_forever(_ n: Int) { spin_forever(n + 1) }
+  > }
+  > 
+  > let s = spawn Spinner()
+  > send s.spin()
+  > env.clock.sleep(for: 10ms)
+  > print("main woke")
+  > MORI
+  $ both starve
+  main woke
+  [0]
+
 A `Ref` to a protocol reaches whichever actor it refers to; one sender's messages arrive in
 order; a `Ref` shows as its actor's name and number, and equals only itself.
 

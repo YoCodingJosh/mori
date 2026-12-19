@@ -251,6 +251,24 @@ end, so it crashes where it sleeps.
     at stuck.mori:5:1
   [101]
 
+A busy actor that never waits does not keep a sleeping process asleep: the end of each slice
+wakes those whose time has come, before it looks for a process to run.
+
+  $ cat > starve.mori <<'MORI'
+  > actor Spinner {
+  >   on spin() { spin_forever(0) }
+  > 
+  >   fn spin_forever(_ n: Int) { spin_forever(n + 1) }
+  > }
+  > 
+  > let s = spawn Spinner()
+  > send s.spin()
+  > env.clock.sleep(for: 10ms)
+  > print("main woke")
+  > MORI
+  $ mori run starve.mori
+  main woke
+
 A `Ref` to a protocol reaches whichever actor it refers to. `?.` sends only when there is
 a `Ref`. A private function can be piped to, and called inside another's arguments. Messages
 from one sender arrive in the order they were sent, so the cast's notes come before the
