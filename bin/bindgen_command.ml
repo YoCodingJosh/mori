@@ -14,6 +14,13 @@ let link_name name =
          | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '.' | '+' -> true | _ -> false)
        name
 
+(* The block in the canonical style: bindgen writes each declaration on one line, and the
+   formatter breaks one that runs past the line width, as `mori fmt` would. *)
+let canonical text =
+  match Mori_fmt.Formatter.format (Mori_diag.Source.make ~id:0 ~path:"bindgen" text) with
+  | Ok formatted -> formatted
+  | Error _ -> Mori_diag.Ice.fail "Bindgen.write: the block it wrote does not parse"
+
 let run ~from header =
   let library = match from with Some l -> l | None -> default_library header in
   if not (Sys.file_exists header) then begin
@@ -44,7 +51,8 @@ let run ~from header =
                means it already. *)
             let library = if library = "c" then None else Some library in
             print_string
-              (Mori_bindgen.Bindgen.write ~header:(Filename.basename header) ~library text);
+              (canonical
+                 (Mori_bindgen.Bindgen.write ~header:(Filename.basename header) ~library text));
             0
         | status ->
             prerr_string (In_channel.with_open_bin errors In_channel.input_all);

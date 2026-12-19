@@ -17,6 +17,7 @@ preprocessor reads the header, so macros such as `DEMO_API` and the typedefs fro
   > DEMO_API const char *demo_name(int code);
   > DEMO_API void demo_reset(void);
   > DEMO_API int demo_match(int type, int match);
+  > DEMO_API int64_t demo_clamp_between_bounds(int64_t lowest, int64_t highest, int64_t value, uint32_t tolerance);
   > DEMO_API void demo_fill(uint8_t *out, size_t length);
   > DEMO_API demo_state *demo_open(const char *name);
   > DEMO_API int demo_each(demo_callback each, void *context);
@@ -44,6 +45,14 @@ preprocessor reads the header, so macros such as `DEMO_API` and the typedefs fro
   
     /// `int demo_match(int type, int match)`
     fn demo_match(type_: CInt, match_: CInt) -> CInt
+  
+    /// `int64_t demo_clamp_between_bounds(int64_t lowest, int64_t highest, int64_t value, uint32_t tolerance)`
+    fn demo_clamp_between_bounds(
+      lowest: Int64,
+      highest: Int64,
+      value: Int64,
+      tolerance: UInt32,
+    ) -> Int64
   }
   
   // Not written, and why:
