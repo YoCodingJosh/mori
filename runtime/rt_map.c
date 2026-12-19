@@ -202,6 +202,19 @@ void mori_map_release(mori_block *b, void (*drop)(mv)) {
   free(m->slots);
 }
 
+mv *mori_map_pairs(mv v) { return MAP(v)->pairs; }
+
+mv mori_map_clone(mv v) {
+  mori_map *m = MAP(v);
+  mv c = map_alloc(m->h.n);
+  mori_map *n = MAP(c);
+  memcpy(n->pairs, m->pairs, 2 * (size_t)m->h.n * sizeof(mv));
+  memcpy(n->hashes, m->hashes, m->h.n * sizeof(uint64_t));
+  n->h.n = m->h.n;
+  index_entries(n);
+  return c;
+}
+
 uint32_t mori_map_length(mv v) { return MORI_BLOCK(v)->n; }
 mv mori_map_key(mv v, uint32_t i) { return MAP(v)->pairs[2 * i]; }
 mv mori_map_value(mv v, uint32_t i) { return MAP(v)->pairs[2 * i + 1]; }

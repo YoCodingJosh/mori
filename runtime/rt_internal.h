@@ -16,6 +16,43 @@
 
 void *mori_alloc(size_t size);
 void *mori_grow(void *p, size_t size);
+/* A list block with room for `size` bytes, where it was or moved. */
+mori_block *mori_grow_block(mori_block *b, size_t size);
+
+/* {1 Owners} (mori.h, rt_core.c, rt_move.c)
+
+   Under MORI_CHECK_LEAKS a block's owner comes before it, and each owner's live blocks are
+   counted. Elsewhere these do nothing. */
+
+/* `b` joins `to`'s heap. */
+void mori_adopt(mori_block *b, uint32_t to);
+/* `b` is static from now on: it is no longer counted, and never freed. */
+void mori_uncount(mori_block *b);
+
+/* `v`, in `to`'s heap: blocks the sender held alone move, and the rest are copied. A Task and
+   a capability cross as they are. Consumes `v`. */
+mv mori_move(mv v, uint32_t to);
+/* A copy of `v` in `to`'s heap, which reads `v` without counting it. */
+mv mori_copy(mv v, uint32_t to);
+/* Makes `v` static, so any process may read it uncounted: what a constant computes. */
+void mori_freeze(mv v);
+
+/* Whether a leak check excuses what process `pid` left: it abandoned frames (rt_proc.c). */
+bool mori_proc_excused(uint32_t pid);
+/* Process `pid`'s name and number, as crash reports write them, into `out`. */
+void mori_proc_label(uint32_t pid, char *out, size_t size);
+
+/* A Monitor: its number, from 1, and its watcher's process (rt_proc.c). */
+typedef struct {
+  mori_block h;
+  int64_t number;
+  uint32_t watcher;
+} mori_monitor;
+
+/* A map's keys and values, each key followed by its value (rt_map.c). */
+mv *mori_map_pairs(mv v);
+/* A map with `v`'s entries, which are not counted again: the caller gives them their counts. */
+mv mori_map_clone(mv v);
 
 int mori_argc(void);
 char **mori_argv(void);

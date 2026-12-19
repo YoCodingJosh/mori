@@ -1,10 +1,11 @@
 Links, monitors and supervisors, built as run (M17): the cases of run-links.t, each of whose
-programs prints the same built and run, standard error and exit status included. Lives end
-here in the middle of handlers, so none builds with leak checks.
+programs prints the same built and run, standard error and exit status included. Each builds
+with leak checks, which excuse what a process left when a life of it ended in the middle of
+a handler.
 
   $ both() {
   >   mori run "$1.mori" > run.txt 2>&1; echo "[$?]" >> run.txt
-  >   mori build $2 "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
+  >   mori build --check-leaks "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
   >   diff run.txt built.txt && cat built.txt
   > }
 

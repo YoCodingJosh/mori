@@ -174,6 +174,7 @@ typedef struct mori_proc {
   char *cause;      /* when a link ended its life: why, as its crash says */
   const char *cause_site; /* and where the link was made */
   bool made;        /* a supervisor's state is made by the process that starts it (D0084) */
+  bool abandoned;   /* a life of it ended, or the run did, with frames on its stack */
   const char *start_site; /* where Supervisor.start was called, for a supervisor */
 } mori_proc;
 
@@ -189,6 +190,7 @@ typedef struct waiter {
 typedef struct {
   mori_block h;
   int32_t answer;
+  uint32_t owner; /* the caller, in whose heap the value is */
   mv value; /* the result, or the CallError, once answered */
   int64_t deadline;
   mori_proc *callee;
@@ -503,6 +505,7 @@ static mori_proc *next_ready(void) {
 
 /* In the process just switched to. */
 static void arrived(void) {
+  mori_owner = run.running->pid;
   free_zombie();
   load_calls(run.running);
   mori_reductions = SLICE;
@@ -584,6 +587,7 @@ static mv new_task(mori_proc *callee, const char *message) {
   mori_task *t = mori_alloc(sizeof *t);
   t->h = (mori_block){1, MK_TASK, 0, 0, 0, 0};
   t->answer = PENDING;
+  t->owner = run.running->pid;
   t->value = 0;
   t->deadline = mori_run_clock() + CALL_TIMEOUT;
   t->callee = callee;
@@ -619,7 +623,7 @@ static void answer(mv task, int kind, mv value) {
     value = call_error_timeout();
   }
   t->answer = kind;
-  t->value = value;
+  t->value = mori_move(value, t->owner);
   waiter *w = t->waiters;
   t->waiters = NULL;
   while (w != NULL) {
@@ -646,11 +650,17 @@ static void await_task(mv task) {
   if (t->answer == PENDING) broken("woken before the reply");
 }
 
+/* The answer, for the running process: a Task may have been sent on from the caller. */
+static mv answer_of(mori_task *t) {
+  uint32_t me = run.running->pid;
+  return t->owner == me ? mori_shared(t->value) : mori_copy(t->value, me);
+}
+
 /* The call's result, or a crash at `site` saying which call failed and why. Consumes the task. */
 static mv result_of(mv task, const char *site) {
   mori_task *t = TASK(task);
   if (t->answer == REPLIED) {
-    mv v = mori_shared(t->value);
+    mv v = answer_of(t);
     mori_drop(task);
     return v;
   }
@@ -670,6 +680,22 @@ static void free_envelope(envelope *e) {
   mori_drop(e->args);
   if (e->reply != 0) mori_drop(e->reply);
   free(e);
+}
+
+static void free_envelopes(envelope *e) {
+  while (e != NULL) {
+    envelope *next = e->next;
+    free_envelope(e);
+    e = next;
+  }
+}
+
+/* Counts as `p` until the caller puts back the owner it returns: the runtime frees what a
+   process held in that process's heap, whichever process it runs in. */
+static uint32_t in_heap_of(mori_proc *p) {
+  uint32_t was = mori_owner;
+  mori_owner = p->pid;
+  return was;
 }
 
 static void deliver(mori_proc *p, envelope *e) {
@@ -750,13 +776,6 @@ typedef struct monitor {
   bool active;
 } monitor;
 
-/* A Monitor value: its number, and its watcher's. */
-typedef struct {
-  mori_block h;
-  int64_t number;
-  uint32_t watcher;
-} mori_monitor;
-
 #define MONITOR(v) ((mori_monitor *)(uintptr_t)(v))
 
 /* The message the runtime sends when a monitored actor ends (D0047). */
@@ -819,7 +838,8 @@ static void down(mv reason, uint32_t id) {
   if (m->watcher->gen == m->watcher_gen && m->watcher->alive) {
     envelope *e = record(sizeof *e);
     e->message = DOWN;
-    e->args = mori_tuple2(monitor_value(id, m->watcher->pid), mori_shared(reason));
+    e->args = mori_move(mori_tuple2(monitor_value(id, m->watcher->pid), mori_shared(reason)),
+                        m->watcher->pid);
     e->reply = 0;
     deliver(m->watcher, e);
   }
@@ -860,7 +880,7 @@ static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reaso
    children end with it, and its monitors fire, oldest first. The main program's end is the
    run's, which stops every actor without signals, so its links carry nothing (Life.close). */
 static void close_life(mori_proc *p, mv reason, bool keep) {
-  if (holds_frames(p)) abandoned_frames = true;
+  if (holds_frames(p)) abandoned_frames = p->abandoned = true;
   tie *links = p->links;
   if (p->behavior == 0) {
     free_links(links);
@@ -879,22 +899,19 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   p->supervision = NULL;
   p->receiving = false;
   if (p->reason != 0) mori_drop(p->reason);
-  p->reason = mori_shared(reason);
-  if (p->handling != NULL) {
-    fail_call(reason, p->handling);
-    free_envelope(p->handling);
-    p->handling = NULL;
-  }
-  if (!keep) {
-    for (envelope *e = p->mail, *next; e != NULL; e = next) {
-      next = e->next;
-      fail_call(reason, e);
-      free_envelope(e);
-    }
-    p->mail = p->mail_last = NULL;
-  }
-  if (p->state != 0) mori_drop(p->state);
+  p->reason = mori_copy(reason, MORI_RUNTIME);
+  envelope *handling = p->handling, *mail = keep ? NULL : p->mail;
+  mv state = p->state;
+  p->handling = NULL;
+  if (!keep) p->mail = p->mail_last = NULL;
   p->state = 0;
+  if (handling != NULL) fail_call(reason, handling);
+  for (envelope *e = mail; e != NULL; e = e->next) fail_call(reason, e);
+  uint32_t was = in_heap_of(p);
+  if (handling != NULL) free_envelope(handling);
+  free_envelopes(mail);
+  if (state != 0) mori_drop(state);
+  mori_owner = was;
   drop_stack(p);
   if (p->pid == 0) run.main_ended = true;
   for (tie *l = links, *next; l != NULL; l = next) {
@@ -925,12 +942,12 @@ static void end_life(mori_proc *p, mv reason) {
 
 /* A child its supervisor will not restart: the calls waiting for its next life fail. */
 static void give_up(mori_proc *child, mv reason) {
-  for (envelope *e = child->mail, *next; e != NULL; e = next) {
-    next = e->next;
-    fail_call(reason, e);
-    free_envelope(e);
-  }
+  envelope *mail = child->mail;
   child->mail = child->mail_last = NULL;
+  for (envelope *e = mail; e != NULL; e = e->next) fail_call(reason, e);
+  uint32_t was = in_heap_of(child);
+  free_envelopes(mail);
+  mori_owner = was;
 }
 
 /* Counts a restart, and says whether it is within the limit: no more than 3 in 5 seconds of
@@ -1208,15 +1225,15 @@ _Noreturn static void main_linked(void) {
 mv mori_p_spawn(mv behavior, mv header) {
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(behavior)[B_NAME]));
   p->behavior = mori_shared(behavior);
-  p->header = header;
+  p->header = mori_move(header, p->pid);
   start_life(p);
   return MORI_VALUE(&p->ref);
 }
 
-static envelope *envelope_of(mv message, mv args, mv reply) {
+static envelope *envelope_of(mori_proc *to, mv message, mv args, mv reply) {
   envelope *e = record(sizeof *e);
   e->message = mori_text(message);
-  e->args = args;
+  e->args = mori_move(args, to->pid);
   e->reply = reply;
   return e;
 }
@@ -1224,7 +1241,7 @@ static envelope *envelope_of(mv message, mv args, mv reply) {
 /* A cast to an actor that has ended is dropped (D0081). */
 mv mori_p_cast(mv target, mv message, mv args) {
   mori_proc *p = PROC(target);
-  if (p->alive) deliver(p, envelope_of(message, args, 0));
+  if (p->alive) deliver(p, envelope_of(p, message, args, 0));
   else mori_drop(args);
   return MORI_UNIT;
 }
@@ -1233,7 +1250,7 @@ mv mori_p_cast(mv target, mv message, mv args) {
 static mv send_call(mv target, mv message, mv args) {
   mori_proc *p = PROC(target);
   mv task = new_task(p, mori_text(message));
-  if (p->alive) deliver(p, envelope_of(message, args, mori_shared(task)));
+  if (p->alive) deliver(p, envelope_of(p, message, args, mori_shared(task)));
   else {
     mori_drop(args);
     TASK(task)->answer = FAILED;
@@ -1252,7 +1269,7 @@ mv mori_p_try_call(mv target, mv message, mv args) {
   mv task = send_call(target, message, args);
   await_task(task);
   mori_task *t = TASK(task);
-  mv v = t->answer == REPLIED ? mori_ok(mori_shared(t->value)) : mori_err(mori_shared(t->value));
+  mv v = t->answer == REPLIED ? mori_ok(answer_of(t)) : mori_err(answer_of(t));
   mori_drop(task);
   return v;
 }
@@ -1364,7 +1381,9 @@ mv mori_p_demonitor(mv mon) {
     envelope *x = *e;
     if (is_down(x, id)) {
       *e = x->next;
+      uint32_t was = in_heap_of(w);
       free_envelope(x);
+      mori_owner = was;
     } else {
       w->mail_last = x;
       e = &x->next;
@@ -1400,6 +1419,8 @@ static mv supervisor_behavior(void) {
     MORI_FIELDS(b)[B_INIT] = MORI_UNIT;
     MORI_FIELDS(b)[B_HANDLERS] = text_value("restarts()");
     MORI_FIELDS(b)[B_HANDLERS + 1] = mori_closure((void *)(uintptr_t)supervisor_restarts, 0);
+    /* Every supervisor reads it, as every actor of a kind reads its behavior constant. */
+    mori_freeze(b);
     run.supervisor_behavior = b;
   }
   return run.supervisor_behavior;
@@ -1412,7 +1433,7 @@ mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
   mv b = supervisor_behavior();
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(b)[B_NAME]));
   p->behavior = mori_shared(b);
-  p->header = mori_tuple2(mori_shared(strategy), mori_shared(children));
+  p->header = mori_move(mori_tuple2(mori_shared(strategy), mori_shared(children)), p->pid);
   p->start_site = site;
   p->made = true;
   p->alive = true;
@@ -1532,9 +1553,10 @@ void mori_procs_start(char *low, char *high) {
    own values go, but not those on the stack of one in the middle of a handler. Says whether
    any life's frames were abandoned, there or before. */
 bool mori_procs_finish(void) {
+  mori_owner = MORI_RUNTIME;
   for (uint32_t i = 0; i < run.count; i++) {
     mori_proc *p = run.procs[i];
-    if (holds_frames(p)) abandoned_frames = true;
+    if (holds_frames(p)) abandoned_frames = p->abandoned = true;
 #ifdef MORI_ASAN
     if (p->map != NULL && p != run.running)
       __lsan_register_root_region(p->sp, (size_t)(p->high - (char *)p->sp));
@@ -1557,10 +1579,6 @@ bool mori_procs_finish(void) {
 #endif
   }
 #ifdef MORI_CHECK_LEAKS
-  if (run.supervisor_behavior != 0) mori_drop(run.supervisor_behavior);
-  run.supervisor_behavior = 0;
-#endif
-#ifdef MORI_CHECK_LEAKS
   while (run.timers != NULL) {
     timer *t = run.timers;
     run.timers = t->next;
@@ -1574,6 +1592,15 @@ bool mori_procs_finish(void) {
   }
 #endif
   return abandoned_frames;
+}
+
+bool mori_proc_excused(uint32_t pid) { return pid < run.count && run.procs[pid]->abandoned; }
+
+void mori_proc_label(uint32_t pid, char *out, size_t size) {
+  if (pid == MORI_RUNTIME) snprintf(out, size, "the runtime");
+  else if (pid >= run.count) snprintf(out, size, "process %u", pid);
+  else if (pid == 0) snprintf(out, size, "the main program");
+  else snprintf(out, size, "%s#%u", run.procs[pid]->name, pid);
 }
 
 /* Whether `at` is in the guard page of the running process's stack. */

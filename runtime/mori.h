@@ -54,7 +54,7 @@ enum mori_kind {
   MK_INSTANT,   /* an Instant, in nanoseconds since its clock began, laid out the same way */
   MK_REF,       /* a Ref: always static, the first member of its process (rt_proc.c) */
   MK_TASK,      /* a call's reply, which `await` waits for (rt_proc.c) */
-  MK_MONITOR,   /* a Monitor, laid out as mori_int64: its number (rt_proc.c) */
+  MK_MONITOR,   /* a Monitor, laid out as mori_monitor (rt_internal.h) */
 };
 
 typedef struct mori_block {
@@ -153,22 +153,52 @@ static inline bool mori_is_small(mv v) { return (v & 1) != 0; }
 static inline int64_t mori_small_value(mv v) { return (int64_t)v >> 1; }
 static inline mv mori_small(int64_t n) { return ((uint64_t)n << 1) | 1; }
 
-/* {1 Counting} */
+/* {1 Counting}
+
+   Each counted block is in the heap of one process, and only that process counts it, so the
+   counts need no atomics (M17, rt_move.c). A build with MORI_CHECK_LEAKS writes the owner
+   before each block and checks it at every count. The runtime's own blocks, and a Task or a
+   capability that processes share, may be counted by any of them. */
 
 void mori_free(mori_block *b);
+
+/* The process whose heap new blocks go to: the running one, or MORI_RUNTIME. */
+extern uint32_t mori_owner;
+#define MORI_RUNTIME UINT32_MAX
+
+#ifdef MORI_CHECK_LEAKS
+_Noreturn void mori_not_mine(const mori_block *b);
+static inline void mori_check_owner(const mori_block *b) {
+  uint32_t owner = ((const uint32_t *)b)[-4];
+  if (MORI_UNLIKELY(owner != mori_owner) && owner != MORI_RUNTIME && mori_owner != MORI_RUNTIME &&
+      b->kind != MK_TASK && b->kind != MK_HANDLE)
+    mori_not_mine(b);
+}
+#define MORI_CHECK_OWNER(b) mori_check_owner(b)
+#else
+#define MORI_CHECK_OWNER(b) ((void)0)
+#endif
 
 static inline void mori_dup(mv v) {
   if (mori_is_ptr(v)) {
     mori_block *b = MORI_BLOCK(v);
-    if (b->rc > 0) b->rc++;
+    if (b->rc > 0) {
+      MORI_CHECK_OWNER(b);
+      b->rc++;
+    }
   }
 }
 
 static inline void mori_drop(mv v) {
   if (mori_is_ptr(v)) {
     mori_block *b = MORI_BLOCK(v);
-    if (b->rc > 1) b->rc--;
-    else if (b->rc == 1) mori_free(b);
+    if (b->rc > 1) {
+      MORI_CHECK_OWNER(b);
+      b->rc--;
+    } else if (b->rc == 1) {
+      MORI_CHECK_OWNER(b);
+      mori_free(b);
+    }
   }
 }
 

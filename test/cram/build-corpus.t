@@ -38,10 +38,12 @@ dbg. A leaked block makes the executable fail even if its output is right.
   $ check game-of-life
   $ check string-ext
 
-The M17 gate: actors on one thread. Each actor runs on a stack of its own, and its actors
-end between messages, so nothing is abandoned and every block is freed.
+The M17 gate: actors on one thread. Each actor runs on a stack of its own. kv-store's Store
+crashes twice in the middle of a handler, whose frames are abandoned, so the leak check
+excuses what it left; every other block is freed.
 
   $ check rate-limiter
+  $ check kv-store
   $ check job-queue
   $ check traffic-light
   hole[H0001]: `todo` needs a value of type `Light`

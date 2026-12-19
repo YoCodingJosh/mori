@@ -35,7 +35,7 @@ static mv reserve(mv xs, uint32_t want) {
     if (b->cap >= want) return xs;
     uint32_t cap = b->cap < 4 ? 4 : b->cap;
     while (cap < want) cap = cap > UINT32_MAX / 2 ? UINT32_MAX : cap * 2;
-    b = mori_grow(b, sizeof(mori_block) + (size_t)cap * sizeof(mv));
+    b = mori_grow_block(b, sizeof(mori_block) + (size_t)cap * sizeof(mv));
     b->cap = cap;
     return MORI_VALUE(b);
   }

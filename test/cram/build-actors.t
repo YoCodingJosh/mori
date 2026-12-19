@@ -1,12 +1,13 @@
 Actors, built as run (M17). Each process runs on a stack of its own, so one that waits for
 a message, a reply or time keeps its place, and the next ready process runs. A busy one lets
 the others run once it has made its slice of calls and loop steps. Built and run, each
-program prints the same, standard error and exit status included. Those whose actors end
-between messages build with leak checks too: a crash abandons its frames, and what they hold.
+program prints the same, standard error and exit status included. Each builds with leak
+checks, which also check that only the process whose heap a block is in counts it. A crash
+abandons the frames of the handler it ends, so what such a process left is excused.
 
   $ both() {
   >   mori run "$1.mori" > run.txt 2>&1; echo "[$?]" >> run.txt
-  >   mori build $2 "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
+  >   mori build --check-leaks "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
   >   diff run.txt built.txt && cat built.txt
   > }
 
@@ -31,7 +32,7 @@ state beside its result. A cast waits for nothing.
   > send counter.bump()
   > print("#{counter.bump()}")
   > MORI
-  $ both counter --check-leaks
+  $ both counter
   4
   [0]
 
@@ -268,7 +269,7 @@ order; a `Ref` shows as its actor's name and number, and equals only itself.
   > print(a.history())
   > print("#{a} #{b} #{a == a} #{a == b}")
   > MORI
-  $ both paths --check-leaks
+  $ both paths
   [12, 102]
   Some(22) None
   bump 1; double 1; bump 5; double 5; cast; cast; plain; plain
@@ -300,7 +301,7 @@ A sleep on the program's clock lets the others run, the main process included, a
   > print("main counted to #{sum} meanwhile")
   > print(Task.await_all(tasks).join("\n"))
   > MORI
-  $ both naps --check-leaks
+  $ both naps
   main counted to 4999950000 meanwhile
   a slept 1 time(s), long enough: true
   b slept 1 time(s), long enough: true
@@ -331,7 +332,7 @@ dropped, and the actor goes on to its next message.
   > time.advance(by: 1s)
   > print("second: #{second.await()}")
   > MORI
-  $ both late --check-leaks
+  $ both late
   first: timed out
   second: 42
   [0]
@@ -357,6 +358,101 @@ Each actor in a chain of 200 waits for the next one's reply, each on its own sta
   >   None    -> print("no chain")
   > }
   > MORI
-  $ both chain --check-leaks
+  $ both chain
   the chain is 199 links long
+  [0]
+
+A value that crosses to another process leaves nothing the sender still counts: what the
+sender held alone moves, and what it shares with something it keeps is copied. That holds
+for messages, replies, closures and a long chain of constructors, and for a Task sent on to
+an actor that awaits a call it did not make.
+
+  $ cat > kept.mori <<'MORI'
+  > type Chain =
+  >   | Link(Int, Chain)
+  >   | End
+  > 
+  > type Order = { id: Int, items: List[String], notes: Map[String, String] }
+  > 
+  > fn chain(_ n: Int) -> Chain {
+  >   var c = End
+  >   for i in 0..<n {
+  >     c = Link(i, c)
+  >   }
+  >   c
+  > }
+  > 
+  > fn sum(_ c: Chain) -> Int { added(c, 0) }
+  > 
+  > fn added(_ c: Chain, _ total: Int) -> Int {
+  >   match c {
+  >     Link(i, next) -> added(next, total + i)
+  >     End -> total
+  >   }
+  > }
+  > 
+  > actor Keeper {
+  >   state orders: List[Order] = []
+  > 
+  >   on keep(_ order: Order) -> List[Order] {
+  >     var mine = order
+  >     mine.items.append("stamped")
+  >     orders.append(mine)
+  >     orders
+  >   }
+  > 
+  >   on run(_ f: (Int) -> Int, _ x: Int) -> Int { f(x) }
+  > 
+  >   on add(_ c: Chain) -> Int { sum(c) }
+  > 
+  >   on numbers(_ big: BigInt, _ d: Decimal, _ f: Float, _ t: Duration) -> String {
+  >     "#{big * 2} #{d + 1.5d} #{f * 2.0} #{t + 1s}"
+  >   }
+  > }
+  > 
+  > actor Waiter {
+  >   on wait(_ t: Task[List[Order]]) -> Int { t.await().length() }
+  > }
+  > 
+  > let k = spawn Keeper()
+  > let order = Order { id: 1, items: ["tea", "cake"], notes: %{"table" => "4"} }
+  > 
+  > // The sender keeps `order`, so what arrives is a copy: the Keeper's change stays its own.
+  > let kept = k.keep(order)
+  > print("#{kept[0].items} #{order.items}")
+  > 
+  > // The sender gives the second order up, so it moves.
+  > let moved = k.keep({ id: 2, items: ["soup"], notes: %{} })
+  > print("#{moved.length()} #{moved[1].items} #{moved[1].notes}")
+  > 
+  > // The reply shares the Keeper's state, so the reply is copied too, and changing it here
+  > // leaves the Keeper's alone.
+  > var mine = moved
+  > mine.append({ id: 3, items: [], notes: %{} })
+  > print("#{mine.length()} #{k.keep({ id: 4, items: [], notes: %{} }).length()}")
+  > 
+  > let base = [10, 20, 30]
+  > print("#{k.run({ x -> x + base.length() }, 5)} #{base}")
+  > 
+  > let long = chain(100000)
+  > print("#{k.add(long)} #{sum(long)}")
+  > print("#{k.add(chain(100000))}")
+  > 
+  > let big: BigInt = 2 ** 70
+  > print(k.numbers(big, 0.25d, 1.5, 2s))
+  > 
+  > // A task sent on: the Waiter awaits a call it did not make.
+  > let w = spawn Waiter()
+  > let t = async k.keep({ id: 5, items: ["jam"], notes: %{"by" => "w"} })
+  > print("#{w.wait(t)} #{t.await().length()}")
+  > MORI
+  $ both kept
+  ["tea", "cake", "stamped"] ["tea", "cake"]
+  2 ["soup", "stamped"] {}
+  3 3
+  8 [10, 20, 30]
+  4999950000 4999950000
+  4999950000
+  2361183241434822606848 1.75 3.0 3s
+  4 4
   [0]

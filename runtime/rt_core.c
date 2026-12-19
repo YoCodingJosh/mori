@@ -2,8 +2,9 @@
 
    Blocks come from malloc. Freeing one drops the values inside it, which may free
    more: a pending stack rather than recursion keeps a long chain of blocks from
-   overflowing the C stack. The runtime counts live blocks, so a build with
-   MORI_CHECK_LEAKS can say whether every one was freed (M13's gate). */
+   overflowing the C stack. A build with MORI_CHECK_LEAKS counts each process's live blocks,
+   so it can say whether every one was freed (M13's gate), but for what a process that
+   abandoned frames left (M17). */
 
 #define _GNU_SOURCE
 #include "mori.h"
@@ -20,14 +21,100 @@
 
 /* {1 Allocating} */
 
-static int64_t live_blocks;
+uint32_t mori_owner;
 
+#ifdef MORI_CHECK_LEAKS
+/* Each block is preceded by its owner, in room that keeps malloc's alignment. Each owner's
+   live blocks are counted: processes by number, and the runtime apart. */
+#define OWNER_ROOM 16
+static int64_t *owned, runtime_owned;
+static uint32_t owned_room;
+
+static int64_t *count_of(uint32_t owner) {
+  if (owner == MORI_RUNTIME) return &runtime_owned;
+  if (owner >= owned_room) {
+    uint32_t room = owned_room ? owned_room : 16;
+    while (room <= owner) room *= 2;
+    owned = realloc(owned, room * sizeof *owned);
+    if (owned == NULL) mori_crash(NULL, "out of memory");
+    memset(owned + owned_room, 0, (room - owned_room) * sizeof *owned);
+    owned_room = room;
+  }
+  return &owned[owner];
+}
+
+static uint32_t *owner_of(mori_block *b) { return (uint32_t *)((char *)b - OWNER_ROOM); }
+
+void *mori_alloc(size_t size) {
+  char *p = malloc(size + OWNER_ROOM);
+  if (p == NULL) mori_crash(NULL, "out of memory");
+  *(uint32_t *)p = mori_owner;
+  ++*count_of(mori_owner);
+  return p + OWNER_ROOM;
+}
+
+static void free_block(mori_block *b) {
+  --*count_of(*owner_of(b));
+  free(owner_of(b));
+}
+
+mori_block *mori_grow_block(mori_block *b, size_t size) {
+  char *p = realloc(owner_of(b), size + OWNER_ROOM);
+  if (p == NULL) mori_crash(NULL, "out of memory");
+  return (mori_block *)(p + OWNER_ROOM);
+}
+
+void mori_adopt(mori_block *b, uint32_t to) {
+  uint32_t *owner = owner_of(b);
+  --*count_of(*owner);
+  ++*count_of(to);
+  *owner = to;
+}
+
+void mori_uncount(mori_block *b) {
+  --*count_of(*owner_of(b));
+  *owner_of(b) = MORI_RUNTIME;
+  b->rc = 0;
+}
+
+void mori_not_mine(const mori_block *b) {
+  char counter[96], owner[96];
+  mori_proc_label(mori_owner, counter, sizeof counter);
+  mori_proc_label(*owner_of((mori_block *)b), owner, sizeof owner);
+  fflush(stdout);
+  fprintf(stderr, "mori: %s counted a block in %s's heap\n", counter, owner);
+  exit(102);
+}
+
+/* The blocks never freed, but for those of processes that abandoned frames. */
+static int64_t leaked(void) {
+  int64_t n = runtime_owned;
+  for (uint32_t pid = 0; pid < owned_room; pid++)
+    if (owned[pid] != 0 && !mori_proc_excused(pid)) n += owned[pid];
+  return n;
+}
+#else
 void *mori_alloc(size_t size) {
   void *p = malloc(size);
   if (p == NULL) mori_crash(NULL, "out of memory");
-  live_blocks++;
   return p;
 }
+
+static void free_block(mori_block *b) { free(b); }
+
+mori_block *mori_grow_block(mori_block *b, size_t size) {
+  mori_block *q = realloc(b, size);
+  if (q == NULL) mori_crash(NULL, "out of memory");
+  return q;
+}
+
+void mori_adopt(mori_block *b, uint32_t to) {
+  (void)b;
+  (void)to;
+}
+
+void mori_uncount(mori_block *b) { b->rc = 0; }
+#endif
 
 void *mori_grow(void *p, size_t size) {
   void *q = realloc(p, size);
@@ -223,15 +310,13 @@ static void release(mori_block *b) {
   case MK_MONITOR:
     break;
   }
-  live_blocks--;
-  free(b);
+  free_block(b);
 }
 
 /* A reset block's memory that no block took: its fields are gone already. */
 void mori_token_free(mv token) {
   if (token == 0) return;
-  live_blocks--;
-  free(MORI_BLOCK(token));
+  free_block(MORI_BLOCK(token));
 }
 
 void mori_free(mori_block *b) {
@@ -330,12 +415,14 @@ _Noreturn void mori_panic(mv message, const char *site) {
 
 enum { WAITING = 0, COMPUTING = 1, READY = 2 };
 
-/* As the interpreter's Eval.force: a constant whose value reads itself has none. */
+/* As the interpreter's Eval.force: a constant whose value reads itself has none. Its value is
+   static once computed, so every process reads it without counting it (rt_move.c). */
 mv mori_global_force(mori_global *g, mv (*init)(void), const char *name) {
   if (g->state == COMPUTING)
     mori_crash(NULL, "`%s` is read while its value is being computed", name);
   g->state = COMPUTING;
   g->value = init();
+  mori_freeze(g->value);
   g->state = READY;
   return g->value;
 }
@@ -407,8 +494,9 @@ static void finish(void) {
   bool abandoned = mori_procs_finish();
 #ifdef MORI_CHECK_LEAKS
   program_release();
-  if (live_blocks != 0) {
-    fprintf(stderr, "mori: %lld blocks were never freed\n", (long long)live_blocks);
+  int64_t never_freed = leaked();
+  if (never_freed != 0) {
+    fprintf(stderr, "mori: %lld blocks were never freed\n", (long long)never_freed);
     exit(102);
   }
 #else
