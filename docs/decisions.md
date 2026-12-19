@@ -2273,44 +2273,44 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0098 · Powers of sized integers and Decimals
 
-- **Status** accepted (Josh approved at the M15 gate)
-- **Context** D0045 reserves `**` for numbers. The checker accepted `"x" ** 2` and
+- **Status:** accepted; Josh approved it at the M15 gate
+- **Context:** D0045 reserves `**` for numbers. The checker accepted `"x" ** 2` and
   both runtimes failed internally on `let x: UInt8 = 3 ** 5` and `1.20d ** 2`.
   D0072 specifies the places of a product but leaves powers implicit.
-- **Decision** The base must have a numeric type. The exponent is an `Int`, and the
+- **Decision:** The base must have a numeric type. The exponent is an `Int`, and the
   result has the base's type. Sized integers check each multiplication in that
   type and reject negative exponents, as `Int` does. A Decimal power multiplies
   its places by the exponent, so `1.20d ** 2` gives `1.4400`. Any base raised to
   zero gives one, with zero places for a Decimal. Decimal uses the existing
   BigInt exponent bounds of 0 through 1,000,000. Only Float allows negative powers.
-- **Consequences** An invalid base or exponent type gives E0057. Overflow, a
+- **Consequences:** An invalid base or exponent type gives E0057. Overflow, a
   negative integer exponent or a power outside the exact types' bounds crashes
   at the expression. The interpreter checks the plugin's byte budget before
   computing a BigInt or Decimal power (D0086).
 
 ## D0099 · Which equal key a map keeps
 
-- **Status** accepted (Josh approved at the M15 gate)
-- **Context** `1.0d` and `1.00d` are equal keys (D0072), but they print with
+- **Status:** accepted; Josh approved it at the M15 gate
+- **Context:** `1.0d` and `1.00d` are equal keys (D0072), but they print with
   different numbers of places. Native `group_by` kept the first representation
   while the interpreter and ordinary assignment kept the last.
-- **Decision** Assignment, map literals, `Map.from_list` and `group_by` keep the
+- **Decision:** Assignment, map literals, `Map.from_list` and `group_by` keep the
   position of the first occurrence and the key from the last. Assignment replaces
   the value. Grouping retains every element in input order. Removing a key and
   inserting it again creates a new entry at the end.
-- **Consequences** A group formed from `[1.0d, 3.0d, 1.00d]` by identity has keys
+- **Consequences:** A group formed from `[1.0d, 3.0d, 1.00d]` by identity has keys
   `[1.00d, 3.0d]`. The choice affects iteration and display. Map equality and
   lookup still compare keys by value (D0071).
 
 ## D0100 · A compiled program for each regex literal
 
-- **Status** accepted (Josh approved at the M15 gate). D0102 supersedes its byte
+- **Status:** accepted; Josh approved it at the M15 gate. D0102 supersedes its byte
   sets, its case folding and its one-byte step after an empty match.
-- **Context** A native program needs the same matches and named captures as the
+- **Context:** A native program needs the same matches and named captures as the
   interpreter's `re` library. M15 calls for compilation at build time. Generating a
   separate C matcher for each pattern duplicates the matching logic, and a backtracking
   implementation can take exponential time on a failed search.
-- **Decision**
+- **Decision:**
   - `lib/native/regex_prog.ml` compiles a literal to instructions for a Pike VM.
     Generated C holds static arrays of instructions, byte sets and capture names.
     `runtime/rt_regex.c` executes them. The binary parses no patterns and links no
@@ -2333,7 +2333,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     ways to take text first, then exits with the captures of the first empty
     iteration. A lazy loop tries to exit first. After an empty match, `find_all`,
     `scan` and `replace(matches:with:)` advance by one byte.
-- **Consequences** A negated class now excludes its non-ASCII items in both tiers.
+- **Consequences:** A negated class now excludes its non-ASCII items in both tiers.
   Previously `[^é]` raised an exception in the interpreter, and `[^aé]` ignored
   `é`. A named group inside `{0}` remains available as an optional capture that
   is always `None`, even though `re` drops the group. The native tests exercise
@@ -2341,18 +2341,18 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0101 · Native crash traces
 
-- **Status** accepted (Josh approved at the M15 gate)
-- **Context** D0094 printed the innermost source location. M15 asks for D0073's
+- **Status:** accepted; Josh approved it at the M15 gate
+- **Context:** D0094 printed the innermost source location. M15 asks for D0073's
   full trace, including calls through closures and built-ins. C stack frames can
   disappear during optimization and do not describe calls in Mori source.
-- **Decision** Generated code pushes a pointer to the source location just before
+- **Decision:** Generated code pushes a pointer to the source location just before
   each call and restores the previous depth on return. A primitive that calls
   Mori keeps its site for the callback. A self tail call jumps within the current
   frame. The runtime's call to `main` counts toward depth but has no source line.
   The stack holds up to one million calls, plus one slot for the crash itself.
   Repeated locations print once with a count. Above 24 distinct runs of locations,
   the report keeps the first 16 and last four with the omitted count between them.
-- **Consequences** The single-process runtime reserves about 8 MB of address space
+- **Consequences:** The single-process runtime reserves about 8 MB of address space
   for the pointers and touches pages as the stack grows. D0094's guard page remains
   a fallback. Exceptionally large C frames can exhaust the 1 GiB stack before the
   call limit, in which case the runtime reports stack overflow without a trace.
@@ -2385,3 +2385,40 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   where `re` built a DFA as it went. It skips text where no match can start, but a
   1.4 MB log searched with `\w+`, a date and a `^` pattern took 0.18 s in `mori run`
   against 0.04 s with `re`, and 0.09 s built.
+
+## D0103 · The design describes what exists and marks what is planned
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `71cb6e0` rewrote much of `docs/design.md` with no record. Several
+  passages described features no milestone had built as though they existed, and
+  overstated what a signature guarantees. This record lists what changed, so each
+  change can be kept or reverted on its own.
+- **Decision:**
+  - Authority. Principle 1 now says a signature shows where a function gets authority,
+    not everything it can do. A closure, a record or an actor's `Ref` can carry a
+    capability, so a signature no longer "proves" what a function reaches. The pitch
+    that a dependency cannot do IO unless handed a capability became the Phase 4 plan
+    for `mori add` and manifests.
+  - Execution. The bytecode VM tier (`mori dev` with hot reload, `mori repl`,
+    `mori attach`) and the WASM target left the architecture diagram. The interpreter
+    serves development, as the Phase 3 scope settled at M13 says. Live development,
+    WASM output, `new`, `add`, `fix`, `doc` and `spec` are listed as planned tooling.
+    The locked decision that hot upgrades are dev-only in version 1 still stands.
+  - Memory and scheduling. Principle 8 no longer promises no GC pauses: the interpreter
+    uses OCaml's collector on one thread, and native code counts references. Per-actor
+    heaps and the M:N scheduler are described as planned for M17 and M18.
+  - The catch-all warning follows D0019: a final `_` arm over a variant type from your
+    own package, not a match on an `Option` or a tuple that contains one.
+  - New passages restate accepted records: `**` (D0098), map keys (D0099), slices,
+    ranges (D0032), assignment order (D0075), block captures (D0043), and a table of
+    collection costs in each tier.
+  - The examples were rewritten to check against the current compiler: the URL
+    shortener's code lengths, `transfer` taking a `Decimal`, the E0050 diagnostic in
+    place of an E0412 that does not exist, and an `Int` typed-hole example.
+  - The Phase 3 gate is now PLAN.md's: CPU benchmarks within 3× of C, every corpus
+    program but plugin-sandbox the same built as run, and CI green.
+- **Consequences:** The design reads as a specification of the bootstrap compiler plus
+  a list of plans, so a reader can tell which is which. It no longer advertises a
+  bytecode tier, WASM output or signature-level proof of effects. Restoring any of
+  them, as a goal or a promise, needs a record of its own.
+

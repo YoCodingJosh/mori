@@ -537,8 +537,7 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** every corpus program with one process gives its `.out` built as run.
 
-**Passed locally, pending CI.** Josh approved D0098–D0101 at the M15 gate.
-
+**Done 2026-12-18.** CI passed on `bca0853`, the sanitizer pass included. Josh approved D0098–D0101 at the M15 gate. Deviations and notes:
 - [build-corpus.t](test/cram/build-corpus.t) compares the 16 single-process executables with `mori run` and their `.out` files, with leak checks on. The two libraries stay on `mori test`. The scope settled at M13 leaves zlib-crc for M16, actors and HTTP for M17 and M18, and plugin-sandbox on the interpreter.
 - The C runtime now covers the prelude operations above, the date, URL and version sigils, and binary literals and patterns. A binary layout records a length bound earlier in the pattern by its position in the result tuple. JSON decoding keeps the original number text for exact conversions (D0090).
 - D0098 specifies powers of sized integers and Decimals. D0099 settles how maps handle equal keys. They keep the first position and the last key.
