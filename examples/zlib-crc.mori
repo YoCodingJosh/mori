@@ -4,8 +4,8 @@
 // to line, newlines included, must equal one call over the whole input. Only its binary
 // runs, since the interpreter cannot call C: `mori build` links zlib.
 
-/// What `mori bindgen zlib.h` would write for the one function this program needs. The
-/// functions come from the C library `libz`.
+/// The one function this program needs, as `mori bindgen zlib.h --from z` writes it, with
+/// a note on what it does. The functions come from the C library `libz`.
 extern "C" from "z" {
   /// `uLong crc32(uLong crc, const Bytef *buf, uInt len)`: extends `crc` by `len` bytes
   /// at `buf`. A CRC starts from 0.
