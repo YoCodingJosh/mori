@@ -555,6 +555,14 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** zlib-crc's binary gives its `.out` with `requires: phase3` removed, and `mori bindgen` on `zlib.h` writes the declaration zlib-crc shows.
 
+**Done 2026-12-19.** CI passed on `ef041e2`, the sanitizer pass included. Josh approved D0104–D0106 at the gate. Deviations and notes:
+- [build-corpus.t](test/cram/build-corpus.t) builds zlib-crc with leak checks on and runs it with an empty environment. [bindgen.t](test/cram/bindgen.t) finds `zlib.h` through `cc -E` and checks the `crc32` line. No corpus program has a `requires:` marker now.
+- D0104 makes a C function something you can only call: used as a value it is E0111, even inside `unsafe`, which is stricter than D0054. The interpreter refuses C in `mori run`, `mori test`, comptime code and `Mori.eval` (E0113), so a program that calls C runs only built. `bytes.ptr()` is the `Bytes` value itself, so the bytes live as long as the pointer.
+- Built programs call each C function through a wrapper whose declaration is bound to the symbol by an `asm` label, so `strlen` does not clash with the runtime's headers. Each `from` library is linked once, before `-lm`.
+- D0105: `--release` keeps each `dbg` call's value and prints nothing, and keeps overflow checks and crash traces. It also has the linker drop unused sections and strip symbols, which takes binaries from 145 KiB to about 25 KiB at the same speed. `-flto` made levenshtein 15 to 23% slower, so it stays off. macOS's `-dead_strip` is untested.
+- D0106: `mori bindgen` preprocesses with `$CC -E`, writes only the functions the named header itself declares, and lists the rest with a reason. It skips a function taking a pointer C could write through. glibc's `math.h` gives none, because it declares its functions in a header it includes. Its output passes `mori check` and `mori fmt --check` on each system header tried, with gcc and clang. The new `lib/bindgen` depends only on `syntax`.
+- `pub extern "C"` parses but makes nothing public, since C functions are private to their module. Whether `pub` should export them or be an error is open.
+
 ### M17 · Native actors on one thread
 
 - Each process runs on a stack of its own with a guard page, and switching between them is a few instructions of assembly for x86-64 and arm64. A process that waits parks; its thread runs another, so no function is colored.
