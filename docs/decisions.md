@@ -2550,7 +2550,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0107 · Native processes run on stacks of their own
 
-- **Status:** proposed at the M17 gate. It settles M17's processes, stacks and switching.
+- **Status:** accepted; Josh approved it at the M17 gate. It settles M17's processes, stacks
+  and switching.
 - **Context:** PLAN.md gives each process a stack with a guard page and a few instructions
   of assembly to switch between them, so a process that waits parks and no function is
   colored. It does not say how large a stack is, how the next process is chosen, or what
@@ -2593,8 +2594,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0108 · Each actor owns its heap
 
-- **Status:** proposed at the M17 gate. It settles M17's "a message moves when the sender
-  holds it alone and is copied otherwise".
+- **Status:** accepted; Josh approved it at the M17 gate. It settles M17's "a message moves
+  when the sender holds it alone and is copied otherwise".
 - **Context:** Counts stay non-atomic only if no counted block is reachable from two
   processes, so that M18 can run them on different threads. The design says a message
   moves or is copied (design.md, Native actors), but not which values count as messages,
