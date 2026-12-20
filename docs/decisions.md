@@ -2692,7 +2692,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0111 · Built programs run processes on a thread for each core
 
 - **Status:** accepted; Josh approved it at the M18 gate. It settles M18's scheduler threads,
-  run queues and stealing, and replaces D0107's stacks.
+  run queues and stealing, and replaces D0107's stacks. D0116 revises which work an idle
+  thread takes, and when one is woken for it.
 - **Context:** D0107 runs every process on one thread. M18 runs them on a scheduler thread
   for each core, each with a queue of its own, taking work from the others when idle. The
   runtime was written for one thread: the current process, its reductions and its trace
@@ -2862,3 +2863,32 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   thread, or a long C call there, delays the kept actors until its slice ends or the call
   returns. Declaring `MainThread` needs no capability: it chooses where an actor runs, not
   what it may do.
+
+## D0116 · Idle threads take only work to spare
+
+- **Status:** proposed. Josh asked for the scheduler work after M18, before M19, once the
+  messaging benchmark showed built programs slowing as threads were added. It revises
+  D0111's stealing.
+- **Context:** Under D0111, a process made ready woke a resting thread, which took it from the
+  queue of the thread that made it ready. In bench/ring.mori, one token passed around 1,000
+  actors took 0.11 s for a million hops on one thread and 1.3 s on 32: the token moved to
+  another thread at nearly every hop, and its million hops put a thread to sleep, and woke
+  one, more than two million times. Go's run on 32 threads did so 3,806 times, in 0.10 s.
+  Go runs a goroutine that the running one made ready on the same thread, and wakes
+  another thread only for work to spare, one at a time.
+- **Decision:**
+  - A process made ready stays in the queue of the thread that made it ready. Another
+    thread takes only work to spare: the oldest entry of a queue that holds two or more, or
+    an only entry its thread will not run next, because the process before it was
+    preempted at its slice's end or because a thread that runs no process made it ready.
+    A thread that runs out takes such work from the longest queue that has some.
+  - A resting thread is woken only when work to spare appears, and only if no thread woken
+    already has yet to look for it. One that finds work wakes the next if more is left.
+  - On one thread nothing changes, so a built program still runs its processes in the
+    interpreter's order there.
+- **Consequences:** The one-token ring takes 0.14 s on 32 threads rather than 1.3, and 100
+  tokens on 1,000 actors take 0.10 s rather than 1.2, faster than one thread. A process made ready waits for the one that made it ready to
+  wait or end its slice, so behind a long plain C call it waits for the call, as a process
+  on the main thread does (D0115): a C function that may run long is declared `blocking
+  fn` (D0114). More threads still help little where many tokens pass at once, since every
+  hop takes the runtime's one lock, which a switch holds.

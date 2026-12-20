@@ -6,10 +6,19 @@
    each has its own queue of ready processes. A process runs until it waits or has made its
    slice of calls and loop steps, which generated code counts, and then lets the others run.
    The process that waits picks the next itself, the one in its thread's queue that became
-   ready first, and switches straight to it. A thread whose queue is empty takes the oldest
-   entry from the longest queue of another. When there is nothing to take, the thread switches
+   ready first, and switches straight to it. When there is nothing to run, the thread switches
    to its own stack, its home, and waits there: one thread at a time keeps time, waiting in the
    poller for the next timer or socket, and the others sleep until work comes.
+
+   A process stays on the thread that made it ready, so a message and its answer pass between
+   two processes on one thread without waking another. Other threads take only work to spare,
+   as Go's scheduler does: the oldest entry of a queue that holds two or more, or an only entry
+   that its thread will not run next, because the process before it was preempted at its
+   slice's end, or because a thread that runs no process made it ready. A thread that runs out
+   takes such work from the longest queue that has some, and only then is another woken for it,
+   one at a time: until the thread woken has looked, no other is, and once it has found work
+   it wakes the next if more is left. Waking a thread for every process made ready, which the
+   thread then took, moved a message to another thread at nearly every hop.
 
    One lock guards what processes share: queues, mailboxes, lives, timers and sockets. A
    process holds it only inside the runtime, never while its own code runs, and a switch
@@ -151,6 +160,7 @@ typedef struct {
   mori_proc *p;
   uint32_t gen;
   uint64_t order; /* when it became ready, to choose between two queues */
+  bool spare;     /* another thread may take it even when it is its queue's only entry */
 } ready_task;
 
 /* Ready processes, first in first out. */
@@ -167,6 +177,7 @@ typedef struct mori_worker {
   ring ready;
   pthread_cond_t wake;
   struct mori_worker *next_sleeper;
+  bool signalled; /* woken to look for work, and has not looked yet */
   bool holds;     /* holds the lock */
   bool executing; /* runs a process's own code, outside the runtime */
   /* The stack of a life that ended while it ran, released once another process runs. */
@@ -204,6 +215,7 @@ static struct {
   bool ending; /* the run ends: threads that stop never go on */
   ring pinned; /* processes kept on the main thread, the first thread's own */
   uint64_t order;
+  uint32_t searching; /* threads woken to look for work that have not looked yet */
 } sched = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 /* The lock passes from the stack a switch leaves to the one it goes to, on the same thread.
@@ -468,7 +480,7 @@ static void give_stack(mori_proc *p) {
 
 static mori_worker *worker(void) { return mori_here()->worker; }
 
-static void ring_push(ring *r, mori_proc *p, uint32_t gen) {
+static void ring_push(ring *r, mori_proc *p, uint32_t gen, bool spare) {
   if (r->len == r->room) {
     uint32_t room = r->room ? 2 * r->room : 64;
     ready_task *tasks = malloc(room * sizeof *tasks);
@@ -479,7 +491,7 @@ static void ring_push(ring *r, mori_proc *p, uint32_t gen) {
     r->room = room;
     r->first = 0;
   }
-  r->tasks[(r->first + r->len) % r->room] = (ready_task){p, gen, sched.order++};
+  r->tasks[(r->first + r->len) % r->room] = (ready_task){p, gen, sched.order++, spare};
   r->len++;
 }
 
@@ -523,6 +535,13 @@ static mori_proc *pop_ready(mori_worker *w) {
   return ring_pop(&w->ready);
 }
 
+/* Notes that `w` was woken and will look for work. */
+static void signal_worker(mori_worker *w) {
+  if (w->signalled) return;
+  w->signalled = true;
+  sched.searching++;
+}
+
 /* Wakes `s`, which sleeps at home. */
 static void wake_sleeper(mori_worker *s) {
   for (mori_worker **at = &sched.sleepers; *at != NULL; at = &(*at)->next_sleeper)
@@ -531,13 +550,22 @@ static void wake_sleeper(mori_worker *s) {
       break;
     }
   s->next_sleeper = NULL;
+  signal_worker(s);
   pthread_cond_signal(&s->wake);
 }
 
 /* Wakes a thread to take work: one that sleeps, or the timekeeper. */
 static void wake_one(void) {
   if (sched.sleepers != NULL) wake_sleeper(sched.sleepers);
-  else if (sched.keeper != NULL) mori_poll_wake();
+  else if (sched.keeper != NULL) {
+    signal_worker(sched.keeper);
+    mori_poll_wake();
+  }
+}
+
+/* Wakes a resting thread for work to spare, unless one woken already has yet to look. */
+static void wake_for_work(void) {
+  if (sched.resting > 0 && sched.searching == 0) wake_one();
 }
 
 /* Wakes the first thread, for a kept process: it may sleep, or keep time, or be running. */
@@ -553,33 +581,44 @@ static void wake_main_thread(void) {
 }
 
 /* Queues `p` for the thread `w`, which calls this, or for the first thread when no scheduler
-   thread does; a process kept on the main thread goes to the kept queue. Wakes a thread that
-   can run it. */
-static void enqueue(mori_worker *w, mori_proc *p, uint32_t gen) {
+   thread does; a process kept on the main thread goes to the kept queue. `spare` says the
+   thread will not run it next. Wakes a thread for it if it is work to spare. */
+static void enqueue(mori_worker *w, mori_proc *p, uint32_t gen, bool spare) {
   if (p->pinned) {
-    ring_push(&sched.pinned, p, gen);
+    ring_push(&sched.pinned, p, gen, false);
     if (w == NULL || !on_main_thread(w)) wake_main_thread();
   } else {
-    ring_push(&(w != NULL ? w : sched.workers[0])->ready, p, gen);
-    if (sched.resting > 0) wake_one();
+    spare = spare || w == NULL;
+    ring *r = &(w != NULL ? w : sched.workers[0])->ready;
+    ring_push(r, p, gen, spare);
+    if (spare || r->len >= 2) wake_for_work();
   }
 }
 
-void mori_ready(mori_proc *p, uint32_t gen) { enqueue(worker(), p, gen); }
+void mori_ready(mori_proc *p, uint32_t gen) { enqueue(worker(), p, gen, false); }
 
-/* What another thread's queue can spare: its oldest entry, from the longest queue. The kept
+/* Whether `o`'s queue has work to spare for another thread. */
+static bool can_spare(mori_worker *o) {
+  ring_settle(&o->ready);
+  return o->ready.len >= 2 || (o->ready.len == 1 && o->ready.tasks[o->ready.first].spare);
+}
+
+/* Work another thread's queue can spare: the oldest entry of the longest such queue. The kept
    processes are never taken. */
 static mori_proc *steal(mori_worker *w) {
-  for (;;) {
-    mori_worker *from = NULL;
-    for (uint32_t i = 0; i < sched.count; i++) {
-      mori_worker *o = sched.workers[i];
-      if (o != w && o->ready.len > 0 && (from == NULL || o->ready.len > from->ready.len)) from = o;
-    }
-    if (from == NULL) return NULL;
-    mori_proc *p = ring_pop(&from->ready);
-    if (p != NULL) return p;
+  mori_worker *from = NULL;
+  for (uint32_t i = 0; i < sched.count; i++) {
+    mori_worker *o = sched.workers[i];
+    if (o != w && can_spare(o) && (from == NULL || o->ready.len > from->ready.len)) from = o;
   }
+  return from != NULL ? ring_pop(&from->ready) : NULL;
+}
+
+/* Whether any thread but `w` has work to spare. */
+static bool any_spare(mori_worker *w) {
+  for (uint32_t i = 0; i < sched.count; i++)
+    if (sched.workers[i] != w && can_spare(sched.workers[i])) return true;
+  return false;
 }
 
 /* {1 Timers} */
@@ -795,7 +834,7 @@ void mori_yield(void) {
   wake_due();
   mori_worker *w = here->worker;
   if (has_waiting(w)) {
-    mori_ready(here->proc, here->proc->gen);
+    enqueue(w, here->proc, here->proc->gen, true);
     mori_suspend();
   }
   mori_unlock();
@@ -805,7 +844,7 @@ void mori_pause(void) {
   mori_lock();
   mori_proc *me = mori_here()->proc;
   if (me != NULL) {
-    enqueue(worker(), me, me->gen);
+    enqueue(worker(), me, me->gen, true);
     mori_suspend();
   }
   mori_unlock();
@@ -885,7 +924,7 @@ void mori_unlock_outside(void) { pthread_mutex_unlock(&sched.lock); }
 void mori_wait_settle_outside(mori_wait *w, int outcome) {
   if (w->outcome != MORI_WAITING || w->p->gen != w->gen) return;
   w->outcome = outcome;
-  enqueue(NULL, w->p, w->gen);
+  enqueue(NULL, w->p, w->gen, true);
 }
 
 /* {1 Home}
@@ -951,10 +990,16 @@ static void home_entry(void) {
   mori_worker *w = mori_here()->worker;
   for (;;) {
     mori_proc *p = next_to_run(w);
+    bool woken = w->signalled;
+    if (woken) {
+      w->signalled = false;
+      sched.searching--;
+    }
     if (p == NULL) {
       rest(w);
       continue;
     }
+    if (woken && any_spare(w)) wake_for_work();
     /* Whoever rests next keeps time; with every thread busy, the slices' ends do. */
     if (sched.keeper == NULL && sched.sleepers != NULL &&
         (sched.timers != NULL || mori_poll_waiting()))
@@ -1035,7 +1080,7 @@ _Noreturn void mori_sched_start(mori_proc *main) {
   main->stack = map_stack();
   if (main->stack == NULL) no_room();
   give_stack(main);
-  enqueue(w, main, main->gen);
+  enqueue(w, main, main->gen, false);
   go_home(w);
 }
 
