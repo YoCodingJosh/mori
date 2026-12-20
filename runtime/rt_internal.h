@@ -93,6 +93,63 @@ _Noreturn void mori_crash_owned(const char *site, char *text, size_t len);
    process. */
 bool mori_crash_heading(void);
 void mori_crashed(char *text, size_t len);
+
+/* {1 Jobs and waits} (rt_proc.c)
+
+   A job is a process the runtime runs rather than an actor: a server accepting connections,
+   or one request it answers (D0092). It runs `run(data)` once, in a heap of its own, and its
+   life ends when that returns. A crash in it writes `heading(data)`'s text where an actor's
+   name would go, then runs `crashed(data)` in the job before its life ends. */
+typedef struct mori_proc mori_proc;
+typedef struct {
+  void (*run)(void *data);
+  void (*heading)(void *data);
+  void (*crashed)(void *data);
+} mori_job;
+/* Starts a job, which runs once those ready before it have. */
+mori_proc *mori_job_start(const char *name, const mori_job *job, void *data);
+mori_proc *mori_running(void);
+uint32_t mori_proc_pid(const mori_proc *p);
+
+/* What the running process parks on until something settles it: the first outcome to come
+   wins, and later ones are ignored. A wait lives on its process's stack. */
+enum { MORI_WAITING, MORI_READY, MORI_TIMED_OUT };
+typedef struct mori_wait {
+  mori_proc *p;
+  uint32_t gen;
+  int outcome;
+} mori_wait;
+void mori_wait_begin(mori_wait *w);
+/* Settles `w`, waking its process, unless it is settled already or its life is over. */
+void mori_wait_settle(mori_wait *w, int outcome);
+/* Parks until `w` is settled, or until the run's clock reaches `deadline`, when that is not
+   negative; says which. */
+int mori_wait_park(mori_wait *w, int64_t deadline);
+
+/* {1 Sockets} (rt_poll.c)
+
+   A socket is held by the life of a process that opened or accepted it, whose end closes it.
+   An operation that would block parks only its process, until the poller says the socket is
+   ready (D0092). */
+typedef struct mori_socket mori_socket;
+/* `fd`, made non-blocking, held by `holder`'s life. */
+mori_socket *mori_socket_hold(int fd, mori_proc *holder);
+int mori_socket_fd(const mori_socket *s);
+bool mori_socket_closed(const mori_socket *s);
+/* Closes `s`, waking a process waiting on it as ready, so its next operation finds it closed.
+   Closing it again does nothing. Its record stays until mori_socket_free. */
+void mori_socket_close(mori_socket *s);
+void mori_socket_free(mori_socket *s);
+/* Waits until `s` can be read, or written when `writing`, or until `deadline`, when that is
+   not negative. */
+int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline);
+/* Closes and frees each socket in the list `held`, as its life ends (rt_proc.c). */
+void mori_sockets_end(mori_socket **held);
+mori_socket **mori_proc_sockets(mori_proc *p);
+/* Whether a process waits on a socket; wakes those whose sockets are ready, waiting up to
+   `timeout` nanoseconds for one, or for ever when it is negative. */
+bool mori_poll_waiting(void);
+void mori_poll(int64_t timeout);
 void mori_procs_start(char *low, char *high);
 bool mori_procs_finish(void);
 bool mori_proc_guard(const char *at);

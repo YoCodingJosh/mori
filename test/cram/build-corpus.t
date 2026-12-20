@@ -55,6 +55,13 @@ excuses what it left; every other block is freed.
      = candidates: light.next(), Red, Green, Yellow, FlashingRed
   
 
+The M18 gate's network programs: each serves on a port the system picks and plays a client
+against its own server, over the loopback address. A request runs in a job of its own, and
+a waiting socket parks only its process.
+
+  $ check url-shortener
+  $ check http-retry
+
 The M16 gate: zlib-crc calls zlib's `crc32` through `extern "C"`, so only its binary runs
 it (D0104). `mori build` links `-lz`, and the binary prints exactly its `.out`.
 

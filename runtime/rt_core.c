@@ -287,6 +287,10 @@ static void release(mori_block *b) {
     /* The first field is the code. */
     for (uint32_t i = 1; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
     break;
+  case MK_HANDLE:
+    /* A narrowed Net's hosts. */
+    for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
+    break;
   case MK_MAP:
     mori_map_release(b, drop_inner);
     break;
@@ -299,7 +303,6 @@ static void release(mori_block *b) {
   case MK_WIDE:
   case MK_SIZED:
   case MK_RANGE:
-  case MK_HANDLE:
   case MK_BIG:
   case MK_DECIMAL:
   case MK_REGEX:

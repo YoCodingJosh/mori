@@ -108,6 +108,8 @@ static void quote(mori_buffer *buf, mv s) {
   mori_buffer_add(buf, "\"", 1);
 }
 
+void mori_json_quote(mori_buffer *buf, mv s) { quote(buf, s); }
+
 static void encode(mori_buffer *buf, mv value) {
   switch ((enum json_tag)MORI_BLOCK(value)->tag) {
   case J_NULL:

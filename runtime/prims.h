@@ -193,6 +193,26 @@ mv mori_p_map_remove(mv m, mv k);
 mv mori_p_map_show(mv kdict, mv vdict, mv m);
 mv mori_p_list_group_by(mv dict, mv xs, mv key);
 
+/* std/http and `Net.only` (rt_http.c). */
+mv mori_p_net_only(mv net, mv hosts);
+mv mori_p_http_reason(mv code);
+mv mori_p_http_created(mv dict, mv body);
+mv mori_p_http_redirect(mv url);
+mv mori_p_http_not_found(void);
+mv mori_p_http_text(mv body);
+mv mori_p_http_text_status(mv body, mv code, const char *site);
+mv mori_p_http_from_result(mv dict, mv result);
+mv mori_p_http_bad_request(mv text);
+mv mori_p_http_server_start(mv net, mv port, mv handler);
+mv mori_p_http_server_listen(mv net, mv port, mv handler);
+mv mori_p_http_server_port(mv server);
+mv mori_p_http_server_stop(mv server);
+mv mori_p_http_client_new(mv net);
+mv mori_p_http_get(mv client, mv url);
+mv mori_p_http_get_timeout(mv client, mv url, mv timeout);
+mv mori_p_http_post_json(mv client, mv url, mv map);
+mv mori_p_http_post_body(mv client, mv url, mv body);
+
 /* JSON and the Json and JsonKey dictionaries (rt_json.c, rt_json_parse.c). */
 mv mori_p_json_parse(mv text);
 mv mori_p_json_encode(mv dict, mv value);

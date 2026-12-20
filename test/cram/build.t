@@ -56,22 +56,21 @@ one line, with their count.
   [101]
 
 A program using something the backend lacks gets E0108 for each missing piece, at its
-first use, and no binary. Narrowing the network twice is reported once, as the network.
+first use, and no binary. Simulating twice is reported once.
 
   $ cat > lacks.mori <<'MORI'
   > let lines = stdin.lines()
-  > let local = env.net.only(hosts: ["localhost"])
+  > simulate(runs: 1) { _ -> () }
   > let answers = lines.map { Mori.eval[Int](it, caps: [], budget: Budget { reductions: 1000, bytes: 100000 }) }
-  > let again = env.net.only(hosts: ["example.com"])
+  > simulate(runs: 2) { _ -> () }
   > print("#{lines.length()} #{answers.length()}")
   > MORI
   $ mori build lacks.mori
-  error[E0108]: `mori build` cannot compile the network yet
-   --> lacks.mori:2:13
+  error[E0108]: `mori build` cannot compile `simulate(runs:_:)` yet
+   --> lacks.mori:2:1
     |
-  2 | let local = env.net.only(hosts: ["localhost"])
-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ used here
-    = note: this is the first use, which needs the primitive `Net.only(hosts:)`
+  2 | simulate(runs: 1) { _ -> () }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ used here
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   
   error[E0108]: `mori build` cannot compile `Mori.eval` yet
@@ -87,21 +86,29 @@ first use, and no binary. Narrowing the network twice is reported once, as the n
   no binary
 
 When the missing piece is in code the program did not write, the error points to where the
-program reached it: here the `derive` that asked for a method.
+program reached it: here the `derive` that asked for a method, since a derived `Show` shows
+a `Limit`, which only the interpreter's plugins have.
 
   $ cat > reached.mori <<'MORI'
-  > import std/http.{Status}
+  > type Outcome = { run: Int, limit: Limit } derive(Show)
   > 
-  > type Reply = { status: Status, note: String } derive(Show)
-  > print("#{Reply { status: Status { code: 404 }, note: "gone" }}")
+  > let outcomes: List[Outcome] = []
+  > print("#{outcomes}")
   > MORI
   $ mori build reached.mori
-  error[E0108]: `mori build` cannot compile the network yet
-   --> reached.mori:3:54
+  error[E0108]: `mori build` cannot compile `Limit.debug` yet
+   --> reached.mori:1:50
     |
-  3 | type Reply = { status: Status, note: String } derive(Show)
-    |                                                      ^^^^ reached from here
-    = note: this is the first use, which needs the primitive `http.reason(_:)`
+  1 | type Outcome = { run: Int, limit: Limit } derive(Show)
+    |                                                  ^^^^ reached from here
+    = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
+    = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
+  
+  error[E0108]: `mori build` cannot compile `Limit.show` yet
+   --> reached.mori:1:50
+    |
+  1 | type Outcome = { run: Int, limit: Limit } derive(Show)
+    |                                                  ^^^^ reached from here
     = note: it is used in code that this reaches and the program did not write: the standard library, or a derived method
     = note: `mori run` runs every program; `mori build` compiles more of the language at each milestone of Phase 3 (PLAN.md)
   

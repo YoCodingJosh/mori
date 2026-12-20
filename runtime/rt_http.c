@@ -1,0 +1,1002 @@
+/* std/http (D0050, D0092), as the interpreter's Http_wire, Sockets and Prims_http have it:
+   HTTP/1.1 without TLS, one request per connection, over the sockets of rt_poll.c.
+
+   A server listens on the loopback address. A job of its own accepts connections, and each
+   connection gets a job of its own, which reads one request, calls the handler with it, sends
+   the answer and closes the connection. A handler that crashes ends only its request's job:
+   the crash is reported as an actor's is, after `crash handling GET /path: `, and the client
+   gets 500. Each job holds a copy of the handler in its own heap.
+
+   A client is the `Net` it was made from. Its request runs in the caller's process, which
+   parks while others run, and fails with `NotAllowed` before anything is sent to a host the
+   `Net` does not reach. A timeout covers the whole exchange, from looking up the host to the
+   last byte of the answer. Looking a host up blocks every process until it returns (D0092). */
+
+#define _GNU_SOURCE /* vasprintf */
+#include "prims.h"
+#include "rt_internal.h"
+#include "rt_json.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0 /* rt_poll.c ignores SIGPIPE */
+#endif
+
+/* {1 Text} */
+
+static mv str(const char *s) { return mori_string_new(s, strlen(s)); }
+
+static void add(mori_buffer *b, const char *s) { mori_buffer_add(b, s, strlen(s)); }
+
+static void addf(mori_buffer *b, const char *fmt, ...) {
+  char *text;
+  va_list args;
+  va_start(args, fmt);
+  int len = vasprintf(&text, fmt, args);
+  va_end(args);
+  if (len < 0) mori_crash(NULL, "out of memory");
+  mori_buffer_add(b, text, (size_t)len);
+  free(text);
+}
+
+/* Text made from a format, from malloc. */
+static char *format(const char *fmt, ...) {
+  char *text;
+  va_list args;
+  va_start(args, fmt);
+  int len = vasprintf(&text, fmt, args);
+  va_end(args);
+  if (len < 0) mori_crash(NULL, "out of memory");
+  return text;
+}
+
+/* What the system's message for `e` says, as a clause: "connection refused". */
+static char *reason(int e) {
+  char *text = format("%s", strerror(e));
+  if (text[0] >= 'A' && text[0] <= 'Z') text[0] = (char)(text[0] - 'A' + 'a');
+  return text;
+}
+
+static bool prefix_ci(const char *s, size_t n, const char *prefix) {
+  size_t k = strlen(prefix);
+  return n >= k && strncasecmp(s, prefix, k) == 0;
+}
+
+static bool all_digits(const char *s, size_t n) {
+  if (n == 0) return false;
+  for (size_t i = 0; i < n; i++)
+    if (s[i] < '0' || s[i] > '9') return false;
+  return true;
+}
+
+static int64_t digits_value(const char *s, size_t n) {
+  int64_t v = 0;
+  for (size_t i = 0; i < n; i++) v = 10 * v + (s[i] - '0');
+  return v;
+}
+
+/* {1 The wire} */
+
+/* The standard reason phrase for a status code (RFC 9110), if it has one. */
+static const char *phrase(int64_t code) {
+  switch (code) {
+  case 100: return "Continue";
+  case 101: return "Switching Protocols";
+  case 200: return "OK";
+  case 201: return "Created";
+  case 202: return "Accepted";
+  case 204: return "No Content";
+  case 301: return "Moved Permanently";
+  case 302: return "Found";
+  case 303: return "See Other";
+  case 304: return "Not Modified";
+  case 307: return "Temporary Redirect";
+  case 308: return "Permanent Redirect";
+  case 400: return "Bad Request";
+  case 401: return "Unauthorized";
+  case 403: return "Forbidden";
+  case 404: return "Not Found";
+  case 405: return "Method Not Allowed";
+  case 408: return "Request Timeout";
+  case 409: return "Conflict";
+  case 410: return "Gone";
+  case 411: return "Length Required";
+  case 413: return "Content Too Large";
+  case 415: return "Unsupported Media Type";
+  case 422: return "Unprocessable Content";
+  case 429: return "Too Many Requests";
+  case 431: return "Request Header Fields Too Large";
+  case 500: return "Internal Server Error";
+  case 501: return "Not Implemented";
+  case 502: return "Bad Gateway";
+  case 503: return "Service Unavailable";
+  case 504: return "Gateway Timeout";
+  case 505: return "HTTP Version Not Supported";
+  default: return NULL;
+  }
+}
+
+static bool valid_status(int64_t code) { return code >= 100 && code <= 599; }
+
+/* How long a message's head may be, and a request's body, before a server refuses it. */
+#define MAX_HEAD 65536
+#define MAX_BODY (16 * 1024 * 1024)
+
+typedef struct {
+  const char *name, *value;
+  size_t name_len, value_len;
+} field;
+
+/* A message's head: its first line, the request line or the status line, and its headers in
+   order, names as sent and values trimmed. They point into the text read. */
+typedef struct {
+  const char *first;
+  size_t first_len;
+  field *fields;
+  size_t n, room;
+  size_t body_start;
+} head;
+
+enum { HEAD_MORE, HEAD_DONE, HEAD_TOO_LARGE, HEAD_MALFORMED };
+
+/* Where the blank line that ends a head finishes, after its CRLF or bare LF, or 0. */
+static size_t head_end(const char *t, size_t n) {
+  for (size_t i = 0; i < n; i++)
+    if (t[i] == '\n') {
+      if (i + 1 < n && t[i + 1] == '\n') return i + 2;
+      if (i + 2 < n && t[i + 1] == '\r' && t[i + 2] == '\n') return i + 3;
+    }
+  return 0;
+}
+
+static bool blank(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
+
+static void add_field(head *h, field f) {
+  while (f.value_len > 0 && blank(f.value[0])) f.value++, f.value_len--;
+  while (f.value_len > 0 && blank(f.value[f.value_len - 1])) f.value_len--;
+  if (h->n == h->room) {
+    h->room = h->room ? 2 * h->room : 16;
+    h->fields = realloc(h->fields, h->room * sizeof *h->fields);
+    if (h->fields == NULL) mori_crash(NULL, "out of memory");
+  }
+  h->fields[h->n++] = f;
+}
+
+/* The head at the start of `t`, once all of it has arrived. A HEAD_DONE head's fields are the
+   caller's to free. */
+static int read_head(const char *t, size_t n, head *h) {
+  *h = (head){0};
+  size_t end = head_end(t, n);
+  if (end == 0) return n > MAX_HEAD ? HEAD_TOO_LARGE : HEAD_MORE;
+  h->body_start = end;
+  for (size_t i = 0; i < end;) {
+    size_t j = i;
+    while (j < end && t[j] != '\n') j++;
+    size_t len = j - i;
+    if (len > 0 && t[i + len - 1] == '\r') len--;
+    if (len > 0) {
+      if (h->first == NULL) {
+        h->first = t + i;
+        h->first_len = len;
+      } else {
+        const char *colon = memchr(t + i, ':', len);
+        if (colon == NULL || colon == t + i) {
+          free(h->fields);
+          return HEAD_MALFORMED;
+        }
+        size_t name_len = (size_t)(colon - (t + i));
+        add_field(h, (field){t + i, colon + 1, name_len, len - name_len - 1});
+      }
+    }
+    i = j + 1;
+  }
+  if (h->first == NULL) return HEAD_MALFORMED;
+  return HEAD_DONE;
+}
+
+/* The first header called `name`, in any case. */
+static const field *header(const head *h, const char *name) {
+  size_t k = strlen(name);
+  for (size_t i = 0; i < h->n; i++)
+    if (h->fields[i].name_len == k && strncasecmp(h->fields[i].name, name, k) == 0)
+      return &h->fields[i];
+  return NULL;
+}
+
+/* The body's length as Content-Length gives it: -1 without one, -2 when it is malformed. */
+static int64_t content_length(const head *h) {
+  const field *f = header(h, "content-length");
+  if (f == NULL) return -1;
+  if (!all_digits(f->value, f->value_len) || f->value_len > 15) return -2;
+  return digits_value(f->value, f->value_len);
+}
+
+typedef struct {
+  const char *meth, *path, *body;
+  size_t meth_len, path_len, body_len;
+} request;
+
+/* What a server makes of the text read so far: 0 while more must arrive, 1 with the whole
+   request in `r`, or the status to refuse it with. */
+static int read_request(const char *t, size_t n, request *r) {
+  head h;
+  switch (read_head(t, n, &h)) {
+  case HEAD_MORE: return 0;
+  case HEAD_TOO_LARGE: return 431;
+  case HEAD_MALFORMED: return 400;
+  }
+  int verdict = 400;
+  const char *sp1 = memchr(h.first, ' ', h.first_len);
+  const char *sp2 = sp1 ? memchr(sp1 + 1, ' ', h.first_len - (size_t)(sp1 + 1 - h.first)) : NULL;
+  const char *version = sp2 ? sp2 + 1 : NULL;
+  size_t version_len = version ? h.first_len - (size_t)(version - h.first) : 0;
+  if (sp2 == NULL || sp1 == h.first || sp2 == sp1 + 1 || memchr(version, ' ', version_len) ||
+      !prefix_ci(version, version_len, "http/1."))
+    goto done;
+  if (header(&h, "transfer-encoding") != NULL) {
+    verdict = 501;
+    goto done;
+  }
+  int64_t length = content_length(&h);
+  if (length == -2) goto done;
+  if (length > MAX_BODY) {
+    verdict = 413;
+    goto done;
+  }
+  if (length < 0) length = 0;
+  if (n - h.body_start < (size_t)length) {
+    verdict = 0;
+    goto done;
+  }
+  *r = (request){h.first,      sp1 + 1, t + h.body_start, (size_t)(sp1 - h.first),
+                 (size_t)(sp2 - sp1 - 1), (size_t)length};
+  verdict = 1;
+done:
+  free(h.fields);
+  return verdict;
+}
+
+/* The code of a status line, `HTTP/1.1 404 Not Found`, or -1. */
+static int64_t status_code(const char *line, size_t n) {
+  const char *sp = memchr(line, ' ', n);
+  if (sp == NULL || !prefix_ci(line, (size_t)(sp - line), "http/1.")) return -1;
+  const char *code = sp + 1, *end = memchr(code, ' ', n - (size_t)(code - line));
+  size_t len = end ? (size_t)(end - code) : n - (size_t)(code - line);
+  if (!all_digits(code, len) || len > 15) return -1;
+  int64_t v = digits_value(code, len);
+  return v >= 100 && v <= 999 ? v : -1;
+}
+
+typedef struct {
+  int64_t code;
+  head h;
+  const char *body;
+  size_t body_len;
+} response;
+
+/* What a client makes of the text read so far, once `ended` says whether the server has
+   closed the connection: 0 while more must arrive, 1 with the whole response in `r`, whose
+   fields are the caller's to free, or -1 with why it is not HTTP. */
+static int read_response(const char *t, size_t n, bool ended, response *r, const char **why) {
+  static const char malformed[] = "is not an HTTP response";
+  head h;
+  switch (read_head(t, n, &h)) {
+  case HEAD_TOO_LARGE: *why = "has a head too long to read"; return -1;
+  case HEAD_MALFORMED: *why = malformed; return -1;
+  case HEAD_MORE:
+    if (!ended) return 0;
+    *why = malformed;
+    return -1;
+  }
+  int64_t code = status_code(h.first, h.first_len);
+  int64_t length = content_length(&h);
+  size_t arrived = n - h.body_start;
+  int verdict = -1;
+  if (code < 0) *why = malformed;
+  else if (header(&h, "transfer-encoding") != NULL)
+    *why = "sends its body in chunks, which std/http does not read yet";
+  else if (length == -2) *why = malformed;
+  else if (length >= 0 && arrived >= (size_t)length) verdict = 1, arrived = (size_t)length;
+  else if (length >= 0) {
+    if (ended) *why = "ended before its body did";
+    else verdict = 0;
+  } else verdict = ended ? 1 : 0;
+  if (verdict == 1) {
+    *r = (response){code, h, t + h.body_start, arrived};
+    return 1;
+  }
+  free(h.fields);
+  return verdict;
+}
+
+/* Headers a message's sender sets itself, which a handler's own may not repeat. */
+static bool framing(const char *name, size_t n) {
+  static const char *const names[] = {"content-length", "connection", "transfer-encoding"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+    if (n == strlen(names[i]) && strncasecmp(name, names[i], n) == 0) return true;
+  return false;
+}
+
+/* {1 URLs} */
+
+typedef struct {
+  char *host; /* in lowercase, without an IPv6 address's brackets */
+  int port;
+  const char *path; /* the path and query, which the request line carries; at least `/` */
+  size_t path_len;
+  bool slash; /* the path needs a `/` before it */
+} target;
+
+static bool port_of(const char *s, size_t n, int *port) {
+  if (!all_digits(s, n) || n > 5 || digits_value(s, n) > 65535) return false;
+  *port = (int)digits_value(s, n);
+  return true;
+}
+
+/* An authority's host and port: `host`, `host:port`, `[v6]` or `[v6]:port`. */
+static bool host_and_port(const char *a, size_t n, const char **host, size_t *host_len, int *port) {
+  *port = 80;
+  if (n > 0 && a[0] == '[') {
+    const char *close = memchr(a, ']', n);
+    if (close == NULL) return false;
+    *host = a + 1;
+    *host_len = (size_t)(close - a - 1);
+    const char *rest = close + 1;
+    size_t rest_len = n - (size_t)(rest - a);
+    if (rest_len == 0) return true;
+    return rest[0] == ':' && port_of(rest + 1, rest_len - 1, port);
+  }
+  const char *colon = NULL;
+  for (size_t i = 0; i < n; i++)
+    if (a[i] == ':') colon = a + i;
+  *host = a;
+  if (colon == NULL) {
+    *host_len = n;
+    return true;
+  }
+  *host_len = (size_t)(colon - a);
+  return port_of(colon + 1, n - (size_t)(colon + 1 - a), port);
+}
+
+/* Where an http:// URL points, or why it is not one a client can reach, as a clause that reads
+   after the URL in quotes. */
+static const char *target_of(const char *url, size_t n, target *t) {
+  if (prefix_ci(url, n, "https://")) return "needs TLS, which std/http does not have yet";
+  if (!prefix_ci(url, n, "http://")) return "is not an http URL";
+  const char *rest = url + 7, *end = url + n;
+  const char *hash = memchr(rest, '#', (size_t)(end - rest));
+  if (hash != NULL) end = hash;
+  const char *split = rest;
+  while (split < end && *split != '/' && *split != '?') split++;
+  if (memchr(rest, '@', (size_t)(split - rest)) != NULL)
+    return "has a user name, which std/http does not send";
+  const char *host;
+  size_t host_len;
+  if (!host_and_port(rest, (size_t)(split - rest), &host, &host_len, &t->port) || host_len == 0)
+    return "is not an http URL";
+  t->host = malloc(host_len + 1);
+  if (t->host == NULL) mori_crash(NULL, "out of memory");
+  for (size_t i = 0; i < host_len; i++)
+    t->host[i] = (char)(host[i] >= 'A' && host[i] <= 'Z' ? host[i] - 'A' + 'a' : host[i]);
+  t->host[host_len] = '\0';
+  t->path = split;
+  t->path_len = (size_t)(end - split);
+  t->slash = t->path_len == 0 || split[0] == '?';
+  return NULL;
+}
+
+/* A request as a client sends it, asking the server to close the connection after its answer. */
+static void request_text(mori_buffer *b, const char *meth, const target *t, const char *type,
+                         const char *body, size_t body_len) {
+  addf(b, "%s %s%.*s HTTP/1.1\r\nHost: ", meth, t->slash ? "/" : "", (int)t->path_len, t->path);
+  bool v6 = strchr(t->host, ':') != NULL;
+  addf(b, v6 ? "[%s]" : "%s", t->host);
+  if (t->port != 80) addf(b, ":%d", t->port);
+  add(b, "\r\n");
+  if (type != NULL) addf(b, "Content-Type: %s\r\n", type);
+  addf(b, "Content-Length: %zu\r\nConnection: close\r\n\r\n", body_len);
+  mori_buffer_add(b, body, body_len);
+}
+
+/* {1 Values} */
+
+static const char TEXT_TYPE[] = "text/plain; charset=utf-8";
+static const char JSON_TYPE[] = "application/json";
+
+static mv record3(mv a, mv b, mv c) {
+  mv r = mori_make(MK_RECORD, 0, 3);
+  MORI_FIELDS(r)[0] = a;
+  MORI_FIELDS(r)[1] = b;
+  MORI_FIELDS(r)[2] = c;
+  return r;
+}
+
+static mv status(int64_t code) {
+  mv s = mori_make(MK_RECORD, 0, 1);
+  MORI_FIELDS(s)[0] = mori_int(code);
+  return s;
+}
+
+/* A list of one header. */
+static mv one_header(const char *name, mv value) {
+  mv list = mori_list_new(1);
+  MORI_FIELDS(list)[0] = mori_tuple2(str(name), value);
+  return list;
+}
+
+static mv response_value(int64_t code, mv headers, mv body) {
+  return record3(status(code), headers, body);
+}
+
+/* A text answer whose body is its reason phrase, as the runtime's own answers are. */
+static mv plain(int64_t code) {
+  const char *p = phrase(code);
+  return response_value(code, one_header("Content-Type", str(TEXT_TYPE)), str(p ? p : ""));
+}
+
+/* std/http's Error and Method, numbered as std/http declares them. */
+static mv timed_out(int64_t ns) { return mori_con1(0, mori_duration(ns)); }
+static mv not_allowed(const char *host) { return mori_con1(1, str(host)); }
+static mv failed(char *why) {
+  mv e = mori_con1(2, str(why));
+  free(why);
+  return e;
+}
+
+static mv method_value(const char *name, size_t n) {
+  static const char *const known[] = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
+  mv upper = mori_string_alloc(n);
+  char *u = MORI_STRING(upper)->data;
+  for (size_t i = 0; i < n; i++) u[i] = (char)(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+  for (uint16_t tag = 0; tag < sizeof known / sizeof *known; tag++)
+    if (strlen(known[tag]) == n && memcmp(known[tag], u, n) == 0) {
+      mori_drop(upper);
+      return mori_nullary(tag);
+    }
+  return mori_con1(7, upper);
+}
+
+/* A handler's Response as the wire carries it, or false, with its status in `bad`, when the
+   status cannot go. */
+static bool response_text(mv r, mori_buffer *out, int64_t *bad) {
+  mv *f = MORI_FIELDS(r);
+  int64_t code = mori_int_value(MORI_FIELDS(f[0])[0]);
+  if (!valid_status(code)) {
+    *bad = code;
+    return false;
+  }
+  const char *p = phrase(code);
+  addf(out, "HTTP/1.1 %lld %s\r\n", (long long)code, p ? p : "");
+  for (uint32_t i = 0; i < mori_length(f[1]); i++) {
+    mv pair = MORI_FIELDS(f[1])[i];
+    mv k = MORI_FIELDS(pair)[0], v = MORI_FIELDS(pair)[1];
+    if (framing(mori_text(k), mori_text_len(k))) continue;
+    mori_buffer_text(out, k);
+    add(out, ": ");
+    mori_buffer_text(out, v);
+    add(out, "\r\n");
+  }
+  addf(out, "Content-Length: %zu\r\nConnection: close\r\n\r\n", mori_text_len(f[2]));
+  mori_buffer_text(out, f[2]);
+  return true;
+}
+
+/* {1 Reach} */
+
+static bool reaches(mv net, const char *host, size_t n) {
+  if (MORI_BLOCK(net)->n == 0) return true;
+  mv hosts = MORI_FIELDS(net)[0];
+  for (uint32_t i = 0; i < mori_length(hosts); i++) {
+    mv h = MORI_FIELDS(hosts)[i];
+    if (mori_text_len(h) == n && memcmp(mori_text(h), host, n) == 0) return true;
+  }
+  return false;
+}
+
+/* A Net that reaches only `hosts`, in lowercase, and only those `net` reached already. */
+mv mori_p_net_only(mv net, mv hosts) {
+  mv kept = mori_list_new(0);
+  for (uint32_t i = 0; i < mori_length(hosts); i++) {
+    mv h = MORI_FIELDS(hosts)[i];
+    size_t n = mori_text_len(h);
+    mv lower = mori_string_alloc(n);
+    for (size_t j = 0; j < n; j++) {
+      char c = mori_text(h)[j];
+      MORI_STRING(lower)->data[j] = (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    }
+    if (reaches(net, mori_text(lower), n)) kept = mori_list_push(kept, lower);
+    else mori_drop(lower);
+  }
+  mv narrowed = mori_make(MK_HANDLE, MH_NET, 1);
+  MORI_FIELDS(narrowed)[0] = kept;
+  return narrowed;
+}
+
+/* {1 Sockets} */
+
+enum { SENT, TIMED_OUT, FAILED };
+
+/* Sends all of `data`, or says why not in `why`. */
+static int send_all(mori_socket *s, const char *data, size_t len, int64_t deadline, char **why) {
+  for (size_t off = 0; off < len;) {
+    if (mori_socket_closed(s)) {
+      *why = format("the connection is closed");
+      return FAILED;
+    }
+    ssize_t n = send(mori_socket_fd(s), data + off, len - off, MSG_NOSIGNAL);
+    if (n >= 0) off += (size_t)n;
+    else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+      if (mori_socket_wait(s, true, deadline) == MORI_TIMED_OUT) return TIMED_OUT;
+    } else {
+      *why = reason(errno);
+      return FAILED;
+    }
+  }
+  return SENT;
+}
+
+/* What `receive` says when no verdict came. */
+enum { GOT_TIMED_OUT = -1, GOT_FAILED = -2 };
+
+/* Reads into `in` until `complete` makes something of what has arrived, which it is given each
+   time more does, with whether the other end has closed the connection: it says 0 while it
+   needs more, and its verdict, above 0, once it has done. */
+static int receive(mori_socket *s, mori_buffer *in, int64_t deadline, char **why,
+                   int (*complete)(mori_buffer *in, bool ended, void *out), void *out) {
+  char chunk[65536];
+  for (;;) {
+    if (mori_socket_closed(s)) {
+      *why = format("the connection is closed");
+      return GOT_FAILED;
+    }
+    ssize_t n = recv(mori_socket_fd(s), chunk, sizeof chunk, 0);
+    if (n >= 0) {
+      mori_buffer_add(in, chunk, (size_t)n);
+      int verdict = complete(in, n == 0, out);
+      if (verdict != 0) return verdict;
+      if (n == 0) {
+        *why = format("the connection closed early");
+        return GOT_FAILED;
+      }
+    } else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+      if (mori_socket_wait(s, false, deadline) == MORI_TIMED_OUT) return GOT_TIMED_OUT;
+    } else {
+      *why = reason(errno);
+      return GOT_FAILED;
+    }
+  }
+}
+
+/* Connects to the first of `host`'s addresses that answers on `port`, with a socket the
+   running process holds. */
+static int connect_to(const char *host, int port, int64_t deadline, mori_socket **out, char **why) {
+  char service[8];
+  snprintf(service, sizeof service, "%d", port);
+  struct addrinfo hints = {0}, *list = NULL;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(host, service, &hints, &list) != 0 || list == NULL) {
+    *why = format("could not find the host %s", host);
+    return FAILED;
+  }
+  char *last = format("no address answered");
+  int result = FAILED;
+  for (struct addrinfo *a = list; a != NULL; a = a->ai_next) {
+    int fd = socket(a->ai_family, SOCK_STREAM, 0);
+    if (fd < 0) {
+      free(last);
+      last = reason(errno);
+      continue;
+    }
+    mori_socket *s = mori_socket_hold(fd, mori_running());
+    int error = 0;
+    if (connect(fd, a->ai_addr, a->ai_addrlen) != 0) {
+      error = errno;
+      if (error == EINPROGRESS || error == EWOULDBLOCK || error == EAGAIN || error == EINTR) {
+        if (mori_socket_wait(s, true, deadline) == MORI_TIMED_OUT) {
+          mori_socket_free(s);
+          result = TIMED_OUT;
+          break;
+        }
+        socklen_t size = sizeof error;
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0) error = errno;
+      }
+    }
+    if (error == 0) {
+      *out = s;
+      result = SENT;
+      break;
+    }
+    free(last);
+    last = reason(error);
+    mori_socket_free(s);
+  }
+  freeaddrinfo(list);
+  if (result == FAILED) *why = format("could not connect to %s:%d: %s", host, port, last);
+  free(last);
+  return result;
+}
+
+/* {1 Serving} */
+
+typedef struct server {
+  mori_block h;          /* the Server, a static capability */
+  mori_socket *listener; /* held by the acceptor, until it stops */
+  int64_t port;
+  mv handler;  /* in the acceptor's heap */
+  char *failure; /* why it stopped serving, if nobody stopped it */
+  mori_wait *listening; /* the process in Server.listen, if one is */
+} server;
+
+typedef struct {
+  mori_socket *socket;
+  mv handler; /* in this job's heap */
+  char *meth, *path;
+} request_job;
+
+static void report_crash(const request_job *rq, const char *message) {
+  fflush(stdout);
+  fprintf(stderr, "crash handling %s %s: %s\n", rq->meth, rq->path, message);
+  fflush(stderr);
+}
+
+static void send_plain(mori_socket *s, int64_t code) {
+  mv r = plain(code);
+  mori_buffer out = {0};
+  int64_t bad;
+  response_text(r, &out, &bad);
+  char *why = NULL;
+  send_all(s, out.data, out.len, -1, &why);
+  free(why);
+  free(out.data);
+  mori_drop(r);
+}
+
+static int request_complete(mori_buffer *in, bool ended, void *out) {
+  (void)ended;
+  int verdict = read_request(in->data, in->len, out);
+  return verdict;
+}
+
+static void free_request(request_job *rq) {
+  if (rq->handler != 0) mori_drop(rq->handler);
+  free(rq->meth);
+  free(rq->path);
+  free(rq);
+}
+
+/* A request's job: reads the request, answers it, and closes the connection. A client that
+   goes away gets nothing. */
+static void answer(void *data) {
+  request_job *rq = data;
+  mori_buffer in = {0};
+  request r;
+  char *why = NULL;
+  int verdict = receive(rq->socket, &in, -1, &why, request_complete, &r);
+  if (verdict == 1) {
+    rq->meth = format("%.*s", (int)r.meth_len, r.meth);
+    rq->path = format("%.*s", (int)r.path_len, r.path);
+    mv req = record3(method_value(r.meth, r.meth_len), str(rq->path),
+                     mori_string_new(r.body, r.body_len));
+    mv answer = mori_apply1(rq->handler, req);
+    mori_buffer out = {0};
+    int64_t bad;
+    if (response_text(answer, &out, &bad))
+      send_all(rq->socket, out.data, out.len, -1, &why);
+    else {
+      char *message = format(
+          "the handler's answer has status %lld, but statuses run from 100 to 599", (long long)bad);
+      report_crash(rq, message);
+      free(message);
+      send_plain(rq->socket, 500);
+    }
+    free(out.data);
+    mori_drop(answer);
+  } else if (verdict >= 400) send_plain(rq->socket, verdict);
+  free(why);
+  free(in.data);
+  mori_socket_free(rq->socket);
+  free_request(rq);
+}
+
+static void request_heading(void *data) {
+  const request_job *rq = data;
+  if (rq->meth != NULL) fprintf(stderr, "crash handling %s %s: ", rq->meth, rq->path);
+  else fputs("crash answering a request: ", stderr);
+}
+
+/* The handler crashed, and its report is written: the client gets 500. */
+static void request_crashed(void *data) {
+  request_job *rq = data;
+  send_plain(rq->socket, 500);
+  mori_socket_free(rq->socket);
+  free_request(rq);
+}
+
+static const mori_job REQUEST = {answer, request_heading, request_crashed};
+
+/* The descriptor of the next connection on `listener`, -1 once it has closed, or -2 with why the
+   system refused. */
+static int accept_next(mori_socket *listener, char **why) {
+  for (;;) {
+    if (mori_socket_closed(listener)) return -1;
+    int fd = accept(mori_socket_fd(listener), NULL, NULL);
+    if (fd >= 0) return fd;
+    if (errno == ECONNABORTED || errno == EINTR) continue;
+    if (errno == EAGAIN || errno == EWOULDBLOCK) mori_socket_wait(listener, false, -1);
+    else {
+      *why = reason(errno);
+      return -2;
+    }
+  }
+}
+
+/* The server's job: accepts each connection and starts a job to answer it, until the server
+   stops or the system refuses to accept. */
+static void serve(void *data) {
+  server *sv = data;
+  if (sv->listener == NULL) { /* it could not listen, so nothing has its Server */
+    free(sv);
+    return;
+  }
+  for (;;) {
+    char *why = NULL;
+    int fd = accept_next(sv->listener, &why);
+    if (fd == -1) break;
+    if (fd == -2) {
+      sv->failure = format("the server on port %lld stopped accepting connections: %s",
+                           (long long)sv->port, why);
+      free(why);
+      break;
+    }
+    request_job *rq = calloc(1, sizeof *rq);
+    if (rq == NULL) mori_crash(NULL, "out of memory");
+    mori_proc *p = mori_job_start("request", &REQUEST, rq);
+    rq->socket = mori_socket_hold(fd, p);
+    rq->handler = mori_copy(sv->handler, mori_proc_pid(p));
+  }
+  mori_socket_free(sv->listener);
+  sv->listener = NULL;
+  mori_drop(sv->handler);
+  sv->handler = 0;
+  if (sv->listening != NULL) mori_wait_settle(sv->listening, MORI_READY);
+}
+
+static void server_heading(void *data) {
+  fprintf(stderr, "crash serving port %lld: ", (long long)((server *)data)->port);
+}
+
+static void server_crashed(void *data) { (void)data; }
+
+static const mori_job SERVER = {serve, server_heading, server_crashed};
+
+/* A socket listening on the loopback address at `port`, held by `holder`, or why not. */
+static mori_socket *listen_on(int64_t port, mori_proc *holder, int64_t *chosen, char **why) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    char *r = reason(errno);
+    *why = format("could not listen on port %lld: %s", (long long)port, r);
+    free(r);
+    return NULL;
+  }
+  mori_socket *s = mori_socket_hold(fd, holder);
+  int one = 1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  struct sockaddr_in a = {0};
+  a.sin_family = AF_INET;
+  a.sin_port = htons((uint16_t)port);
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof a;
+  if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 128) != 0 ||
+      getsockname(fd, (struct sockaddr *)&a, &size) != 0) {
+    char *r = reason(errno);
+    *why = format("could not listen on port %lld: %s", (long long)port, r);
+    free(r);
+    mori_socket_free(s);
+    return NULL;
+  }
+  *chosen = ntohs(a.sin_port);
+  return s;
+}
+
+/* Starts serving `handler` on `port`, or says why it cannot, as an Err. The acceptor's job
+   starts first, as the interpreter's process does, so later processes are numbered alike. */
+static mv start(mv net, mv port, mv handler, server **made) {
+  int64_t wanted = mori_int_value(port);
+  if (!reaches(net, "localhost", 9)) return mori_err(not_allowed("localhost"));
+  if (wanted < 0 || wanted > 65535)
+    return mori_err(
+        failed(format("%lld is not a port: ports run from 0 to 65535", (long long)wanted)));
+  server *sv = calloc(1, sizeof *sv);
+  if (sv == NULL) mori_crash(NULL, "out of memory");
+  sv->h = (mori_block){0, MK_HANDLE, 0, MH_SERVER, 0, 0};
+  mori_proc *acceptor = mori_job_start("server", &SERVER, sv);
+  char *why = NULL;
+  sv->listener = listen_on(wanted, acceptor, &sv->port, &why);
+  if (sv->listener == NULL) return mori_err(failed(why));
+  sv->handler = mori_copy(handler, mori_proc_pid(acceptor));
+  *made = sv;
+  return mori_ok(MORI_VALUE(&sv->h));
+}
+
+#define SERVER_OF(v) ((server *)(uintptr_t)(v))
+
+mv mori_p_http_server_start(mv net, mv port, mv handler) {
+  server *sv;
+  return start(net, port, handler, &sv);
+}
+
+/* Serves until the server can serve no more, which only the system's refusal causes. */
+mv mori_p_http_server_listen(mv net, mv port, mv handler) {
+  server *sv;
+  mv started = start(net, port, handler, &sv);
+  if (MORI_BLOCK(started)->tag != 0) return started;
+  mori_drop(started);
+  mori_wait w;
+  mori_wait_begin(&w);
+  sv->listening = &w;
+  mori_wait_park(&w, -1);
+  sv->listening = NULL;
+  if (sv->failure != NULL) return mori_err(failed(format("%s", sv->failure)));
+  return mori_ok(MORI_UNIT);
+}
+
+mv mori_p_http_server_port(mv sv) { return mori_int(SERVER_OF(sv)->port); }
+
+mv mori_p_http_server_stop(mv sv) {
+  server *s = SERVER_OF(sv);
+  if (s->listener != NULL) mori_socket_close(s->listener);
+  return MORI_UNIT;
+}
+
+/* {1 Responses} */
+
+mv mori_p_http_reason(mv code) {
+  const char *p = phrase(mori_int_value(code));
+  return p ? mori_some(str(p)) : mori_none();
+}
+
+mv mori_p_http_created(mv dict, mv body) {
+  return response_value(201, one_header("Content-Type", str(JSON_TYPE)),
+                        mori_p_json_encode(dict, body));
+}
+
+mv mori_p_http_redirect(mv url) {
+  return response_value(302, one_header("Location", mori_p_sigil_show(url)), str(""));
+}
+
+mv mori_p_http_not_found(void) { return plain(404); }
+
+mv mori_p_http_text(mv body) {
+  return response_value(200, one_header("Content-Type", str(TEXT_TYPE)), mori_shared(body));
+}
+
+mv mori_p_http_text_status(mv body, mv code, const char *site) {
+  int64_t c = mori_int_value(code);
+  if (!valid_status(c))
+    mori_crash(site, "%lld is not an HTTP status: statuses run from 100 to 599", (long long)c);
+  return response_value(c, one_header("Content-Type", str(TEXT_TYPE)), mori_shared(body));
+}
+
+/* The response, or the error's own answer through its IntoResponse dictionary. */
+mv mori_p_http_from_result(mv dict, mv result) {
+  mv inner = mori_shared(MORI_FIELDS(result)[0]);
+  if (MORI_BLOCK(result)->tag == 0) return inner;
+  return mori_apply1(MORI_FIELDS(dict)[0], inner);
+}
+
+/* `derive(IntoResponse)`'s answer, given its text. */
+mv mori_p_http_bad_request(mv text) {
+  return response_value(400, one_header("Content-Type", str(TEXT_TYPE)), mori_shared(text));
+}
+
+/* {1 Requests} */
+
+typedef struct {
+  response r;
+  const char *why;
+} reading;
+
+static int response_complete(mori_buffer *in, bool ended, void *out) {
+  reading *got = out;
+  int verdict = read_response(in->data, in->len, ended, &got->r, &got->why);
+  return verdict == 0 ? 0 : verdict == 1 ? 1 : 2;
+}
+
+static mv response_of(const response *r) {
+  mv headers = mori_list_new((uint32_t)r->h.n);
+  for (size_t i = 0; i < r->h.n; i++) {
+    const field *f = &r->h.fields[i];
+    MORI_FIELDS(headers)[i] = mori_tuple2(mori_string_new(f->name, f->name_len),
+                                          mori_string_new(f->value, f->value_len));
+  }
+  return response_value(r->code, headers, mori_string_new(r->body, r->body_len));
+}
+
+/* Sends one request and reads its answer, within `timeout` nanoseconds when it is not
+   negative. */
+static mv fetch(mv client, const char *meth, mv url, const char *type, const char *body,
+                size_t body_len, int64_t timeout) {
+  target t = {0};
+  const char *bad = target_of(mori_text(url), mori_text_len(url), &t);
+  if (bad != NULL) return mori_err(failed(format("`%s` %s", mori_text(url), bad)));
+  if (!reaches(client, t.host, strlen(t.host))) {
+    mv e = mori_err(not_allowed(t.host));
+    free(t.host);
+    return e;
+  }
+  int64_t deadline = timeout >= 0 ? mori_run_clock() + timeout : -1;
+  char *why = NULL;
+  mori_socket *s = NULL;
+  int outcome = connect_to(t.host, t.port, deadline, &s, &why);
+  mv result = 0;
+  if (outcome == SENT) {
+    mori_buffer out = {0};
+    request_text(&out, meth, &t, type, body, body_len);
+    outcome = send_all(s, out.data, out.len, deadline, &why);
+    free(out.data);
+    if (outcome == FAILED) {
+      char *was = why;
+      why = format("could not send to %s:%d: %s", t.host, t.port, was);
+      free(was);
+    } else if (outcome == SENT) {
+      mori_buffer in = {0};
+      reading got = {0};
+      int verdict = receive(s, &in, deadline, &why, response_complete, &got);
+      if (verdict == 1) {
+        result = mori_ok(response_of(&got.r));
+        free(got.r.h.fields);
+      } else if (verdict == GOT_TIMED_OUT) outcome = TIMED_OUT;
+      else {
+        outcome = FAILED;
+        char *was = verdict == 2 ? format("%s", got.why) : why;
+        why = format("the answer from %s:%d %s", t.host, t.port, was);
+        free(was);
+      }
+      free(in.data);
+    }
+    mori_socket_free(s);
+  }
+  free(t.host);
+  if (result != 0) return result;
+  if (outcome == TIMED_OUT) return mori_err(timed_out(timeout));
+  return mori_err(failed(why));
+}
+
+mv mori_p_http_client_new(mv net) { return mori_shared(net); }
+
+mv mori_p_http_get(mv client, mv url) { return fetch(client, "GET", url, NULL, "", 0, -1); }
+
+mv mori_p_http_get_timeout(mv client, mv url, mv timeout) {
+  return fetch(client, "GET", url, NULL, "", 0, mori_nanoseconds(timeout));
+}
+
+/* Posts the map's strings as a JSON object. */
+mv mori_p_http_post_json(mv client, mv url, mv map) {
+  mori_buffer b = {0};
+  add(&b, "{");
+  for (uint32_t i = 0; i < mori_map_length(map); i++) {
+    if (i > 0) add(&b, ",");
+    mori_json_quote(&b, mori_map_key(map, i));
+    add(&b, ":");
+    mori_json_quote(&b, mori_map_value(map, i));
+  }
+  add(&b, "}");
+  mv r = fetch(client, "POST", url, JSON_TYPE, b.data, b.len, -1);
+  free(b.data);
+  return r;
+}
+
+mv mori_p_http_post_body(mv client, mv url, mv body) {
+  return fetch(client, "POST", url, TEXT_TYPE, mori_text(body), mori_text_len(body), -1);
+}

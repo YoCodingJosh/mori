@@ -263,6 +263,26 @@ let entries =
       prim ~callback:true "Range.filter(_:)" "mori_p_range_filter";
       prim ~callback:true "Range.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_range_fold";
       prim ~site:true "Range.to_list()" "mori_p_range_to_list";
+      (* std/http (rt_http.c). A server's jobs and a client's request park their process,
+         as a call does, rather than calling back. *)
+      prim "Net.only(hosts:)" "mori_p_net_only";
+      prim "http.reason(_:)" "mori_p_http_reason";
+      prim ~callback:true "http.Response.created(json:)" "mori_p_http_created";
+      prim "http.Response.redirect(_:)" "mori_p_http_redirect";
+      prim "http.Response.not_found()" "mori_p_http_not_found";
+      prim "http.Response.text(_:)" "mori_p_http_text";
+      prim ~site:true "http.Response.text(_:status:)" "mori_p_http_text_status";
+      prim ~callback:true "http.Response.from_result(_:)" "mori_p_http_from_result";
+      prim "http.bad_request" "mori_p_http_bad_request";
+      prim "http.Server.start(_:port:handler:)" "mori_p_http_server_start";
+      prim "http.Server.listen(_:port:handler:)" "mori_p_http_server_listen";
+      prim "http.Server.port()" "mori_p_http_server_port";
+      prim "http.Server.stop()" "mori_p_http_server_stop";
+      prim "http.Client.new(_:)" "mori_p_http_client_new";
+      prim "http.Client.get(_:)" "mori_p_http_get";
+      prim "http.Client.get(_:timeout:)" "mori_p_http_get_timeout";
+      prim "http.Client.post(_:json:)" "mori_p_http_post_json";
+      prim "http.Client.post(_:body:)" "mori_p_http_post_body";
       (* JSON. *)
       prim "json.parse(_:)" "mori_p_json_parse";
       prim ~callback:true "json.encode(_:)" "mori_p_json_encode";

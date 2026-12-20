@@ -26,8 +26,10 @@ static bool counted(mv v) { return mori_is_ptr(v) && MORI_BLOCK(v)->rc > 0; }
 
 static bool crosses_as_is(const mori_block *b) {
   switch ((enum mori_kind)b->kind) {
-  case MK_TASK:
   case MK_HANDLE:
+    /* A capability with fields, a narrowed Net, is a value like any other. */
+    return b->n == 0;
+  case MK_TASK:
   case MK_REF:
   case MK_REGEX:
   case MK_LAYOUT:
@@ -65,6 +67,7 @@ static bool values_of(mori_block *b, mv **values, uint32_t *n) {
   case MK_CON:
   case MK_RECORD:
   case MK_TUPLE:
+  case MK_HANDLE:
     *values = (mv *)(b + 1);
     *n = b->n;
     break;
@@ -83,7 +86,6 @@ static bool values_of(mori_block *b, mv **values, uint32_t *n) {
   case MK_WIDE:
   case MK_SIZED:
   case MK_RANGE:
-  case MK_HANDLE:
   case MK_BIG:
   case MK_DECIMAL:
   case MK_REGEX:
@@ -111,6 +113,7 @@ static size_t size_of(const mori_block *b) {
   case MK_TUPLE:
   case MK_LIST:
   case MK_CLOSURE:
+  case MK_HANDLE:
     return sizeof(mori_block) + (size_t)b->n * sizeof(mv);
   case MK_STRING:
   case MK_BYTES:
@@ -130,7 +133,6 @@ static size_t size_of(const mori_block *b) {
   case MK_MONITOR:
     return sizeof(mori_monitor);
   case MK_MAP:
-  case MK_HANDLE:
   case MK_REGEX:
   case MK_LAYOUT:
   case MK_REF:

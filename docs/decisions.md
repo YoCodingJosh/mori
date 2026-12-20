@@ -2649,3 +2649,39 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   for M19 would, instead of every module declaring the functions it calls. The idiom of a
   small safe function around each `unsafe` call still keeps the C function's rules in one
   module, and a public block hands those rules to every caller.
+
+## D0110 · Built programs wait on sockets in the system's poller
+
+- **Status:** proposed at the M18 gate. It settles M18's "sockets wait in the platform's
+  poller" and how std/http's server and client run in a built program.
+- **Context:** D0092 settles what std/http does, and has the interpreter poll its sockets
+  with `select` before each choice of what runs. A built program needs the same behavior
+  from C: where a server's processes come from, which heap a handler is in, what a narrowed
+  `Net` is, and what waits on a socket.
+- **Decision:**
+  - A socket is non-blocking and held by the life of the process that opened or accepted
+    it; the life's end closes it. An operation that would block arms the poller, epoll on
+    Linux and kqueue on macOS and the BSDs, for one event, and parks its process on a wait
+    that the event or its deadline's timer settles, whichever comes first. The scheduler
+    asks the poller without waiting before each choice, as the interpreter does, and waits
+    in it, up to the next timer, when no process is ready. So a program may hold as many
+    sockets as the system lets it.
+  - A server's acceptor and each request it answers are jobs: processes the runtime runs,
+    numbered as the interpreter's are. The acceptor starts before the server listens, so a
+    port that cannot be had still takes a number. Each job has a heap of its own: the
+    acceptor holds a copy of the handler, and each request gets a copy of the acceptor's,
+    as a spawned actor gets its header (D0108). A handler that captures a large value pays
+    for a copy on each request.
+  - A handler that crashes is reported as `crash handling GET /path: ...`, with its trace,
+    and its job sends 500 before its life ends, abandoning the handler's frames (D0107).
+  - `Net.only` makes a capability with one field, its hosts, which is copied between heaps
+    as a record is. The program's own `Net` and the other capabilities have no fields and
+    cross as they are. A `Server` is static, as a `Ref` is, so it crosses as it is.
+  - A program that opens a socket ignores SIGPIPE, so writing to a client that has gone
+    fails that write rather than ending the program.
+  - Looking a host up still blocks every process (D0092).
+- **Consequences:** url-shortener and http-retry give their `.out` built, with leak checks
+  on, and build-http.t builds every case of run-http.t but the plugin and the simulated
+  run, which need `Mori.eval` and `simulate`. A `Server`'s record is never freed, a few
+  dozen bytes for each `start`. Once processes run on several threads, the poller's
+  sockets and waits need a lock.
