@@ -6,6 +6,11 @@
    therefore leave nothing the sender still counts. The blocks the sender held alone move,
    and those it shares with something it keeps are copied, with everything inside them.
 
+   A String or Bytes of SHARE_MIN bytes or more is not copied but shared, as Erlang shares a
+   large binary (D0112): its count turns negative and atomic, and every process holding it
+   counts it so. Neither kind changes once made, so sharing one needs nothing more. A shared
+   block crosses as it is from then on, and the last process to drop it frees it.
+
    Static blocks are never counted, so they cross as they are, and so does what a constant
    computes, which becomes static (mori_freeze). A Task and a capability are where processes
    meet rather than values of one, and cross as they are too (rt_proc.c).
@@ -22,8 +27,17 @@
 #include <string.h>
 
 /* Whether `v` is a block in one process's heap, so it moves or is copied. A shared block's
-   count, a Task's, changes on other threads, so it is read as MORI_RC reads it. */
+   count changes on other threads, so it is read as MORI_RC reads it. */
 static bool counted(mv v) { return mori_is_ptr(v) && MORI_RC(MORI_BLOCK(v)) > 0; }
+
+/* The fewest bytes of a String or Bytes that is shared rather than copied: Erlang's line
+   between a heap binary and a reference-counted one. */
+#define SHARE_MIN 64
+
+static bool shareable(const mori_block *b) {
+  return (b->kind == MK_STRING || b->kind == MK_BYTES) &&
+         ((const mori_string *)b)->len >= SHARE_MIN;
+}
 
 static bool crosses_as_is(const mori_block *b) {
   switch ((enum mori_kind)b->kind) {
@@ -159,20 +173,28 @@ static mori_block *shallow(const mori_block *b, uint32_t to) {
   return c;
 }
 
-/* Puts in `*slot` a copy of `v` whose counted blocks are all new and in `to`'s heap. */
-static void copy_into(mv *slot, mv v, uint32_t to) {
+/* Puts in `*slot` a copy of `v` whose counted blocks are all new and in `to`'s heap. With
+   `share`, `v` is in the running process's heap, and its long Strings and Bytes are shared
+   instead of copied: only the process whose heap a block is in may change how it counts. */
+static void copy_into(mv *slot, mv v, uint32_t to, bool share) {
   for (;;) {
     if (!counted(v) || crosses_as_is(MORI_BLOCK(v))) {
       *slot = mori_shared(v);
       return;
     }
-    mori_block *b = MORI_BLOCK(v), *c = shallow(b, to);
+    mori_block *b = MORI_BLOCK(v);
+    if (share && shareable(b)) {
+      mori_make_shared(b);
+      *slot = v;
+      return;
+    }
+    mori_block *c = shallow(b, to);
     *slot = MORI_VALUE(c);
     mv *from, *into;
     uint32_t n;
     if (!values_of(b, &from, &n)) return;
     values_of(c, &into, &n);
-    for (uint32_t i = 0; i + 1 < n; i++) copy_into(&into[i], from[i], to);
+    for (uint32_t i = 0; i + 1 < n; i++) copy_into(&into[i], from[i], to, share);
     slot = &into[n - 1];
     v = from[n - 1];
   }
@@ -185,7 +207,7 @@ static void move_into(mv *slot, uint32_t to) {
     if (!counted(v) || crosses_as_is(MORI_BLOCK(v))) return;
     mori_block *b = MORI_BLOCK(v);
     if (b->rc > 1) {
-      copy_into(slot, v, to);
+      copy_into(slot, v, to, true);
       mori_drop(v);
       return;
     }
@@ -205,10 +227,12 @@ mv mori_move(mv v, uint32_t to) {
 
 mv mori_copy(mv v, uint32_t to) {
   mv c;
-  copy_into(&c, v, to);
+  copy_into(&c, v, to, false);
   return c;
 }
 
+/* What a constant computes at run time is a behavior or a protocol's dictionary, built from
+   literals and closures, never a message, so it holds no shared block. */
 void mori_freeze(mv v) {
   size_t len = 0, cap = 16;
   mv *pending = malloc(cap * sizeof *pending);

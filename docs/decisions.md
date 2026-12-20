@@ -2598,7 +2598,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 - **Status:** accepted; Josh approved it at the M17 gate. It settles M17's "a message moves
   when the sender holds it alone and is copied otherwise". D0111 counts a Task and a
-  `ManualClock` atomically.
+  `ManualClock` atomically, and D0112 shares a long String or Bytes instead of copying it.
 - **Context:** Counts stay non-atomic only if no counted block is reachable from two
   processes, so that M18 can run them on different threads. The design says a message
   moves or is copied (design.md, Native actors), but not which values count as messages,
@@ -2750,3 +2750,31 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   compile but are untested. ThreadSanitizer's own call stack holds about 200,000 frames, so
   a recursion to D0073's limit crashes inside it; CI runs build-stress.t under it and every
   build test under AddressSanitizer.
+
+## D0112 · Long Strings and Bytes are shared between processes
+
+- **Status:** proposed at the M18 gate. It settles M18's "large `Bytes` and `String` values
+  shared between actors carry atomic counts".
+- **Context:** D0108 copies what a sender keeps of a value it sends, so sending one long
+  string to a hundred actors makes a hundred copies of it. D0111 already counts a Task and
+  a `ManualClock` atomically, with a negative count.
+- **Decision:**
+  - A String or Bytes of 64 bytes or more that crosses to another process while the sender
+    keeps it is shared rather than copied: its count turns negative and atomic, and from
+    then on it crosses as it is, as a Task does. 64 bytes is where Erlang keeps a binary off
+    the process heap with a count of its own.
+  - One the sender held alone moves, as before, and keeps its plain count. A shorter one is
+    copied.
+  - Neither kind changes once made, so no process writes a shared one, and the last to drop
+    it frees it, on whichever thread it runs.
+  - Only a move shares, since only the process whose heap a block is in may change how it
+    is counted. An actor that awaits a Task it was sent still copies the reply, which is in
+    the caller's heap.
+  - A leak-checked build counts shared blocks apart from every heap, and they must all be
+    freed by the end. When any process abandoned frames (D0107), they are excused, since
+    those frames may have held them.
+- **Consequences:** Sending a long string the sender keeps costs a walk to it and no copy,
+  and each count of it from then on is atomic. Only the String or Bytes itself is shared:
+  the list or record around it is still copied, so a list of many short strings costs what
+  it did. build-stress.t's payload is shared by 100,000 relays across eight threads under
+  ThreadSanitizer.

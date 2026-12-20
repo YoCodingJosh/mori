@@ -525,3 +525,71 @@ an actor that awaits a call it did not make.
   2361183241434822606848 1.75 3.0 3s
   4 4
   [0]
+
+A String or Bytes of 64 bytes or more that the sender keeps is shared rather than copied: its
+count becomes atomic, and each process that holds it counts it (D0112). Neither kind changes
+once made, so a sender that goes on to build a longer string builds a new one. The last
+process to let go of a shared value frees it, wherever it is: on four threads, the sends and
+the frees run on different ones. A reply the actor also keeps is shared too.
+
+  $ cat > large.mori <<'MORI'
+  > actor Keeper {
+  >   state text: String = ""
+  >   state raw: Bytes = "".to_utf8()
+  > 
+  >   on keep(_ given: String, raw bytes: Bytes) {
+  >     text = given
+  >     raw = bytes
+  >   }
+  > 
+  >   on echo(_ given: String) -> String {
+  >     given
+  >   }
+  > 
+  >   on text() -> String {
+  >     text
+  >   }
+  > 
+  >   on kept() -> (Int, Int, Bool) {
+  >     (text.length(), raw.length(), String.from_utf8(raw) == Some(text))
+  >   }
+  > 
+  >   on forget() {
+  >     text = ""
+  >     raw = "".to_utf8()
+  >   }
+  > }
+  > 
+  > fn forest(_ trees: Int) -> String {
+  >   var long = ""
+  >   for _ in 0..<trees {
+  >     long = "#{long}forest "
+  >   }
+  >   long
+  > }
+  > 
+  > var long = forest(12)
+  > let raw = long.to_utf8()
+  > let keepers = [spawn Keeper(), spawn Keeper(), spawn Keeper()]
+  > for k in keepers {
+  >   k.keep(long, raw: raw)
+  > }
+  > let back = keepers[0].echo(long)
+  > print("#{long.length()} #{back.length()} #{back == long}")
+  > long = "#{long}and moss"
+  > print("#{keepers.map { it.kept() }} #{long.length()}")
+  > for k in keepers {
+  >   k.forget()
+  > }
+  > print("#{keepers[1].echo(back).length()} #{keepers.map { it.kept() }}")
+  > keepers[2].keep(forest(10), raw: forest(10).to_utf8())
+  > let reply = keepers[2].text()
+  > keepers[2].forget()
+  > print("#{reply.length()} #{reply == forest(10)}")
+  > MORI
+  $ both large
+  84 84 true
+  [(84, 84, true), (84, 84, true), (84, 84, true)] 92
+  84 [(0, 0, true), (0, 0, true), (0, 0, true)]
+  70 true
+  [0]

@@ -30,10 +30,11 @@
 #define OWNER_ROOM 16
 #define CHUNK 4096
 #define CHUNKS 4096
-static int64_t *owned[CHUNKS], runtime_owned;
+static int64_t *owned[CHUNKS], runtime_owned, shared_owned;
 
 static int64_t *count_of(uint32_t owner) {
   if (owner == MORI_RUNTIME) return &runtime_owned;
+  if (owner == MORI_SHARED) return &shared_owned;
   if (owner / CHUNK >= CHUNKS) mori_crash(NULL, "too many processes to count their blocks");
   int64_t **chunk = &owned[owner / CHUNK];
   int64_t *counts = __atomic_load_n(chunk, __ATOMIC_ACQUIRE);
@@ -98,10 +99,11 @@ void mori_not_mine(const mori_block *b) {
   exit(102);
 }
 
-/* The blocks never freed, but for those of processes that abandoned frames. The other
-   threads have stopped by now. */
-static int64_t leaked(void) {
-  int64_t n = runtime_owned;
+/* The blocks never freed, but for those of processes that abandoned frames, and for shared
+   blocks when any did, since their frames may have held them. The other threads have
+   stopped by now. */
+static int64_t leaked(bool abandoned) {
+  int64_t n = runtime_owned + (abandoned ? 0 : shared_owned);
   for (uint32_t c = 0; c < CHUNKS; c++)
     if (owned[c] != NULL)
       for (uint32_t i = 0; i < CHUNK; i++)
@@ -135,6 +137,11 @@ uint32_t mori_block_owner(const mori_block *b) {
   return MORI_RUNTIME;
 }
 #endif
+
+void mori_make_shared(mori_block *b) {
+  mori_adopt(b, MORI_SHARED);
+  b->rc = -(b->rc + 1);
+}
 
 void *mori_grow(void *p, size_t size) {
   void *q = realloc(p, size);
@@ -559,7 +566,7 @@ static void finish(void) {
   bool abandoned = mori_procs_finish();
 #ifdef MORI_CHECK_LEAKS
   program_release();
-  int64_t never_freed = leaked();
+  int64_t never_freed = leaked(abandoned);
   if (never_freed != 0) {
     fprintf(stderr, "mori: %lld blocks were never freed\n", (long long)never_freed);
     exit(102);

@@ -1343,6 +1343,7 @@ bool mori_proc_excused(uint32_t pid) { return pid < run.count && run.procs[pid]-
 void mori_proc_label(uint32_t pid, char *out, size_t size) {
   if (pid == MORI_RUNTIME) snprintf(out, size, "the runtime");
   else if (pid >= run.count) snprintf(out, size, "process %u", pid);
+  else if (pid == MORI_SHARED) snprintf(out, size, "the shared heap");
   else if (pid == 0) snprintf(out, size, "the main program");
   else snprintf(out, size, "%s#%u", run.procs[pid]->name, pid);
 }

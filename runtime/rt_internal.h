@@ -24,17 +24,24 @@ mori_block *mori_grow_block(mori_block *b, size_t size);
    Under MORI_CHECK_LEAKS a block's owner comes before it, and each owner's live blocks are
    counted. Elsewhere these do nothing. */
 
+/* The owner a leak check writes for a block that processes share, whose count is atomic. */
+#define MORI_SHARED (UINT32_MAX - 1)
+
 /* `b` joins `to`'s heap. */
 void mori_adopt(mori_block *b, uint32_t to);
+/* `b`, in the running process's heap, is shared from now on, with one more reference: the
+   one that goes to another process. */
+void mori_make_shared(mori_block *b);
 /* `b` is static from now on: it is no longer counted, and never freed. */
 void mori_uncount(mori_block *b);
 /* The process whose heap `b` is in, or MORI_RUNTIME when owners are not written. */
 uint32_t mori_block_owner(const mori_block *b);
 
-/* `v`, in `to`'s heap: blocks the sender held alone move, and the rest are copied. A Task and
-   a capability cross as they are. Consumes `v`. */
+/* `v`, in `to`'s heap: blocks the sender held alone move, and the rest are copied, but for a
+   long String or Bytes, which becomes shared. A Task and a capability cross as they are.
+   Consumes `v`, which is in the running process's heap. */
 mv mori_move(mv v, uint32_t to);
-/* A copy of `v` in `to`'s heap, which reads `v` without counting it. */
+/* A copy of `v` in `to`'s heap, which reads `v` without counting it, whoever's heap it is in. */
 mv mori_copy(mv v, uint32_t to);
 /* Makes `v` static, so any process may read it uncounted: what a constant computes. */
 void mori_freeze(mv v);
