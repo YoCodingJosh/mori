@@ -118,6 +118,8 @@ static mori_proc *new_proc(const char *name) {
 }
 
 uint32_t mori_proc_pid(const mori_proc *p) { return p->pid; }
+
+mori_proc *mori_proc_numbered(uint32_t pid) { return pid < run.count ? run.procs[pid] : NULL; }
 mori_socket **mori_proc_sockets(mori_proc *p) { return &p->sockets; }
 
 void mori_life(uint32_t *pid, uint32_t *gen) {
@@ -314,29 +316,80 @@ static uint32_t in_heap_of(mori_proc *p) {
   return was;
 }
 
-static void deliver(mori_proc *p, envelope *e) {
+/* Puts `e` in `p`'s mailbox, whose lock the caller holds. Says whether `p` waited for it, and
+   is no longer waiting: the caller makes it ready. */
+static bool post(mori_proc *p, envelope *e) {
   e->next = NULL;
   if (p->mail_last != NULL) p->mail_last->next = e;
   else p->mail = e;
   p->mail_last = e;
-  if (p->receiving) {
-    p->receiving = false;
-    mori_ready(p, p->gen);
+  if (!__atomic_load_n(&p->receiving, __ATOMIC_RELAXED)) return false;
+  __atomic_store_n(&p->receiving, false, __ATOMIC_RELAXED);
+  return true;
+}
+
+static void deliver(mori_proc *p, envelope *e) {
+  mori_spin_lock(&p->mail_lock);
+  bool wake = post(p, e);
+  uint32_t gen = p->gen;
+  mori_spin_unlock(&p->mail_lock);
+  if (wake) mori_ready(p, gen);
+}
+
+/* The first message of `p`'s mailbox, whose lock the caller holds, or NULL. */
+static envelope *take_mail(mori_proc *p) {
+  envelope *e = p->mail;
+  if (e == NULL) return NULL;
+  p->mail = e->next;
+  if (p->mail == NULL) p->mail_last = NULL;
+  return e;
+}
+
+/* The first of `p`'s messages, or NULL once `p` waits for one: then it is marked as
+   switching away, before a sender can see that it waits. */
+static envelope *take_or_wait(mori_proc *p) {
+  mori_spin_lock(&p->mail_lock);
+  envelope *e = take_mail(p);
+  if (e == NULL) {
+    mori_begin_switch(p);
+    __atomic_store_n(&p->receiving, true, __ATOMIC_RELAXED);
   }
+  mori_spin_unlock(&p->mail_lock);
+  return e;
 }
 
 /* The next message, waiting for one between messages, when the actor's stack may be taken. */
 static envelope *receive(mori_proc *p) {
   p->idle = true;
-  while (p->mail == NULL) {
-    p->receiving = true;
-    mori_suspend_idle();
+  envelope *e;
+  while ((e = take_or_wait(p)) == NULL) {
+    p->parking = true;
+    mori_suspend();
+    p->parking = false;
   }
   p->idle = false;
-  envelope *e = p->mail;
-  p->mail = e->next;
-  if (p->mail == NULL) p->mail_last = NULL;
   return e;
+}
+
+/* As receive, without the lock while the process may wait so (D0117); `locked` says whether it
+   took the lock, as it does once it may not. */
+static envelope *receive_unlocked(mori_proc *p, bool *locked) {
+  p->idle = true;
+  for (;;) {
+    if (!mori_waiting()) {
+      mori_lock();
+      *locked = true;
+      return receive(p);
+    }
+    envelope *e = take_or_wait(p);
+    if (e != NULL) {
+      p->idle = false;
+      return e;
+    }
+    p->parking = true;
+    mori_suspend_unlocked();
+    p->parking = false;
+  }
 }
 
 /* A call waiting in `e` fails because the actor ended with `reason`. */
@@ -507,20 +560,23 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   uint32_t watchers = p->watchers;
   supervision *sv = p->supervision;
   uint32_t gen = p->gen;
+  mori_spin_lock(&p->mail_lock);
   p->alive = false;
-  p->gen = gen + 1;
+  __atomic_store_n(&p->gen, gen + 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&p->receiving, false, __ATOMIC_RELAXED);
+  envelope *mail = keep ? NULL : p->mail;
+  if (!keep) p->mail = p->mail_last = NULL;
+  mori_spin_unlock(&p->mail_lock);
   p->links = NULL;
   p->watched_by = NULL;
   p->watchers = p->watch_room = 0;
   p->sup = NULL;
   p->supervision = NULL;
-  p->receiving = false;
   if (p->reason != 0) mori_drop(p->reason);
   p->reason = mori_copy(reason, MORI_RUNTIME);
-  envelope *handling = p->handling, *mail = keep ? NULL : p->mail;
+  envelope *handling = p->handling;
   mv state = p->state;
   p->handling = NULL;
-  if (!keep) p->mail = p->mail_last = NULL;
   p->state = 0;
   if (handling != NULL) fail_call(reason, handling);
   for (envelope *e = mail; e != NULL; e = e->next) fail_call(reason, e);
@@ -532,7 +588,7 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   mori_owner = was;
   mori_sockets_end(&p->sockets);
   mori_drop_stack(p);
-  if (p->pid == 0) run.main_ended = true;
+  if (p->pid == 0) __atomic_store_n(&run.main_ended, true, __ATOMIC_RELEASE);
   for (tie *l = links, *next; l != NULL; l = next) {
     next = l->next;
     if (live_link(l)) linked_end(l->other, p, l->site, reason);
@@ -561,8 +617,10 @@ static void end_life(mori_proc *p, mv reason) {
 
 /* A child its supervisor will not restart: the calls waiting for its next life fail. */
 static void give_up(mori_proc *child, mv reason) {
+  mori_spin_lock(&child->mail_lock);
   envelope *mail = child->mail;
   child->mail = child->mail_last = NULL;
+  mori_spin_unlock(&child->mail_lock);
   for (envelope *e = mail; e != NULL; e = e->next) fail_call(reason, e);
   uint32_t was = in_heap_of(child);
   free_envelopes(mail);
@@ -611,7 +669,9 @@ static void restart(mori_proc *sup, mori_proc *c) {
   if (c->kind != P_ACTOR) broken("only an actor has a supervisor");
   free(c->cause);
   c->cause = NULL;
+  mori_spin_lock(&c->mail_lock);
   c->alive = true;
+  mori_spin_unlock(&c->mail_lock);
   c->sup = sup;
   c->sup_gen = sup->gen;
   if (c->made) {
@@ -785,17 +845,22 @@ _Noreturn static void serve(mori_proc *p) {
     }
     p->inited = true;
   }
+  /* After a cast, it waits for the next message without the lock when it may. */
+  bool locked = true;
   for (;;) {
-    envelope *e = receive(p);
+    envelope *e = locked ? receive(p) : receive_unlocked(p, &locked);
     p->handling = e;
     mv code = handler_of(p, e->message);
     mv state = p->state, args = e->args, header = mori_shared(p->header), result;
     p->state = 0;
     e->args = MORI_UNIT;
-    mori_unlock();
+    if (locked) mori_unlock();
     mv pair = mori_apply3(code, state, header, args);
     take_pair(pair, &state, &result);
-    mori_lock();
+    /* The lock is a safe point: a life ended there still has the message it handled, so its
+       call fails. Without the lock, nothing can end the life until the next one. */
+    locked = e->reply != 0 || !mori_sending();
+    if (locked) mori_lock();
     p->state = state;
     p->handling = NULL;
     answer(e->reply, REPLIED, result);
@@ -844,7 +909,9 @@ void mori_job_go(mori_proc *p) {
 
 /* Starts a life of `p`, which runs once those ready before it have. */
 static void start_life(mori_proc *p) {
+  mori_spin_lock(&p->mail_lock);
   p->alive = true;
+  mori_spin_unlock(&p->mail_lock);
   p->started = false;
   p->idle = false;
   p->inited = false;
@@ -889,7 +956,7 @@ void mori_crashed(char *text, size_t len) {
   mori_leave_life();
 }
 
-bool mori_main_ended(void) { return run.main_ended; }
+bool mori_main_ended(void) { return __atomic_load_n(&run.main_ended, __ATOMIC_ACQUIRE); }
 
 /* A link ended the main process's life, and so the run: it crashes where the link was made. */
 _Noreturn void mori_main_linked(void) {
@@ -922,9 +989,26 @@ static envelope *envelope_of(mori_proc *to, mv message, mv args, mv reply) {
   return e;
 }
 
-/* A cast to an actor that has ended is dropped (D0081). */
+/* A cast to an actor that has ended is dropped (D0081). One to an actor that is not kept on
+   the main thread takes only the actor's mailbox lock while it may (D0117): its arguments move
+   to the actor's heap before the sender knows the actor is alive, and are freed there if it
+   is not. */
 mv mori_p_cast(mv target, mv message, mv args) {
   mori_proc *p = PROC(target);
+  if (!p->pinned && mori_sending()) {
+    envelope *e = envelope_of(p, message, args, 0);
+    mori_spin_lock(&p->mail_lock);
+    bool alive = p->alive, wake = alive && post(p, e);
+    uint32_t gen = p->gen;
+    mori_spin_unlock(&p->mail_lock);
+    if (wake) mori_ready_unlocked(p, gen);
+    if (!alive) {
+      uint32_t was = in_heap_of(p);
+      free_envelope(e);
+      mori_owner = was;
+    }
+    return MORI_UNIT;
+  }
   mori_lock();
   if (p->alive) deliver(p, envelope_of(p, message, args, 0));
   else mori_drop(args);
@@ -1083,19 +1167,24 @@ mv mori_p_demonitor(mv mon) {
     m->watched = NULL;
   }
   mori_proc *w = run.procs[MONITOR(mon)->watcher];
+  envelope *taken = NULL;
+  mori_spin_lock(&w->mail_lock);
   w->mail_last = NULL;
   for (envelope **e = &w->mail; *e != NULL;) {
     envelope *x = *e;
     if (is_down(x, id)) {
       *e = x->next;
-      uint32_t was = in_heap_of(w);
-      free_envelope(x);
-      mori_owner = was;
+      x->next = taken;
+      taken = x;
     } else {
       w->mail_last = x;
       e = &x->next;
     }
   }
+  mori_spin_unlock(&w->mail_lock);
+  uint32_t was = in_heap_of(w);
+  free_envelopes(taken);
+  mori_owner = was;
   mori_unlock();
   return MORI_UNIT;
 }

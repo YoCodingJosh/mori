@@ -40,7 +40,7 @@ struct mori_socket {
    waiting in the poller lets go of it, so the sockets freed meanwhile wait until it is done:
    an event it got may name one. */
 static int poller = -1;
-static uint32_t waiting; /* sockets with a wait on them */
+static uint32_t waiting; /* sockets with a wait on them: atomic, read without the lock */
 static int wake_fd = -1;
 #ifndef MORI_EPOLL
 static int wake_write = -1;
@@ -144,7 +144,7 @@ static void unwait(mori_socket *s, bool settle) {
   mori_wait *w = s->wait;
   if (w == NULL) return;
   s->wait = NULL;
-  waiting--;
+  __atomic_fetch_sub(&waiting, 1, __ATOMIC_RELAXED);
   if (settle) mori_wait_settle(w, MORI_READY);
 }
 
@@ -234,7 +234,7 @@ int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
       mori_wait_begin(&w);
       s->wait = &w;
       s->writing = writing;
-      waiting++;
+      __atomic_fetch_add(&waiting, 1, __ATOMIC_RELAXED);
       mori_sched_poke();
       outcome = mori_wait_park(&w, deadline);
       if (s->wait == &w) {
@@ -249,7 +249,7 @@ int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
 
 /* {1 Polling} */
 
-bool mori_poll_waiting(void) { return waiting > 0; }
+bool mori_poll_waiting(void) { return __atomic_load_n(&waiting, __ATOMIC_RELAXED) > 0; }
 
 void mori_poll(int64_t timeout) {
   enum { BATCH = 64 };

@@ -66,3 +66,90 @@ every block is freed. CI runs this file again under ThreadSanitizer, which repor
   8 tokens went through 100000 relays: 800000 hops, 640 bytes
   $ MORI_THREADS=8 ./relay
   8 tokens went through 100000 relays: 800000 hops, 640 bytes
+
+Casts, and an actor's wait for its next message, take no lock while no thread stops the others
+(D0117). Here 8800 relays in supervised teams of 40 pass tokens down a chain, every sixteenth
+hop calls a tally, and the script crashes one relay in each of 60 teams as the tokens pass. Each
+crash stops the other threads mid-cast, and a restart ends and starts a life while others cast
+to it. A relay restarted in place keeps its mailbox, and its crash held no token, so every
+token arrives. CI runs this under ThreadSanitizer too.
+
+  $ cat > storm.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForOne}
+  > 
+  > actor Sink {
+  >   state arrived: Int = 0
+  > 
+  >   on arrive(after made: Int) {
+  >     arrived += 1
+  >   }
+  > 
+  >   on arrived() -> Int {
+  >     arrived
+  >   }
+  > }
+  > 
+  > actor Tally {
+  >   state seen: Int = 0
+  > 
+  >   on see() -> Int {
+  >     seen += 1
+  >     seen
+  >   }
+  > }
+  > 
+  > actor Relay(next: Ref[Relay]?, sink: Ref[Sink], tally: Ref[Tally]) {
+  >   on pass(_ made: Int) {
+  >     if made % 16 == 0 {
+  >       let _ = tally.see()
+  >     }
+  >     match next {
+  >       Some(n) -> n.pass(made + 1)
+  >       None    -> sink.arrive(after: made + 1)
+  >     }
+  >   }
+  > 
+  >   on fail() {
+  >     panic("worn out")
+  >   }
+  > }
+  > 
+  > let teams = 220
+  > let size = 40
+  > let rounds = 60
+  > let sink = spawn Sink()
+  > let tally = spawn Tally()
+  > var next: Ref[Relay]? = None
+  > var all: List[Ref[Relay]] = []
+  > for _ in 0..<teams {
+  >   var team: List[Ref[Actor]] = []
+  >   for _ in 0..<size {
+  >     let relay = spawn Relay(next: next, sink: sink, tally: tally)
+  >     next = Some(relay)
+  >     all.append(relay)
+  >     team.append(relay)
+  >   }
+  >   let _ = Supervisor.start(strategy: OneForOne, children: team)
+  > }
+  > if let Some(head) = next {
+  >   for round in 0..<rounds {
+  >     head.pass(0)
+  >     all[(round * 97) % teams * size + round % size].fail()
+  >     env.clock.sleep(for: 100us)
+  >   }
+  > }
+  > for _ in 0..<600_000 {
+  >   break if sink.arrived() == rounds
+  >   env.clock.sleep(for: 1ms)
+  > }
+  > print("#{sink.arrived()} of #{rounds} tokens arrived, #{tally.see() - 1} calls on the way")
+  > MORI
+  $ mori build --check-leaks storm.mori
+  $ MORI_THREADS=1 ./storm 2>crashes
+  60 of 60 tokens arrived, 33000 calls on the way
+  $ grep -c "^crash in Relay" crashes
+  60
+  $ MORI_THREADS=8 ./storm 2>crashes
+  60 of 60 tokens arrived, 33000 calls on the way
+  $ grep -c "^crash in Relay" crashes
+  60

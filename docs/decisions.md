@@ -2693,7 +2693,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 - **Status:** accepted; Josh approved it at the M18 gate. It settles M18's scheduler threads,
   run queues and stealing, and replaces D0107's stacks. D0116 revises which work an idle
-  thread takes, and when one is woken for it.
+  thread takes, and when one is woken for it; D0117 takes the one lock off casts and waits
+  between messages.
 - **Context:** D0107 runs every process on one thread. M18 runs them on a scheduler thread
   for each core, each with a queue of its own, taking work from the others when idle. The
   runtime was written for one thread: the current process, its reductions and its trace
@@ -2891,4 +2892,51 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   wait or end its slice, so behind a long plain C call it waits for the call, as a process
   on the main thread does (D0115): a C function that may run long is declared `blocking
   fn` (D0114). More threads still help little where many tokens pass at once, since every
-  hop takes the runtime's one lock, which a switch holds.
+  hop takes the runtime's one lock, which a switch holds: D0117 takes it off that path.
+
+## D0117 · Casts and waits between messages take no global lock
+
+- **Status:** proposed. Josh asked for the scheduler work after M18, before M19. It does what
+  D0111's consequences left for a program that needs it, a lock per queue and per mailbox,
+  for the path a message takes from a cast to the handler that receives it.
+- **Context:** After D0116, one token around 1,000 actors ran as fast on 32 threads as on one,
+  but many tokens at once did not gain from threads: 1,000 tokens around 8,000 actors took
+  0.51 s on one thread, 0.25 on four and 0.56 on 32, where Go took 0.12 on one and 0.027 on
+  32. Every hop took the runtime's one lock twice, to cast and to wait for the next message,
+  and held it across the switch to the next process, so the threads took turns.
+- **Decision:**
+  - A mailbox has a lock of its own, and so does each thread's queue of ready processes:
+    spinlocks, held for a few instructions. A life's start and end, which decide whether a
+    cast is delivered, take its mailbox's lock too.
+  - A cast to an actor not kept on the main thread takes only those locks while no thread
+    stops the others: it moves its arguments to the actor's heap, appends to the mailbox,
+    and queues the actor on its own thread if the actor waited. Only waking a resting
+    thread, for work to spare (D0116), takes the runtime's lock.
+  - After a cast's handler, an actor waits for its next message the same way while no
+    thread stops the others, no socket waits, the main process has not ended, and no timer
+    is due; a thread reads the clock for that at one such wait in 64, so a due timer waits a
+    few microseconds at most. Otherwise it takes the lock, and timers, sockets and the end
+    of the run are handled as before.
+  - Calls, replies, timers, spawns, links, supervisors and actors kept on the main thread
+    take the lock as before.
+  - A switch carries the lock only when the process leaving holds it. The process arriving
+    takes the lock, or lets go of it, to hold it as it did when it stopped.
+  - A process marks itself as switching before anything can queue it without the lock, and
+    the thread that switched away from it clears the mark once its stack is left. A thread
+    waits for the mark to clear before it runs a process. A thread whose own process is
+    switching waits for nothing: it hands a process still being left, or one that needs a
+    stack, to its home, which takes the lock first. So these waits cannot form a circle.
+  - A thread that stops the others raises a flag that sends every cast and wait to the
+    lock, where they stop as before, and lowers it as it lets go of the lock.
+  - The idle actors whose stacks may be taken are listed only once 4096 stacks are mapped,
+    under a lock of their own, by the thread that has left the actor.
+- **Consequences:** 1,000 tokens around 8,000 actors take 0.091 s on four threads and 0.13 on
+  32, rather than 0.25 and 0.56. 100 tokens around 1,000 take 0.030 s on 32 threads, as Go
+  does, and one token takes 0.090 s for its million hops on any number of threads, rather
+  than 0.11 to 0.14, since its waits no longer read the clock at every hop. build-stress.t's
+  relays take 0.15 s on one thread and 0.19 on four, rather than 0.22 and 0.29. A hop costs
+  a few atomic operations more on one thread, and with more than 4096 stacks mapped, two
+  takes of the idle list's lock, so 8,000 actors on one thread take about 5% longer. A
+  program with a socket waiting takes the lock at every wait, so a server gains only on
+  its casts. build-stress.t now crashes supervised relays while tokens pass, on one
+  thread and on eight, and CI runs it under ThreadSanitizer.
