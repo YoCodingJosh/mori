@@ -2809,8 +2809,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0114 · `blocking fn` runs a C function on the blocking pool
 
-- **Status:** accepted in part: Josh chose `blocking fn` during M18, over a `blocking` block,
-  every C call on the pool, or none. The rest is proposed at the M18 gate. It settles M18's
+- **Status:** accepted; Josh chose `blocking fn` during M18, over a `blocking` block, every C
+  call on the pool, or none, and approved the rest at the M18 gate. It settles M18's
   "blocking FFI calls run on a separate pool", which D0113 left open.
 - **Context:** A C call runs on the thread that makes it. One that blocks, waiting on the
   network or a disk, holds a scheduler thread and the processes queued on it, and stops a
@@ -2839,9 +2839,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0115 · An actor that declares `MainThread` keeps to the main thread
 
-- **Status:** accepted in part: Josh chose the marker protocol during M18, over a capability
-  passed at spawn or a `main actor` keyword. The rest is proposed at the M18 gate. It
-  settles M18's "a program can keep an actor on the main thread, with its C calls".
+- **Status:** accepted; Josh chose the marker protocol during M18, over a capability passed at
+  spawn or a `main actor` keyword, and approved the rest at the M18 gate. It settles M18's "a
+  program can keep an actor on the main thread, with its C calls".
 - **Context:** Some C libraries must be called from one thread, the program's first: OpenGL
   contexts and macOS windowing among them. D0111 moves processes between threads at every
   wait.
