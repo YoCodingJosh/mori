@@ -633,25 +633,38 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       | Some s -> assign ctx x (Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%d]" (var s) (i + 1)))
       | None -> Ice.fail "Emit.expr: a captured value outside a closure's code")
 
-(* Keep each call's site while it runs. A callback from a primitive such as List.map is
-   called from the map's site. Arguments are already evaluated, so a crash in one cannot
-   name a call it never made. A self tail call is a jump and leaves the trace alone. *)
+(* The site a crash trace names while [e] runs, if [e] is a call it keeps. A callback from
+   a primitive such as List.map is called from the map's site. *)
+let traced_site (e : Nir.expr) =
+  match e with
+  | Call { site; _ } | Prim { prim = { callback = true; _ }; site; _ } -> site
+  | Apply { site; _ } -> Some site
+  | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _
+  | Reset _ | Reuse _ ->
+      None
+
+(* Whether [b] keeps any call's site, and so needs the function's [calls]. *)
+let rec traces (b : Nir.body) =
+  match b with
+  | Let (_, e, rest) -> Option.is_some (traced_site e) || traces rest
+  | Join { handler; body; params = _; label = _ } -> traces handler || traces body
+  | If { then_; else_; cond = _ } -> traces then_ || traces else_
+  | Switch { cases; default; scrutinee = _ } ->
+      List.exists (fun (_, b) -> traces b) cases || Option.fold ~none:false ~some:traces default
+  | Inc (_, rest) | Dec (_, rest) -> traces rest
+  | Jump _ | Return _ | Panic _ -> false
+
+(* Keep each call's site while it runs, in the calls the function found as it started.
+   Arguments are already evaluated, so a crash in one cannot name a call it never made. A
+   self tail call is a jump and leaves the trace alone. *)
 let traced_expr ctx (f : Nir.fn) x (e : Nir.expr) =
-  let at =
-    match e with
-    | Call { site; _ } | Prim { prim = { callback = true; _ }; site; _ } -> site
-    | Apply { site; _ } -> Some site
-    | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _
-    | Reset _ | Reuse _ ->
-        None
-  in
-  match at with
+  match traced_site e with
   | None -> expr ctx f x e
-  | Some _ ->
+  | Some _ as at ->
       let at = if ctx.runtime_entry = Some f.index then None else at in
-      pr ctx "  {\n  unsigned depth = mori_enter(%s);\n" (site ctx at);
+      pr ctx "  {\n  unsigned depth = mori_enter(calls, %s);\n" (site ctx at);
       expr ctx f x e;
-      pr ctx "  mori_leave(depth);\n  }\n"
+      pr ctx "  mori_leave(calls, depth);\n  }\n"
 
 (* The variables a body binds, each once, for the function's declarations. *)
 let rec bound acc (b : Nir.body) =
@@ -818,6 +831,7 @@ let fn ctx (f : Nir.fn) =
   pr ctx "\n%s {\n" (signature ctx f);
   let locals = List.sort_uniq (fun (a : Nir.var) b -> compare a.id b.id) (bound [] f.body) in
   List.iter (fun v -> pr ctx "  %s %s;\n" (ctype (rep ctx v)) (var v)) locals;
+  if traces f.body then pr ctx "  mori_trace *calls = &mori_calls;\n";
   (* A closure's own value is not always used, nor is a parameter that is borrowed or not
      counted, and a C compiler run with -Werror must not fail on C we wrote. *)
   Option.iter (fun self -> pr ctx "  (void)%s;\n" (var self)) f.self;

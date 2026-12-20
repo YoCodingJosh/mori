@@ -379,11 +379,14 @@ static inline mv mori_reuse(mv token, uint8_t kind, uint16_t tag, uint32_t n) {
 _Noreturn void mori_crash(const char *site, const char *fmt, ...);
 _Noreturn void mori_panic(mv message, const char *site);
 
-/* The calls the running process is inside (mori_here_t). */
+/* The calls the running process is inside (mori_here_t). A function finds them once, as it
+   starts, and passes them to each of its calls' mori_enter and mori_leave: found at every
+   call, they made fibonacci's body too big for gcc to inline its recursion into itself, and
+   it ran 75% slower. They live on the process's stack, so they stay put when it moves to
+   another thread. */
 #define mori_calls (mori_here()->trace)
 
-static inline unsigned mori_enter(const char *site) {
-  mori_trace *calls = &mori_calls;
+static inline unsigned mori_enter(mori_trace *calls, const char *site) {
   unsigned depth = calls->depth;
   if (MORI_UNLIKELY(depth == MORI_MAX_CALLS))
     mori_crash(site, "the stack overflowed: more than %d calls inside one another", MORI_MAX_CALLS);
@@ -392,7 +395,7 @@ static inline unsigned mori_enter(const char *site) {
   return depth;
 }
 
-static inline void mori_leave(unsigned depth) { mori_calls.depth = depth; }
+static inline void mori_leave(mori_trace *calls, unsigned depth) { calls->depth = depth; }
 
 /* {1 Reductions}
 
