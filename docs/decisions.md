@@ -2867,9 +2867,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0116 · Idle threads take only work to spare
 
-- **Status:** proposed. Josh asked for the scheduler work after M18, before M19, once the
-  messaging benchmark showed built programs slowing as threads were added. It revises
-  D0111's stealing.
+- **Status:** accepted; Josh approved it after M18, before M19. He asked for the scheduler
+  work once the messaging benchmark showed built programs slowing as threads were added. It
+  revises D0111's stealing.
 - **Context:** Under D0111, a process made ready woke a resting thread, which took it from the
   queue of the thread that made it ready. In bench/ring.mori, one token passed around 1,000
   actors took 0.11 s for a million hops on one thread and 1.3 s on 32: the token moved to
@@ -2896,9 +2896,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0117 · Casts and waits between messages take no global lock
 
-- **Status:** proposed. Josh asked for the scheduler work after M18, before M19. It does what
-  D0111's consequences left for a program that needs it, a lock per queue and per mailbox,
-  for the path a message takes from a cast to the handler that receives it.
+- **Status:** accepted; Josh approved it after M18, before M19. It does what D0111's
+  consequences left for a program that needs it, a lock per queue and per mailbox, for the
+  path a message takes from a cast to the handler that receives it.
 - **Context:** After D0116, one token around 1,000 actors ran as fast on 32 threads as on one,
   but many tokens at once did not gain from threads: 1,000 tokens around 8,000 actors took
   0.51 s on one thread, 0.25 on four and 0.56 on 32, where Go took 0.12 on one and 0.027 on
