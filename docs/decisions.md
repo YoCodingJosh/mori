@@ -2806,3 +2806,59 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   threads, some microseconds, which a lookup dwarfs. A call whose process stopped waiting
   runs until it returns, since C cannot be stopped midway. build-http.t looks `localhost` up
   on the pool on one thread and on four, under AddressSanitizer and ThreadSanitizer too.
+
+## D0114 · `blocking fn` runs a C function on the blocking pool
+
+- **Status:** accepted in part: Josh chose `blocking fn` during M18, over a `blocking` block,
+  every C call on the pool, or none. The rest is proposed at the M18 gate. It settles M18's
+  "blocking FFI calls run on a separate pool", which D0113 left open.
+- **Context:** A C call runs on the thread that makes it. One that blocks, waiting on the
+  network or a disk, holds a scheduler thread and the processes queued on it, and stops a
+  cascade that waits for every thread (D0111) until it returns. Sending every C call to the
+  pool would cost each one a few microseconds of handoff, which a loop calling a small C
+  function cannot afford. BEAM marks each NIF that may block as dirty.
+- **Decision:**
+  - In an `extern` block, `blocking fn` declares a C function that may block. `blocking` is
+    not a keyword: it means this only before `fn`, and only in an `extern` block. Before any
+    other function it is E0114, whose fix removes it.
+  - A built program runs a `blocking fn` on the blocking pool (D0113): its wrapper converts
+    the arguments to C values in a record on the heap, the process parks while a pool thread
+    calls the function, and the wrapper converts the result back once it returns. The record
+    is on the heap so that a process whose life ends while it waits leaves nothing the pool
+    thread writes to.
+  - In an actor kept on the main thread, a `blocking fn` runs where the actor is, on the main
+    thread (D0115).
+  - A call has no deadline, as a plain C call has none.
+  - The interpreter refuses a `blocking fn` as it refuses any C function (E0113). `mori
+    bindgen` writes plain `fn`: whether a function blocks is the author's knowledge, not the
+    header's.
+- **Consequences:** build-threads.t shows a nap declared `blocking fn` letting another actor
+  answer on a single scheduler thread, and the same nap declared `fn` holding the thread
+  until it ends. A C function that calls back into Mori is not possible yet, so a pool thread
+  runs plain C only.
+
+## D0115 · An actor that declares `MainThread` keeps to the main thread
+
+- **Status:** accepted in part: Josh chose the marker protocol during M18, over a capability
+  passed at spawn or a `main actor` keyword. The rest is proposed at the M18 gate. It
+  settles M18's "a program can keep an actor on the main thread, with its C calls".
+- **Context:** Some C libraries must be called from one thread, the program's first: OpenGL
+  contexts and macOS windowing among them. D0111 moves processes between threads at every
+  wait.
+- **Decision:**
+  - The prelude declares `protocol MainThread {}`, with no messages. An actor that declares
+    it, as `actor Window: MainThread`, runs only on the program's main thread, the one its
+    `main` started on, and so do its C calls, `blocking fn` ones included. Other actors and
+    the main process run on every thread, the main one included.
+  - The main thread's scheduler keeps such actors in a queue of their own, which no other
+    thread takes from, and runs whichever of that queue's and its own queue's processes
+    became ready first. A thread that readies one wakes the main thread if it rests.
+  - The interpreter runs every process on one thread, so `MainThread` changes nothing there,
+    and a program that declares it runs in both tiers.
+  - A restarted actor keeps its behavior, and so stays on the main thread.
+- **Consequences:** build-threads.t's C library sees all 500 calls from a window that
+  declares `MainThread` come from the main thread while sixteen spinners run on four
+  threads; without the declaration, most come from other threads. A busy process on the main
+  thread, or a long C call there, delays the kept actors until its slice ends or the call
+  returns. Declaring `MainThread` needs no capability: it chooses where an actor runs, not
+  what it may do.

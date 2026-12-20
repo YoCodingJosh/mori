@@ -49,7 +49,9 @@ let fn_def ctx (f : fn_def) =
   let result = result ctx f.result in
   let body = match f.fn_body with Some b -> text " " ^^ E.broken_body ctx b | None -> empty in
   let head =
-    (if f.comptime then text "comptime " else empty) ^^ text "fn " ^^ name ^^ type_params
+    (if f.comptime then text "comptime " else empty)
+    ^^ (match f.blocking with Some _ -> text "blocking " | None -> empty)
+    ^^ text "fn " ^^ name ^^ type_params
   in
   signature head params result ^^ body
 

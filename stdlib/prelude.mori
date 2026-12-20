@@ -502,6 +502,11 @@ pub type Monitor
 /// Every actor implements `Actor`, so any `Ref[T]` converts to a `Ref[Actor]`.
 pub protocol Actor {}
 
+/// An actor that declares `MainThread` runs on the program's main thread, and so do its C
+/// calls, for libraries that must be called from one thread, as OpenGL and macOS windowing
+/// must. The others run on every core (D0115).
+pub protocol MainThread {}
+
 /// How a process ended.
 pub type ExitReason =
   | Crashed(String)

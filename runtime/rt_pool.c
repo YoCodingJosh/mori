@@ -104,6 +104,29 @@ static bool queue(call *c) {
   return runs;
 }
 
+/* {1 Blocking C functions} (D0114) */
+
+void *mori_c_call_new(size_t size) {
+  void *call = calloc(1, size);
+  if (call == NULL) mori_crash(NULL, "out of memory");
+  return call;
+}
+
+void mori_c_call_free(void *call) { free(call); }
+
+/* A C call's record holds C values only: there is nothing to free but the record. */
+static void nothing_to_discard(void *call) { (void)call; }
+
+void mori_c_blocking(void (*run)(void *call), void *call) {
+  if (mori_kept_on_main()) {
+    run(call);
+    return;
+  }
+  mori_lock();
+  mori_blocking(run, nothing_to_discard, call, -1);
+  mori_unlock();
+}
+
 int mori_blocking(void (*run)(void *data), void (*discard)(void *data), void *data,
                   int64_t deadline) {
   call *c = calloc(1, sizeof *c);

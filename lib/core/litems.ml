@@ -320,6 +320,7 @@ let actor (st : L.state) (d : Def.t) : Ir.actor =
         init = actor_init st m code ~built_in;
         handlers = List.map handler handlers;
         takes_down = Mori_types.Actors.takes_down st.env d;
+        main_thread = Mori_types.Actors.main_thread st.env d;
       }
   | Some (Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _) | None ->
       Ice.fail "Litems.actor: `%s` is not an actor" d.name
@@ -514,8 +515,8 @@ let c_type (ctx : L.t) span t : Ir.c_type =
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
       Ice.fail "Litems.c_type: a C function's type at %d is not a C type" span.Span.start
 
-(* The C function [d], which the program calls by [g]. *)
-let extern_fn (ctx : L.t) (d : Def.t) g library : Ir.extern_fn =
+(* The C function [d], declared as [f], which the program calls by [g]. *)
+let extern_fn (ctx : L.t) (d : Def.t) g library (f : Ast.fn_def) : Ir.extern_fn =
   let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
   match (Lexpr.scheme ctx d).body with
   | Fn (params, result) ->
@@ -525,6 +526,7 @@ let extern_fn (ctx : L.t) (d : Def.t) g library : Ir.extern_fn =
         library;
         c_params = List.map (c_type ctx span) params;
         c_result = c_type ctx span result;
+        blocking = Option.is_some f.blocking;
         ext_span = span;
       }
   | Con _ | Tuple _ | Var _ | Param _ | Error ->
@@ -538,8 +540,8 @@ let rec drain (st : L.state) =
   | Some d, _ ->
       let g = L.global st d in
       (match Hashtbl.find_opt st.sources d.id with
-      | Some (Extern_src (m, library, _)) ->
-          st.externs <- extern_fn (L.context st m) d g library :: st.externs
+      | Some (Extern_src (m, library, f)) ->
+          st.externs <- extern_fn (L.context st m) d g library f :: st.externs
       | Some (Fn_src _ | Const_src _ | Actor_src _ | Actor_fn_src _) | None ->
           L.define st g (definition st d));
       drain st

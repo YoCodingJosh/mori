@@ -25,7 +25,12 @@
 
    An actor waiting between messages holds nothing on its stack. Once too many stacks are
    mapped, the oldest such actor's stack is taken for another process, and the actor starts
-   again from mori_proc_run on a fresh one when it next runs. */
+   again from mori_proc_run on a fresh one when it next runs.
+
+   An actor that declares MainThread is kept on the main thread, the program's own, with its
+   C calls (D0115). Its ready processes wait in a queue of their own, which only that thread
+   runs and no other takes from; it runs whichever of that queue's and its own became ready
+   first. */
 
 #define _GNU_SOURCE
 #include "rt_proc.h"
@@ -145,15 +150,21 @@ __asm__(".text\n"
 typedef struct {
   mori_proc *p;
   uint32_t gen;
+  uint64_t order; /* when it became ready, to choose between two queues */
 } ready_task;
+
+/* Ready processes, first in first out. */
+typedef struct {
+  ready_task *tasks;
+  uint32_t first, len, room;
+} ring;
 
 typedef struct mori_worker {
   uint32_t index;
   pthread_t thread;
   mori_stack *home; /* the stack its scheduler waits on */
   void *home_sp;
-  ready_task *ready; /* a ring, first in first out */
-  uint32_t first, len, room;
+  ring ready;
   pthread_cond_t wake;
   struct mori_worker *next_sleeper;
   bool holds;     /* holds the lock */
@@ -191,6 +202,8 @@ static struct {
   mori_worker *keeper;   /* the thread waiting for the next timer or socket, if one is */
   int64_t keeper_until;
   bool ending; /* the run ends: threads that stop never go on */
+  ring pinned; /* processes kept on the main thread, the first thread's own */
+  uint64_t order;
 } sched = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 /* The lock passes from the stack a switch leaves to the one it goes to, on the same thread.
@@ -455,57 +468,116 @@ static void give_stack(mori_proc *p) {
 
 static mori_worker *worker(void) { return mori_here()->worker; }
 
-static void push_ready(mori_worker *w, mori_proc *p, uint32_t gen) {
-  if (w->len == w->room) {
-    uint32_t room = w->room ? 2 * w->room : 64;
-    ready_task *ring = malloc(room * sizeof *ring);
-    if (ring == NULL) mori_crash(NULL, "out of memory");
-    for (uint32_t i = 0; i < w->len; i++) ring[i] = w->ready[(w->first + i) % w->room];
-    free(w->ready);
-    w->ready = ring;
-    w->room = room;
-    w->first = 0;
+static void ring_push(ring *r, mori_proc *p, uint32_t gen) {
+  if (r->len == r->room) {
+    uint32_t room = r->room ? 2 * r->room : 64;
+    ready_task *tasks = malloc(room * sizeof *tasks);
+    if (tasks == NULL) mori_crash(NULL, "out of memory");
+    for (uint32_t i = 0; i < r->len; i++) tasks[i] = r->tasks[(r->first + i) % r->room];
+    free(r->tasks);
+    r->tasks = tasks;
+    r->room = room;
+    r->first = 0;
   }
-  w->ready[(w->first + w->len) % w->room] = (ready_task){p, gen};
-  w->len++;
+  r->tasks[(r->first + r->len) % r->room] = (ready_task){p, gen, sched.order++};
+  r->len++;
 }
 
-/* The oldest of `w`'s ready processes whose life has not ended since, or NULL. */
-static mori_proc *pop_ready(mori_worker *w) {
-  while (w->len > 0) {
-    ready_task t = w->ready[w->first];
-    w->first = (w->first + 1) % w->room;
-    w->len--;
-    if (t.gen == t.p->gen) return t.p;
+/* Drops the entries at the front of `r` whose life has ended since they became ready. */
+static void ring_settle(ring *r) {
+  while (r->len > 0 && r->tasks[r->first].gen != r->tasks[r->first].p->gen) {
+    r->first = (r->first + 1) % r->room;
+    r->len--;
   }
-  return NULL;
+}
+
+/* The oldest of `r`'s processes whose life has not ended since it became ready, or NULL. */
+static mori_proc *ring_pop(ring *r) {
+  ring_settle(r);
+  if (r->len == 0) return NULL;
+  mori_proc *p = r->tasks[r->first].p;
+  r->first = (r->first + 1) % r->room;
+  r->len--;
+  return p;
+}
+
+/* When the oldest of `r`'s entries became ready, or never when there is none. */
+static uint64_t ring_age(ring *r) {
+  ring_settle(r);
+  return r->len > 0 ? r->tasks[r->first].order : UINT64_MAX;
+}
+
+static bool on_main_thread(const mori_worker *w) { return w->index == 0; }
+
+/* Whether `w` has processes of its own waiting: its queue's, and the kept ones for the first
+   thread. */
+static bool has_waiting(const mori_worker *w) {
+  return w->ready.len > 0 || (on_main_thread(w) && sched.pinned.len > 0);
+}
+
+/* The next of `w`'s own processes: the one that became ready first, of its queue's and, on the
+   first thread, the kept ones'. */
+static mori_proc *pop_ready(mori_worker *w) {
+  if (on_main_thread(w) && ring_age(&sched.pinned) < ring_age(&w->ready))
+    return ring_pop(&sched.pinned);
+  return ring_pop(&w->ready);
+}
+
+/* Wakes `s`, which sleeps at home. */
+static void wake_sleeper(mori_worker *s) {
+  for (mori_worker **at = &sched.sleepers; *at != NULL; at = &(*at)->next_sleeper)
+    if (*at == s) {
+      *at = s->next_sleeper;
+      break;
+    }
+  s->next_sleeper = NULL;
+  pthread_cond_signal(&s->wake);
 }
 
 /* Wakes a thread to take work: one that sleeps, or the timekeeper. */
 static void wake_one(void) {
-  mori_worker *s = sched.sleepers;
-  if (s != NULL) {
-    sched.sleepers = s->next_sleeper;
-    s->next_sleeper = NULL;
-    pthread_cond_signal(&s->wake);
-  } else if (sched.keeper != NULL) mori_poll_wake();
+  if (sched.sleepers != NULL) wake_sleeper(sched.sleepers);
+  else if (sched.keeper != NULL) mori_poll_wake();
 }
 
-void mori_ready(mori_proc *p, uint32_t gen) {
-  push_ready(worker(), p, gen);
-  if (sched.resting > 0) wake_one();
+/* Wakes the first thread, for a kept process: it may sleep, or keep time, or be running. */
+static void wake_main_thread(void) {
+  mori_worker *first = sched.workers[0];
+  if (sched.keeper == first) mori_poll_wake();
+  else
+    for (mori_worker *s = sched.sleepers; s != NULL; s = s->next_sleeper)
+      if (s == first) {
+        wake_sleeper(first);
+        break;
+      }
 }
 
-/* What another thread's queue can spare: its oldest entry, from the longest queue. */
+/* Queues `p` for the thread `w`, which calls this, or for the first thread when no scheduler
+   thread does; a process kept on the main thread goes to the kept queue. Wakes a thread that
+   can run it. */
+static void enqueue(mori_worker *w, mori_proc *p, uint32_t gen) {
+  if (p->pinned) {
+    ring_push(&sched.pinned, p, gen);
+    if (w == NULL || !on_main_thread(w)) wake_main_thread();
+  } else {
+    ring_push(&(w != NULL ? w : sched.workers[0])->ready, p, gen);
+    if (sched.resting > 0) wake_one();
+  }
+}
+
+void mori_ready(mori_proc *p, uint32_t gen) { enqueue(worker(), p, gen); }
+
+/* What another thread's queue can spare: its oldest entry, from the longest queue. The kept
+   processes are never taken. */
 static mori_proc *steal(mori_worker *w) {
   for (;;) {
     mori_worker *from = NULL;
     for (uint32_t i = 0; i < sched.count; i++) {
       mori_worker *o = sched.workers[i];
-      if (o != w && o->len > 0 && (from == NULL || o->len > from->len)) from = o;
+      if (o != w && o->ready.len > 0 && (from == NULL || o->ready.len > from->ready.len)) from = o;
     }
     if (from == NULL) return NULL;
-    mori_proc *p = pop_ready(from);
+    mori_proc *p = ring_pop(&from->ready);
     if (p != NULL) return p;
   }
 }
@@ -722,7 +794,7 @@ void mori_yield(void) {
   here->reductions = MORI_SLICE;
   wake_due();
   mori_worker *w = here->worker;
-  if (w->len > 0) {
+  if (has_waiting(w)) {
     mori_ready(here->proc, here->proc->gen);
     mori_suspend();
   }
@@ -733,7 +805,7 @@ void mori_pause(void) {
   mori_lock();
   mori_proc *me = mori_here()->proc;
   if (me != NULL) {
-    push_ready(worker(), me, me->gen);
+    enqueue(worker(), me, me->gen);
     mori_suspend();
   }
   mori_unlock();
@@ -799,7 +871,12 @@ int mori_wait_park(mori_wait *w, int64_t deadline) {
    A thread of the blocking pool (rt_pool.c) takes the lock as itself: it has no process's
    record to keep, and never runs Mori code, so a thread stopping the others need not wait
    for it. The process it readies goes to the first thread's queue, for a resting thread to
-   take. */
+   take, or to the kept queue. */
+
+bool mori_kept_on_main(void) {
+  mori_proc *p = mori_here()->proc;
+  return p != NULL && p->pinned;
+}
 
 void mori_lock_outside(void) { pthread_mutex_lock(&sched.lock); }
 
@@ -808,8 +885,7 @@ void mori_unlock_outside(void) { pthread_mutex_unlock(&sched.lock); }
 void mori_wait_settle_outside(mori_wait *w, int outcome) {
   if (w->outcome != MORI_WAITING || w->p->gen != w->gen) return;
   w->outcome = outcome;
-  push_ready(sched.workers[0], w->p, w->gen);
-  if (sched.resting > 0) wake_one();
+  enqueue(NULL, w->p, w->gen);
 }
 
 /* {1 Home}
@@ -821,8 +897,8 @@ void mori_wait_settle_outside(mori_wait *w, int outcome) {
 
 static bool any_ready(void) {
   for (uint32_t i = 0; i < sched.count; i++)
-    if (sched.workers[i]->len > 0) return true;
-  return false;
+    if (sched.workers[i]->ready.len > 0) return true;
+  return sched.pinned.len > 0;
 }
 
 static void rest(mori_worker *w) {
@@ -959,7 +1035,7 @@ _Noreturn void mori_sched_start(mori_proc *main) {
   main->stack = map_stack();
   if (main->stack == NULL) no_room();
   give_stack(main);
-  push_ready(w, main, main->gen);
+  enqueue(w, main, main->gen);
   go_home(w);
 }
 

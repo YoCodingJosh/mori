@@ -175,6 +175,7 @@ let extern_outside_unsafe = { id = "E0110"; title = "a C function called outside
 let extern_value = { id = "E0111"; title = "a C function used as a value" }
 let c_type = { id = "E0112"; title = "a type C cannot take" }
 let run_c = { id = "E0113"; title = "`mori run` cannot call C" }
+let misplaced_blocking = { id = "E0114"; title = "`blocking` on a function C does not supply" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -302,6 +303,7 @@ let all =
     extern_value;
     c_type;
     run_c;
+    misplaced_blocking;
     plain_string_braces;
     unreachable_arm;
     catch_all;

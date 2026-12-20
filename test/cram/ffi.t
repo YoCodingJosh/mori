@@ -185,6 +185,52 @@ error whose note points to the block's.
   
   [1]
 
+`blocking fn` marks a C function that may block, so a built program runs it on the blocking
+pool (D0114). Only a function in an `extern` block can be `blocking`: Mori runs any other
+function itself, and E0114's fix removes the word. `blocking` stays an ordinary name
+elsewhere, as `from` does, and `mori fmt` keeps it.
+
+  $ cat > blocking.mori <<'MORI'
+  > extern "C" from "curl" {
+  >   blocking   fn curl_easy_perform(handle: Ptr[UInt8]) -> CInt
+  >   fn curl_easy_init() -> Ptr[UInt8]
+  > }
+  > 
+  > let blocking = 3
+  > print("#{blocking}")
+  > MORI
+  $ mori fmt blocking.mori && sed -n 2p blocking.mori
+    blocking fn curl_easy_perform(handle: Ptr[UInt8]) -> CInt
+  $ mori run blocking.mori
+  3
+  $ cat > misplaced.mori <<'MORI'
+  > blocking fn fetch() -> Int {
+  >   1
+  > }
+  > 
+  > actor Poller {
+  >   blocking fn poll() {}
+  > }
+  > MORI
+  $ mori check misplaced.mori
+  error[E0114]: only a function in an `extern` block can be `blocking`
+   --> misplaced.mori:1:1
+    |
+  1 | blocking fn fetch() -> Int {
+    | ^^^^^^^^ Mori runs this function itself
+    = note: `blocking fn` marks a C function that may block, so a built program runs it on a thread of its own (D0114)
+    = help: remove `blocking`
+  
+  error[E0114]: only a function in an `extern` block can be `blocking`
+   --> misplaced.mori:6:3
+    |
+  6 |   blocking fn poll() {}
+    |   ^^^^^^^^ Mori runs this function itself
+    = note: `blocking fn` marks a C function that may block, so a built program runs it on a thread of its own (D0114)
+    = help: remove `blocking`
+  
+  [1]
+
 The interpreter refuses each C function the code it runs would call, at its declaration:
 `mori run`, `mori test`, comptime code and `Mori.eval`, which rejects a plugin that calls C
 whatever it was granted. `mori check` runs nothing, so it has nothing to report.

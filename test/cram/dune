@@ -20,7 +20,7 @@
  (deps %{project_root}/docs/design.md %{project_root}/docs/diagnostics.md))
 
 ; CI runs the native suite again with AddressSanitizer and UBSan in CFLAGS, and build-stress.t
-; with ThreadSanitizer.
+; and build-threads.t with ThreadSanitizer.
 
 (alias
  (name native)
@@ -41,5 +41,6 @@
   (alias build-sigils)
   (alias build-stress)
   (alias build-text)
+  (alias build-threads)
   (alias build-time)
   (alias build-trace)))

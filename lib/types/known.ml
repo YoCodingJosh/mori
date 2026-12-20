@@ -27,6 +27,7 @@ type t = {
   task : Def.t;
   call_error : Def.t;
   actor : Def.t;  (** the protocol every actor implements (D0047) *)
+  main_thread : Def.t;  (** the protocol of actors kept on the main thread (D0115) *)
   dir : Def.t;  (** std/fs's directory handle, whose argument may be left off (D0063) *)
   read_write : Def.t;
   integers : Def.t list;  (** what an integer literal can be (D0031) *)
@@ -81,6 +82,7 @@ let make (prog : P.t) =
     task = find "Task";
     call_error = find "CallError";
     actor = find "Actor";
+    main_thread = find "MainThread";
     dir = fs "Dir";
     read_write = fs "ReadWrite";
     integers =

@@ -740,9 +740,10 @@ static char *supervise(mori_proc *me, int strategy, mv children) {
   return NULL;
 }
 
-/* The behavior tuple's fields: the actor's name, whether it takes `down`, its initializer,
-   then each handler's message and code (Lower.behavior). */
-enum { B_NAME, B_TAKES_DOWN, B_INIT, B_HANDLERS };
+/* The behavior tuple's fields: the actor's name, whether it takes `down`, whether it is kept
+   on the main thread, its initializer, then each handler's message and code
+   (Lower.behavior). */
+enum { B_NAME, B_TAKES_DOWN, B_MAIN_THREAD, B_INIT, B_HANDLERS };
 
 static mv find_handler(mori_proc *p, const char *message) {
   mv b = p->behavior;
@@ -906,6 +907,7 @@ mv mori_p_spawn(mv behavior, mv header) {
   mori_lock();
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(behavior)[B_NAME]));
   p->behavior = mori_shared(behavior);
+  p->pinned = MORI_FIELDS(behavior)[B_MAIN_THREAD] == MORI_TRUE;
   p->header = mori_move(header, p->pid);
   start_life(p);
   mori_unlock();
@@ -1125,6 +1127,7 @@ static mv supervisor_behavior(void) {
     mv b = mori_make(MK_TUPLE, 0, B_HANDLERS + 2);
     MORI_FIELDS(b)[B_NAME] = text_value("Supervisor");
     MORI_FIELDS(b)[B_TAKES_DOWN] = MORI_FALSE;
+    MORI_FIELDS(b)[B_MAIN_THREAD] = MORI_FALSE;
     MORI_FIELDS(b)[B_INIT] = MORI_UNIT;
     MORI_FIELDS(b)[B_HANDLERS] = text_value("restarts()");
     MORI_FIELDS(b)[B_HANDLERS + 1] = mori_closure((void *)(uintptr_t)supervisor_restarts, 0);

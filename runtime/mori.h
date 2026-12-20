@@ -778,6 +778,14 @@ static inline mv mori_c_size(size_t n) {
 }
 static inline mv mori_c_address(void *p) { return mori_int((int64_t)(intptr_t)p); }
 
+/* A `blocking fn` (D0114): its wrapper puts the arguments in a record from mori_c_call_new,
+   and `run(call)` calls the C function with them and keeps its result there. The process
+   parks while a thread of the blocking pool runs it, but in an actor kept on the main thread,
+   which runs it there (D0115). The wrapper frees the record with mori_c_call_free. */
+void *mori_c_call_new(size_t size);
+void mori_c_blocking(void (*run)(void *call), void *call);
+void mori_c_call_free(void *call);
+
 /* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's
    entries, or a range's own numbers, from first to last without stepping past the last,
    which may be Int's largest. */

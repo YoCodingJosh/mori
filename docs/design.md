@@ -450,7 +450,7 @@ These costs assume constant-time key comparison and hashing. A string or composi
 
 The interpreter runs actors on a single thread and uses OCaml's garbage collector. Calls and loop steps count toward the current process's time slice, and a slice's end wakes the processes whose time has come, so a busy actor cannot starve the rest. Simulation uses a seeded scheduler and a simulated clock (D0081, D0083).
 
-Native actors run on a scheduler thread for each core, each process on a stack of its own that the runtime switches to, and an idle thread takes ready processes from a busy one's queue (D0107, D0111). Each actor owns its heap: a message moves when the sender owns it uniquely and is copied otherwise (D0108), but a String or Bytes of 64 bytes or more that the sender keeps is shared, with an atomic count (D0112). Calls that may block for long, such as name lookups, run on a separate pool of threads while their process parks (D0113). Planned for M18: blocking FFI calls on that pool.
+Native actors run on a scheduler thread for each core, each process on a stack of its own that the runtime switches to, and an idle thread takes ready processes from a busy one's queue (D0107, D0111). Each actor owns its heap: a message moves when the sender owns it uniquely and is copied otherwise (D0108), but a String or Bytes of 64 bytes or more that the sender keeps is shared, with an atomic count (D0112). Calls that may block for long, such as name lookups and C functions declared `blocking fn`, run on a separate pool of threads while their process parks (D0113, D0114). An actor that declares the `MainThread` protocol stays on the program's main thread, with its C calls, for libraries that must be called from one thread (D0115).
 
 ### Compilation
 
@@ -464,7 +464,7 @@ Source → parse → resolve → type-check → Core
 
 The [Phase 3 plan](../PLAN.md#scope-josh-settled-at-the-m13-gate) keeps the tree-walking interpreter for development, simulations and `Mori.eval`. Native code generation currently covers a subset of single-process programs. [E0108](errors/E0108.md) identifies unsupported operations. The native runtime uses C11 with GNU extensions (D0093).
 
-Built programs call C through `extern "C"` and `unsafe` (D0054, D0104), and `mori bindgen` writes the declarations from a header (D0106). `pub extern "C"` shares a block's functions with the modules that import it (D0109). The interpreter cannot call C, so a program that does runs only built. The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
+Built programs call C through `extern "C"` and `unsafe` (D0054, D0104), and `mori bindgen` writes the declarations from a header (D0106). `pub extern "C"` shares a block's functions with the modules that import it (D0109). A C function that may block, waiting on the network or a disk, is declared `blocking fn`, so that only its process waits for it (D0114), and an actor that declares `MainThread` makes its C calls on the main thread, as OpenGL and macOS windowing need (D0115). The interpreter cannot call C, so a program that does runs only built. The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
 
 ## Built for agents and humans
 

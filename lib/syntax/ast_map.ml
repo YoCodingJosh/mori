@@ -219,6 +219,7 @@ let fn_name m = function
 let fn_def m (f : fn_def) : fn_def =
   {
     f with
+    blocking = Option.map m.span f.blocking;
     fn_name = fn_name m f.fn_name;
     type_params = List.map (type_param m) f.type_params;
     params = List.map (param m) f.params;

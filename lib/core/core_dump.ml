@@ -103,15 +103,19 @@ let c_type (t : Ir.c_type) =
   | C_ptr -> "ptr"
   | C_void -> "void"
 
-(* A C function: its global, its library, and its C signature. *)
+(* A C function: its global, its library, whether it blocks, and its C signature. *)
 let extern (x : Ir.extern_fn) =
   S.to_string
     (tagged "extern"
-       [
-         atom ("@" ^ x.ext.gname);
-         atom (match x.library with Some l -> Printf.sprintf "%S" l | None -> "libc");
-         tagged "fn" (List.map (fun t -> atom (c_type t)) x.c_params @ [ atom (c_type x.c_result) ]);
-       ])
+       ([
+          atom ("@" ^ x.ext.gname);
+          atom (match x.library with Some l -> Printf.sprintf "%S" l | None -> "libc");
+        ]
+       @ (if x.blocking then [ atom "blocking" ] else [])
+       @ [
+           tagged "fn"
+             (List.map (fun t -> atom (c_type t)) x.c_params @ [ atom (c_type x.c_result) ]);
+         ]))
   ^ "\n"
 
 (** A program: its C functions and definitions, one S-expression each, then what running it does. *)

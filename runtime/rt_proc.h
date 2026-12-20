@@ -47,6 +47,7 @@ struct mori_proc {
   bool started;   /* its life has begun to run */
   bool inited;    /* its life has its state, so a fresh stack goes straight to its mail */
   bool idle;      /* between messages, so its stack holds nothing */
+  bool pinned;    /* an actor kept on the main thread, with its C calls (D0115) */
   /* Its stack, while its life has one: an actor between messages may lose it (rt_sched.c), and
      is given a fresh one when it next runs. */
   mori_stack *stack;

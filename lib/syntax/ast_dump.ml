@@ -233,6 +233,7 @@ let fn_def ~pub (f : fn_def) =
   tagged "fn"
     (pub_flag pub
     @ (if f.comptime then [ atom "comptime" ] else [])
+    @ (match f.blocking with Some _ -> [ atom "blocking" ] | None -> [])
     @ [ fn_name f.fn_name ]
     @ type_params f.type_params
     @ [ params f.params ]

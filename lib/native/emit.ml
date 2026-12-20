@@ -880,6 +880,44 @@ let of_c (t : Mori_core.Ir.c_type) r =
   | C_ptr -> Printf.sprintf "mori_c_address(%s)" r
   | C_void -> Ice.fail "Emit.of_c: a void result has no value"
 
+(* The wrapper of `blocking fn` [x] (D0114). The process converts the arguments, which are Mori
+   values, into a record of C values, and the result back from it; between the two the C call
+   runs on the blocking pool, which touches no Mori value. The record is on the heap, since the
+   process may stop waiting for the call before it returns, if its life ends. *)
+let blocking_wrapper b (x : Mori_core.Ir.extern_fn) ~wrapper ~symbol params =
+  let record = wrapper ^ "_call" in
+  let result =
+    match x.c_result with
+    | C_void -> []
+    | (C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr)
+      as t ->
+        [ ("result", t) ]
+  in
+  let fields = params @ result in
+  Printf.bprintf b "typedef struct {\n";
+  (match fields with [] -> Printf.bprintf b "  char none;\n" | _ :: _ -> ());
+  List.iter (fun (f, t) -> Printf.bprintf b "  %s %s;\n" (c_type t) f) fields;
+  Printf.bprintf b "} %s;\n" record;
+  let call =
+    Printf.sprintf "%s(%s)" symbol (String.concat ", " (List.map (fun (a, _) -> "c->" ^ a) params))
+  in
+  Printf.bprintf b "static void %s_run(void *data) {\n  %s *c = data;\n  (void)c;\n  %s;\n}\n"
+    wrapper record
+    (match result with [] -> call | _ :: _ -> "c->result = " ^ call);
+  Printf.bprintf b "static mv %s(%s) {\n  %s *c = mori_c_call_new(sizeof *c);\n" wrapper
+    (match params with
+    | [] -> "void"
+    | _ -> String.concat ", " (List.map (fun (a, _) -> "mv " ^ a) params))
+    record;
+  List.iter (fun (a, t) -> Printf.bprintf b "  c->%s = %s;\n" a (to_c t a)) params;
+  Printf.bprintf b "  mori_c_blocking(%s_run, c);\n" wrapper;
+  (match x.c_result with
+  | C_void -> Printf.bprintf b "  mori_c_call_free(c);\n  return MORI_UNIT;\n"
+  | C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr ->
+      Printf.bprintf b "  mv r = %s;\n  mori_c_call_free(c);\n  return r;\n"
+        (of_c x.c_result "c->result"));
+  Buffer.add_string b "}\n"
+
 (* C function [x]'s declaration, bound to its symbol, and the wrapper the program calls it
    through (Nir.c_wrapper), which takes and gives Mori values and borrows its arguments. *)
 let c_function b (x : Mori_core.Ir.extern_fn) =
@@ -887,20 +925,26 @@ let c_function b (x : Mori_core.Ir.extern_fn) =
   let symbol = wrapper ^ "_symbol" in
   let params = List.mapi (fun i t -> (Printf.sprintf "a%d" i, t)) x.c_params in
   let list f = match params with [] -> "void" | _ -> String.concat ", " (List.map f params) in
-  Printf.bprintf b "/* `%s`, from %s (D0054). */\n%s %s(%s) __asm__(MORI_C_SYMBOL(%s));\n" x.c_name
+  Printf.bprintf b "/* `%s`, from %s (D0054%s). */\n%s %s(%s) __asm__(MORI_C_SYMBOL(%s));\n"
+    x.c_name
     (match x.library with Some l -> Printf.sprintf "the library `%s`" l | None -> "the C library")
+    (if x.blocking then ", run on the blocking pool, D0114" else "")
     (c_type x.c_result) symbol
     (list (fun (_, t) -> c_type t))
     (c_string x.c_name);
-  let call =
-    Printf.sprintf "%s(%s)" symbol (String.concat ", " (List.map (fun (a, t) -> to_c t a) params))
-  in
-  Printf.bprintf b "static mv %s(%s) {\n" wrapper (list (fun (a, _) -> "mv " ^ a));
-  (match x.c_result with
-  | C_void -> Printf.bprintf b "  %s;\n  return MORI_UNIT;\n" call
-  | C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr ->
-      Printf.bprintf b "  return %s;\n" (of_c x.c_result call));
-  Buffer.add_string b "}\n"
+  if x.blocking then blocking_wrapper b x ~wrapper ~symbol params
+  else begin
+    let call =
+      Printf.sprintf "%s(%s)" symbol (String.concat ", " (List.map (fun (a, t) -> to_c t a) params))
+    in
+    Printf.bprintf b "static mv %s(%s) {\n" wrapper (list (fun (a, _) -> "mv " ^ a));
+    (match x.c_result with
+    | C_void -> Printf.bprintf b "  %s;\n  return MORI_UNIT;\n" call
+    | C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr
+      ->
+        Printf.bprintf b "  return %s;\n" (of_c x.c_result call));
+    Buffer.add_string b "}\n"
+  end
 
 let program ~file (p : Nir.program) =
   let ctx =

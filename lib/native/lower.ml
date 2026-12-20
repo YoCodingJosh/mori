@@ -842,8 +842,8 @@ let handler ctx ~index ~fn ~header ~args : Nir.fn =
     borrowed = [];
   }
 
-(* An actor's behavior (rt_proc.c): its name, whether it takes `down`, what starts it, then each
-   message and what handles it. *)
+(* An actor's behavior (rt_proc.c): its name, whether it takes `down`, whether it is kept on the
+   main thread, what starts it, then each message and what handles it. *)
 let behavior ctx ~index (a : Ir.actor) ~starts ~handles : Nir.fn =
   let bind name e k =
     let v = fresh ctx name in
@@ -863,8 +863,9 @@ let behavior ctx ~index (a : Ir.actor) ~starts ~handles : Nir.fn =
     body =
       bind "name" (Lit (String a.actor_name)) (fun name ->
           bind "takes_down" (Lit (Bool a.takes_down)) (fun down ->
-              bind "starts" (Fn_value starts) (fun start ->
-                  fields [ start; down; name ] (List.combine a.handlers handles))));
+              bind "main_thread" (Lit (Bool a.main_thread)) (fun main ->
+                  bind "starts" (Fn_value starts) (fun start ->
+                      fields [ start; main; down; name ] (List.combine a.handlers handles)))));
     returns = Boxed;
     borrowed = [];
   }

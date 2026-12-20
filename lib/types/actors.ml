@@ -227,6 +227,14 @@ let down (env : Env.t) (m : P.module_) (actor : item) (a : Def.t) =
                ~notes:[ sends ])
       | _ :: _, Some _ -> ())
 
+(* Whether protocol [q] an actor declares is `MainThread`. *)
+let is_main_thread (env : Env.t) (q : qualified) =
+  match Env.def_at env q.name.span with Some p -> Known.is p env.known.main_thread | None -> false
+
+(** Whether actor [a] declares `MainThread`, so a built program keeps it on the main thread (D0115).
+*)
+let main_thread (env : Env.t) (a : Def.t) = Hashtbl.mem env.main_thread a.id
+
 (** Checks every actor in [m]. *)
 let check (env : Env.t) (m : P.module_) =
   List.iter
@@ -235,6 +243,7 @@ let check (env : Env.t) (m : P.module_) =
           match Hashtbl.find_opt m.types actor_name.text with
           | Some a ->
               List.iter (protocols env m actor a) qs;
+              if List.exists (is_main_thread env) qs then Hashtbl.replace env.main_thread a.id ();
               down env m actor a
           | None -> ())
       | Top_item _ | Top_stmt _ -> ())

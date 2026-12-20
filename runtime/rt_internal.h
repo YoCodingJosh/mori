@@ -192,6 +192,8 @@ int mori_blocking(void (*run)(void *data), void (*discard)(void *data), void *da
 /* Whether a call is on the pool, which will wake its process when it returns: so the run is
    not stuck while every process waits. Needs the lock held. */
 bool mori_pool_busy(void);
+/* Whether the running process is an actor kept on the main thread (D0115). */
+bool mori_kept_on_main(void);
 
 /* {1 Sockets} (rt_poll.c)
 

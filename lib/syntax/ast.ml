@@ -181,6 +181,9 @@ type fn_name =
 
 type fn_def = {
   comptime : bool;
+  blocking : Span.t option;
+      (** [blocking fn] in an extern block: a C function that may block, so a built program runs it
+          on the blocking pool (D0114) *)
   fn_name : fn_name;
   type_params : type_param list;
   params : param list;

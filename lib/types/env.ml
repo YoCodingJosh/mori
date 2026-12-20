@@ -72,6 +72,9 @@ type t = {
   handlers : (int, Proto.handler list) Hashtbl.t;
       (** each actor's handlers and each protocol's messages, by the actor's or protocol's id *)
   headers : (int, Ty.t list) Hashtbl.t;  (** each actor's header parameters' types, by its id *)
+  main_thread : (int, unit) Hashtbl.t;
+      (** the actors that declare `MainThread`, by id, which a built program keeps on the main
+          thread (D0115) *)
   impls : (int, Proto.impl list) Hashtbl.t;  (** each protocol's implementations, by its id *)
   bounds : (int, Def.t list) Hashtbl.t;  (** the protocols each type parameter needs, by pid *)
   mutable wanted : Proto.wanted list;
@@ -113,6 +116,7 @@ let create prog =
     protos = Hashtbl.create 32;
     handlers = Hashtbl.create 16;
     headers = Hashtbl.create 16;
+    main_thread = Hashtbl.create 4;
     impls = Hashtbl.create 32;
     bounds = Hashtbl.create 32;
     wanted = [];

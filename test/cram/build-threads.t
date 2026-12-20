@@ -1,0 +1,201 @@
+Threads that run no process, and an actor that keeps to one (M18). A built program runs its
+processes on a scheduler thread for each core (D0111). A C function declared `blocking fn`
+runs on a thread of the blocking pool while only its process waits (D0114), and an actor that
+declares `MainThread` runs on the program's main thread, with its C calls, blocking ones
+included, while the others run on every core (D0115).
+
+`MainThread` is a protocol with no messages, so an actor declares it as it declares any
+other, and the interpreter, which runs every process on one thread, runs the program as it
+is.
+
+  $ cat > window.mori <<'MORI'
+  > actor Window: MainThread {
+  >   state frames: Int = 0
+  > 
+  >   on frame() -> Int {
+  >     frames += 1
+  >     frames
+  >   }
+  > }
+  > 
+  > let window = spawn Window()
+  > var last = 0
+  > for _ in 0..<100 {
+  >   last = window.frame()
+  > }
+  > print("#{last} frames")
+  > MORI
+  $ mori run window.mori
+  100 frames
+  $ mori build --check-leaks window.mori && ./window
+  100 frames
+
+A small C library checks which thread calls it: the one that ran its constructor, before
+`main`, is the main thread. It also notes each thread that calls `note_thread`, and naps.
+
+  $ cat > threadcheck.c <<'C'
+  > #include <pthread.h>
+  > #include <stdbool.h>
+  > #include <stdint.h>
+  > #include <unistd.h>
+  > 
+  > static pthread_t main_thread;
+  > static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  > static pthread_t seen[64];
+  > static int64_t seen_count;
+  > static int napping;
+  > 
+  > __attribute__((constructor)) static void remember(void) { main_thread = pthread_self(); }
+  > 
+  > bool on_main_thread(void) { return pthread_equal(pthread_self(), main_thread); }
+  > 
+  > void note_thread(void) {
+  >   pthread_mutex_lock(&lock);
+  >   bool known = false;
+  >   for (int64_t i = 0; i < seen_count; i++) known = known || pthread_equal(seen[i], pthread_self());
+  >   if (!known && seen_count < 64) seen[seen_count++] = pthread_self();
+  >   pthread_mutex_unlock(&lock);
+  > }
+  > 
+  > int64_t threads_noted(void) {
+  >   pthread_mutex_lock(&lock);
+  >   int64_t n = seen_count;
+  >   pthread_mutex_unlock(&lock);
+  >   return n;
+  > }
+  > 
+  > bool nap(long ms) {
+  >   __atomic_store_n(&napping, 1, __ATOMIC_SEQ_CST);
+  >   usleep((useconds_t)(ms * 1000));
+  >   __atomic_store_n(&napping, 0, __ATOMIC_SEQ_CST);
+  >   return on_main_thread();
+  > }
+  > 
+  > bool still_napping(void) { return __atomic_load_n(&napping, __ATOMIC_SEQ_CST) != 0; }
+  > C
+  $ ${CC:-cc} -c threadcheck.c -o threadcheck.o && ar rcs libthreadcheck.a threadcheck.o
+
+The M18 gate: every call from the window, which keeps to the main thread, comes from the main
+thread, while sixteen spinners run on the others, and on the main one between frames. A
+blocking call from the window runs on the main thread too, not on the pool. On one thread
+everything runs on the main one.
+
+  $ cat > window.mori <<'MORI'
+  > extern "C" from "threadcheck" {
+  >   fn on_main_thread() -> Bool
+  >   fn note_thread()
+  >   fn threads_noted() -> Int64
+  >   blocking fn nap(ms: CLong) -> Bool
+  > }
+  > 
+  > /// Draws frames: the library it calls must be called from the main thread.
+  > actor Window: MainThread {
+  >   state frames: Int = 0
+  >   state strays: Int = 0
+  > 
+  >   on frame() -> Int {
+  >     frames += 1
+  >     if !unsafe { on_main_thread() } {
+  >       strays += 1
+  >     }
+  >     frames
+  >   }
+  > 
+  >   on nap_here() -> Bool {
+  >     unsafe { nap(CLong.from(1)) }
+  >   }
+  > 
+  >   on report() -> String {
+  >     "#{frames} frames, #{strays} of them off the main thread"
+  >   }
+  > }
+  > 
+  > actor Spinner {
+  >   on spin(rounds rounds: Int) -> Int {
+  >     var total = 0
+  >     for i in 0..<rounds {
+  >       total += i % 7
+  >       if i % 50000 == 0 {
+  >         unsafe { note_thread() }
+  >       }
+  >     }
+  >     total
+  >   }
+  > }
+  > 
+  > let window = spawn Window()
+  > let spinners = (0..<16).map { _ -> spawn Spinner() }
+  > let work = spinners.map { async it.spin(rounds: 2000000) }
+  > for _ in 0..<500 {
+  >   window.frame()
+  > }
+  > print(window.report())
+  > print("a blocking call from the window naps on the main thread: #{window.nap_here()}")
+  > let totals = Task.await_all(work)
+  > print("#{totals.length()} spinners, on more than one thread: #{unsafe { threads_noted() } > 1}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks window.mori
+  $ MORI_THREADS=4 ./window
+  500 frames, 0 of them off the main thread
+  a blocking call from the window naps on the main thread: true
+  16 spinners, on more than one thread: true
+  $ ./window | head -2
+  500 frames, 0 of them off the main thread
+  a blocking call from the window naps on the main thread: true
+  $ MORI_THREADS=1 ./window
+  500 frames, 0 of them off the main thread
+  a blocking call from the window naps on the main thread: true
+  16 spinners, on more than one thread: false
+
+A blocking call parks only its process. On a single scheduler thread, the sleeper's nap runs
+on the pool, so the script goes on and the ticker answers while the nap lasts; the nap was
+not on the main thread. Declared without `blocking`, the nap would hold the only scheduler
+thread, and nothing would tick until it ended.
+
+  $ cat > pool.mori <<'MORI'
+  > extern "C" from "threadcheck" {
+  >   fn on_main_thread() -> Bool
+  >   blocking fn nap(ms: CLong) -> Bool
+  >   fn still_napping() -> Bool
+  > }
+  > 
+  > actor Sleeper {
+  >   on nap(for ms: Int) -> Bool {
+  >     unsafe { nap(CLong.from(ms)) }
+  >   }
+  > }
+  > 
+  > actor Ticker {
+  >   state ticks: Int = 0
+  > 
+  >   on tick() -> Int {
+  >     ticks += 1
+  >     ticks
+  >   }
+  > }
+  > 
+  > let sleeper = spawn Sleeper()
+  > let ticker = spawn Ticker()
+  > let napped = async sleeper.nap(for: 300)
+  > for _ in 0..<1000 {
+  >   break if unsafe { still_napping() }
+  >   env.clock.sleep(for: 1ms)
+  > }
+  > var during = 0
+  > for _ in 0..<5 {
+  >   if unsafe { still_napping() } {
+  >     during = ticker.tick()
+  >   }
+  > }
+  > print("ticked #{during} times while the nap ran")
+  > print("the nap ran on the main thread: #{napped.await()}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks pool.mori
+  $ MORI_THREADS=1 ./pool
+  ticked 5 times while the nap ran
+  the nap ran on the main thread: false
+  $ sed 's/  blocking fn nap/  fn nap/' pool.mori > held.mori
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks held.mori
+  $ MORI_THREADS=1 ./held
+  ticked 0 times while the nap ran
+  the nap ran on the main thread: true

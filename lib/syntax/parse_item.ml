@@ -79,8 +79,35 @@ let fn_name p =
 let misplaced_member p span message =
   P.report p (Diagnostic.error Codes.misplaced_member span message)
 
+(* `blocking` before `fn` marks a C function that may block (D0114). It is an ordinary name
+   anywhere else, as `from` is. *)
+let at_blocking p =
+  match ((P.peek p).kind, (P.peek_nth p 1).kind) with
+  | Lower "blocking", Keyword Fn -> true
+  | _ -> false
+
+(* At `blocking fn`: takes `blocking`, reporting it unless the function is C's. *)
+let blocking p ~in_extern =
+  let span = (P.advance p).span in
+  if not in_extern then begin
+    (* The fix removes the space after `blocking` too. *)
+    let removed = { span with stop = (P.peek p).span.start } in
+    P.report p
+      (Diagnostic.error Codes.misplaced_blocking span
+         "only a function in an `extern` block can be `blocking`"
+         ~label:"Mori runs this function itself"
+         ~notes:
+           [
+             "`blocking fn` marks a C function that may block, so a built program runs it on a \
+              thread of its own (D0114)";
+           ]
+         ~fixes:[ Diagnostic.fix "remove `blocking`" [ Diagnostic.replace removed "" ] ]);
+    None
+  end
+  else Some span
+
 (* At `fn`. *)
-let fn_def p ~comptime ~body:rule : fn_def option =
+let fn_def ?blocking p ~comptime ~body:rule : fn_def option =
   ignore (P.advance p);
   Option.map
     (fun fn_name ->
@@ -100,7 +127,7 @@ let fn_def p ~comptime ~body:rule : fn_def option =
             end
             else None
       in
-      { comptime; fn_name; type_params; params; result; fn_body })
+      { comptime; blocking; fn_name; type_params; params; result; fn_body })
     (fn_name p)
 
 (** {1 Members} *)
@@ -188,6 +215,11 @@ let member p ~container : member =
     match P.kind p with
     | Keyword Fn -> (
         match fn_def p ~comptime:false ~body:(fn_rule container) with
+        | Some f -> M_fn f
+        | None -> M_error)
+    | Lower "blocking" when at_blocking p -> (
+        let blocking = blocking p ~in_extern:(container = In_extern) in
+        match fn_def ?blocking p ~comptime:false ~body:(fn_rule container) with
         | Some f -> M_fn f
         | None -> M_error)
     | Keyword On -> handler p ~container start
@@ -440,8 +472,8 @@ let extern p : item_kind =
       in
       I_extern { abi; library; functions = members p ~container:In_extern }
 
-let fn_item p ~comptime : item_kind =
-  match fn_def p ~comptime ~body:Built_in with Some f -> I_fn f | None -> I_error
+let fn_item ?blocking p ~comptime : item_kind =
+  match fn_def ?blocking p ~comptime ~body:Built_in with Some f -> I_fn f | None -> I_error
 
 (* Whether the token [n] ahead starts an item, not counting `pub`. *)
 let item_keyword_at p n =
@@ -449,6 +481,7 @@ let item_keyword_at p n =
   | Keyword (Fn | Type | Opaque | Protocol | Impl | Extend | Actor | Test | Const | Extern) -> true
   | Keyword Comptime -> next_is p (n + 1) (Keyword Fn)
   | Keyword Derive -> ( match (P.peek_nth p (n + 1)).kind with Upper _ -> true | _ -> false)
+  | Lower "blocking" -> next_is p (n + 1) (Keyword Fn)
   | _ -> false
 
 (** Whether the tokens at the cursor start an item rather than a statement. *)
@@ -462,6 +495,9 @@ let item p : item =
   let item =
     match P.kind p with
     | Keyword Fn -> fn_item p ~comptime:false
+    | Lower "blocking" when at_blocking p ->
+        let blocking = blocking p ~in_extern:false in
+        fn_item ?blocking p ~comptime:false
     | Keyword Comptime ->
         ignore (P.advance p);
         if P.at_keyword p Fn then fn_item p ~comptime:true

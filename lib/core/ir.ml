@@ -111,6 +111,9 @@ type actor = {
   takes_down : bool;
       (** whether it handles `down` as the runtime sends it, so it can monitor (D0047). A helper
           function can call `monitor` for it, where the checker cannot tell, so the runtime asks *)
+  main_thread : bool;
+      (** whether it conforms to `MainThread`, so a built program keeps it on the main thread
+          (D0115) *)
 }
 
 type test_case = { test_name : string; example : bool; test_span : Span.t; test_body : expr }
@@ -138,6 +141,8 @@ type extern_fn = {
   library : string option;  (** the library `from` names, or [None] for C's own *)
   c_params : c_type list;
   c_result : c_type;
+  blocking : bool;
+      (** declared [blocking fn]: a built program runs it on the blocking pool (D0114) *)
   ext_span : Span.t;  (** its name in its `extern` block *)
 }
 (** A C function an `extern` block declares, which the program calls. *)
