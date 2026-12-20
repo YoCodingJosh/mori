@@ -572,6 +572,14 @@ This milestone builds the backend end to end for programs with one process that 
 
 **Gate:** rate-limiter, kv-store, job-queue and traffic-light give their `.out` built as run, and so do built versions of the cases in `run-actors.t` and `run-links.t`.
 
+**Done 2026-12-19.** CI passed on `7724047`, the sanitizer pass included. Josh approved D0107 and D0108 at the gate. Deviations and notes:
+- [build-corpus.t](test/cram/build-corpus.t) builds the four gate programs with leak checks. [build-actors.t](test/cram/build-actors.t) and [build-links.t](test/cram/build-links.t) build every case of `run-actors.t` and `run-links.t` with leak checks, and compare output, errors and exit status with `mori run`. build-actors.t adds `kept`, which moves and copies records, lists, maps, closures, numbers and a Task between actors.
+- D0107: each life of an actor gets a 256 MiB stack, reserved with `MAP_NORESERVE` above a guard page, and the main process stays on the 1 GiB thread stack. A process that waits switches straight to the next ready one. Only a program that spawns actors counts reductions, 2000 to a slice. On x86-64 such a program is compiled with `-fcf-protection=branch`, so the kernel never gives it a shadow stack. The arm64 switch and macOS are untested, since CI runs only on Ubuntu x86-64.
+- In both tiers, an actor that never waited kept a sleeping process asleep for good, against design.md's promise that a busy actor cannot starve the rest. A slice's end now wakes the processes whose time has come before it looks for a ready one, and in `mori run` it polls ready sockets too. The `starve` case covers it in both tiers.
+- D0108: a message, a reply, a spawn's header or a `down` moves the blocks the sender held alone and copies those it shares. A copy loses the sharing within a value, as Erlang's do. Tasks and capabilities cross as they are, and what a constant computes at run time is made static. A leak-checked build records each block's owner and fails a run whose process counts a block it does not own.
+- A crash abandons its handler's frames and leaks what only they held. Leak-checked builds excuse it, and such a run ends without AddressSanitizer's leak check. A supervisor restarting a child that keeps crashing would build up memory; unwinding the frames, or an arena for each life, is left for later.
+- Tasks and `ManualClock` are shared between processes, so M18 needs locks or atomic counts for them.
+
 ### M18 · The M:N scheduler and sockets
 
 - One scheduler thread per core, each with its own run queue, stealing work when idle. Blocking FFI calls and name lookups run on a separate pool, as BEAM's dirty schedulers do.
