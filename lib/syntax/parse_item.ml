@@ -161,10 +161,11 @@ let state p ~container start : member_kind =
             ("`state` belongs in an actor, not " ^ container_name container));
       M_state { state_name; annot; init }
 
-let misplaced_pub p span =
+(* [notes] add to the usual one where `pub` belongs nearby. *)
+let misplaced_pub ?(notes = []) p span =
   P.report p
     (Diagnostic.error Codes.misplaced_pub span "`pub` does not apply here"
-       ~notes:[ "`pub` marks items, and methods in an `extend` block" ]
+       ~notes:("`pub` marks items, and methods in an `extend` block" :: notes)
        ~fixes:[ Diagnostic.fix "remove `pub`" [ Diagnostic.replace span "" ] ])
 
 let member p ~container : member =
@@ -175,7 +176,10 @@ let member p ~container : member =
       let span = (P.advance p).span in
       (match container with
       | In_extend -> ()
-      | In_protocol | In_impl | In_derive | In_actor | In_extern -> misplaced_pub p span);
+      | In_extern ->
+          misplaced_pub p span
+            ~notes:[ "`pub extern \"C\" { ... }` makes each of a block's functions public (D0109)" ]
+      | In_protocol | In_impl | In_derive | In_actor -> misplaced_pub p span);
       Some span
     end
     else None

@@ -199,13 +199,13 @@ let item prog (m : P.module_) (i : item) : pending list =
   | I_const { const_owner = Some owner; const_name; _ } ->
       [ { owner; member = def ~site:const_name.span const_name.text Const } ]
   | I_extern { functions; _ } ->
+      (* `pub extern "C"` makes each of the block's functions public (D0109); the parser refuses
+         `pub` on one of them. *)
       List.iter
         (fun (member : member) ->
           match member.member with
           | M_fn ({ fn_name = Fn_plain n; _ } as f) ->
-              add_to prog m.values
-                (P.def prog m ~pub:(Option.is_some member.pub) ~site:n.span n.text
-                   (fn_kind f ~owner:None ~extern:true))
+              add_to prog m.values (def ~site:n.span n.text (fn_kind f ~owner:None ~extern:true))
           | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error ->
               ())
         functions;

@@ -2503,7 +2503,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0106 · `mori bindgen` writes what Mori can pass and lists the rest
 
-- **Status:** accepted; Josh approved it at the M16 gate. It settles M16's `mori bindgen header.h`.
+- **Status:** accepted; Josh approved it at the M16 gate. It settles M16's `mori bindgen
+  header.h`. D0109 settles the `pub extern` question it left open.
 - **Context:** The design says `mori bindgen header.h` writes the declarations, and PLAN.md
   that it writes the functions whose types it can map and lists those it skipped. Neither
   says how the header is read, which of its functions count, or what each C type becomes.
@@ -2625,3 +2626,26 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   atomic counts would cross as they are, as a Task does, and a Task and a `ManualClock` need
   locks or atomic counts once processes run on threads of their own. Every actor case in
   the cram tests, and kv-store, builds with leak checks.
+
+## D0109 · `pub extern "C"` makes its functions public
+
+- **Status:** accepted; Josh decided it after the M17 gate. It settles what D0106 left open.
+- **Context:** The grammar allows `pub` before any item, `extern` blocks included, and the
+  parser refuses it on a function inside one. Until now `pub extern "C" { ... }` parsed and
+  made nothing public, so a C function could be called only in the module that declares
+  it.
+- **Decision:**
+  - `pub extern "C"` makes each of the block's functions public, as `pub fn` does, so a
+    module that imports its module calls one as `cmath.abs(n)`. A block without `pub` keeps
+    its functions private. `pub` on one function inside a block stays E0035, whose note now
+    points to the block's.
+  - Everything D0054 and D0104 say of a C function holds through the module's name: a call
+    needs `unsafe`, the function is never a value (E0110, E0111), and the interpreter
+    refuses the call at its declaration (E0113). So a public C function runs only in
+    `mori build`'s binary, which links each library a module it imports names.
+  - `mori bindgen` still writes a plain `extern` block. Which functions a module shares is
+    the author's choice, made by writing `pub`.
+- **Consequences:** A module can bind a C library once and share it, as a raylib binding
+  for M19 would, instead of every module declaring the functions it calls. The idiom of a
+  small safe function around each `unsafe` call still keeps the C function's rules in one
+  module, and a public block hands those rules to every caller.

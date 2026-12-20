@@ -464,7 +464,7 @@ Source → parse → resolve → type-check → Core
 
 The [Phase 3 plan](../PLAN.md#scope-josh-settled-at-the-m13-gate) keeps the tree-walking interpreter for development, simulations and `Mori.eval`. Native code generation currently covers a subset of single-process programs. [E0108](errors/E0108.md) identifies unsupported operations. The native runtime uses C11 with GNU extensions (D0093).
 
-Built programs call C through `extern "C"` and `unsafe` (D0054, D0104), and `mori bindgen` writes the declarations from a header (D0106). The interpreter cannot call C, so a program that does runs only built. The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
+Built programs call C through `extern "C"` and `unsafe` (D0054, D0104), and `mori bindgen` writes the declarations from a header (D0106). `pub extern "C"` shares a block's functions with the modules that import it (D0109). The interpreter cannot call C, so a program that does runs only built. The [web playground](../PLAN.md#web-playground) will run the interpreter in the browser independently of the planned WASM compilation target.
 
 ## Built for agents and humans
 

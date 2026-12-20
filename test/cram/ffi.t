@@ -120,6 +120,71 @@ function as a value is one even inside `unsafe`, and so is passing it to another
                 "end": { "offset": 67, "line": 4, "column": 27 }
               "replacement": " }"
 
+`pub extern "C"` makes each of the block's functions public (D0109). A call through the
+module's name needs `unsafe` as a local call does, and the function is no value there
+either. A function of a block without `pub` stays private, and `pub` on one function is an
+error whose note points to the block's.
+
+  $ mkdir lib
+  $ cat > lib/cmath.mori <<'MORI'
+  > module Cmath
+  > 
+  > pub extern "C" {
+  >   fn abs(n: CInt) -> CInt
+  > }
+  > 
+  > extern "C" {
+  >   fn labs(n: CLong) -> CLong
+  > }
+  > MORI
+  $ cat > outside.mori <<'MORI'
+  > import lib/cmath
+  > let n = cmath.abs(CInt.from(-3)).to_int()
+  > let f = unsafe { cmath.abs }
+  > let fine = unsafe { cmath.abs(CInt.from(-3)) }.to_int()
+  > MORI
+  $ mori check outside.mori
+  error[E0110]: calling the C function `abs` needs `unsafe`
+   --> outside.mori:2:15
+    |
+  2 | let n = cmath.abs(CInt.from(-3)).to_int()
+    |               ^^^ called outside `unsafe`
+    = note: C code can break any rule Mori keeps, so each call of it is marked (D0054)
+    = note: the usual shape is a small safe function around the `unsafe` block, which keeps the C function's rules so its callers need not
+    = help: call it inside `unsafe`
+  
+  error[E0111]: `abs` is a C function, so it can only be called
+   --> outside.mori:3:24
+    |
+  3 | let f = unsafe { cmath.abs }
+    |                        ^^^ used as a value
+    = note: a function value could carry it out of `unsafe` and be called anywhere (D0054)
+    = note: pass a Mori function that calls `abs` instead
+  
+  [1]
+  $ printf 'import lib/cmath\nlet n = unsafe { cmath.labs(CLong.from(-4)) }\n' > private.mori
+  $ mori check private.mori
+  error[E0045]: `labs` is private to `lib/cmath`
+   --> private.mori:2:24
+    |
+  2 | let n = unsafe { cmath.labs(CLong.from(-4)) }
+    |                        ^^^^
+    = note: only `pub` names can be used outside `lib/cmath`
+  
+  [1]
+  $ printf 'extern "C" {\n  pub fn abs(n: CInt) -> CInt\n}\n' > one.mori
+  $ mori check one.mori
+  error[E0035]: `pub` does not apply here
+   --> one.mori:2:3
+    |
+  2 |   pub fn abs(n: CInt) -> CInt
+    |   ^^^
+    = note: `pub` marks items, and methods in an `extend` block
+    = note: `pub extern "C" { ... }` makes each of a block's functions public (D0109)
+    = help: remove `pub`
+  
+  [1]
+
 The interpreter refuses each C function the code it runs would call, at its declaration:
 `mori run`, `mori test`, comptime code and `Mori.eval`, which rejects a plugin that calls C
 whatever it was granted. `mori check` runs nothing, so it has nothing to report.

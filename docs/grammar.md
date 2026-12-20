@@ -212,7 +212,8 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
   namespace is a function or a constant, not both (D0070).
 - `extern "C" from "z" { ... }` declares C functions without bodies, found in the library
   `libz`. `from` is not a keyword: it means this only between the ABI string and the `{`.
-  Calling an extern function needs `unsafe` (D0054).
+  Calling an extern function needs `unsafe` (D0054). `pub extern` makes each of the block's
+  functions public (D0109).
 - A parameter list too long for one line puts each parameter on its own line, with a
   trailing comma, as bank-transfer's `transfer` does.
 - `opaque type T = R` declares a one-constructor type whose constructor is visible only in

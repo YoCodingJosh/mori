@@ -57,6 +57,12 @@ and callee_type (ctx : Ctx.t) ?whole (callee : expr) =
       let t = Ctx.name ctx callee.span in
       Env.record ctx.env callee.span callee.id t;
       t
+  (* [cmath.abs(n)]: a C function another module's `pub extern` block declares (D0109). *)
+  | E_field { field; optional = false; _ } when Externs.is_one ctx.env field.span ->
+      Externs.called ctx field.span ~whole;
+      let t = Ctx.name ctx field.span in
+      Env.record ctx.env callee.span callee.id t;
+      t
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _

@@ -321,7 +321,9 @@ and block ctx (b : block) ~expected : Ty.t =
    bound, or else a record's field. *)
 and field_of ctx target (field : name) =
   match Env.def_at ctx.env field.span with
-  | Some d -> value_of ctx d ~span:field.span
+  | Some d ->
+      Externs.as_value ctx field.span;
+      value_of ctx d ~span:field.span
   | None -> Records.read ctx (infer ctx target) field
 
 let walk = { Ctx.infer; check; block; name }

@@ -108,3 +108,42 @@ returns can be passed back to C, and a C result past `Int`'s largest crashes at
   static mv mori_cN_sum(mv a0, mv a1) {
     return mori_c_size(mori_cN_sum_symbol(mori_c_pointer(a0), (size_t)mori_c_integer(a1)));
 
+
+A module's `pub extern "C"` block gives its functions to the modules that import it
+(D0109). The program links each library a module it imports names, here `demo`. `mori run`
+refuses the call at its declaration, in the module that declares it.
+
+  $ mkdir lib
+  $ cat > lib/demo.mori <<'MORI'
+  > module Demo
+  > 
+  > pub extern "C" from "demo" {
+  >   fn is_even(n: Int64) -> Bool
+  >   fn half(x: Float) -> Float
+  > }
+  > MORI
+  $ cat > imported.mori <<'MORI'
+  > import lib/demo
+  > 
+  > unsafe { print("#{demo.is_even(10)} #{demo.half(5.0)}") }
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks imported.mori && ./imported
+  true 2.5
+  $ mori run imported.mori
+  error[E0113]: `mori run` cannot call the C function `is_even`
+   --> lib/demo.mori:4:6
+    |
+  4 |   fn is_even(n: Int64) -> Bool
+    |      ^^^^^^^ a C function
+    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
+    = note: build it with `mori build imported.mori`, then run the binary
+  
+  error[E0113]: `mori run` cannot call the C function `half`
+   --> lib/demo.mori:5:6
+    |
+  5 |   fn half(x: Float) -> Float
+    |      ^^^^ a C function
+    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
+    = note: build it with `mori build imported.mori`, then run the binary
+  
+  [1]
