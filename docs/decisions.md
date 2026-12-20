@@ -2681,7 +2681,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     cross as they are. A `Server` is static, as a `Ref` is, so it crosses as it is.
   - A program that opens a socket ignores SIGPIPE, so writing to a client that has gone
     fails that write rather than ending the program.
-  - Looking a host up still blocks every process (D0092).
+  - Looking a host up parks only its process: the lookup runs on the blocking pool (D0113).
+    In the interpreter it still blocks every process (D0092).
 - **Consequences:** url-shortener and http-retry give their `.out` built, with leak checks
   on, and build-http.t builds every case of run-http.t but the plugin and the simulated
   run, which need `Mori.eval` and `simulate`. A `Server`'s record is never freed, a few
@@ -2778,3 +2779,30 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   the list or record around it is still copied, so a list of many short strings costs what
   it did. build-stress.t's payload is shared by 100,000 relays across eight threads under
   ThreadSanitizer.
+
+## D0113 · Blocking calls run on a pool of their own
+
+- **Status:** proposed at the M18 gate. It settles M18's "blocking FFI calls and name lookups
+  run on a separate pool" for name lookups. Which C functions a program sends there is a
+  question of the language's surface, left for Josh to decide.
+- **Context:** A C call blocks the thread it runs on. On a scheduler thread (D0111), a call
+  that waits on the network, as `getaddrinfo` does, holds up every process queued behind
+  it. BEAM runs such calls on dirty schedulers, threads apart from the ones that run
+  processes.
+- **Decision:**
+  - A built program has a pool of threads apart from its schedulers. A call made there
+    parks its process, as a socket wait does, and a pool thread runs it. When it returns,
+    the process is ready again, on a scheduler thread. The pool starts a thread whenever a
+    call comes and every pool thread is busy, up to 64, and an idle one waits for the next
+    call.
+  - A pool thread runs plain C only: it never touches a Mori value or runs a process, so a
+    thread stopping the others before a cascade (D0111) never waits for it.
+  - std/http's client looks a host up on the pool. A request's timeout covers the lookup:
+    one that has not returned by then fails the request with `TimedOut`, and what it finds
+    is freed when it comes.
+  - A run whose processes all wait is not stuck while a call is on the pool, since the
+    call will wake its process.
+- **Consequences:** A slow lookup parks only its process. A call costs two handoffs between
+  threads, some microseconds, which a lookup dwarfs. A call whose process stopped waiting
+  runs until it returns, since C cannot be stopped midway. build-http.t looks `localhost` up
+  on the pool on one thread and on four, under AddressSanitizer and ThreadSanitizer too.

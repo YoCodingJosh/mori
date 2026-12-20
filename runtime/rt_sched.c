@@ -774,6 +774,8 @@ void mori_wait_begin(mori_wait *w) {
   w->outcome = MORI_WAITING;
 }
 
+bool mori_wait_alive(const mori_wait *w) { return w->p->gen == w->gen; }
+
 void mori_wait_settle(mori_wait *w, int outcome) {
   if (w->outcome != MORI_WAITING || w->p->gen != w->gen) return;
   w->outcome = outcome;
@@ -790,6 +792,24 @@ int mori_wait_park(mori_wait *w, int64_t deadline) {
   while (w->outcome == MORI_WAITING) mori_suspend();
   if (id != 0) mori_timer_cancel(id);
   return w->outcome;
+}
+
+/* {1 Threads that run no process}
+
+   A thread of the blocking pool (rt_pool.c) takes the lock as itself: it has no process's
+   record to keep, and never runs Mori code, so a thread stopping the others need not wait
+   for it. The process it readies goes to the first thread's queue, for a resting thread to
+   take. */
+
+void mori_lock_outside(void) { pthread_mutex_lock(&sched.lock); }
+
+void mori_unlock_outside(void) { pthread_mutex_unlock(&sched.lock); }
+
+void mori_wait_settle_outside(mori_wait *w, int outcome) {
+  if (w->outcome != MORI_WAITING || w->p->gen != w->gen) return;
+  w->outcome = outcome;
+  push_ready(sched.workers[0], w->p, w->gen);
+  if (sched.resting > 0) wake_one();
 }
 
 /* {1 Home}
@@ -825,7 +845,7 @@ static void rest(mori_worker *w) {
     return;
   }
   if (sched.keeper == NULL && !sockets && sched.timers == NULL && sched.resting + 1 == sched.count &&
-      !any_ready()) {
+      !any_ready() && !mori_pool_busy()) {
     if (mori_main_stuck()) {
       mori_ready(sched.main, sched.main->gen);
       return;

@@ -10,7 +10,8 @@
    A client is the `Net` it was made from. Its request runs in the caller's process, which
    parks while others run, and fails with `NotAllowed` before anything is sent to a host the
    `Net` does not reach. A timeout covers the whole exchange, from looking up the host to the
-   last byte of the answer. Looking a host up blocks every process until it returns (D0092). */
+   last byte of the answer. Looking a host up parks only its process: the lookup runs on the
+   blocking pool (D0113). */
 
 #define _GNU_SOURCE /* vasprintf */
 #include "prims.h"
@@ -578,14 +579,51 @@ static int receive(mori_socket *s, mori_buffer *in, int64_t deadline, char **why
   }
 }
 
+/* A host's addresses, looked up on the blocking pool, since a lookup may wait seconds for the
+   network (D0113). */
+typedef struct {
+  char *host, service[8];
+  struct addrinfo *list;
+  int status;
+} lookup;
+
+static void look_up(void *data) {
+  lookup *l = data;
+  struct addrinfo hints = {0};
+  hints.ai_socktype = SOCK_STREAM;
+  l->status = getaddrinfo(l->host, l->service, &hints, &l->list);
+}
+
+static void forget_lookup(void *data) {
+  lookup *l = data;
+  if (l->list != NULL) freeaddrinfo(l->list);
+  free(l->host);
+}
+
+static int find_host(const char *host, int port, int64_t deadline, struct addrinfo **list) {
+  lookup *l = calloc(1, sizeof *l);
+  if (l == NULL) mori_crash(NULL, "out of memory");
+  l->host = format("%s", host);
+  snprintf(l->service, sizeof l->service, "%d", port);
+  bool took = mori_lock_once();
+  int outcome = mori_blocking(look_up, forget_lookup, l, deadline);
+  mori_unlock_if(took);
+  if (outcome == MORI_TIMED_OUT) return TIMED_OUT;
+  int result = l->status == 0 && l->list != NULL ? SENT : FAILED;
+  if (result == SENT) *list = l->list;
+  else if (l->list != NULL) freeaddrinfo(l->list);
+  free(l->host);
+  free(l);
+  return result;
+}
+
 /* Connects to the first of `host`'s addresses that answers on `port`, with a socket the
    running process holds. */
 static int connect_to(const char *host, int port, int64_t deadline, mori_socket **out, char **why) {
-  char service[8];
-  snprintf(service, sizeof service, "%d", port);
-  struct addrinfo hints = {0}, *list = NULL;
-  hints.ai_socktype = SOCK_STREAM;
-  if (getaddrinfo(host, service, &hints, &list) != 0 || list == NULL) {
+  struct addrinfo *list = NULL;
+  int found = find_host(host, port, deadline, &list);
+  if (found == TIMED_OUT) return TIMED_OUT;
+  if (found == FAILED) {
     *why = format("could not find the host %s", host);
     return FAILED;
   }

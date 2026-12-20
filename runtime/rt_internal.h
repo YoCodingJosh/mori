@@ -168,9 +168,30 @@ typedef struct mori_wait {
 void mori_wait_begin(mori_wait *w);
 /* Settles `w`, waking its process, unless it is settled already or its life is over. */
 void mori_wait_settle(mori_wait *w, int outcome);
+/* Whether the life that waits on `w` goes on. */
+bool mori_wait_alive(const mori_wait *w);
 /* Parks until `w` is settled, or until the run's clock reaches `deadline`, when that is not
    negative; says which. */
 int mori_wait_park(mori_wait *w, int64_t deadline);
+
+/* For a thread that runs no process, a pool thread: the runtime's lock, and mori_wait_settle
+   with it held. */
+void mori_lock_outside(void);
+void mori_unlock_outside(void);
+void mori_wait_settle_outside(mori_wait *w, int outcome);
+
+/* {1 The blocking pool} (rt_pool.c)
+
+   Runs `run(data)` on a thread of the pool while the running process parks, until it returns
+   or the run's clock reaches `deadline`, when that is not negative, and says which. `data` is
+   malloc'd, and `run` touches no Mori value and takes none of the runtime's locks. Once the
+   call is MORI_READY, `data` is the caller's again; once it is MORI_TIMED_OUT, the pool keeps
+   it, and when `run` returns calls `discard(data)` and frees it. Needs the lock held. */
+int mori_blocking(void (*run)(void *data), void (*discard)(void *data), void *data,
+                  int64_t deadline);
+/* Whether a call is on the pool, which will wake its process when it returns: so the run is
+   not stuck while every process waits. Needs the lock held. */
+bool mori_pool_busy(void);
 
 /* {1 Sockets} (rt_poll.c)
 
