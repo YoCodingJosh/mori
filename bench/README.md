@@ -107,40 +107,49 @@ thread has work.
 
 `compare.py` runs the built programs on one scheduler thread (`MORI_THREADS=1`, Go's
 `GOMAXPROCS=1`) and on all 32. Wall-clock seconds, the best of three, on the machine and
-build above; each run passes a million messages. Runs on one thread vary: a third or so of
-the first row's built runs took 0.16 s rather than 0.11.
+build above, with the scheduler as it is after M18 (D0116, D0117); each run passes a
+million messages. Runs on one thread vary: a few of the first row's built runs took 0.13 s
+rather than 0.09.
 
 | Actors  | Tokens | Hops each | `mori run` | Built, 1 thread | Built, 32 | Go, 1 thread | Go, 32 |
 | ------: | -----: | --------: | ---------: | --------------: | --------: | -----------: | -----: |
-|   1,000 |      1 | 1,000,000 |      0.320 |           0.110 |     1.304 |        0.121 |  0.101 |
-|   1,000 |    100 |    10,000 |      0.459 |           0.111 |     1.209 |        0.114 |  0.036 |
-| 100,000 |  1,000 |     1,000 |      2.099 |           0.679 |     1.170 |        0.436 |  0.126 |
+|   1,000 |      1 | 1,000,000 |      0.332 |           0.095 |     0.092 |        0.124 |  0.108 |
+|   1,000 |    100 |    10,000 |      0.456 |           0.096 |     0.037 |        0.118 |  0.035 |
+| 100,000 |  1,000 |     1,000 |      2.188 |           0.754 |     0.671 |        0.432 |  0.121 |
 
-The last row includes spawning the relays. At its peak it held 70 MiB built, against 277
+The last row includes spawning the relays. At its peak it held 75 MiB built, against 277
 MiB for Go's goroutines and 296 MiB for `mori run`.
 
-On one thread a built program passes messages as fast as Go: a cast parks nothing, and
-the receiver runs when the sender's slice ends or it waits. On more threads it gets
-slower, even with one token, where only one relay can run at a time. The best of ten, on
-1,000 relays:
+On 1,000 relays a built program passes messages as fast as Go, on one thread or many. The
+best of ten:
 
 | Threads | 1 token, built | 1 token, Go | 100 tokens, built | 100 tokens, Go |
 | ------: | -------------: | ----------: | ----------------: | -------------: |
-|       1 |          0.112 |       0.122 |             0.111 |          0.112 |
-|       2 |          0.326 |       0.102 |             0.128 |          0.081 |
-|       4 |          0.818 |       0.105 |             0.175 |          0.054 |
-|       8 |          1.151 |       0.103 |             0.266 |          0.038 |
-|      16 |          1.207 |       0.103 |             0.723 |          0.036 |
-|      32 |          1.283 |       0.103 |             1.192 |          0.034 |
+|       1 |          0.091 |       0.123 |             0.091 |          0.112 |
+|       2 |          0.091 |       0.103 |             0.037 |          0.083 |
+|       4 |          0.090 |       0.103 |             0.035 |          0.053 |
+|       8 |          0.089 |       0.103 |             0.033 |          0.040 |
+|      16 |          0.090 |       0.104 |             0.036 |          0.039 |
+|      32 |          0.090 |       0.104 |             0.032 |          0.034 |
 
-- **A cast wakes a resting thread for the process it readies** (D0111), which then takes
-  that process from the sender's queue. So the token moves to another thread at nearly
-  every hop: on four threads its million hops put a thread to sleep, and woke one, 1.1
-  million times, and on 32 threads 2.2 million, where Go's whole run on 32 threads did so
-  3,806 times. Go runs a goroutine that the running one made ready next on the same thread,
-  and wakes another thread only for work to spare.
-- **Every thread takes the one runtime lock** to ready, take or steal a process, so with
-  many tokens the threads queue for it rather than run relays.
+At M18's gate both built columns grew with the threads, to 1.28 s for one token on 32 and
+1.19 s for 100. Two changes to the scheduler made them flat:
+
+- **A process made ready stays on the thread that readied it** (D0116). At M18 a cast woke
+  a resting thread, which took the process from the sender's queue, so the token moved to
+  another thread at nearly every hop: on 32 threads its million hops put a thread to
+  sleep, and woke one, 2.2 million times, where Go's run did so 3,806 times. Now, as in
+  Go, another thread is woken only for work to spare, and one at a time.
+- **A cast and a wait for the next message take no global lock** (D0117). A mailbox and
+  each thread's queue have locks of their own, held for a few instructions, and a switch
+  carries the runtime's lock only when the process leaving holds it. With one lock for
+  every hop, the threads took turns: 1,000 tokens around 8,000 actors took 0.56 s on 32
+  threads, and now take 0.12 s. Go takes 0.02.
+- **Many actors still cost more than goroutines.** The last row spawns its 100,000 relays
+  one after another, each under the runtime's lock, which takes 0.25 s on 32 threads
+  against Go's 0.10. Past 8,192 mapped stacks, a relay a token reaches takes an idle one's
+  stack under that lock, and every hop switches to a stack whose memory is cold: 8,000
+  actors take 0.50 s on one thread, where Go takes 0.12.
 
 ## Interpreter results at M7 and after tuning
 
