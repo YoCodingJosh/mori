@@ -10,6 +10,17 @@ working. With one outer iteration, `loops` adds no random offset.
   times: 12
   min_distance: 3
 
+`ring` casts tokens around a ring of actors. With more tokens than actors, several wait in
+one relay's mailbox.
+
+  $ mori run ring.mori 10 3 20
+  3 tokens made 60 hops around 10 actors
+  $ mori run ring.mori 3 10 20
+  10 tokens made 200 hops around 3 actors
+  $ mori run ring.mori 3 1
+  error: give the number of actors, tokens and hops
+  [1]
+
 The runtime's own benchmarks print what they did, never how long it took.
 
   $ mori run slices.mori 128 10

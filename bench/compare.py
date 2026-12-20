@@ -1,6 +1,7 @@
-"""Check the CPU benchmarks, or time them with the legacy word list."""
+"""Check the CPU and messaging benchmarks, or time them with the legacy word list."""
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -11,21 +12,39 @@ BENCH = Path(__file__).resolve().parent
 MORI = BENCH.parent / "_build/default/bin/main.exe"
 
 
-def programs(name, out):
-    source = BENCH / f"{name}.mori"
+def build(name, out):
+    """Builds the Mori and Go versions of a benchmark, returning their paths."""
     native = out / name
-    c = out / f"{name}-c"
     go = out / f"{name}-go"
-    subprocess.run([MORI, "build", source, "-o", native], check=True)
-    subprocess.run(["cc", "-O2", "-o", c, BENCH / "c" / f"{name}.c"], check=True)
+    subprocess.run([MORI, "build", BENCH / f"{name}.mori", "-o", native], check=True)
     subprocess.run(["go", "build", "-o", go, BENCH / "go" / name / "main.go"], check=True)
+    return native, go
+
+
+def programs(name, out):
+    """Each column's command and the environment it adds, for a CPU benchmark."""
+    native, go = build(name, out)
+    c = out / f"{name}-c"
+    subprocess.run(["cc", "-O2", "-o", c, BENCH / "c" / f"{name}.c"], check=True)
     return {
-        "mori run": [MORI, "run", source],
-        "Python": [sys.executable, BENCH / "python" / f"{name}.py"],
-        "Ruby": ["ruby", BENCH / "ruby" / f"{name}.rb"],
-        "mori build": [native],
-        "C": [c],
-        "Go": [go],
+        "mori run": ([MORI, "run", BENCH / f"{name}.mori"], {}),
+        "Python": ([sys.executable, BENCH / "python" / f"{name}.py"], {}),
+        "Ruby": (["ruby", BENCH / "ruby" / f"{name}.rb"], {}),
+        "mori build": ([native], {}),
+        "C": ([c], {}),
+        "Go": ([go], {}),
+    }
+
+
+def messaging(out):
+    """The ring's columns: built Mori and Go each on one thread, then on every core."""
+    native, go = build("ring", out)
+    return {
+        "mori run": ([MORI, "run", BENCH / "ring.mori"], {}),
+        "built, 1": ([native], {"MORI_THREADS": "1"}),
+        "built, all": ([native], {}),
+        "Go, 1": ([go], {"GOMAXPROCS": "1"}),
+        "Go, all": ([go], {}),
     }
 
 
@@ -47,19 +66,29 @@ def cases(words):
     yield "levenshtein", words, "times: 7656\nmin_distance: 7"
 
 
-def measure(command, args, expected, runs):
+def ring_cases(timed):
+    """Actors, tokens and hops: one token's latency, then many tokens' throughput."""
+    sizes = [(1_000, 1, 1_000_000), (1_000, 100, 10_000), (100_000, 1_000, 1_000)]
+    for actors, tokens, hops in sizes if timed else [(10, 3, 20), (3, 10, 20)]:
+        expected = f"{tokens} tokens made {tokens * hops} hops around {actors} actors"
+        yield [str(actors), str(tokens), str(hops)], expected
+
+
+def measure(program, args, expected, runs):
+    command, extra = program
+    env = {**os.environ, **extra}
     best = float("inf")
     for _ in range(runs):
         start = time.perf_counter()
-        output = subprocess.check_output(command + args, text=True).strip()
+        output = subprocess.check_output(command + args, text=True, env=env).strip()
         best = min(best, time.perf_counter() - start)
         if isinstance(expected, range):
             valid = output.isdecimal() and int(output) in expected
         else:
             valid = output == expected
         if not valid:
-            program = " ".join(map(str, command))
-            sys.exit(f"{program}: expected {expected!r}, got {output!r}")
+            shown = " ".join(map(str, command))
+            sys.exit(f"{shown}: expected {expected!r}, got {output!r}")
     return best
 
 
@@ -90,8 +119,18 @@ def main():
             if words:
                 label = f"{len(inputs)} words" if name == "levenshtein" else " ".join(inputs)
                 print_row(f"{name} {label}", (f"{t:.4f}" for t in results))
+        ring = messaging(Path(tmp))
+        if words:
+            print()
+            print_row("Messaging (s)", ring)
+        for inputs, expected in ring_cases(bool(words)):
+            results = [
+                measure(program, inputs, expected, 3 if words else 1) for program in ring.values()
+            ]
+            if words:
+                print_row(f"ring {' '.join(inputs)}", (f"{t:.4f}" for t in results))
         if not words:
-            print("All CPU benchmark checks passed.")
+            print("All benchmark checks passed.")
 
 
 if __name__ == "__main__":

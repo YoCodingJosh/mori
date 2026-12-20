@@ -3,8 +3,9 @@
 The three CPU benchmarks follow the original ("legacy") programs in
 [bddicken/languages](https://github.com/bddicken/languages). Each reads command-line
 arguments and prints its result. The [language comparison](#comparing-languages) runs
-both Mori modes, Ruby, Python, Go and C on the same inputs. Six more benchmarks
-measure [the runtime's own work](#the-runtimes-own-work).
+both Mori modes, Ruby, Python, Go and C on the same inputs. A
+[messaging benchmark](#messaging) passes tokens around a ring of actors, in Mori and in Go.
+Six more benchmarks measure [the runtime's own work](#the-runtimes-own-work).
 The [macOS results](#macos-on-apple-silicon) cover both groups.
 
 - `fibonacci.mori N`: the sum of `fibonacci(i)` for `1 <= i < N`, by naive recursion.
@@ -26,17 +27,18 @@ dune build --profile release
 ./_build/default/bin/main.exe run bench/loops.mori 40 1000 10000
 ./_build/default/bin/main.exe run bench/levenshtein.mori $(tr -s '[:space:]' '\n' < input.txt | head -n 60)
 ./_build/default/bin/main.exe run bench/levenshtein.mori $(cat input.txt)
+./_build/default/bin/main.exe run bench/ring.mori 1000 100 10000
 ```
 
 ## Comparing languages
 
-From the repository root, run the small checks or pass the 88-word file to time all
-six inputs. The comparison uses `cc`, Python 3, Ruby 2.6+ and Go 1.21+. Only the
-comparison needs Ruby, Go and Python.
+From the repository root, run the small checks or pass the 88-word file to time the six
+CPU inputs and the ring's three. The comparison uses `cc`, Python 3, Ruby 2.6+ and Go
+1.21+. Only the comparison needs Ruby, Go and Python.
 
 ```sh
 dune build --profile release
-python3 bench/compare.py             # check outputs in all six columns
+python3 bench/compare.py             # check outputs in every column
 python3 bench/compare.py input.txt   # time each input three times
 ```
 
@@ -59,31 +61,86 @@ the loop sizes above and swap two rows in `levenshtein` as the [C version](c/lev
 does. The earlier Python runs below copied a row element by element. The word list
 is ASCII, so comparing bytes in C gives the same distances as comparing characters.
 
-Wall-clock seconds, best of three, on a Ryzen AI MAX+ 395 running x86-64 Linux.
-Mori at `85349bf` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1 compiled
-Mori's output at `-O3` and the C programs at `-O2`. The other columns used CPython
-3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11.
+Wall-clock seconds, best of three, on a Ryzen AI MAX+ 395 (32 threads) running x86-64
+Linux. Mori at `eae4a16` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1
+compiled Mori's output at `-O3` and the C programs at `-O2`. The other columns used
+CPython 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11.
 
 | Benchmark   | Input               | `mori run` | Python |   Ruby | `mori build` |      C |     Go |
 | ----------- | ------------------- | ---------: | -----: | -----: | -----------: | -----: | -----: |
-| fibonacci   | 37                  |       2.03 |   2.67 |   2.23 |       0.0725 | 0.0379 | 0.1265 |
-| loops       | 40, 100 × 100,000   |      0.441 |  0.301 |  0.404 |       0.0171 | 0.0164 | 0.0158 |
-| loops       | 40, 1,000 × 10,000  |      0.453 |  0.302 |  0.406 |       0.0158 | 0.0144 | 0.0166 |
-| loops       | 40, 10,000 × 1,000  |      0.555 |  0.282 |  0.403 |       0.0159 | 0.0151 | 0.0152 |
-| levenshtein | First 60 words      |      0.660 |  0.457 |  0.646 |       0.0169 | 0.0066 | 0.0127 |
-| levenshtein | All 88 words        |      45.23 |  41.14 |  35.96 |        0.764 |  0.364 |  0.635 |
+| fibonacci   | 37                  |       1.98 |   2.69 |   2.11 |       0.0808 | 0.0376 | 0.1289 |
+| loops       | 40, 100 × 100,000   |      0.443 |  0.294 |  0.392 |       0.0175 | 0.0145 | 0.0153 |
+| loops       | 40, 1,000 × 10,000  |      0.438 |  0.293 |  0.390 |       0.0166 | 0.0153 | 0.0151 |
+| loops       | 40, 10,000 × 1,000  |      0.548 |  0.277 |  0.399 |       0.0150 | 0.0156 | 0.0149 |
+| levenshtein | First 60 words      |      0.655 |  0.468 |  0.654 |       0.0155 | 0.0065 | 0.0125 |
+| levenshtein | All 88 words        |      44.99 |  40.22 |  37.26 |        0.752 |  0.360 |  0.634 |
 
-On fibonacci the interpreter took 91% of Ruby's time, and the built program about 57%
-of Go's. On the full word list Ruby beat the interpreter and Go beat
-the built program. All six versions found a minimum distance of 7 over 7,656 ordered
-pairs.
+On fibonacci the interpreter took 74% of Python's time and 94% of Ruby's, and the built
+program 63% of Go's. On the full word list the interpreter took 12% longer than Python and
+21% longer than Ruby, and the built program 19% longer than Go. All six versions found a
+minimum distance of 7 over 7,656 ordered pairs.
 
-Two changes since `6b35844` slowed the built programs. Crash traces (D0101) cost each
-call a load and three stores, which makes fibonacci about 30% slower. And `71cb6e0`
-slowed the 60-word levenshtein row from 15.1 to 18.2 ms, the best of thirty runs, 2.9×
-C: gcc judged the fast copy of its inner loop (D0097) cold, so it stopped keeping the
-last cell written in a register. The copy's test is now marked likely, and the row
-takes 16.1 ms again, 2.5× C at the best of thirty and 2.6× in the table.
+M18 slowed the built fibonacci from 0.0725 s to 0.127 s, 3.3× C. Each process keeps the
+calls it is inside at the top of its own stack (D0111), found from the stack pointer, and a
+call found them twice, as it entered and as it left. That grew fibonacci's body past what
+gcc inlines into itself. Since `eae4a16` a function finds them once, as it starts, and gcc
+inlines the recursion again: 0.081 s, 2.1× C. A global, as at M17, would take 0.070 s, but
+cannot follow a process from one thread to another.
+
+Two earlier changes, since `6b35844`, slowed the built programs. Crash traces (D0101)
+cost each call a load and three stores, which makes fibonacci about 30% slower. And
+`71cb6e0` slowed the 60-word levenshtein row from 15.1 to 18.2 ms, the best of thirty
+runs, 2.9× C: gcc judged the fast copy of its inner loop (D0097) cold, so it stopped
+keeping the last cell written in a register. The copy's test is now marked likely, and
+the row takes 16.1 ms again, 2.5× C at the best of thirty and 2.6× in the table.
+
+## Messaging
+
+`ring.mori ACTORS TOKENS HOPS` spawns a ring of relays and spreads the tokens evenly around
+it. Each relay casts a token to the next until the token has made its hops, then to a sink,
+which the script asks every millisecond how many have arrived, since a script cannot wait
+for a cast. The [Go version](go/ring/main.go) runs a goroutine for each relay, reading its
+own channel, and `main` receives the tokens back. Its channels are unbuffered while there
+are fewer tokens than goroutines, as Go's ring benchmarks are, where Mori's mailboxes have
+no bound. One token measures how fast one message follows another; with many, every
+thread has work.
+
+`compare.py` runs the built programs on one scheduler thread (`MORI_THREADS=1`, Go's
+`GOMAXPROCS=1`) and on all 32. Wall-clock seconds, the best of three, on the machine and
+build above; each run passes a million messages. Runs on one thread vary: a third or so of
+the first row's built runs took 0.16 s rather than 0.11.
+
+| Actors  | Tokens | Hops each | `mori run` | Built, 1 thread | Built, 32 | Go, 1 thread | Go, 32 |
+| ------: | -----: | --------: | ---------: | --------------: | --------: | -----------: | -----: |
+|   1,000 |      1 | 1,000,000 |      0.320 |           0.110 |     1.304 |        0.121 |  0.101 |
+|   1,000 |    100 |    10,000 |      0.459 |           0.111 |     1.209 |        0.114 |  0.036 |
+| 100,000 |  1,000 |     1,000 |      2.099 |           0.679 |     1.170 |        0.436 |  0.126 |
+
+The last row includes spawning the relays. At its peak it held 70 MiB built, against 277
+MiB for Go's goroutines and 296 MiB for `mori run`.
+
+On one thread a built program passes messages as fast as Go: a cast parks nothing, and
+the receiver runs when the sender's slice ends or it waits. On more threads it gets
+slower, even with one token, where only one relay can run at a time. The best of ten, on
+1,000 relays:
+
+| Threads | 1 token, built | 1 token, Go | 100 tokens, built | 100 tokens, Go |
+| ------: | -------------: | ----------: | ----------------: | -------------: |
+|       1 |          0.112 |       0.122 |             0.111 |          0.112 |
+|       2 |          0.326 |       0.102 |             0.128 |          0.081 |
+|       4 |          0.818 |       0.105 |             0.175 |          0.054 |
+|       8 |          1.151 |       0.103 |             0.266 |          0.038 |
+|      16 |          1.207 |       0.103 |             0.723 |          0.036 |
+|      32 |          1.283 |       0.103 |             1.192 |          0.034 |
+
+- **A cast wakes a resting thread for the process it readies** (D0111), which then takes
+  that process from the sender's queue. So the token moves to another thread at nearly
+  every hop: on four threads its million hops put a thread to sleep, and woke one, 1.1
+  million times, and on 32 threads 2.2 million, where Go's whole run on 32 threads did so
+  3,806 times. Go runs a goroutine that the running one made ready next on the same thread,
+  and wakes another thread only for work to spare.
+- **Every thread takes the one runtime lock** to ready, take or steal a process, so with
+  many tokens the threads queue for it rather than run relays.
 
 ## Interpreter results at M7 and after tuning
 

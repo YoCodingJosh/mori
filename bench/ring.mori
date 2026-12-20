@@ -1,0 +1,68 @@
+// Messages around a ring of actors, as the ring benchmarks of Erlang and Go pass them. The
+// tokens start spread evenly around a ring of relays, and each relay casts a token on to the
+// next until it has made its hops. One token measures how fast a message passes from one
+// actor to the next; many keep every thread busy.
+
+module Ring
+
+actor Sink {
+  state arrived: Int = 0
+  state hops: Int = 0
+
+  on arrive(after made: Int) {
+    arrived += 1
+    hops += made
+  }
+
+  on arrived() -> Int {
+    arrived
+  }
+
+  on hops() -> Int {
+    hops
+  }
+}
+
+actor Relay(sink: Ref[Sink], hops: Int) {
+  state next: Ref[Relay]? = None
+
+  on link(to relay: Ref[Relay]) {
+    next = Some(relay)
+  }
+
+  on pass(_ made: Int) {
+    if made == hops {
+      sink.arrive(after: made)
+    } else if let Some(relay) = next {
+      relay.pass(made + 1)
+    }
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let usage = "give the number of actors, tokens and hops"
+  let Some(actors) = env.args.get(0)?.to_int() else { return Err(usage) }
+  let Some(tokens) = env.args.get(1)?.to_int() else { return Err(usage) }
+  let Some(hops) = env.args.get(2)?.to_int() else { return Err(usage) }
+  return Err(usage) if actors < 1 || tokens < 1 || hops < 0
+  let sink = spawn Sink()
+  var relays: List[Ref[Relay]] = []
+  for _ in 0..<actors {
+    relays.append(spawn Relay(sink: sink, hops: hops))
+  }
+  // Each relay links before any token reaches it: the script's link to a relay is in its
+  // mailbox before the script casts the token that leads there.
+  for i in 0..<actors {
+    relays[i].link(to: relays[(i + 1) % actors])
+  }
+  for k in 0..<tokens {
+    relays[k * actors / tokens].pass(0)
+  }
+  // A script cannot wait for a cast, so it asks the sink every millisecond.
+  for _ in 0..<3_600_000 {
+    break if sink.arrived() == tokens
+    env.clock.sleep(for: 1ms)
+  }
+  env.stdio.print("#{sink.arrived()} tokens made #{sink.hops()} hops around #{actors} actors")
+  Ok(())
+}
