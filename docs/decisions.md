@@ -2654,8 +2654,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0110 · Built programs wait on sockets in the system's poller
 
-- **Status:** proposed at the M18 gate. It settles M18's "sockets wait in the platform's
-  poller" and how std/http's server and client run in a built program.
+- **Status:** accepted; Josh approved it at the M18 gate. It settles M18's "sockets wait in
+  the platform's poller" and how std/http's server and client run in a built program.
 - **Context:** D0092 settles what std/http does, and has the interpreter poll its sockets
   with `select` before each choice of what runs. A built program needs the same behavior
   from C: where a server's processes come from, which heap a handler is in, what a narrowed
@@ -2691,8 +2691,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0111 · Built programs run processes on a thread for each core
 
-- **Status:** proposed at the M18 gate. It settles M18's scheduler threads, run queues and
-  stealing, and replaces D0107's stacks.
+- **Status:** accepted; Josh approved it at the M18 gate. It settles M18's scheduler threads,
+  run queues and stealing, and replaces D0107's stacks.
 - **Context:** D0107 runs every process on one thread. M18 runs them on a scheduler thread
   for each core, each with a queue of its own, taking work from the others when idle. The
   runtime was written for one thread: the current process, its reductions and its trace
@@ -2754,8 +2754,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0112 · Long Strings and Bytes are shared between processes
 
-- **Status:** proposed at the M18 gate. It settles M18's "large `Bytes` and `String` values
-  shared between actors carry atomic counts".
+- **Status:** accepted; Josh approved it at the M18 gate. It settles M18's "large `Bytes` and
+  `String` values shared between actors carry atomic counts".
 - **Context:** D0108 copies what a sender keeps of a value it sends, so sending one long
   string to a hundred actors makes a hundred copies of it. D0111 already counts a Task and
   a `ManualClock` atomically, with a negative count.
@@ -2782,9 +2782,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0113 · Blocking calls run on a pool of their own
 
-- **Status:** proposed at the M18 gate. It settles M18's "blocking FFI calls and name lookups
-  run on a separate pool" for name lookups. Which C functions a program sends there is a
-  question of the language's surface, left for Josh to decide.
+- **Status:** accepted; Josh approved it at the M18 gate. It settles M18's "blocking FFI calls
+  and name lookups run on a separate pool" for name lookups; D0114 settles which C functions
+  a program sends there.
 - **Context:** A C call blocks the thread it runs on. On a scheduler thread (D0111), a call
   that waits on the network, as `getaddrinfo` does, holds up every process queued behind
   it. BEAM runs such calls on dirty schedulers, threads apart from the ones that run
