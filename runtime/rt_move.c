@@ -1,7 +1,7 @@
 /* Moving values between processes (M17).
 
    Each counted block is in one process's heap, and only that process counts it, so counts
-   need no atomics when processes run on threads of their own (M18). A value that crosses
+   need no atomics when processes run on threads of their own (D0111). A value that crosses
    from one process to another, as a message, a reply, a spawn's header or a `down`, must
    therefore leave nothing the sender still counts. The blocks the sender held alone move,
    and those it shares with something it keeps are copied, with everything inside them.
@@ -21,8 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Whether `v` is a block in one process's heap, so it moves or is copied. */
-static bool counted(mv v) { return mori_is_ptr(v) && MORI_BLOCK(v)->rc > 0; }
+/* Whether `v` is a block in one process's heap, so it moves or is copied. A shared block's
+   count, a Task's, changes on other threads, so it is read as MORI_RC reads it. */
+static bool counted(mv v) { return mori_is_ptr(v) && MORI_RC(MORI_BLOCK(v)) > 0; }
 
 static bool crosses_as_is(const mori_block *b) {
   switch ((enum mori_kind)b->kind) {

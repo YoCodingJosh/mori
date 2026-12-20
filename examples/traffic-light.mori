@@ -105,6 +105,9 @@ actor Signal(clock: Clock) {
 let time = spawn ManualClock()
 let start = time.now()
 let signal = spawn Signal(clock: time.clock())
+// The signal reads the clock as it starts, in its own process, which may run on another
+// thread after the clock first moves. It answers a call only once it has started.
+let _ = signal.light()
 
 for line in stdin.lines() {
   let showing = match line {

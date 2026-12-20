@@ -154,25 +154,89 @@ static inline bool mori_is_small(mv v) { return (v & 1) != 0; }
 static inline int64_t mori_small_value(mv v) { return (int64_t)v >> 1; }
 static inline mv mori_small(int64_t n) { return ((uint64_t)n << 1) | 1; }
 
-/* {1 Counting}
+/* {1 Where a process is}
 
-   Each counted block is in the heap of one process, and only that process counts it, so the
-   counts need no atomics (M17, rt_move.c). A build with MORI_CHECK_LEAKS writes the owner
-   before each block and checks it at every count. The runtime's own blocks, and a Task or a
-   capability that processes share, may be counted by any of them. */
+   Each process runs on a stack of its own, in a region of the address space aligned to its
+   size, and the top of the region keeps what generated code needs of the process: what is
+   left of its slice, the heap its new blocks go to, and the calls it is inside. Processes
+   move between the scheduler's threads (rt_sched.c, D0111), so this is found from the stack
+   pointer rather than kept in thread-local storage, whose address a C compiler may keep
+   across a call that returns on another thread. */
 
-void mori_free(mori_block *b);
+#define MORI_RUNTIME UINT32_MAX
+
+/* Call sites are static strings, numbered from the outermost call. The runtime's own
+   call of main counts towards the limit but has no site. The extra slot is for the
+   place that crashed, even when the trace is full (D0073). */
+#define MORI_MAX_CALLS 1000000
+typedef struct {
+  unsigned depth;
+  const char *sites[MORI_MAX_CALLS + 1];
+} mori_trace;
+
+#define MORI_REGION ((uintptr_t)1 << 30)
+
+typedef struct mori_here {
+  int32_t reductions;         /* left in the slice (rt_sched.c) */
+  uint32_t owner;             /* the process whose heap new blocks go to, or MORI_RUNTIME */
+  struct mori_proc *proc;     /* the process, or NULL on a scheduler thread's own stack */
+  struct mori_worker *worker; /* the scheduler thread it runs on now */
+  bool ended;                 /* another process ended this stack's life while it ran */
+  mori_trace trace;
+} mori_here_t;
+
+/* Rounded up, so that the stack below it stays aligned. */
+#define MORI_HERE_SIZE ((sizeof(mori_here_t) + 63) & ~(size_t)63)
+
+static inline mori_here_t *mori_here(void) {
+  uintptr_t sp;
+#if defined(__x86_64__)
+  __asm__("movq %%rsp, %0" : "=r"(sp));
+#elif defined(__aarch64__)
+  __asm__("mov %0, sp" : "=r"(sp));
+#else
+#error "mori's runtime runs only on x86-64 and arm64"
+#endif
+  return (mori_here_t *)((sp | (MORI_REGION - 1)) + 1 - MORI_HERE_SIZE);
+}
 
 /* The process whose heap new blocks go to: the running one, or MORI_RUNTIME. */
-extern uint32_t mori_owner;
-#define MORI_RUNTIME UINT32_MAX
+#define mori_owner (mori_here()->owner)
+
+/* {1 Counting}
+
+   Each counted block is in the heap of one process, and only that process counts it, so its
+   count needs no atomics (D0108). A block that processes share, a Task or a ManualClock, has
+   a negative count instead, which any of them changes atomically: -1 is one reference
+   (D0111). A static block's count is 0. A count's sign never changes while anyone holds the
+   block, so reading a shared one as it changes still takes the right branch; under
+   ThreadSanitizer the read is atomic, so that it says so too. A build with MORI_CHECK_LEAKS
+   writes the owner before each block and checks it at every count of a block of one heap. */
+
+#if defined(__SANITIZE_THREAD__)
+#define MORI_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define MORI_TSAN 1
+#endif
+#endif
+
+#ifdef MORI_TSAN
+#define MORI_RC(b) __atomic_load_n(&(b)->rc, __ATOMIC_RELAXED)
+#else
+#define MORI_RC(b) ((b)->rc)
+#endif
+
+void mori_free(mori_block *b);
+/* One reference fewer to a shared block, which the last frees. */
+void mori_drop_shared(mori_block *b);
 
 #ifdef MORI_CHECK_LEAKS
 _Noreturn void mori_not_mine(const mori_block *b);
 static inline void mori_check_owner(const mori_block *b) {
   uint32_t owner = ((const uint32_t *)b)[-4];
-  if (MORI_UNLIKELY(owner != mori_owner) && owner != MORI_RUNTIME && mori_owner != MORI_RUNTIME &&
-      b->kind != MK_TASK && !(b->kind == MK_HANDLE && b->n == 0))
+  uint32_t counter = mori_owner;
+  if (MORI_UNLIKELY(owner != counter) && owner != MORI_RUNTIME && counter != MORI_RUNTIME)
     mori_not_mine(b);
 }
 #define MORI_CHECK_OWNER(b) mori_check_owner(b)
@@ -183,23 +247,25 @@ static inline void mori_check_owner(const mori_block *b) {
 static inline void mori_dup(mv v) {
   if (mori_is_ptr(v)) {
     mori_block *b = MORI_BLOCK(v);
-    if (b->rc > 0) {
+    int32_t rc = MORI_RC(b);
+    if (MORI_LIKELY(rc > 0)) {
       MORI_CHECK_OWNER(b);
-      b->rc++;
-    }
+      b->rc = rc + 1;
+    } else if (rc < 0) __atomic_fetch_sub(&b->rc, 1, __ATOMIC_RELAXED);
   }
 }
 
 static inline void mori_drop(mv v) {
   if (mori_is_ptr(v)) {
     mori_block *b = MORI_BLOCK(v);
-    if (b->rc > 1) {
+    int32_t rc = MORI_RC(b);
+    if (rc > 1) {
       MORI_CHECK_OWNER(b);
-      b->rc--;
-    } else if (b->rc == 1) {
+      b->rc = rc - 1;
+    } else if (rc == 1) {
       MORI_CHECK_OWNER(b);
       mori_free(b);
-    }
+    } else if (rc < 0) mori_drop_shared(b);
   }
 }
 
@@ -245,8 +311,9 @@ static inline mv mori_shared(mv v) {
   return v;
 }
 
-/* Whether the caller holds the only reference, so it may change the block in place. */
-static inline bool mori_unique(mv v) { return MORI_BLOCK(v)->rc == 1; }
+/* Whether the caller holds the only reference, so it may change the block in place. A shared
+   block never is. */
+static inline bool mori_unique(mv v) { return MORI_RC(MORI_BLOCK(v)) == 1; }
 
 /* {1 Making values} */
 
@@ -283,7 +350,9 @@ static inline void mori_drop_fields_except(mv x, uint64_t read) {
 /* One reference fewer to a block that is not the caller's alone. */
 static inline void mori_release_shared(mv x) {
   mori_block *b = MORI_BLOCK(x);
-  if (b->rc > 1) b->rc--;
+  int32_t rc = MORI_RC(b);
+  if (rc > 1) b->rc = rc - 1;
+  else if (rc < 0) mori_drop_shared(b);
 }
 void mori_token_free(mv token);
 /* mori_make, in the token's memory when it has room for [n] fields. */
@@ -310,22 +379,16 @@ static inline mv mori_reuse(mv token, uint8_t kind, uint16_t tag, uint32_t n) {
 _Noreturn void mori_crash(const char *site, const char *fmt, ...);
 _Noreturn void mori_panic(mv message, const char *site);
 
-/* Call sites are static strings, numbered from the outermost call. The runtime's own
-   call of main counts towards the limit but has no site. The extra slot is for the
-   place that crashed, even when the trace is full (D0073). */
-#define MORI_MAX_CALLS 1000000
-typedef struct {
-  unsigned depth;
-  const char *sites[MORI_MAX_CALLS + 1];
-} mori_trace;
-extern mori_trace mori_calls;
+/* The calls the running process is inside (mori_here_t). */
+#define mori_calls (mori_here()->trace)
 
 static inline unsigned mori_enter(const char *site) {
-  unsigned depth = mori_calls.depth;
+  mori_trace *calls = &mori_calls;
+  unsigned depth = calls->depth;
   if (MORI_UNLIKELY(depth == MORI_MAX_CALLS))
     mori_crash(site, "the stack overflowed: more than %d calls inside one another", MORI_MAX_CALLS);
-  mori_calls.sites[depth] = site;
-  mori_calls.depth = depth + 1;
+  calls->sites[depth] = site;
+  calls->depth = depth + 1;
   return depth;
 }
 
@@ -334,13 +397,13 @@ static inline void mori_leave(unsigned depth) { mori_calls.depth = depth; }
 /* {1 Reductions}
 
    A program that spawns actors counts each call and loop step, as the interpreter does: a
-   process that has made its slice of them lets the others run (rt_proc.c). */
+   process that has made its slice of them lets the others run (rt_sched.c). */
 
-extern int32_t mori_reductions;
 void mori_yield(void);
 
 static inline mv mori_tick(void) {
-  if (MORI_UNLIKELY(--mori_reductions <= 0)) mori_yield();
+  mori_here_t *here = mori_here();
+  if (MORI_UNLIKELY(--here->reductions <= 0)) mori_yield();
   return MORI_UNIT;
 }
 
@@ -349,12 +412,14 @@ static inline mv mori_tick(void) {
    A constant or a protocol's dictionary is computed the first time it is read, as the
    interpreter does, and its cell keeps it until the program ends. */
 
-typedef struct { mv value; int state; } mori_global;
+typedef struct { mv value; uint64_t state; } mori_global;
 
 mv mori_global_force(mori_global *g, mv (*init)(void), const char *name);
 
+/* A global's state is READY only once its value is static, and read as the threads it was
+   computed on wrote it. */
 static inline mv mori_global_get(mori_global *g, mv (*init)(void), const char *name) {
-  if (g->state == 2) return g->value;
+  if (__atomic_load_n(&g->state, __ATOMIC_ACQUIRE) == 2) return g->value;
   return mori_global_force(g, init, name);
 }
 

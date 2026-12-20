@@ -124,7 +124,8 @@ int64_t mori_run_clock(void) {
 static bool manual(mv clock) { return MORI_BLOCK(clock)->tag == MH_MANUAL; }
 
 mv mori_p_clock_now(mv clock) {
-  if (manual(clock)) return mori_instant(((mori_manual *)(uintptr_t)clock)->now);
+  if (manual(clock))
+    return mori_instant(__atomic_load_n(&((mori_manual *)(uintptr_t)clock)->now, __ATOMIC_RELAXED));
   return mori_instant(mori_run_clock());
 }
 

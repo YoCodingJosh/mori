@@ -28,6 +28,8 @@ mori_block *mori_grow_block(mori_block *b, size_t size);
 void mori_adopt(mori_block *b, uint32_t to);
 /* `b` is static from now on: it is no longer counted, and never freed. */
 void mori_uncount(mori_block *b);
+/* The process whose heap `b` is in, or MORI_RUNTIME when owners are not written. */
+uint32_t mori_block_owner(const mori_block *b);
 
 /* `v`, in `to`'s heap: blocks the sender held alone move, and the rest are copied. A Task and
    a capability cross as they are. Consumes `v`. */
@@ -57,6 +59,8 @@ mv mori_map_clone(mv v);
 int mori_argc(void);
 char **mori_argv(void);
 void mori_random_seed(void);
+/* Makes the static one-character strings, before any process runs (rt_text.c). */
+void mori_text_start(void);
 
 /* A unary constructor takes ownership of its field. In Result, Ok is first. */
 static inline mv mori_con1(uint16_t tag, mv x) {
@@ -94,6 +98,37 @@ _Noreturn void mori_crash_owned(const char *site, char *text, size_t len);
 bool mori_crash_heading(void);
 void mori_crashed(char *text, size_t len);
 
+/* {1 Threads} (rt_sched.c, D0111)
+
+   Processes run on several threads, and the runtime's lock guards everything processes share:
+   mailboxes, lives, tasks, timers and sockets. A process holds it only inside the runtime,
+   never while its own code runs, and switching to another process keeps it, so the process
+   switched to goes on holding it. The functions in this file take it themselves unless they
+   say they need it held. */
+void mori_lock(void);
+void mori_unlock(void);
+/* Whether this thread holds the runtime's lock. */
+bool mori_locked(void);
+/* Takes the lock unless this thread holds it, and says whether it took it, for functions
+   called both from the runtime and from a process's own code. */
+bool mori_lock_once(void);
+void mori_unlock_if(bool took);
+/* Something new waits on the poller or the clock: a thread at home keeps time for it. */
+void mori_sched_poke(void);
+/* As a crash starts: takes the lock unless this thread holds it, and when the crash ends the
+   program, stops the other threads first. */
+void mori_crash_begin(void);
+/* Lets the other processes run for a while, as one waiting for another's work does. */
+void mori_pause(void);
+/* The running process's number and life, or the main process's before any runs. */
+void mori_life(uint32_t *pid, uint32_t *gen);
+/* Whether life `gen` of process `pid` has yet to end. */
+bool mori_life_goes_on(uint32_t pid, uint32_t gen);
+/* The main process's code: the program, then the end of the run (rt_core.c). */
+_Noreturn void mori_main_process(void);
+/* Gives the calling thread a stack for the signal that reports an overflow (rt_core.c). */
+void mori_signal_stack(void);
+
 /* {1 Jobs and waits} (rt_proc.c)
 
    A job is a process the runtime runs rather than an actor: a server accepting connections,
@@ -106,13 +141,17 @@ typedef struct {
   void (*heading)(void *data);
   void (*crashed)(void *data);
 } mori_job;
-/* Starts a job, which runs once those ready before it have. */
-mori_proc *mori_job_start(const char *name, const mori_job *job, void *data);
+/* A job, numbered now, which runs once mori_job_go starts it, so that whoever made it can give
+   it what it needs first. */
+mori_proc *mori_job_new(const char *name, const mori_job *job, void *data);
+void mori_job_go(mori_proc *p);
+/* The running process, or NULL on a scheduler thread's own stack. */
 mori_proc *mori_running(void);
 uint32_t mori_proc_pid(const mori_proc *p);
 
 /* What the running process parks on until something settles it: the first outcome to come
-   wins, and later ones are ignored. A wait lives on its process's stack. */
+   wins, and later ones are ignored. A wait lives on its process's stack. These need the
+   runtime's lock held. */
 enum { MORI_WAITING, MORI_READY, MORI_TIMED_OUT };
 typedef struct mori_wait {
   mori_proc *p;
@@ -130,7 +169,8 @@ int mori_wait_park(mori_wait *w, int64_t deadline);
 
    A socket is held by the life of a process that opened or accepted it, whose end closes it.
    An operation that would block parks only its process, until the poller says the socket is
-   ready (D0092). */
+   ready (D0092). mori_sockets_end and the poller's functions need the runtime's lock held;
+   the rest take it. */
 typedef struct mori_socket mori_socket;
 /* `fd`, made non-blocking, held by `holder`'s life. */
 mori_socket *mori_socket_hold(int fd, mori_proc *holder);
@@ -147,13 +187,18 @@ int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline);
 void mori_sockets_end(mori_socket **held);
 mori_socket **mori_proc_sockets(mori_proc *p);
 /* Whether a process waits on a socket; wakes those whose sockets are ready, waiting up to
-   `timeout` nanoseconds for one, or for ever when it is negative. */
+   `timeout` nanoseconds for one, or for ever when it is negative. A wait lets go of the lock
+   while it blocks, and mori_poll_wake ends it early. */
 bool mori_poll_waiting(void);
 void mori_poll(int64_t timeout);
-void mori_procs_start(char *low, char *high);
+void mori_poll_wake(void);
+/* Starts the run with the main process: it never returns. */
+_Noreturn void mori_procs_start(void);
+/* Stops the other threads for the end of the run, and frees what the processes hold. */
 bool mori_procs_finish(void);
-bool mori_proc_guard(const char *at);
-void mori_task_release(mori_block *b, void (*drop)(mv));
+/* Frees a Task's contents, as its last reference goes, unless its reply is in a heap other
+   than the running process's: then that process frees it, and this says true. */
+bool mori_task_release(mori_block *b, void (*drop)(mv));
 uint32_t mori_ref_number(mv r);
 void mori_sleep(int64_t ns);
 void mori_manual_sleep(mv clock, int64_t ns, const char *site);

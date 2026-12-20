@@ -6,6 +6,7 @@
 #include "rt_internal.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,14 +99,16 @@ static struct {
   char data[2];
 } ascii[128];
 
-static mv ascii_string(unsigned char c) {
-  if (ascii[c].len == 0) {
+/* Made before any process runs, so no two threads make one at once. */
+void mori_text_start(void) {
+  for (unsigned c = 0; c < 128; c++) {
     ascii[c].h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
     ascii[c].data[0] = (char)c;
     ascii[c].len = 1;
   }
-  return MORI_VALUE(&ascii[c]);
 }
+
+static mv ascii_string(unsigned char c) { return MORI_VALUE(&ascii[c]); }
 
 mv mori_p_string_chars(mv s) {
   const char *t = mori_text(s);
@@ -376,9 +379,12 @@ mv mori_p_list_join(mv xs, mv sep) {
 
 /* {1 Standard input and output} */
 
+/* A line at a time: processes on other threads print theirs before or after it. */
 static void print_line(mv s) {
+  flockfile(stdout);
   fwrite(mori_text(s), 1, mori_text_len(s), stdout);
-  putchar('\n');
+  putc('\n', stdout);
+  funlockfile(stdout);
 }
 
 mv mori_p_script_print(mv s) {
@@ -393,20 +399,24 @@ mv mori_p_stdio_print(mv stdio, mv s) {
 }
 
 /* All of standard input, read once and kept, as Rt.input keeps it, so reading it again
-   gives it again. */
+   gives it again. The first process to read it reads it all, and any other waits. */
 static char *input;
 static size_t input_len;
+static pthread_once_t input_once = PTHREAD_ONCE_INIT;
 
-static void read_input(void) {
-  if (input != NULL) return;
+static void read_all_input(void) {
   size_t cap = 4096;
-  input = mori_grow(NULL, cap);
-  size_t got;
-  while ((got = fread(input + input_len, 1, cap - input_len, stdin)) > 0) {
-    input_len += got;
-    if (input_len == cap) input = mori_grow(input, cap *= 2);
+  char *text = mori_grow(NULL, cap);
+  size_t len = 0, got;
+  while ((got = fread(text + len, 1, cap - len, stdin)) > 0) {
+    len += got;
+    if (len == cap) text = mori_grow(text, cap *= 2);
   }
+  input = text;
+  input_len = len;
 }
+
+static void read_input(void) { pthread_once(&input_once, read_all_input); }
 
 mv mori_p_stdio_lines(mv stdio) {
   (void)stdio;
@@ -465,7 +475,7 @@ void mori_random_seed(void) {
 }
 
 static uint64_t next_random(void) {
-  uint64_t z = (random_state += 0x9E3779B97F4A7C15ULL);
+  uint64_t z = __atomic_add_fetch(&random_state, 0x9E3779B97F4A7C15ULL, __ATOMIC_RELAXED);
   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
   z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
   return z ^ (z >> 31);

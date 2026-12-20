@@ -2552,7 +2552,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0107 · Native processes run on stacks of their own
 
 - **Status:** accepted; Josh approved it at the M17 gate. It settles M17's processes, stacks
-  and switching.
+  and switching. D0111 gives every process, the main one included, a 1 GiB stack, and
+  moves processes between threads.
 - **Context:** PLAN.md gives each process a stack with a guard page and a few instructions
   of assembly to switch between them, so a process that waits parks and no function is
   colored. It does not say how large a stack is, how the next process is chosen, or what
@@ -2596,7 +2597,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0108 · Each actor owns its heap
 
 - **Status:** accepted; Josh approved it at the M17 gate. It settles M17's "a message moves
-  when the sender holds it alone and is copied otherwise".
+  when the sender holds it alone and is copied otherwise". D0111 counts a Task and a
+  `ManualClock` atomically.
 - **Context:** Counts stay non-atomic only if no counted block is reachable from two
   processes, so that M18 can run them on different threads. The design says a message
   moves or is copied (design.md, Native actors), but not which values count as messages,
@@ -2685,3 +2687,66 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   run, which need `Mori.eval` and `simulate`. A `Server`'s record is never freed, a few
   dozen bytes for each `start`. Once processes run on several threads, the poller's
   sockets and waits need a lock.
+
+## D0111 · Built programs run processes on a thread for each core
+
+- **Status:** proposed at the M18 gate. It settles M18's scheduler threads, run queues and
+  stealing, and replaces D0107's stacks.
+- **Context:** D0107 runs every process on one thread. M18 runs them on a scheduler thread
+  for each core, each with a queue of its own, taking work from the others when idle. The
+  runtime was written for one thread: the current process, its reductions and its trace
+  were globals, and a Task or a `ManualClock`, which processes share (D0108), was counted
+  without atomics.
+- **Decision:**
+  - A built program has a scheduler thread for each core, or `MORI_THREADS` of them. The
+    first is the program's own thread, and the rest start when a second process does. Each
+    has a queue of ready processes. A process that waits switches straight to the one in
+    its thread's queue that became ready first. A thread whose queue is empty takes the
+    oldest entry from the longest queue of another, and one with nothing to take waits on a
+    stack of its own: one such thread keeps time, waiting in the poller for the next timer
+    or socket (D0110), and the others sleep until a process is ready.
+  - Every stack, the main process's included, is a region of 1 GiB reserved with
+    `MAP_NORESERVE`, aligned to its size, with a guard page at the bottom. A record at its
+    top says which process runs on it, its reductions, its trace and which heap it counts
+    in. Code finds the record by masking the stack pointer, so what a process reads as its
+    own moves with it between threads. A thread-local variable would not: a compiler may
+    keep a thread-local's address across a call, and the call may return on another
+    thread. Every process reaches D0073's million calls before its guard page, as the main
+    process did.
+  - One lock guards what processes share: queues, mailboxes, lives, timers and sockets. A
+    process takes it only inside the runtime, never while its own code runs, and holds it
+    across a switch, so the process switched to goes on holding it.
+  - A life that ends ends others through its links and its supervisor, at once and in
+    order, as the interpreter does. Before such a cascade, the thread running it waits
+    until every other thread is at a safe point, waiting for the lock at the end of a slice
+    or at a call into the runtime. A process whose life ended while it was stopped leaves
+    it there. A crash with no links, supervisor or children waits for no one.
+  - A Task and a `ManualClock` are shared: their count is negative and changes atomically,
+    and a shared block is never unique. When a Task's last reference goes in another
+    process than its caller, it goes onto a list of the caller's, which frees it in its own
+    heap the next time it runs, or when its life ends.
+  - An actor waiting between messages holds nothing on its stack. Once 8192 stacks are
+    mapped, or mapping one fails, the next process that needs a stack takes the one of the
+    actor that has waited longest, and that actor starts again on a fresh stack, with its
+    state, when a message comes.
+  - A global computed at run time is computed by the first process to read it, and others
+    reading it meanwhile wait. Reading one whose computation is in the reader's own process,
+    or in a life that ended, is the crash it was on one thread.
+  - A printed line is written under its stream's lock, so lines from different processes
+    never interleave.
+  - Built with `MORI_THREADS=1`, a program runs its processes in the interpreter's order.
+    The cram tests compare built and run on one thread, and run each case again on four,
+    except the cases whose output depends on which of two ready processes runs first.
+    rate-limiter and traffic-light had such a race: each moved its manual clock while an
+    actor could still read the time it held before, so each now waits for the actor with a
+    call first.
+- **Consequences:** A thousand idle actors reserve a TiB of address space, within x86-64's
+  128 TiB; a system that does not overcommit memory maps fewer stacks, and idle actors give
+  theirs up sooner. One lock bounds how far sending scales: build-stress.t's 800,000 sends
+  take 0.2 s on one thread and 0.7 s on four, since each send takes the lock. A lock per
+  queue and per mailbox is left for a program that needs it. A long C call holds a cascade
+  back until it returns, since its thread reaches no safe point, and C code calling into
+  Mori from a thread the runtime did not start is not supported. The arm64 and macOS paths
+  compile but are untested. ThreadSanitizer's own call stack holds about 200,000 frames, so
+  a recursion to D0073's limit crashes inside it; CI runs build-stress.t under it and every
+  build test under AddressSanitizer.

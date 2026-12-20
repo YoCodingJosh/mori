@@ -1,0 +1,951 @@
+/* The scheduler (D0111, M18): processes on several threads, as the interpreter's Sched runs
+   them on one.
+
+   Each process runs on a stack of its own, and a few instructions of assembly switch from one
+   to the next (D0107). There is a scheduler thread for each core, or MORI_THREADS of them, and
+   each has its own queue of ready processes. A process runs until it waits or has made its
+   slice of calls and loop steps, which generated code counts, and then lets the others run.
+   The process that waits picks the next itself, the one in its thread's queue that became
+   ready first, and switches straight to it. A thread whose queue is empty takes the oldest
+   entry from the longest queue of another. When there is nothing to take, the thread switches
+   to its own stack, its home, and waits there: one thread at a time keeps time, waiting in the
+   poller for the next timer or socket, and the others sleep until work comes.
+
+   One lock guards what processes share: queues, mailboxes, lives, timers and sockets. A
+   process holds it only inside the runtime, never while its own code runs, and a switch
+   happens with it held, so the process switched to goes on holding it. Nothing can wake a
+   process before its switch away is done, and no process needs a lock of its own.
+
+   A life that ends takes others with it, through its links and its supervisor, and the
+   runtime ends them as the interpreter does, at once and in order. A process another thread
+   is running cannot be ended under it, so the thread ending lives first stops the others at
+   their next safe point: the end of a slice or a call into the runtime, where they wait for the
+   lock. A stopped process whose life was ended leaves it there, before its own code runs
+   again.
+
+   An actor waiting between messages holds nothing on its stack. Once too many stacks are
+   mapped, the oldest such actor's stack is taken for another process, and the actor starts
+   again from mori_proc_run on a fresh one when it next runs. */
+
+#define _GNU_SOURCE
+#include "rt_proc.h"
+
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+/* {1 Sanitizers}
+
+   AddressSanitizer must be told when the stack changes, or it takes the next stack for a wild
+   overflow of the last. A stack it never comes back to is given no place to save its state,
+   so it forgets it. A stack used again keeps the marks its old frames left, so they are
+   cleared first. ThreadSanitizer keeps a record of each stack, a fiber, and must be told which
+   one runs. */
+
+#ifdef MORI_ASAN
+void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
+void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old,
+                                     size_t *size_old);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
+#endif
+#ifdef MORI_TSAN
+void *__tsan_create_fiber(unsigned flags);
+void __tsan_destroy_fiber(void *fiber);
+void __tsan_switch_to_fiber(void *fiber, unsigned flags);
+void __tsan_mutex_pre_lock(void *addr, unsigned flags);
+void __tsan_mutex_post_lock(void *addr, unsigned flags, int recursion);
+int __tsan_mutex_pre_unlock(void *addr, unsigned flags);
+void __tsan_mutex_post_unlock(void *addr, unsigned flags);
+#endif
+
+/* {1 Switching stacks}
+
+   mori_switch(save, to) saves the registers a C function must keep, stores the stack pointer
+   in *save, and resumes the process whose stack pointer is `to`: it restores that process's
+   registers and returns to where it called mori_switch. A fresh stack starts with a frame that
+   returns into its entry: stack_entry for a process, home_entry for a thread's scheduler. */
+
+void mori_switch(void **save, void *to);
+
+#if defined(__APPLE__)
+#define MORI_ASM_NAME "_mori_switch"
+#define MORI_ASM_TYPE ""
+#define MORI_ASM_SIZE ""
+#else
+#define MORI_ASM_NAME "mori_switch"
+#define MORI_ASM_TYPE ".type mori_switch, @function\n"
+#define MORI_ASM_SIZE ".size mori_switch, .-mori_switch\n"
+#endif
+
+#if defined(__x86_64__)
+/* rbp, rbx and r12 to r15, pushed below the return address. */
+__asm__(".text\n"
+        ".globl " MORI_ASM_NAME "\n" MORI_ASM_TYPE ".p2align 4\n" MORI_ASM_NAME ":\n"
+        "  pushq %rbp\n"
+        "  pushq %rbx\n"
+        "  pushq %r12\n"
+        "  pushq %r13\n"
+        "  pushq %r14\n"
+        "  pushq %r15\n"
+        "  movq %rsp, (%rdi)\n"
+        "  movq %rsi, %rsp\n"
+        "  popq %r15\n"
+        "  popq %r14\n"
+        "  popq %r13\n"
+        "  popq %r12\n"
+        "  popq %rbx\n"
+        "  popq %rbp\n"
+        "  ret\n" MORI_ASM_SIZE);
+#define FRAME_WORDS 8
+#define FRAME_RETURN 6
+#elif defined(__aarch64__)
+/* x19 to x30 and d8 to d15, in 176 bytes so the stack stays aligned to 16. */
+__asm__(".text\n"
+        ".globl " MORI_ASM_NAME "\n" MORI_ASM_TYPE ".p2align 2\n" MORI_ASM_NAME ":\n"
+        "  sub sp, sp, #176\n"
+        "  stp x19, x20, [sp, #0]\n"
+        "  stp x21, x22, [sp, #16]\n"
+        "  stp x23, x24, [sp, #32]\n"
+        "  stp x25, x26, [sp, #48]\n"
+        "  stp x27, x28, [sp, #64]\n"
+        "  stp x29, x30, [sp, #80]\n"
+        "  stp d8, d9, [sp, #96]\n"
+        "  stp d10, d11, [sp, #112]\n"
+        "  stp d12, d13, [sp, #128]\n"
+        "  stp d14, d15, [sp, #144]\n"
+        "  mov x9, sp\n"
+        "  str x9, [x0]\n"
+        "  mov sp, x1\n"
+        "  ldp x19, x20, [sp, #0]\n"
+        "  ldp x21, x22, [sp, #16]\n"
+        "  ldp x23, x24, [sp, #32]\n"
+        "  ldp x25, x26, [sp, #48]\n"
+        "  ldp x27, x28, [sp, #64]\n"
+        "  ldp x29, x30, [sp, #80]\n"
+        "  ldp d8, d9, [sp, #96]\n"
+        "  ldp d10, d11, [sp, #112]\n"
+        "  ldp d12, d13, [sp, #128]\n"
+        "  ldp d14, d15, [sp, #144]\n"
+        "  add sp, sp, #176\n"
+        "  ret\n" MORI_ASM_SIZE);
+#define FRAME_WORDS 22
+#define FRAME_RETURN 11
+#else
+#error "mori's runtime switches stacks only on x86-64 and arm64"
+#endif
+
+/* {1 Threads} */
+
+typedef struct {
+  mori_proc *p;
+  uint32_t gen;
+} ready_task;
+
+typedef struct mori_worker {
+  uint32_t index;
+  pthread_t thread;
+  mori_stack *home; /* the stack its scheduler waits on */
+  void *home_sp;
+  ready_task *ready; /* a ring, first in first out */
+  uint32_t first, len, room;
+  pthread_cond_t wake;
+  struct mori_worker *next_sleeper;
+  bool holds;     /* holds the lock */
+  bool executing; /* runs a process's own code, outside the runtime */
+  /* The stack of a life that ended while it ran, released once another process runs. */
+  mori_stack *zombie;
+  void *zombie_sp;
+  /* Where a switch that never comes back saves its stack pointer: not in a local, which
+     AddressSanitizer may keep on a stack of its own that the switch frees. */
+  void *discard;
+} mori_worker;
+
+/* What to do when the run's clock reaches `at`, for the life `gen` of `owner`, which waits for
+   it: time out `task`, or settle `wait`, or make the owner ready when there is neither. */
+typedef struct timer {
+  struct timer *next;
+  int64_t at;
+  uint64_t id;
+  mori_proc *owner;
+  uint32_t gen;
+  mv task;
+  mori_wait *wait;
+} timer;
+
+static struct {
+  pthread_mutex_t lock;
+  mori_worker **workers;
+  uint32_t count, wanted;
+  int executing; /* how many threads run a process's own code: atomic */
+  mori_proc *main;
+  timer *timers; /* soonest first */
+  uint64_t next_timer;
+  mori_worker *sleepers; /* threads with nothing to run, waiting for work */
+  uint32_t resting;      /* threads at home with nothing to run, the timekeeper included */
+  mori_worker *keeper;   /* the thread waiting for the next timer or socket, if one is */
+  int64_t keeper_until;
+  bool ending; /* the run ends: threads that stop never go on */
+} sched = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+/* The lock passes from the stack a switch leaves to the one it goes to, on the same thread.
+   ThreadSanitizer keeps a mutex's owner per fiber, so it is told that the one lets go of the
+   lock and the other takes it. */
+#ifdef MORI_TSAN
+static void hand_off(void) {
+  __tsan_mutex_pre_unlock(&sched.lock, 0);
+  __tsan_mutex_post_unlock(&sched.lock, 0);
+}
+static void take_over(void) {
+  __tsan_mutex_pre_lock(&sched.lock, 0);
+  __tsan_mutex_post_lock(&sched.lock, 0, 0);
+}
+#else
+static void hand_off(void) {}
+static void take_over(void) {}
+#endif
+
+/* How many threads to run: MORI_THREADS, or one for each core. */
+static uint32_t threads_wanted(void) {
+  const char *text = getenv("MORI_THREADS");
+  if (text != NULL) {
+    char *end;
+    long n = strtol(text, &end, 10);
+    if (*text != '\0' && *end == '\0' && n >= 1 && n <= 1024) return (uint32_t)n;
+  }
+  long cores = sysconf(_SC_NPROCESSORS_ONLN);
+  return cores >= 1 && cores <= 1024 ? (uint32_t)cores : 1;
+}
+
+/* {1 The lock} */
+
+bool mori_locked(void) { return mori_here()->worker->holds; }
+
+static void take(mori_worker *w) {
+  pthread_mutex_lock(&sched.lock);
+  w->holds = true;
+}
+
+static void leave_ended(void);
+
+void mori_lock(void) {
+  mori_here_t *here = mori_here();
+  mori_worker *w = here->worker;
+  if (w->holds) mori_broken("the runtime's lock is taken twice");
+  /* Not running its own code from here on, so a thread stopping the others need not wait. */
+  if (w->executing) {
+    w->executing = false;
+    __atomic_fetch_sub(&sched.executing, 1, __ATOMIC_ACQ_REL);
+  }
+  take(w);
+  if (here->ended) leave_ended();
+}
+
+bool mori_lock_once(void) {
+  if (mori_locked()) return false;
+  mori_lock();
+  return true;
+}
+
+void mori_unlock_if(bool took) {
+  if (took) mori_unlock();
+}
+
+void mori_unlock(void) {
+  mori_here_t *here = mori_here();
+  mori_worker *w = here->worker;
+  if (!w->holds) mori_broken("the runtime's lock is let go of but not held");
+  /* Counted before the lock goes, so a thread that takes it next and stops the others waits
+     for this one. */
+  if (here->proc != NULL) {
+    w->executing = true;
+    __atomic_fetch_add(&sched.executing, 1, __ATOMIC_ACQ_REL);
+  }
+  w->holds = false;
+  pthread_mutex_unlock(&sched.lock);
+}
+
+/* Waits on `w`'s condition, letting go of the lock meanwhile. */
+static void sleep_on(mori_worker *w) {
+  w->holds = false;
+  pthread_cond_wait(&w->wake, &sched.lock);
+  w->holds = true;
+}
+
+void mori_halt_others(bool ending) {
+  if (ending) sched.ending = true;
+  while (__atomic_load_n(&sched.executing, __ATOMIC_ACQUIRE) > 0) {
+    struct timespec pause = {.tv_sec = 0, .tv_nsec = 20000};
+    nanosleep(&pause, NULL);
+  }
+}
+
+void mori_crash_begin(void) {
+  if (!mori_locked()) mori_lock();
+  mori_proc *p = mori_here()->proc;
+  if (p == NULL || p->kind == P_MAIN) mori_halt_others(true);
+}
+
+/* {1 Stacks} */
+
+/* How many stacks nobody uses are kept for the next process, rather than unmapped. */
+#define POOL_MAX 64
+/* How many stacks may be mapped before an idle actor's is taken. Each is two of the system's
+   mappings, of which Linux allows 65530 by default, and 1 GiB of address space. */
+#define STACKS_MAX 8192
+
+static struct {
+  mori_stack *pool;
+  uint32_t pooled, mapped;
+  mori_proc *idle_first, *idle_last; /* actors waiting between messages, oldest first */
+} stacks;
+
+static size_t page_size(void) { return (size_t)sysconf(_SC_PAGESIZE); }
+
+#define STACK_RECORD ((sizeof(mori_stack) + 63) & ~(size_t)63)
+
+/* Where frames end: the top of the stack. */
+static char *stack_high(const mori_stack *s) { return (char *)s; }
+#ifdef MORI_ASAN
+static char *stack_low(const mori_stack *s) { return s->base + page_size(); }
+#endif
+
+static mori_stack *stack_of(mori_here_t *here) {
+  return (mori_stack *)(void *)((char *)here - STACK_RECORD);
+}
+
+/* A region of MORI_REGION bytes aligned to its size: mapped twice as large, then trimmed. */
+static mori_stack *map_stack(void) {
+  size_t size = MORI_REGION, page = page_size();
+  int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+#ifdef MAP_STACK
+  flags |= MAP_STACK;
+#endif
+  char *map = mmap(NULL, 2 * size, PROT_NONE, flags, -1, 0);
+  if (map == MAP_FAILED) return NULL;
+  char *base = (char *)(((uintptr_t)map + size - 1) & ~(uintptr_t)(size - 1));
+  if (base > map) munmap(map, (size_t)(base - map));
+  if (map + 2 * size > base + size) munmap(base + size, (size_t)(map + 2 * size - (base + size)));
+  if (mprotect(base + page, size - page, PROT_READ | PROT_WRITE) != 0) {
+    munmap(base, size);
+    return NULL;
+  }
+  mori_here_t *here = (mori_here_t *)(void *)(base + size - MORI_HERE_SIZE);
+  mori_stack *s = stack_of(here);
+  s->base = base;
+  s->here = here;
+  stacks.mapped++;
+  return s;
+}
+
+/* Frames the stack still holds, from `used` up, keep their marks, which its next user would
+   inherit. */
+static void unmark(mori_stack *s, void *used) {
+#ifdef MORI_ASAN
+  if (used != NULL) __asan_unpoison_memory_region(used, (size_t)(stack_high(s) - (char *)used));
+#else
+  (void)s;
+  (void)used;
+#endif
+}
+
+static void forget_fiber(mori_stack *s) {
+#ifdef MORI_TSAN
+  if (s->fiber != NULL) __tsan_destroy_fiber(s->fiber);
+#endif
+  s->fiber = NULL;
+}
+
+static void release_stack(mori_stack *s, void *used) {
+  unmark(s, used);
+  forget_fiber(s);
+  if (stacks.pooled < POOL_MAX) {
+    s->next = stacks.pool;
+    stacks.pool = s;
+    stacks.pooled++;
+    return;
+  }
+  munmap(s->base, MORI_REGION);
+  stacks.mapped--;
+}
+
+static void idle_remove(mori_proc *p) {
+  if (!p->parked_idle) return;
+  if (p->idle_prev != NULL) p->idle_prev->idle_next = p->idle_next;
+  else stacks.idle_first = p->idle_next;
+  if (p->idle_next != NULL) p->idle_next->idle_prev = p->idle_prev;
+  else stacks.idle_last = p->idle_prev;
+  p->idle_next = p->idle_prev = NULL;
+  p->parked_idle = false;
+}
+
+static void idle_add(mori_proc *p) {
+  p->idle_next = NULL;
+  p->idle_prev = stacks.idle_last;
+  if (stacks.idle_last != NULL) stacks.idle_last->idle_next = p;
+  else stacks.idle_first = p;
+  stacks.idle_last = p;
+  p->parked_idle = true;
+}
+
+/* An idle actor's stack, which it gives up: it starts again on a fresh one. */
+static mori_stack *take_idle(void) {
+  mori_proc *idle = stacks.idle_first;
+  if (idle == NULL) return NULL;
+  idle_remove(idle);
+  mori_stack *s = idle->stack;
+  unmark(s, idle->sp);
+  idle->stack = NULL;
+  idle->sp = NULL;
+  return s;
+}
+
+/* A stack for a process: one from the pool, the oldest idle actor's once too many are mapped or
+   the system has no room for another, or a new one. */
+static mori_stack *any_stack(const char *name, uint32_t pid) {
+  if (stacks.pool != NULL) {
+    mori_stack *s = stacks.pool;
+    stacks.pool = s->next;
+    stacks.pooled--;
+    return s;
+  }
+  mori_stack *s = stacks.mapped >= STACKS_MAX ? take_idle() : NULL;
+  if (s == NULL) s = map_stack();
+  if (s == NULL) s = take_idle();
+  if (s == NULL) mori_crash(NULL, "out of memory: no stack for %s#%u", name, pid);
+  return s;
+}
+
+/* Starts `s` afresh: its first switch returns into `entry`. */
+static void fresh_frame(mori_stack *s, void (*entry)(void), void **sp) {
+  void **frame = (void **)(void *)stack_high(s) - FRAME_WORDS;
+  memset(frame, 0, FRAME_WORDS * sizeof *frame);
+  frame[FRAME_RETURN] = (void *)(uintptr_t)entry;
+  *sp = frame;
+  forget_fiber(s);
+#ifdef MORI_TSAN
+  s->fiber = __tsan_create_fiber(0);
+#endif
+}
+
+static void stack_entry(void);
+
+/* Gives `p` a fresh stack whose first switch starts stack_entry. The runtime's call of an
+   actor's code has no site, as the interpreter's does not. */
+static void give_stack(mori_proc *p) {
+  if (p->stack == NULL) p->stack = any_stack(p->name, p->pid);
+  fresh_frame(p->stack, stack_entry, &p->sp);
+  mori_here_t *here = p->stack->here;
+  here->proc = p;
+  here->ended = false;
+  here->owner = p->pid;
+  if (p->kind == P_MAIN) here->trace.depth = 0;
+  else {
+    here->trace.sites[0] = NULL;
+    here->trace.depth = 1;
+  }
+}
+
+/* {1 Choosing what runs} */
+
+static mori_worker *worker(void) { return mori_here()->worker; }
+
+static void push_ready(mori_worker *w, mori_proc *p, uint32_t gen) {
+  if (w->len == w->room) {
+    uint32_t room = w->room ? 2 * w->room : 64;
+    ready_task *ring = malloc(room * sizeof *ring);
+    if (ring == NULL) mori_crash(NULL, "out of memory");
+    for (uint32_t i = 0; i < w->len; i++) ring[i] = w->ready[(w->first + i) % w->room];
+    free(w->ready);
+    w->ready = ring;
+    w->room = room;
+    w->first = 0;
+  }
+  w->ready[(w->first + w->len) % w->room] = (ready_task){p, gen};
+  w->len++;
+}
+
+/* The oldest of `w`'s ready processes whose life has not ended since, or NULL. */
+static mori_proc *pop_ready(mori_worker *w) {
+  while (w->len > 0) {
+    ready_task t = w->ready[w->first];
+    w->first = (w->first + 1) % w->room;
+    w->len--;
+    if (t.gen == t.p->gen) return t.p;
+  }
+  return NULL;
+}
+
+/* Wakes a thread to take work: one that sleeps, or the timekeeper. */
+static void wake_one(void) {
+  mori_worker *s = sched.sleepers;
+  if (s != NULL) {
+    sched.sleepers = s->next_sleeper;
+    s->next_sleeper = NULL;
+    pthread_cond_signal(&s->wake);
+  } else if (sched.keeper != NULL) mori_poll_wake();
+}
+
+void mori_ready(mori_proc *p, uint32_t gen) {
+  push_ready(worker(), p, gen);
+  if (sched.resting > 0) wake_one();
+}
+
+/* What another thread's queue can spare: its oldest entry, from the longest queue. */
+static mori_proc *steal(mori_worker *w) {
+  for (;;) {
+    mori_worker *from = NULL;
+    for (uint32_t i = 0; i < sched.count; i++) {
+      mori_worker *o = sched.workers[i];
+      if (o != w && o->len > 0 && (from == NULL || o->len > from->len)) from = o;
+    }
+    if (from == NULL) return NULL;
+    mori_proc *p = pop_ready(from);
+    if (p != NULL) return p;
+  }
+}
+
+/* {1 Timers} */
+
+static void free_timer(timer *t) {
+  if (t->task != 0) mori_drop(t->task);
+  free(t);
+}
+
+static void fire(timer *t) {
+  if (t->task != 0) mori_task_timed_out(t->task);
+  else if (t->wait != NULL) mori_wait_settle(t->wait, MORI_TIMED_OUT);
+  else mori_ready(t->owner, t->gen);
+}
+
+/* Fires each timer whose time has come, soonest first, after dropping those whose process has
+   gone on to another life (Sched.expire). */
+static void expire(void) {
+  if (sched.timers == NULL) return;
+  for (timer **t = &sched.timers; *t != NULL;) {
+    timer *x = *t;
+    if (x->gen != x->owner->gen) {
+      *t = x->next;
+      free_timer(x);
+    } else t = &x->next;
+  }
+  int64_t now = mori_run_clock();
+  while (sched.timers != NULL && sched.timers->at <= now) {
+    timer *x = sched.timers;
+    sched.timers = x->next;
+    fire(x);
+    free_timer(x);
+  }
+}
+
+/* A timer for the running process, after those due no later. One sooner than the timekeeper
+   waits for wakes it, and with no timekeeper, a sleeping thread becomes one. */
+static timer *new_timer(int64_t at) {
+  mori_proc *p = mori_here()->proc;
+  timer *t = mori_record(sizeof *t);
+  t->at = at;
+  t->id = ++sched.next_timer;
+  t->owner = p;
+  t->gen = p->gen;
+  timer **place = &sched.timers;
+  while (*place != NULL && (*place)->at <= at) place = &(*place)->next;
+  t->next = *place;
+  *place = t;
+  if (sched.keeper != NULL) {
+    if (at < sched.keeper_until) mori_poll_wake();
+  } else if (sched.sleepers != NULL) wake_one();
+  return t;
+}
+
+uint64_t mori_timer_task(int64_t at, mv task) {
+  timer *t = new_timer(at);
+  t->task = task;
+  return t->id;
+}
+
+uint64_t mori_timer_wake(int64_t at) { return new_timer(at)->id; }
+
+void mori_timer_cancel(uint64_t id) {
+  for (timer **t = &sched.timers; *t != NULL; t = &(*t)->next)
+    if ((*t)->id == id) {
+      timer *x = *t;
+      *t = x->next;
+      free_timer(x);
+      return;
+    }
+}
+
+void mori_timers_free(void) {
+  while (sched.timers != NULL) {
+    timer *t = sched.timers;
+    sched.timers = t->next;
+    free_timer(t);
+  }
+}
+
+/* A socket now waits, or a process sleeps: with no timekeeper, a sleeping thread becomes
+   one, and a timekeeper that waits only for a timer now waits in the poller too. */
+void mori_sched_poke(void) {
+  if (sched.keeper != NULL) mori_poll_wake();
+  else if (sched.sleepers != NULL) wake_one();
+}
+
+/* {1 Switching} */
+
+/* Wakes, without waiting, the processes whose timers are due or whose sockets are ready, so
+   that they take their turns among the others (Sched.drive). A run whose main process a link
+   ended ends here, once the lives it took with it have ended. */
+static void wake_due(void) {
+  if (mori_main_ended()) {
+    mori_halt_others(true);
+    mori_main_linked();
+  }
+  expire();
+  if (mori_poll_waiting()) mori_poll(0);
+}
+
+static mori_proc *next_to_run(mori_worker *w) {
+  wake_due();
+  mori_proc *p = pop_ready(w);
+  return p != NULL ? p : steal(w);
+}
+
+static void free_zombie(mori_worker *w) {
+  if (w->zombie == NULL) return;
+  release_stack(w->zombie, w->zombie_sp);
+  w->zombie = NULL;
+}
+
+/* In the process, or the home, just switched to, on the thread that switched to it. */
+static void arrived(void) {
+  mori_here_t *here = mori_here();
+  free_zombie(here->worker);
+  here->reductions = MORI_SLICE;
+  mori_proc *p = here->proc;
+  if (p != NULL && p->stack != NULL && p->stack->here == here) {
+    here->owner = p->pid;
+    mori_proc_arrived(p);
+  } else if (p == NULL) here->owner = MORI_RUNTIME;
+}
+
+static void stack_entry(void) {
+#ifdef MORI_ASAN
+  __sanitizer_finish_switch_fiber(NULL, NULL, NULL);
+#endif
+  take_over();
+  arrived();
+  mori_proc_run(mori_here()->proc);
+}
+
+/* Switches from where this thread runs, saving its place in `save`, or nowhere when nothing
+   will come back to it, to `next`, or to the thread's home when that is NULL. Comes back, on
+   whichever thread switches here, with the lock held. */
+static void switch_out(void **save, mori_proc *next) {
+  mori_here_t *here = mori_here();
+  mori_worker *w = here->worker;
+  mori_proc *me = here->proc;
+  if (me != NULL && me->stack != NULL && me->stack->here == here) me->on = NULL;
+  mori_stack *to_stack;
+  void *to;
+  if (next != NULL) {
+    if (next->sp == NULL) give_stack(next);
+    next->on = w;
+    to_stack = next->stack;
+    to = next->sp;
+  } else {
+    to_stack = w->home;
+    to = w->home_sp;
+  }
+  to_stack->here->worker = w;
+  void **into = save != NULL ? save : &w->discard;
+  hand_off();
+#ifdef MORI_TSAN
+  __tsan_switch_to_fiber(to_stack->fiber, 0);
+#endif
+#ifdef MORI_ASAN
+  void *fake = NULL;
+  __sanitizer_start_switch_fiber(save != NULL ? &fake : NULL, stack_low(to_stack),
+                                 (size_t)(stack_high(to_stack) - stack_low(to_stack)));
+  mori_switch(into, to);
+  __sanitizer_finish_switch_fiber(fake, NULL, NULL);
+#else
+  mori_switch(into, to);
+#endif
+  take_over();
+  arrived();
+}
+
+_Noreturn void mori_leave_life(void) {
+  mori_here_t *here = mori_here();
+  mori_worker *w = here->worker;
+  mori_proc *me = here->proc;
+  if (me != NULL && me->stack != NULL && me->stack->here == here)
+    mori_broken("%s#%u leaves a life that has not ended", me->name, me->pid);
+  mori_proc *next = next_to_run(w);
+  free_zombie(w);
+  w->zombie = stack_of(here);
+  w->zombie_sp = __builtin_frame_address(0); /* the deepest frame the ended life still had */
+  switch_out(NULL, next);
+  __builtin_unreachable();
+}
+
+/* A process stopped at a safe point whose life another one ended meanwhile. */
+static void leave_ended(void) { mori_leave_life(); }
+
+void mori_suspend(void) {
+  mori_here_t *here = mori_here();
+  if (here->ended) mori_leave_life();
+  mori_proc *me = here->proc;
+  mori_proc *next = next_to_run(here->worker);
+  if (next == me) return;
+  switch_out(&me->sp, next);
+}
+
+void mori_suspend_idle(void) {
+  mori_proc *me = mori_here()->proc;
+  idle_add(me);
+  mori_suspend();
+  idle_remove(me);
+}
+
+/* The running process has made its slice of calls and loop steps: it lets the others in its
+   thread's queue run, if any are ready, those whose time has come included (Rt.yield_slice).
+   It is a safe point, where a thread ending lives waits for it. */
+void mori_yield(void) {
+  mori_lock();
+  mori_here_t *here = mori_here();
+  here->reductions = MORI_SLICE;
+  wake_due();
+  mori_worker *w = here->worker;
+  if (w->len > 0) {
+    mori_ready(here->proc, here->proc->gen);
+    mori_suspend();
+  }
+  mori_unlock();
+}
+
+void mori_pause(void) {
+  mori_lock();
+  mori_proc *me = mori_here()->proc;
+  if (me != NULL) {
+    push_ready(worker(), me, me->gen);
+    mori_suspend();
+  }
+  mori_unlock();
+  sched_yield();
+}
+
+static void start_threads(void);
+
+void mori_start_stack(mori_proc *p) {
+  if (sched.count < sched.wanted) start_threads();
+  p->stack = NULL;
+  p->sp = NULL;
+  mori_ready(p, p->gen);
+}
+
+void mori_drop_stack(mori_proc *p) {
+  idle_remove(p);
+  mori_stack *s = p->stack;
+  if (s == NULL) return;
+  p->stack = NULL;
+  /* A thread running on the stack goes on until it leaves it, and lets go of it then; a life its
+     supervisor gives the process meanwhile has a stack of its own. */
+  if (p->on != NULL) {
+    s->here->ended = true;
+    p->on = NULL;
+  } else release_stack(s, p->sp);
+  p->sp = NULL;
+}
+
+/* {1 Waits} */
+
+mori_proc *mori_running(void) { return mori_here()->proc; }
+
+void mori_wait_begin(mori_wait *w) {
+  mori_proc *p = mori_here()->proc;
+  w->p = p;
+  w->gen = p->gen;
+  w->outcome = MORI_WAITING;
+}
+
+void mori_wait_settle(mori_wait *w, int outcome) {
+  if (w->outcome != MORI_WAITING || w->p->gen != w->gen) return;
+  w->outcome = outcome;
+  mori_ready(w->p, w->gen);
+}
+
+int mori_wait_park(mori_wait *w, int64_t deadline) {
+  uint64_t id = 0;
+  if (deadline >= 0 && w->outcome == MORI_WAITING) {
+    timer *t = new_timer(deadline);
+    t->wait = w;
+    id = t->id;
+  }
+  while (w->outcome == MORI_WAITING) mori_suspend();
+  if (id != 0) mori_timer_cancel(id);
+  return w->outcome;
+}
+
+/* {1 Home}
+
+   A thread's scheduler waits here, on a stack of its own, when no process is ready. One thread
+   keeps time: it waits in the poller for the next timer or socket. The others sleep until a
+   process is made ready. When nothing can happen any more, the main process, which can only
+   be asleep on a manual clock then, crashes where it sleeps. */
+
+static bool any_ready(void) {
+  for (uint32_t i = 0; i < sched.count; i++)
+    if (sched.workers[i]->len > 0) return true;
+  return false;
+}
+
+static void rest(mori_worker *w) {
+  if (sched.ending)
+    for (;;) sleep_on(w);
+  bool sockets = mori_poll_waiting();
+  if (sched.keeper == NULL && (sockets || sched.timers != NULL)) {
+    sched.keeper = w;
+    sched.resting++;
+    int64_t timeout = -1;
+    sched.keeper_until = INT64_MAX;
+    if (sched.timers != NULL) {
+      sched.keeper_until = sched.timers->at;
+      timeout = sched.timers->at - mori_run_clock();
+      if (timeout < 0) timeout = 0;
+    }
+    mori_poll(timeout);
+    sched.resting--;
+    sched.keeper = NULL;
+    return;
+  }
+  if (sched.keeper == NULL && !sockets && sched.timers == NULL && sched.resting + 1 == sched.count &&
+      !any_ready()) {
+    if (mori_main_stuck()) {
+      mori_ready(sched.main, sched.main->gen);
+      return;
+    }
+    mori_broken("every process waits, and the main process on no clock");
+  }
+  sched.resting++;
+  w->next_sleeper = sched.sleepers;
+  sched.sleepers = w;
+  sleep_on(w);
+  /* A waker takes it off the list; a thread that wakes by itself does so here. */
+  for (mori_worker **s = &sched.sleepers; *s != NULL; s = &(*s)->next_sleeper)
+    if (*s == w) {
+      *s = w->next_sleeper;
+      break;
+    }
+  w->next_sleeper = NULL;
+  sched.resting--;
+}
+
+static void home_entry(void) {
+#ifdef MORI_ASAN
+  __sanitizer_finish_switch_fiber(NULL, NULL, NULL);
+#endif
+  take_over();
+  arrived();
+  mori_worker *w = mori_here()->worker;
+  for (;;) {
+    mori_proc *p = next_to_run(w);
+    if (p == NULL) {
+      rest(w);
+      continue;
+    }
+    /* Whoever rests next keeps time; with every thread busy, the slices' ends do. */
+    if (sched.keeper == NULL && sched.sleepers != NULL &&
+        (sched.timers != NULL || mori_poll_waiting()))
+      wake_one();
+    switch_out(&w->home_sp, p);
+  }
+}
+
+/* Leaves the stack the thread started on for its home, for good, holding the lock. */
+_Noreturn static void go_home(mori_worker *w) {
+  mori_here_t *here = w->home->here;
+  here->worker = w;
+  here->proc = NULL;
+  here->owner = MORI_RUNTIME;
+  fresh_frame(w->home, home_entry, &w->home_sp);
+  hand_off();
+#ifdef MORI_TSAN
+  __tsan_switch_to_fiber(w->home->fiber, 0);
+#endif
+#ifdef MORI_ASAN
+  __sanitizer_start_switch_fiber(NULL, stack_low(w->home),
+                                 (size_t)(stack_high(w->home) - stack_low(w->home)));
+#endif
+  mori_switch(&w->discard, w->home_sp);
+  __builtin_unreachable();
+}
+
+static mori_worker *new_worker(void) {
+  mori_worker *w = calloc(1, sizeof *w);
+  if (w == NULL) return NULL;
+  w->index = sched.count;
+  w->home = map_stack();
+  if (w->home == NULL) {
+    free(w);
+    return NULL;
+  }
+  pthread_cond_init(&w->wake, NULL);
+  sched.workers[sched.count++] = w;
+  return w;
+}
+
+static void *thread_entry(void *arg) {
+  mori_worker *w = arg;
+  mori_signal_stack();
+  take(w);
+  go_home(w);
+}
+
+/* The threads beyond this one, once a second process starts. A thread the system will not
+   give is done without. */
+static void start_threads(void) {
+  while (sched.count < sched.wanted) {
+    mori_worker *w = new_worker();
+    if (w == NULL || pthread_create(&w->thread, NULL, thread_entry, w) != 0) {
+      if (w != NULL) sched.count--;
+      sched.wanted = sched.count;
+      return;
+    }
+  }
+}
+
+/* Before any stack of the runtime's runs, a crash cannot say where it happened. */
+_Noreturn static void no_room(void) {
+  fputs("crash: out of memory: no stack for the main process\n", stderr);
+  _exit(101);
+}
+
+_Noreturn void mori_sched_start(mori_proc *main) {
+  sched.wanted = threads_wanted();
+  sched.workers = calloc(sched.wanted, sizeof *sched.workers);
+  if (sched.workers == NULL) no_room();
+  sched.main = main;
+  mori_signal_stack();
+  mori_worker *w = new_worker();
+  if (w == NULL) no_room();
+  w->thread = pthread_self();
+  take(w);
+  main->stack = map_stack();
+  if (main->stack == NULL) no_room();
+  give_stack(main);
+  push_ready(w, main, main->gen);
+  go_home(w);
+}
+
+bool mori_stack_used(const mori_proc *p, void **from, size_t *size) {
+  if (p->stack == NULL || p->sp == NULL || p->on != NULL) return false;
+  *from = p->sp;
+  *size = (size_t)(stack_high(p->stack) - (char *)p->sp);
+  return true;
+}

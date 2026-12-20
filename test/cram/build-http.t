@@ -4,10 +4,26 @@ Each request runs in a job of its own, with a copy of the handler in its heap. B
 run, each program prints the same, standard error and exit status included, with leak
 checks on. url-shortener and http-retry use both ends (build-corpus.t).
 
+The interpreter runs one process at a time, and a built program run with `MORI_THREADS=1`
+does too, in the same order, so the two print the same. Each case runs again on four
+threads (D0111), and prints the same there, but for some whose output
+depends on which of two processes that are ready at once runs first, so `ordered` runs
+them on one thread only.
+
   $ both() {
   >   mori run "$1.mori" > run.txt 2>&1; echo "[$?]" >> run.txt
-  >   mori build --check-leaks "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
-  >   diff run.txt built.txt && cat built.txt
+  >   mori build --check-leaks "$1.mori" || return 1
+  >   MORI_THREADS=1 ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
+  >   diff run.txt built.txt || return 1
+  >   if [ -z "$one" ]; then
+  >     MORI_THREADS=4 ./"$1" > threads.txt 2>&1; echo "[$?]" >> threads.txt
+  >     diff built.txt threads.txt || return 1
+  >   fi
+  >   cat built.txt
+  > }
+  $ one=
+  $ ordered() {
+  >   one=1; both "$1"; s=$?; one=; return $s
   > }
 
 Statuses, errors and the response builders, and a `derive(IntoResponse)`'s answers.

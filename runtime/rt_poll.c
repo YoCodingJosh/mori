@@ -5,7 +5,8 @@
 
    The poller is epoll on Linux and kqueue on macOS and the BSDs. A wait arms its socket for
    one event, so a socket nobody waits on wakes nobody. The scheduler asks it, without waiting,
-   before each choice of what runs next, and waits in it when nothing else can run. */
+   before each choice of what runs next, and the thread keeping time waits in it, for sockets
+   and the next timer, when it has nothing else to run (rt_sched.c). */
 
 #include "rt_internal.h"
 
@@ -17,6 +18,7 @@
 
 #if defined(__linux__)
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #define MORI_EPOLL 1
 #else
 #include <sys/event.h>
@@ -26,34 +28,84 @@
 struct mori_socket {
   int fd;
   bool closed;
-  struct mori_socket *next; /* in its holder's list */
+  struct mori_socket *next; /* in its holder's list, or among those freed during a poll */
   mori_socket **held;       /* that list, so closing can leave it */
   mori_wait *wait;          /* the operation parked on it, if one is */
   bool writing;
   bool added; /* epoll knows its descriptor */
 };
 
+/* The poller, and the descriptor that ends a wait in it early: an eventfd on Linux, and a
+   pipe's end elsewhere. Everything here is guarded by the runtime's lock (rt_sched.c). A thread
+   waiting in the poller lets go of it, so the sockets freed meanwhile wait until it is done:
+   an event it got may name one. */
 static int poller = -1;
 static uint32_t waiting; /* sockets with a wait on them */
+static int wake_fd = -1;
+#ifndef MORI_EPOLL
+static int wake_write = -1;
+#endif
+static bool wake_sent, blocked;
+static mori_socket *freed; /* while a thread is blocked in the poller */
 
 static void open_poller(void) {
   if (poller >= 0) return;
-  /* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
-     program; ignored, the write fails with EPIPE, which ends only that exchange. */
-  signal(SIGPIPE, SIG_IGN);
 #ifdef MORI_EPOLL
   poller = epoll_create1(EPOLL_CLOEXEC);
+  wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  if (poller >= 0 && wake_fd >= 0) {
+    struct epoll_event ev = {.events = EPOLLIN, .data.ptr = NULL};
+    if (epoll_ctl(poller, EPOLL_CTL_ADD, wake_fd, &ev) != 0) wake_fd = -1;
+  }
+  if (wake_fd < 0) poller = -1;
 #else
   poller = kqueue();
-  if (poller >= 0) fcntl(poller, F_SETFD, FD_CLOEXEC);
+  int ends[2];
+  if (poller >= 0 && pipe(ends) == 0) {
+    fcntl(poller, F_SETFD, FD_CLOEXEC);
+    for (int i = 0; i < 2; i++) {
+      fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+      fcntl(ends[i], F_SETFL, O_NONBLOCK);
+    }
+    wake_fd = ends[0];
+    wake_write = ends[1];
+    struct kevent ev;
+    EV_SET(&ev, wake_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+    if (kevent(poller, &ev, 1, NULL, 0, NULL) != 0) poller = -1;
+  } else poller = -1;
 #endif
   if (poller < 0) mori_crash(NULL, "the system has no poller for sockets");
+}
+
+/* Ends the wait of the thread blocked in the poller, now or as soon as it waits. */
+void mori_poll_wake(void) {
+  if (poller < 0 || wake_sent) return;
+  wake_sent = true;
+#ifdef MORI_EPOLL
+  uint64_t one = 1;
+  if (write(wake_fd, &one, sizeof one) < 0) wake_sent = false;
+#else
+  char one = 1;
+  if (write(wake_write, &one, 1) < 0) wake_sent = false;
+#endif
+}
+
+/* Only the blocked thread takes the wake, which is for it: a thread asking without waiting
+   leaves it, so the eventfd stays readable until the blocked one sees it. */
+static void woken(void) {
+  wake_sent = false;
+  uint64_t count;
+  if (read(wake_fd, &count, sizeof count) < 0) return;
 }
 
 /* {1 Holding} */
 
 mori_socket *mori_socket_hold(int fd, mori_proc *holder) {
+  bool took = mori_lock_once();
   open_poller();
+  /* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
+     program; ignored, the write fails with EPIPE, which ends only that exchange. */
+  signal(SIGPIPE, SIG_IGN);
   int flags = fcntl(fd, F_GETFL);
   if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
   fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -63,11 +115,18 @@ mori_socket *mori_socket_hold(int fd, mori_proc *holder) {
   s->held = mori_proc_sockets(holder);
   s->next = *s->held;
   *s->held = s;
+  mori_unlock_if(took);
   return s;
 }
 
 int mori_socket_fd(const mori_socket *s) { return s->fd; }
-bool mori_socket_closed(const mori_socket *s) { return s->closed; }
+
+bool mori_socket_closed(const mori_socket *s) {
+  bool took = mori_lock_once();
+  bool closed = s->closed;
+  mori_unlock_if(took);
+  return closed;
+}
 
 static void leave_holder(mori_socket *s) {
   if (s->held == NULL) return;
@@ -89,7 +148,7 @@ static void unwait(mori_socket *s, bool settle) {
   if (settle) mori_wait_settle(w, MORI_READY);
 }
 
-void mori_socket_close(mori_socket *s) {
+static void close_socket(mori_socket *s) {
   if (s->closed) return;
   s->closed = true;
   leave_holder(s);
@@ -97,10 +156,25 @@ void mori_socket_close(mori_socket *s) {
   unwait(s, true);
 }
 
+void mori_socket_close(mori_socket *s) {
+  bool took = mori_lock_once();
+  close_socket(s);
+  mori_unlock_if(took);
+}
+
+static void free_socket(mori_socket *s) {
+  if (blocked) {
+    s->next = freed;
+    freed = s;
+  } else free(s);
+}
+
 void mori_socket_free(mori_socket *s) {
   if (s == NULL) return;
-  mori_socket_close(s);
-  free(s);
+  bool took = mori_lock_once();
+  close_socket(s);
+  free_socket(s);
+  mori_unlock_if(took);
 }
 
 /* The life holding them has ended, so whatever waited on them is gone with it. */
@@ -112,7 +186,7 @@ void mori_sockets_end(mori_socket **held) {
     unwait(s, false);
     s->closed = true;
     close(s->fd);
-    free(s);
+    free_socket(s);
   }
 }
 
@@ -146,22 +220,30 @@ static void disarm(mori_socket *s, bool writing) {
 #endif
 }
 
+/* An event that comes after its wait has gone settles nothing; one for a later wait on the
+   same socket settles it early, and that operation finds it would block and waits again. */
 int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
-  if (s->closed) return MORI_READY;
-  if (s->wait != NULL) mori_crash(NULL, "two processes wait on one socket");
+  bool took = mori_lock_once();
+  int outcome = MORI_READY;
   /* A descriptor the poller refuses is ready as far as waiting goes: the operation that
      follows says what is wrong with it. */
-  if (!arm(s, writing)) return MORI_READY;
-  mori_wait w;
-  mori_wait_begin(&w);
-  s->wait = &w;
-  s->writing = writing;
-  waiting++;
-  int outcome = mori_wait_park(&w, deadline);
-  if (s->wait == &w) {
-    unwait(s, false);
-    disarm(s, writing);
+  if (!s->closed) {
+    if (s->wait != NULL) mori_crash(NULL, "two processes wait on one socket");
+    if (arm(s, writing)) {
+      mori_wait w;
+      mori_wait_begin(&w);
+      s->wait = &w;
+      s->writing = writing;
+      waiting++;
+      mori_sched_poke();
+      outcome = mori_wait_park(&w, deadline);
+      if (s->wait == &w) {
+        unwait(s, false);
+        disarm(s, writing);
+      }
+    }
   }
+  mori_unlock_if(took);
   return outcome;
 }
 
@@ -171,18 +253,42 @@ bool mori_poll_waiting(void) { return waiting > 0; }
 
 void mori_poll(int64_t timeout) {
   enum { BATCH = 64 };
+  open_poller();
+  bool blocks = timeout != 0;
+  if (blocks) {
+    blocked = true;
+    mori_unlock();
+  }
 #ifdef MORI_EPOLL
   struct epoll_event events[BATCH];
   /* epoll counts milliseconds: round up, so a wait for a timer never ends just before it. */
   int ms = timeout < 0 ? -1 : (int)((timeout + 999999) / 1000000);
   if (timeout > INT64_C(86400000000000)) ms = 86400000;
   int n = epoll_wait(poller, events, BATCH, ms);
-  for (int i = 0; i < n; i++) unwait(events[i].data.ptr, true);
+  int error = errno;
+  if (blocks) mori_lock();
+  for (int i = 0; i < n; i++)
+    if (events[i].data.ptr == NULL) {
+      if (blocks) woken();
+    } else unwait(events[i].data.ptr, true);
 #else
   struct kevent events[BATCH];
   struct timespec span = {.tv_sec = timeout / 1000000000, .tv_nsec = timeout % 1000000000};
   int n = kevent(poller, NULL, 0, events, BATCH, timeout < 0 ? NULL : &span);
-  for (int i = 0; i < n; i++) unwait(events[i].udata, true);
+  int error = errno;
+  if (blocks) mori_lock();
+  for (int i = 0; i < n; i++)
+    if (events[i].udata == NULL) {
+      if (blocks) woken();
+    } else unwait(events[i].udata, true);
 #endif
-  if (n < 0 && errno != EINTR) mori_crash(NULL, "the poller failed");
+  if (blocks) {
+    blocked = false;
+    while (freed != NULL) {
+      mori_socket *s = freed;
+      freed = s->next;
+      free(s);
+    }
+  }
+  if (n < 0 && error != EINTR) mori_crash(NULL, "the poller failed");
 }

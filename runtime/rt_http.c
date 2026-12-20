@@ -636,6 +636,7 @@ typedef struct server {
   mv handler;  /* in the acceptor's heap */
   char *failure; /* why it stopped serving, if nobody stopped it */
   mori_wait *listening; /* the process in Server.listen, if one is */
+  bool done;            /* the acceptor has stopped */
 } server;
 
 typedef struct {
@@ -761,15 +762,20 @@ static void serve(void *data) {
     }
     request_job *rq = calloc(1, sizeof *rq);
     if (rq == NULL) mori_crash(NULL, "out of memory");
-    mori_proc *p = mori_job_start("request", &REQUEST, rq);
+    mori_proc *p = mori_job_new("request", &REQUEST, rq);
     rq->socket = mori_socket_hold(fd, p);
     rq->handler = mori_copy(sv->handler, mori_proc_pid(p));
+    mori_job_go(p);
   }
+  mori_drop(sv->handler);
+  /* Server.stop, in another process, reads the listener, and Server.listen waits for this. */
+  mori_lock();
   mori_socket_free(sv->listener);
   sv->listener = NULL;
-  mori_drop(sv->handler);
   sv->handler = 0;
+  sv->done = true;
   if (sv->listening != NULL) mori_wait_settle(sv->listening, MORI_READY);
+  mori_unlock();
 }
 
 static void server_heading(void *data) {
@@ -820,11 +826,12 @@ static mv start(mv net, mv port, mv handler, server **made) {
   server *sv = calloc(1, sizeof *sv);
   if (sv == NULL) mori_crash(NULL, "out of memory");
   sv->h = (mori_block){0, MK_HANDLE, 0, MH_SERVER, 0, 0};
-  mori_proc *acceptor = mori_job_start("server", &SERVER, sv);
+  mori_proc *acceptor = mori_job_new("server", &SERVER, sv);
   char *why = NULL;
   sv->listener = listen_on(wanted, acceptor, &sv->port, &why);
-  if (sv->listener == NULL) return mori_err(failed(why));
-  sv->handler = mori_copy(handler, mori_proc_pid(acceptor));
+  if (sv->listener != NULL) sv->handler = mori_copy(handler, mori_proc_pid(acceptor));
+  mori_job_go(acceptor);
+  if (why != NULL) return mori_err(failed(why));
   *made = sv;
   return mori_ok(MORI_VALUE(&sv->h));
 }
@@ -842,12 +849,17 @@ mv mori_p_http_server_listen(mv net, mv port, mv handler) {
   mv started = start(net, port, handler, &sv);
   if (MORI_BLOCK(started)->tag != 0) return started;
   mori_drop(started);
-  mori_wait w;
-  mori_wait_begin(&w);
-  sv->listening = &w;
-  mori_wait_park(&w, -1);
-  sv->listening = NULL;
-  if (sv->failure != NULL) return mori_err(failed(format("%s", sv->failure)));
+  mori_lock();
+  if (!sv->done) {
+    mori_wait w;
+    mori_wait_begin(&w);
+    sv->listening = &w;
+    mori_wait_park(&w, -1);
+    sv->listening = NULL;
+  }
+  char *failure = sv->failure != NULL ? format("%s", sv->failure) : NULL;
+  mori_unlock();
+  if (failure != NULL) return mori_err(failed(failure));
   return mori_ok(MORI_UNIT);
 }
 
@@ -855,7 +867,9 @@ mv mori_p_http_server_port(mv sv) { return mori_int(SERVER_OF(sv)->port); }
 
 mv mori_p_http_server_stop(mv sv) {
   server *s = SERVER_OF(sv);
+  mori_lock();
   if (s->listener != NULL) mori_socket_close(s->listener);
+  mori_unlock();
   return MORI_UNIT;
 }
 

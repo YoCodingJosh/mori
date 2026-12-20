@@ -19,7 +19,16 @@ dbg. A leaked block makes the executable fail even if its output is right.
   >     { cat run.err; return 1; }
   >   (cd "$name.built" && env -i "../$name.bin" "$@") < "$input" > built.txt 2> built.err ||
   >     { cat built.err; return 1; }
+  >   if [ -n "$one" ]; then
+  >     (cd "$name.built" && env -i MORI_THREADS=1 "../$name.bin" "$@") < "$input" > one.txt 2> one.err ||
+  >       { cat one.err; return 1; }
+  >     diff built.txt one.txt || return 1
+  >   fi
   >   diff "$ex/$name.out" run.txt && diff run.txt built.txt
+  > }
+  $ one=
+  $ threads() {
+  >   one=1; check "$1"; s=$?; one=; return $s
   > }
   $ check hello
   $ check grep-lite
@@ -40,12 +49,14 @@ dbg. A leaked block makes the executable fail even if its output is right.
 
 The M17 gate: actors on one thread. Each actor runs on a stack of its own. kv-store's Store
 crashes twice in the middle of a handler, whose frames are abandoned, so the leak check
-excuses what it left; every other block is freed.
+excuses what it left; every other block is freed. The M18 gate runs each actor program
+built again on one thread: by default a built program has a thread for each core, and the
+output is the same either way.
 
-  $ check rate-limiter
-  $ check kv-store
-  $ check job-queue
-  $ check traffic-light
+  $ threads rate-limiter
+  $ threads kv-store
+  $ threads job-queue
+  $ threads traffic-light
   hole[H0001]: `todo` needs a value of type `Light`
     --> /workspace_root/examples/traffic-light.mori:86:5
      |
@@ -59,8 +70,8 @@ The M18 gate's network programs: each serves on a port the system picks and play
 against its own server, over the loopback address. A request runs in a job of its own, and
 a waiting socket parks only its process.
 
-  $ check url-shortener
-  $ check http-retry
+  $ threads url-shortener
+  $ threads http-retry
 
 The M16 gate: zlib-crc calls zlib's `crc32` through `extern "C"`, so only its binary runs
 it (D0104). `mori build` links `-lz`, and the binary prints exactly its `.out`.

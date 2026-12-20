@@ -1,193 +1,36 @@
-/* Processes (D0041, M17): the program's main process and one per actor, as the interpreter's
-   Proc, Sched and Life have them, on one thread.
-
-   Each process runs on a stack of its own, so one that waits, for a message, a reply or time,
-   keeps its place in whatever it was doing, and no function needs to know it might wait. The
-   main process keeps the thread's stack (rt_core.c). An actor's life gets a stack mapped for it,
-   with a guard page below, and a few instructions of assembly switch from one process to the
-   next. The process that waits picks the next itself: the one that became ready first.
-
-   A process runs until it waits or has made its slice of calls and loop steps, which generated
-   code counts in mori_reductions, and then lets the others run. Each life of an actor has a
-   number, its generation, and what an earlier life left behind, a wake-up or a timer, is
-   dropped when it comes due.
+/* Processes (D0041, M17, M18): the program's main process and one per actor, as the
+   interpreter's Proc and Life have them, and jobs, which the runtime runs for std/http. The
+   scheduler in rt_sched.c runs them, on several threads.
 
    An actor's state and header are its process's, so one waiting for a message holds nothing on
    its stack. A handler has the state while it runs. When a life ends in the middle of a
    handler, by a crash, its frames are abandoned with what they hold: unwinding them would need
-   every C frame to say what it owns. */
+   every C frame to say what it owns.
+
+   Everything here that processes share is guarded by the runtime's lock (rt_sched.c), which
+   each function called from generated code takes, and lets go of before the process's own code
+   runs again. A function that may end lives other threads are running stops those threads
+   first. */
 
 #define _GNU_SOURCE
 #include "mori.h"
-#include "rt_internal.h"
+#include "rt_proc.h"
 
-#include <errno.h>
-#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <time.h>
 #include <unistd.h>
 
-/* {1 Sanitizers}
-
-   AddressSanitizer must be told when the stack changes, or it takes the next stack for a
-   wild overflow of the last. A stack it never comes back to is given no place to save its
-   state, so it forgets it. LeakSanitizer does not look in mapped memory, so the stacks of the
-   processes still waiting when the program ends are given to it as roots. Frames that will
-   never run again need not keep what only their later code would use, so once any were
-   abandoned the leak check cannot be trusted, and the run ends without it (rt_core.c). */
-
 #ifdef MORI_ASAN
-void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
-void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old,
-                                     size_t *size_old);
-void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
 void __lsan_register_root_region(const void *p, size_t size);
 #endif
 
 /* Whether a life ended, or the run is ending, with frames on its stack. */
 static bool abandoned_frames;
 
-/* {1 Switching stacks}
-
-   mori_switch(save, to) saves the registers a C function must keep, stores the stack pointer
-   in *save, and resumes the process whose stack pointer is `to`: it restores that process's
-   registers and returns to where it called mori_switch. A new stack starts with a frame that
-   returns into proc_entry. */
-
-void mori_switch(void **save, void *to);
-
-#if defined(__APPLE__)
-#define MORI_ASM_NAME "_mori_switch"
-#define MORI_ASM_TYPE ""
-#define MORI_ASM_SIZE ""
-#else
-#define MORI_ASM_NAME "mori_switch"
-#define MORI_ASM_TYPE ".type mori_switch, @function\n"
-#define MORI_ASM_SIZE ".size mori_switch, .-mori_switch\n"
-#endif
-
-#if defined(__x86_64__)
-/* rbp, rbx and r12 to r15, pushed below the return address. */
-__asm__(".text\n"
-        ".globl " MORI_ASM_NAME "\n" MORI_ASM_TYPE ".p2align 4\n" MORI_ASM_NAME ":\n"
-        "  pushq %rbp\n"
-        "  pushq %rbx\n"
-        "  pushq %r12\n"
-        "  pushq %r13\n"
-        "  pushq %r14\n"
-        "  pushq %r15\n"
-        "  movq %rsp, (%rdi)\n"
-        "  movq %rsi, %rsp\n"
-        "  popq %r15\n"
-        "  popq %r14\n"
-        "  popq %r13\n"
-        "  popq %r12\n"
-        "  popq %rbx\n"
-        "  popq %rbp\n"
-        "  ret\n" MORI_ASM_SIZE);
-#define FRAME_WORDS 8
-#define FRAME_RETURN 6
-#elif defined(__aarch64__)
-/* x19 to x30 and d8 to d15, in 176 bytes so the stack stays aligned to 16. */
-__asm__(".text\n"
-        ".globl " MORI_ASM_NAME "\n" MORI_ASM_TYPE ".p2align 2\n" MORI_ASM_NAME ":\n"
-        "  sub sp, sp, #176\n"
-        "  stp x19, x20, [sp, #0]\n"
-        "  stp x21, x22, [sp, #16]\n"
-        "  stp x23, x24, [sp, #32]\n"
-        "  stp x25, x26, [sp, #48]\n"
-        "  stp x27, x28, [sp, #64]\n"
-        "  stp x29, x30, [sp, #80]\n"
-        "  stp d8, d9, [sp, #96]\n"
-        "  stp d10, d11, [sp, #112]\n"
-        "  stp d12, d13, [sp, #128]\n"
-        "  stp d14, d15, [sp, #144]\n"
-        "  mov x9, sp\n"
-        "  str x9, [x0]\n"
-        "  mov sp, x1\n"
-        "  ldp x19, x20, [sp, #0]\n"
-        "  ldp x21, x22, [sp, #16]\n"
-        "  ldp x23, x24, [sp, #32]\n"
-        "  ldp x25, x26, [sp, #48]\n"
-        "  ldp x27, x28, [sp, #64]\n"
-        "  ldp x29, x30, [sp, #80]\n"
-        "  ldp d8, d9, [sp, #96]\n"
-        "  ldp d10, d11, [sp, #112]\n"
-        "  ldp d12, d13, [sp, #128]\n"
-        "  ldp d14, d15, [sp, #144]\n"
-        "  add sp, sp, #176\n"
-        "  ret\n" MORI_ASM_SIZE);
-#define FRAME_WORDS 22
-#define FRAME_RETURN 11
-#else
-#error "mori's runtime switches stacks only on x86-64 and arm64"
-#endif
-
-/* {1 Processes} */
-
-/* A message in a mailbox: its handler's name, its arguments as a tuple, or () when it has none,
-   and the reply a call waits for. */
-typedef struct envelope {
-  struct envelope *next;
-  const char *message;
-  mv args;
-  mv reply; /* a Task, or 0 for a cast */
-} envelope;
-
-/* The main process, an actor, or a job of the runtime's own (rt_internal.h). */
-enum { P_MAIN, P_ACTOR, P_JOB };
-
-typedef struct mori_proc {
-  mori_block ref; /* its Ref, a static block, so the process outlives every Ref to it */
-  uint32_t pid;
-  uint32_t gen;      /* which life it is in */
-  int kind;
-  const char *name;  /* its actor's, its job's, or "main" */
-  mv behavior;       /* an actor's tuple (Lower.behavior), or 0 */
-  const mori_job *job; /* a job's, with what it is given */
-  void *job_data;
-  struct mori_socket *sockets; /* those its life holds (rt_poll.c) */
-  mv header;
-  mv state;          /* 0 while a handler has it, and once the life ends */
-  envelope *mail, *mail_last;
-  envelope *handling; /* the message its handler is running for */
-  bool alive;
-  bool receiving; /* waits for a message, and will run when one comes */
-  bool started;   /* its life has begun to run */
-  bool idle;      /* between messages, so its stack holds nothing */
-  /* Its stack: the mapping, guard page first, and the usable part. The main process's is the
-     thread's, which it does not map. */
-  char *map;
-  size_t map_size;
-  char *low, *high;
-  void *sp; /* where it stopped, while another process runs */
-  /* The calls it is inside, while another process runs (mori_calls). */
-  const char **sites;
-  uint32_t depth, cap;
-  /* Its life's ties (D0047): the links it has made or been given, newest first; the
-     supervisor that restarts it, in that one's life; its own children, if it supervises; and
-     the monitors on it, by number, oldest first. */
-  struct tie *links;
-  struct mori_proc *sup;
-  uint32_t sup_gen;
-  struct supervision *supervision;
-  uint32_t *watched_by;
-  uint32_t watchers, watch_room;
-  mv reason;        /* how its last life ended, once one has */
-  char *cause;      /* when a link ended its life: why, as its crash says */
-  const char *cause_site; /* and where the link was made */
-  bool made;        /* a supervisor's state is made by the process that starts it (D0084) */
-  bool abandoned;   /* a life of it ended, or the run did, with frames on its stack */
-  const char *start_site; /* where Supervisor.start was called, for a supervisor */
-} mori_proc;
-
-#define PROC(v) ((mori_proc *)(uintptr_t)(v))
-
-/* A call's reply (V.reply). Its waiters are woken newest first, as the interpreter's are. */
+/* A call's reply (V.reply). Its waiters are woken newest first, as the interpreter's are. A
+   Task is shared, so its count is atomic (D0111). */
 enum { PENDING, REPLIED, FAILED };
 typedef struct waiter {
   struct waiter *next;
@@ -197,27 +40,17 @@ typedef struct waiter {
 typedef struct {
   mori_block h;
   int32_t answer;
-  uint32_t owner; /* the caller, in whose heap the value is */
-  mv value; /* the result, or the CallError, once answered */
+  uint32_t owner;     /* the caller, in whose heap the value is */
+  mori_proc *caller;  /* and its process */
+  mv value;           /* the result, or the CallError, once answered */
   int64_t deadline;
   mori_proc *callee;
   const char *message;
   waiter *waiters;
+  mori_block *orphan_next; /* in its caller's orphans, once its last reference went elsewhere */
 } mori_task;
 
 #define TASK(v) ((mori_task *)(uintptr_t)(v))
-
-/* What to do when the run's clock reaches `at`, for the life `gen` of `owner`, which waits for
-   it: time out `task`, or settle `wait`, or wake the owner when there is neither. */
-typedef struct timer {
-  struct timer *next;
-  int64_t at;
-  uint64_t id;
-  mori_proc *owner;
-  uint32_t gen;
-  mv task;
-  mori_wait *wait;
-} timer;
 
 /* A process asleep on a manual clock until it reaches `until`. */
 typedef struct sleeper {
@@ -228,37 +61,15 @@ typedef struct sleeper {
   uint32_t gen;
 } sleeper;
 
-typedef struct {
-  mori_proc *p;
-  uint32_t gen;
-} ready_task;
-
-/* How many calls and loop steps a process makes before it lets the others run (Proc.slice). */
-#define SLICE 2000
-
 /* How long a call waits for its reply (D0087). */
 #define CALL_TIMEOUT INT64_C(5000000000)
 
-/* An actor's stack. Only the pages it touches take memory. */
-#define ACTOR_STACK ((size_t)256 << 20)
-
-int32_t mori_reductions = SLICE;
-
-/* The run's processes and what they wait for. */
+/* The run's processes, and what ties them. */
 static struct {
   mori_proc **procs; /* by number; the main process is 0 */
   uint32_t count, cap;
-  mori_proc *running;
-  ready_task *ready; /* a ring, first in first out */
-  uint32_t first, len, room;
-  timer *timers; /* soonest first */
-  uint64_t next_timer;
   sleeper *sleepers, *last_sleeper; /* in the order they slept */
-  /* The stack of a life that ended while it ran, freed once another process runs. */
-  char *zombie, *zombie_high;
-  size_t zombie_size;
-  void *zombie_sp;
-  bool stuck; /* the main process can never go on */
+  bool stuck;      /* the main process can never go on */
   bool main_ended; /* a link ended the main process's life, and so the run */
   struct monitor *monitors; /* by number, from 1 */
   uint32_t next_monitor, monitor_room;
@@ -267,8 +78,7 @@ static struct {
   mv supervisor_behavior; /* what Supervisor.start makes, once one is made */
 } run;
 
-/* A broken invariant of the runtime's own, which no program can cause. */
-_Noreturn static void broken(const char *fmt, ...) {
+_Noreturn void mori_broken(const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
   fflush(stdout);
@@ -279,12 +89,17 @@ _Noreturn static void broken(const char *fmt, ...) {
   abort();
 }
 
-/* The runtime's own records are not blocks, so they are not counted. */
-static void *record(size_t size) {
+#define broken mori_broken
+
+void *mori_record(size_t size) {
   void *p = calloc(1, size);
   if (p == NULL) mori_crash(NULL, "out of memory");
   return p;
 }
+
+#define record mori_record
+
+static mori_proc *running(void) { return mori_running(); }
 
 static mori_proc *new_proc(const char *name) {
   if (run.count == run.cap) {
@@ -302,313 +117,20 @@ static mori_proc *new_proc(const char *name) {
   return p;
 }
 
-/* {1 The calls each process is inside} */
-
-static void save_calls(mori_proc *p) {
-  uint32_t depth = mori_calls.depth;
-  if (depth > p->cap) {
-    p->cap = depth > 2 * p->cap ? depth : 2 * p->cap;
-    p->sites = realloc(p->sites, p->cap * sizeof *p->sites);
-    if (p->sites == NULL) mori_crash(NULL, "out of memory");
-  }
-  if (depth > 0) memcpy(p->sites, mori_calls.sites, depth * sizeof *p->sites);
-  p->depth = depth;
-}
-
-static void load_calls(mori_proc *p) {
-  if (p->depth > 0) memcpy(mori_calls.sites, p->sites, p->depth * sizeof *p->sites);
-  mori_calls.depth = p->depth;
-}
-
-/* {1 Stacks} */
-
-static void proc_entry(void);
-
-static size_t page_size(void) { return (size_t)sysconf(_SC_PAGESIZE); }
-
-/* A fresh stack for `p`'s new life, whose first switch to it starts proc_entry. The runtime's
-   call of the actor's code has no site, as the interpreter's does not. */
-static void new_stack(mori_proc *p) {
-  size_t page = page_size();
-  int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
-#ifdef MAP_STACK
-  flags |= MAP_STACK;
-#endif
-  char *map = mmap(NULL, ACTOR_STACK, PROT_READ | PROT_WRITE, flags, -1, 0);
-  if (map == MAP_FAILED) mori_crash(NULL, "out of memory: no stack for %s#%u", p->name, p->pid);
-  if (mprotect(map, page, PROT_NONE) != 0) {
-    munmap(map, ACTOR_STACK);
-    mori_crash(NULL, "out of memory: no stack for %s#%u", p->name, p->pid);
-  }
-  p->map = map;
-  p->map_size = ACTOR_STACK;
-  p->low = map + page;
-  p->high = map + ACTOR_STACK;
-  void **frame = (void **)p->high - FRAME_WORDS;
-  memset(frame, 0, FRAME_WORDS * sizeof *frame);
-  frame[FRAME_RETURN] = (void *)(uintptr_t)proc_entry;
-  p->sp = frame;
-  if (p->cap == 0) {
-    p->cap = 16;
-    p->sites = realloc(p->sites, p->cap * sizeof *p->sites);
-    if (p->sites == NULL) mori_crash(NULL, "out of memory");
-  }
-  p->sites[0] = NULL;
-  p->depth = 1;
-}
-
-static void unmap(char *map, size_t size, char *used, char *high) {
-#ifdef MORI_ASAN
-  /* Frames the stack still held keep their marks, which a stack mapped here later would
-     inherit. */
-  if (used != NULL) __asan_unpoison_memory_region(used, (size_t)(high - used));
-#else
-  (void)used;
-  (void)high;
-#endif
-  munmap(map, size);
-}
-
-/* `p`'s life has ended, and its stack goes: now, or once another process runs if it is the
-   one running. */
-static void drop_stack(mori_proc *p) {
-  if (p->map == NULL) return;
-  /* A process whose life ended while it ran goes on running on that life's stack until it
-     waits, and a life its supervisor gave it meanwhile has a stack of its own. */
-  if (p == run.running && run.zombie == NULL) {
-    run.zombie = p->map;
-    run.zombie_size = p->map_size;
-    run.zombie_high = p->high;
-  } else unmap(p->map, p->map_size, p->sp, p->high);
-  p->map = NULL;
-  p->low = p->high = NULL;
-  p->sp = NULL;
-}
-
-static void free_zombie(void) {
-  if (run.zombie == NULL) return;
-  unmap(run.zombie, run.zombie_size, run.zombie_sp, run.zombie_high);
-  run.zombie = NULL;
-}
-
-/* {1 Choosing what runs} */
-
-static void push_ready(mori_proc *p, uint32_t gen) {
-  if (run.len == run.room) {
-    uint32_t room = run.room ? 2 * run.room : 64;
-    ready_task *ring = malloc(room * sizeof *ring);
-    if (ring == NULL) mori_crash(NULL, "out of memory");
-    for (uint32_t i = 0; i < run.len; i++) ring[i] = run.ready[(run.first + i) % run.room];
-    free(run.ready);
-    run.ready = ring;
-    run.room = room;
-    run.first = 0;
-  }
-  run.ready[(run.first + run.len) % run.room] = (ready_task){p, gen};
-  run.len++;
-}
-
-/* Wakes life `gen` of `p`: it runs once those ready before it have. */
-static void wake(mori_proc *p, uint32_t gen) { push_ready(p, gen); }
-
-static void answer(mv task, int kind, mv value);
-static mv call_error_timeout(void);
-
-static void free_timer(timer *t) {
-  if (t->task != 0) mori_drop(t->task);
-  free(t);
-}
-
-static void fire(timer *t) {
-  if (t->task != 0) answer(t->task, FAILED, call_error_timeout());
-  else if (t->wait != NULL) mori_wait_settle(t->wait, MORI_TIMED_OUT);
-  else wake(t->owner, t->gen);
-}
-
-/* Fires each timer whose time has come, soonest first, after dropping those whose process
-   has gone on to another life (Sched.expire). */
-static void expire(void) {
-  if (run.timers == NULL) return;
-  for (timer **t = &run.timers; *t != NULL;) {
-    timer *x = *t;
-    if (x->gen != x->owner->gen) {
-      *t = x->next;
-      free_timer(x);
-    } else t = &x->next;
-  }
-  int64_t now = mori_run_clock();
-  while (run.timers != NULL && run.timers->at <= now) {
-    timer *x = run.timers;
-    run.timers = x->next;
-    fire(x);
-    free_timer(x);
-  }
-}
-
-/* A timer for the running process, after those due no later. */
-static timer *new_timer(int64_t at) {
-  timer *t = record(sizeof *t);
-  t->at = at;
-  t->id = ++run.next_timer;
-  t->owner = run.running;
-  t->gen = run.running->gen;
-  timer **place = &run.timers;
-  while (*place != NULL && (*place)->at <= at) place = &(*place)->next;
-  t->next = *place;
-  *place = t;
-  return t;
-}
-
-/* A timer that holds `task`, or wakes the running process when `task` is 0. */
-static uint64_t add_timer(int64_t at, mv task) {
-  timer *t = new_timer(at);
-  t->task = task;
-  return t->id;
-}
-
-/* Cancels timer `id`, if it has not fired. */
-static void cancel_timer(uint64_t id) {
-  for (timer **t = &run.timers; *t != NULL; t = &(*t)->next)
-    if ((*t)->id == id) {
-      timer *x = *t;
-      *t = x->next;
-      free_timer(x);
-      return;
-    }
-}
-
-static void sleep_until(int64_t at) {
-  int64_t wait = at - mori_run_clock();
-  if (wait <= 0) return;
-  struct timespec span = {.tv_sec = wait / 1000000000, .tv_nsec = wait % 1000000000};
-  while (nanosleep(&span, &span) != 0 && errno == EINTR) {
-  }
-}
-
-static bool main_sleeps_on_manual_clock(void) {
-  for (sleeper *z = run.sleepers; z != NULL; z = z->next)
-    if (z->p->pid == 0) return true;
-  return false;
-}
-
-/* The process to run next: the one that became ready first, once the timers due have fired.
-   When none is ready, the run's clock moves on to the next timer. When no timer is left
-   either, nothing can happen any more, and the main process, which can only be asleep on a
-   manual clock then, crashes where it sleeps (Sched.drive). */
-_Noreturn static void main_linked(void);
-
-static mori_proc *next_ready(void) {
-  if (run.main_ended) main_linked();
-  for (;;) {
-    expire();
-    /* A process whose socket is ready takes its turn among the others (Sched.drive). */
-    if (mori_poll_waiting()) mori_poll(0);
-    while (run.len > 0) {
-      ready_task t = run.ready[run.first];
-      run.first = (run.first + 1) % run.room;
-      run.len--;
-      if (t.gen == t.p->gen) return t.p;
-    }
-    if (mori_poll_waiting()) {
-      int64_t wait = -1;
-      if (run.timers != NULL) {
-        wait = run.timers->at - mori_run_clock();
-        if (wait < 0) wait = 0;
-      }
-      mori_poll(wait);
-      continue;
-    }
-    if (run.timers != NULL) {
-      sleep_until(run.timers->at);
-      continue;
-    }
-    if (main_sleeps_on_manual_clock()) {
-      run.stuck = true;
-      return run.procs[0];
-    }
-    broken("every process waits, and the main process on no clock");
-  }
-}
-
-/* In the process just switched to. */
-static void arrived(void) {
-  mori_owner = run.running->pid;
-  free_zombie();
-  load_calls(run.running);
-  mori_reductions = SLICE;
-}
-
-static void switch_to(mori_proc *next) {
-  mori_proc *me = run.running;
-  save_calls(me);
-  run.running = next;
-#ifdef MORI_ASAN
-  void *fake = NULL;
-  __sanitizer_start_switch_fiber(&fake, next->low, (size_t)(next->high - next->low));
-  mori_switch(&me->sp, next->sp);
-  __sanitizer_finish_switch_fiber(fake, NULL, NULL);
-#else
-  mori_switch(&me->sp, next->sp);
-#endif
-  arrived();
-}
-
-/* Lets the others run until something wakes the running process. */
-static void suspend(void) {
-  mori_proc *next = next_ready();
-  if (next != run.running) switch_to(next);
-}
-
-/* Leaves the running process's ended life for good. */
-_Noreturn static void leave(void) {
-  mori_proc *next = next_ready();
-  run.running = next;
-#ifdef MORI_ASAN
-  __sanitizer_start_switch_fiber(NULL, next->low, (size_t)(next->high - next->low));
-#endif
-  mori_switch(&run.zombie_sp, next->sp);
-  __builtin_unreachable();
-}
-
-/* The running process has made its slice of calls and loop steps: it lets the others run, if
-   any are ready, those whose time has come included (Rt.yield_slice). */
-void mori_yield(void) {
-  mori_reductions = SLICE;
-  expire();
-  if (mori_poll_waiting()) mori_poll(0);
-  if (run.len == 0) return;
-  wake(run.running, run.running->gen);
-  suspend();
-}
-
-/* {1 Waits} */
-
-mori_proc *mori_running(void) { return run.running; }
 uint32_t mori_proc_pid(const mori_proc *p) { return p->pid; }
 mori_socket **mori_proc_sockets(mori_proc *p) { return &p->sockets; }
 
-void mori_wait_begin(mori_wait *w) {
-  w->p = run.running;
-  w->gen = run.running->gen;
-  w->outcome = MORI_WAITING;
+void mori_life(uint32_t *pid, uint32_t *gen) {
+  mori_proc *p = running();
+  *pid = p != NULL ? p->pid : 0;
+  *gen = p != NULL ? p->gen : 0;
 }
 
-void mori_wait_settle(mori_wait *w, int outcome) {
-  if (w->outcome != MORI_WAITING || w->p->gen != w->gen) return;
-  w->outcome = outcome;
-  wake(w->p, w->gen);
-}
-
-int mori_wait_park(mori_wait *w, int64_t deadline) {
-  uint64_t id = 0;
-  if (deadline >= 0 && w->outcome == MORI_WAITING) {
-    timer *t = new_timer(deadline);
-    t->wait = w;
-    id = t->id;
-  }
-  while (w->outcome == MORI_WAITING) suspend();
-  if (id != 0) cancel_timer(id);
-  return w->outcome;
+bool mori_life_goes_on(uint32_t pid, uint32_t gen) {
+  mori_lock();
+  bool on = pid < run.count && run.procs[pid]->gen == gen && run.procs[pid]->alive;
+  mori_unlock();
+  return on;
 }
 
 /* {1 Values} */
@@ -645,25 +167,56 @@ uint32_t mori_ref_number(mv r) { return PROC(r)->pid; }
 /* {1 Replies} */
 
 static mv new_task(mori_proc *callee, const char *message) {
+  mori_proc *me = running();
   mori_task *t = mori_alloc(sizeof *t);
-  t->h = (mori_block){1, MK_TASK, 0, 0, 0, 0};
+  t->h = (mori_block){-1, MK_TASK, 0, 0, 0, 0};
   t->answer = PENDING;
-  t->owner = run.running->pid;
+  t->owner = me->pid;
+  t->caller = me;
   t->value = 0;
   t->deadline = mori_run_clock() + CALL_TIMEOUT;
   t->callee = callee;
   t->message = message;
   t->waiters = NULL;
+  t->orphan_next = NULL;
   return MORI_VALUE(t);
 }
 
-void mori_task_release(mori_block *b, void (*drop)(mv)) {
+/* Frees the tasks whose last references went in other processes, in `p`'s heap. */
+static void free_orphans(mori_proc *p) {
+  if (__atomic_load_n(&p->orphans, __ATOMIC_RELAXED) == NULL) return;
+  mori_block *b = __atomic_exchange_n(&p->orphans, NULL, __ATOMIC_ACQUIRE);
+  while (b != NULL) {
+    mori_task *t = (mori_task *)b;
+    b = t->orphan_next;
+    mori_drop(t->value);
+    mori_token_free(MORI_VALUE(t));
+  }
+}
+
+void mori_proc_arrived(mori_proc *p) { free_orphans(p); }
+
+/* A reply is in its caller's heap, which only the caller counts, so a task whose last
+   reference goes in another process is left for the caller to free: it is pushed on the
+   caller's orphans, without the lock, which the one dropping it may not hold. */
+bool mori_task_release(mori_block *b, void (*drop)(mv)) {
   mori_task *t = (mori_task *)b;
-  if (t->value != 0) drop(t->value);
   for (waiter *w = t->waiters, *next; w != NULL; w = next) {
     next = w->next;
     free(w);
   }
+  t->waiters = NULL;
+  if (t->value == 0) return false;
+  if (running() == t->caller || !mori_is_ptr(t->value) || MORI_RC(MORI_BLOCK(t->value)) <= 0) {
+    drop(t->value);
+    return false;
+  }
+  mori_proc *p = t->caller;
+  mori_block *head = __atomic_load_n(&p->orphans, __ATOMIC_RELAXED);
+  do t->orphan_next = head;
+  while (!__atomic_compare_exchange_n(&p->orphans, &head, b, true, __ATOMIC_RELEASE,
+                                      __ATOMIC_RELAXED));
+  return true;
 }
 
 /* Gives a call its answer, unless it has one already. One that comes once the deadline has
@@ -689,31 +242,33 @@ static void answer(mv task, int kind, mv value) {
   t->waiters = NULL;
   while (w != NULL) {
     waiter *next = w->next;
-    wake(w->p, w->gen);
+    mori_ready(w->p, w->gen);
     free(w);
     w = next;
   }
 }
 
+void mori_task_timed_out(mv task) { answer(task, FAILED, call_error_timeout()); }
+
 /* Waits until `task` has its answer, or its deadline passes. */
 static void await_task(mv task) {
   mori_task *t = TASK(task);
   if (t->answer != PENDING) return;
-  mori_proc *me = run.running;
-  uint64_t deadline = add_timer(t->deadline, mori_shared(task));
+  mori_proc *me = running();
+  uint64_t deadline = mori_timer_task(t->deadline, mori_shared(task));
   waiter *w = record(sizeof *w);
   w->p = me;
   w->gen = me->gen;
   w->next = t->waiters;
   t->waiters = w;
-  suspend();
-  cancel_timer(deadline);
+  mori_suspend();
+  mori_timer_cancel(deadline);
   if (t->answer == PENDING) broken("woken before the reply");
 }
 
 /* The answer, for the running process: a Task may have been sent on from the caller. */
 static mv answer_of(mori_task *t) {
-  uint32_t me = run.running->pid;
+  uint32_t me = running()->pid;
   return t->owner == me ? mori_shared(t->value) : mori_copy(t->value, me);
 }
 
@@ -766,15 +321,16 @@ static void deliver(mori_proc *p, envelope *e) {
   p->mail_last = e;
   if (p->receiving) {
     p->receiving = false;
-    wake(p, p->gen);
+    mori_ready(p, p->gen);
   }
 }
 
+/* The next message, waiting for one between messages, when the actor's stack may be taken. */
 static envelope *receive(mori_proc *p) {
   p->idle = true;
   while (p->mail == NULL) {
     p->receiving = true;
-    suspend();
+    mori_suspend_idle();
   }
   p->idle = false;
   envelope *e = p->mail;
@@ -972,9 +528,10 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   if (handling != NULL) free_envelope(handling);
   free_envelopes(mail);
   if (state != 0) mori_drop(state);
+  free_orphans(p);
   mori_owner = was;
   mori_sockets_end(&p->sockets);
-  drop_stack(p);
+  mori_drop_stack(p);
   if (p->pid == 0) run.main_ended = true;
   for (tie *l = links, *next; l != NULL; l = next) {
     next = l->next;
@@ -1036,6 +593,7 @@ static char *supervise(mori_proc *me, int strategy, mv children);
 
 /* Says, as a crash report, that `c` crashed as it started. */
 static void crashed_starting(mori_proc *c, char *text) {
+  mori_halt_others(false);
   fflush(stdout);
   fprintf(stderr, "crash in %s#%u starting: %s\n", c->name, c->pid, text);
   if (c->start_site != NULL) fprintf(stderr, "  at %s\n", c->start_site);
@@ -1212,19 +770,32 @@ static void take_pair(mv pair, mv *first, mv *second) {
 }
 
 /* An actor's process: its state, unless it is made already, then each message in turn, each
-   to completion (Life.serve). */
+   to completion (Life.serve). It holds the lock but while its own code runs. A fresh stack
+   given to an actor between messages starts here again, with its state made. */
 _Noreturn static void serve(mori_proc *p) {
-  if (p->made) p->state = MORI_UNIT;
-  else p->state = mori_apply1(MORI_FIELDS(p->behavior)[B_INIT], mori_shared(p->header));
+  if (!p->inited) {
+    if (p->made) p->state = MORI_UNIT;
+    else {
+      mv init = MORI_FIELDS(p->behavior)[B_INIT], header = mori_shared(p->header);
+      mori_unlock();
+      mv state = mori_apply1(init, header);
+      mori_lock();
+      p->state = state;
+    }
+    p->inited = true;
+  }
   for (;;) {
     envelope *e = receive(p);
     p->handling = e;
     mv code = handler_of(p, e->message);
-    mv state = p->state, args = e->args, result;
+    mv state = p->state, args = e->args, header = mori_shared(p->header), result;
     p->state = 0;
     e->args = MORI_UNIT;
-    mv pair = mori_apply3(code, state, mori_shared(p->header), args);
-    take_pair(pair, &p->state, &result);
+    mori_unlock();
+    mv pair = mori_apply3(code, state, header, args);
+    take_pair(pair, &state, &result);
+    mori_lock();
+    p->state = state;
     p->handling = NULL;
     answer(e->reply, REPLIED, result);
     free_envelope(e);
@@ -1233,29 +804,41 @@ _Noreturn static void serve(mori_proc *p) {
 
 /* A job's process: it runs the job, and its life ends when the job does. */
 _Noreturn static void run_job(mori_proc *p) {
+  mori_unlock();
   p->job->run(p->job_data);
+  mori_lock();
   p->idle = true;
   if (p->alive) end_life(p, stopped());
-  leave();
+  mori_leave_life();
 }
 
-static void proc_entry(void) {
-#ifdef MORI_ASAN
-  __sanitizer_finish_switch_fiber(NULL, NULL, NULL);
-#endif
-  arrived();
-  run.running->started = true;
-  if (run.running->kind == P_JOB) run_job(run.running);
-  serve(run.running);
+_Noreturn void mori_proc_run(mori_proc *p) {
+  p->started = true;
+  switch (p->kind) {
+  case P_MAIN:
+    mori_unlock();
+    mori_main_process();
+  case P_JOB:
+    run_job(p);
+  default:
+    serve(p);
+  }
 }
 
-mori_proc *mori_job_start(const char *name, const mori_job *job, void *data) {
+mori_proc *mori_job_new(const char *name, const mori_job *job, void *data) {
+  bool took = mori_lock_once();
   mori_proc *p = new_proc(name);
   p->kind = P_JOB;
   p->job = job;
   p->job_data = data;
-  start_life(p);
+  mori_unlock_if(took);
   return p;
+}
+
+void mori_job_go(mori_proc *p) {
+  bool took = mori_lock_once();
+  start_life(p);
+  mori_unlock_if(took);
 }
 
 /* Starts a life of `p`, which runs once those ready before it have. */
@@ -1263,14 +846,14 @@ static void start_life(mori_proc *p) {
   p->alive = true;
   p->started = false;
   p->idle = false;
-  new_stack(p);
-  wake(p, p->gen);
+  p->inited = false;
+  mori_start_stack(p);
 }
 
 /* {1 Crashes} */
 
 bool mori_crash_heading(void) {
-  mori_proc *p = run.running;
+  mori_proc *p = running();
   if (p == NULL || p->kind == P_MAIN) return false;
   if (p->kind == P_JOB) p->job->heading(p->job_data);
   else if (p->handling != NULL)
@@ -1279,21 +862,36 @@ bool mori_crash_heading(void) {
   return true;
 }
 
+/* Whether a life's end can end others, through a link or a supervisor. */
+static bool has_ties(const mori_proc *p) {
+  return p->links != NULL || supervised(p) || p->supervision != NULL;
+}
+
 /* An actor's handler or a job crashed: its life ends, unless something ended it already while
-   it ran, and it runs no more. A job has its say first. */
+   it ran, and it runs no more. A job has its say first, as its own code. The lock is held, and
+   the other threads stop before the lives this one is tied to end. */
 void mori_crashed(char *text, size_t len) {
-  mori_proc *p = run.running;
+  mori_proc *p = running();
   if (p == NULL || p->kind == P_MAIN) return;
   mv why = crashed(mori_string_new(text, len));
   free(text);
-  if (p->kind == P_JOB && p->alive) p->job->crashed(p->job_data);
-  if (p->alive) end_life(p, why);
+  if (p->kind == P_JOB && p->alive) {
+    mori_unlock();
+    p->job->crashed(p->job_data);
+    mori_lock();
+  }
+  if (p->alive) {
+    if (has_ties(p)) mori_halt_others(false);
+    end_life(p, why);
+  }
   mori_drop(why);
-  leave();
+  mori_leave_life();
 }
 
+bool mori_main_ended(void) { return run.main_ended; }
+
 /* A link ended the main process's life, and so the run: it crashes where the link was made. */
-_Noreturn static void main_linked(void) {
+_Noreturn void mori_main_linked(void) {
   mori_proc *main = run.procs[0];
   fflush(stdout);
   fprintf(stderr, "crash: %s\n", main->cause != NULL ? main->cause : "linked to an actor");
@@ -1305,10 +903,12 @@ _Noreturn static void main_linked(void) {
 /* {1 Spawning and sending} */
 
 mv mori_p_spawn(mv behavior, mv header) {
+  mori_lock();
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(behavior)[B_NAME]));
   p->behavior = mori_shared(behavior);
   p->header = mori_move(header, p->pid);
   start_life(p);
+  mori_unlock();
   return MORI_VALUE(&p->ref);
 }
 
@@ -1323,8 +923,10 @@ static envelope *envelope_of(mori_proc *to, mv message, mv args, mv reply) {
 /* A cast to an actor that has ended is dropped (D0081). */
 mv mori_p_cast(mv target, mv message, mv args) {
   mori_proc *p = PROC(target);
+  mori_lock();
   if (p->alive) deliver(p, envelope_of(p, message, args, 0));
   else mori_drop(args);
+  mori_unlock();
   return MORI_UNIT;
 }
 
@@ -1342,36 +944,51 @@ static mv send_call(mv target, mv message, mv args) {
 }
 
 mv mori_p_call(mv target, mv message, mv args, const char *site) {
+  mori_lock();
   mv task = send_call(target, message, args);
   await_task(task);
-  return result_of(task, site);
+  mv v = result_of(task, site);
+  mori_unlock();
+  return v;
 }
 
 mv mori_p_try_call(mv target, mv message, mv args) {
+  mori_lock();
   mv task = send_call(target, message, args);
   await_task(task);
   mori_task *t = TASK(task);
   mv v = t->answer == REPLIED ? mori_ok(answer_of(t)) : mori_err(answer_of(t));
   mori_drop(task);
+  mori_unlock();
   return v;
 }
 
-mv mori_p_async(mv target, mv message, mv args) { return send_call(target, message, args); }
+mv mori_p_async(mv target, mv message, mv args) {
+  mori_lock();
+  mv task = send_call(target, message, args);
+  mori_unlock();
+  return task;
+}
 
 mv mori_p_task_await(mv task, const char *site) {
+  mori_lock();
   await_task(task);
-  return result_of(mori_shared(task), site);
+  mv v = result_of(mori_shared(task), site);
+  mori_unlock();
+  return v;
 }
 
 /* In the tasks' order, whatever order their replies came in. */
 mv mori_p_task_await_all(mv tasks, const char *site) {
   uint32_t n = MORI_BLOCK(tasks)->n;
   mv results = mori_list_new(n);
+  mori_lock();
   for (uint32_t i = 0; i < n; i++) {
     mv task = MORI_FIELDS(tasks)[i];
     await_task(task);
     MORI_FIELDS(results)[i] = result_of(mori_shared(task), site);
   }
+  mori_unlock();
   return results;
 }
 
@@ -1380,7 +997,8 @@ mv mori_p_task_await_all(mv tasks, const char *site) {
 /* Ties the running process's life to that of the actor `target` names (D0047). `place` is where,
    as a link's crash report says it. Linking to an actor that has ended crashes at once. */
 mv mori_p_link(mv target, mv place, const char *site) {
-  mori_proc *me = run.running, *p = PROC(target);
+  mori_lock();
+  mori_proc *me = running(), *p = PROC(target);
   if (!p->alive) {
     mori_buffer b = {0};
     char head[160];
@@ -1394,6 +1012,7 @@ mv mori_p_link(mv target, mv place, const char *site) {
     add_link(me, p, mori_text(place));
     add_link(p, me, mori_text(place));
   }
+  mori_unlock();
   return target;
 }
 
@@ -1401,7 +1020,8 @@ mv mori_p_link(mv target, mv place, const char *site) {
    process must be an actor that handles `down` as the runtime sends it. One that has already
    ended is reported at once. */
 mv mori_p_monitor(mv target, const char *site) {
-  mori_proc *me = run.running;
+  mori_lock();
+  mori_proc *me = running();
   if (me->behavior == 0)
     mori_crash(site, "the main program takes no messages, so it cannot monitor an actor");
   if (MORI_FIELDS(me->behavior)[B_TAKES_DOWN] != MORI_TRUE) {
@@ -1431,7 +1051,9 @@ mv mori_p_monitor(mv target, const char *site) {
     }
     p->watched_by[p->watchers++] = id;
   } else down(p->reason, id);
-  return monitor_value(id, me->pid);
+  mv made = monitor_value(id, me->pid);
+  mori_unlock();
+  return made;
 }
 
 /* Whether `e` is the `down` of monitor `id`. */
@@ -1444,6 +1066,7 @@ static bool is_down(const envelope *e, uint32_t id) {
 /* Cancels a monitor, and takes back the `down` it sent if its watcher has not handled it yet,
    whichever process cancels it. */
 mv mori_p_demonitor(mv mon) {
+  mori_lock();
   uint32_t id = (uint32_t)MONITOR(mon)->number;
   monitor *m = &run.monitors[id];
   if (m->active) {
@@ -1471,6 +1094,7 @@ mv mori_p_demonitor(mv mon) {
       e = &x->next;
     }
   }
+  mori_unlock();
   return MORI_UNIT;
 }
 
@@ -1486,9 +1110,12 @@ static mv supervisor_restarts(mv self, mv state, mv header, mv args) {
   (void)self;
   mori_drop(header);
   mori_drop(args);
-  supervision *sv = run.running->supervision;
+  mori_lock();
+  supervision *sv = running()->supervision;
   if (sv == NULL) broken("the running process supervises nothing");
-  return mori_tuple2(state, mori_int(sv->restarts));
+  uint32_t restarts = sv->restarts;
+  mori_unlock();
+  return mori_tuple2(state, mori_int(restarts));
 }
 
 /* What Supervisor.start makes: its state is the runtime's, made by the process that starts it,
@@ -1512,6 +1139,7 @@ static mv supervisor_behavior(void) {
    has taken them, so a child that crashes from then on is restarted in place. Each of its lives
    takes them as it starts, in the process that starts it. */
 mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
+  mori_lock();
   mv b = supervisor_behavior();
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(b)[B_NAME]));
   p->behavior = mori_shared(b);
@@ -1527,23 +1155,29 @@ mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
     mori_crash_owned(site, error, strlen(error));
   }
   start_life(p);
+  mori_unlock();
   return MORI_VALUE(&p->ref);
 }
 
 /* `spawn Supervisor()` makes a supervisor of nothing. */
 mv mori_p_supervisor_init(const char *site) {
   mv none = mori_list_new(0);
-  char *error = supervise(run.running, ONE_FOR_ONE, none);
+  mori_lock();
+  char *error = supervise(running(), ONE_FOR_ONE, none);
   mori_drop(none);
   if (error != NULL) mori_crash_owned(site, error, strlen(error));
+  mori_unlock();
   return MORI_UNIT;
 }
 
 mv mori_p_supervisor_restarts(mv state) {
   (void)state;
-  supervision *sv = run.running->supervision;
+  mori_lock();
+  supervision *sv = running()->supervision;
   if (sv == NULL) broken("the running process supervises nothing");
-  return mori_int(sv->restarts);
+  uint32_t restarts = sv->restarts;
+  mori_unlock();
+  return mori_int(restarts);
 }
 
 /* {1 Time} */
@@ -1551,8 +1185,10 @@ mv mori_p_supervisor_restarts(mv state) {
 /* Waits `ns` nanoseconds on the run's clock, while the others run. */
 void mori_sleep(int64_t ns) {
   if (ns <= 0) return;
-  add_timer(mori_run_clock() + ns, 0);
-  suspend();
+  mori_lock();
+  mori_timer_wake(mori_run_clock() + ns);
+  mori_suspend();
+  mori_unlock();
 }
 
 static int64_t add_checked(int64_t a, int64_t b, const char *site) {
@@ -1561,35 +1197,47 @@ static int64_t add_checked(int64_t a, int64_t b, const char *site) {
   return r;
 }
 
+/* A manual clock's time, which its owner moves while others read it. */
+static int64_t manual_now(const mori_manual *m) { return __atomic_load_n(&m->now, __ATOMIC_RELAXED); }
+
 /* Waits until the manual clock reaches `ns` past where it is now, which only another process
    can make it do. */
 void mori_manual_sleep(mv clock, int64_t ns, const char *site) {
   mori_manual *m = (mori_manual *)(uintptr_t)clock;
+  mori_lock();
   int64_t until = add_checked(m->now, ns > 0 ? ns : 0, site);
-  if (m->now >= until) return;
+  if (m->now >= until) {
+    mori_unlock();
+    return;
+  }
+  mori_proc *me = running();
   sleeper *z = record(sizeof *z);
   z->clock = mori_shared(clock);
   z->until = until;
-  z->p = run.running;
-  z->gen = run.running->gen;
+  z->p = me;
+  z->gen = me->gen;
   if (run.last_sleeper != NULL) run.last_sleeper->next = z;
   else run.sleepers = z;
   run.last_sleeper = z;
-  suspend();
-  if (run.stuck && run.running->pid == 0)
+  mori_suspend();
+  if (run.stuck && me->pid == 0)
     mori_crash(site, "this sleep never ends: it waits for a manual clock to move, and every "
                      "process that could move it is waiting too");
+  mori_unlock();
 }
 
-/* A manual clock starts at its zero, and moves only when `advance` moves it. */
+/* A manual clock starts at its zero, and moves only when `advance` moves it. Every process
+   that has it shares it, so its count is atomic. */
 mv mori_p_manual_clock_init(void) {
   mori_manual *m = mori_alloc(sizeof *m);
-  m->h = (mori_block){1, MK_HANDLE, 0, MH_MANUAL, 0, 0};
+  m->h = (mori_block){-1, MK_HANDLE, 0, MH_MANUAL, 0, 0};
   m->now = 0;
   return MORI_VALUE(m);
 }
 
-mv mori_p_manual_clock_now(mv clock) { return mori_instant(((mori_manual *)(uintptr_t)clock)->now); }
+mv mori_p_manual_clock_now(mv clock) {
+  return mori_instant(manual_now((mori_manual *)(uintptr_t)clock));
+}
 
 mv mori_p_manual_clock_clock(mv clock) { return mori_shared(clock); }
 
@@ -1602,14 +1250,16 @@ mv mori_p_manual_clock_advance(mv clock, mv step, const char *site) {
     mv shown = mori_duration_show(ns);
     mori_crash(site, "a manual clock cannot go back, so it cannot advance by %s", mori_text(shown));
   }
-  m->now = add_checked(m->now, ns, site);
+  mori_lock();
+  int64_t now = add_checked(m->now, ns, site);
+  __atomic_store_n(&m->now, now, __ATOMIC_RELAXED);
   sleeper **z = &run.sleepers;
   run.last_sleeper = NULL;
   while (*z != NULL) {
     sleeper *x = *z;
-    if (x->clock == clock && x->until <= m->now) {
+    if (x->clock == clock && x->until <= now) {
       *z = x->next;
-      wake(x->p, x->gen);
+      mori_ready(x->p, x->gen);
       mori_drop(x->clock);
       free(x);
     } else {
@@ -1617,32 +1267,45 @@ mv mori_p_manual_clock_advance(mv clock, mv step, const char *site) {
       z = &x->next;
     }
   }
-  return mori_instant(m->now);
+  mori_unlock();
+  return mori_instant(now);
+}
+
+/* Whether nothing can happen any more but the main process's sleep on a manual clock, which
+   then crashes where it sleeps. */
+bool mori_main_stuck(void) {
+  for (sleeper *z = run.sleepers; z != NULL; z = z->next)
+    if (z->p->pid == 0) {
+      run.stuck = true;
+      return true;
+    }
+  return false;
 }
 
 /* {1 Starting and finishing} */
 
-/* The main process runs on the thread's stack, from `low` to `high`. */
-void mori_procs_start(char *low, char *high) {
+_Noreturn void mori_procs_start(void) {
   mori_proc *main = new_proc("main");
   main->kind = P_MAIN;
   main->alive = true;
-  main->low = low;
-  main->high = high;
-  run.running = main;
+  mori_sched_start(main);
 }
 
-/* What the processes hold when the main process returns, which ends the run. Each process's
-   own values go, but not those on the stack of one in the middle of a handler. Says whether
-   any life's frames were abandoned, there or before. */
+/* What the processes hold when the main process returns, which ends the run, once the other
+   threads have stopped for good. Each process's own values go, but not those on the stack of
+   one in the middle of a handler. Says whether any life's frames were abandoned, there or
+   before. */
 bool mori_procs_finish(void) {
+  if (!mori_locked()) mori_lock();
+  mori_halt_others(true);
   mori_owner = MORI_RUNTIME;
   for (uint32_t i = 0; i < run.count; i++) {
     mori_proc *p = run.procs[i];
     if (holds_frames(p)) abandoned_frames = p->abandoned = true;
 #ifdef MORI_ASAN
-    if (p->map != NULL && p != run.running)
-      __lsan_register_root_region(p->sp, (size_t)(p->high - (char *)p->sp));
+    void *from;
+    size_t size;
+    if (mori_stack_used(p, &from, &size)) __lsan_register_root_region(from, size);
 #endif
 #ifdef MORI_CHECK_LEAKS
     for (envelope *e = p->mail, *next; e != NULL; e = next) {
@@ -1662,17 +1325,15 @@ bool mori_procs_finish(void) {
 #endif
   }
 #ifdef MORI_CHECK_LEAKS
-  while (run.timers != NULL) {
-    timer *t = run.timers;
-    run.timers = t->next;
-    free_timer(t);
-  }
+  mori_timers_free();
   while (run.sleepers != NULL) {
     sleeper *z = run.sleepers;
     run.sleepers = z->next;
     mori_drop(z->clock);
     free(z);
   }
+  /* Last, since what the processes held may have held tasks. */
+  for (uint32_t i = 0; i < run.count; i++) free_orphans(run.procs[i]);
 #endif
   return abandoned_frames;
 }
@@ -1684,10 +1345,4 @@ void mori_proc_label(uint32_t pid, char *out, size_t size) {
   else if (pid >= run.count) snprintf(out, size, "process %u", pid);
   else if (pid == 0) snprintf(out, size, "the main program");
   else snprintf(out, size, "%s#%u", run.procs[pid]->name, pid);
-}
-
-/* Whether `at` is in the guard page of the running process's stack. */
-bool mori_proc_guard(const char *at) {
-  mori_proc *p = run.running;
-  return p != NULL && p->map != NULL && at >= p->map && at < p->low;
 }

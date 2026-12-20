@@ -3,10 +3,26 @@ programs prints the same built and run, standard error and exit status included.
 with leak checks, which excuse what a process left when a life of it ended in the middle of
 a handler.
 
+The interpreter runs one process at a time, and a built program run with `MORI_THREADS=1`
+does too, in the same order, so the two print the same. Each case runs again on four
+threads (D0111), and prints the same there, but for some whose output
+depends on which of two processes that are ready at once runs first, so `ordered` runs
+them on one thread only.
+
   $ both() {
   >   mori run "$1.mori" > run.txt 2>&1; echo "[$?]" >> run.txt
-  >   mori build --check-leaks "$1.mori" && ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
-  >   diff run.txt built.txt && cat built.txt
+  >   mori build --check-leaks "$1.mori" || return 1
+  >   MORI_THREADS=1 ./"$1" > built.txt 2>&1; echo "[$?]" >> built.txt
+  >   diff run.txt built.txt || return 1
+  >   if [ -z "$one" ]; then
+  >     MORI_THREADS=4 ./"$1" > threads.txt 2>&1; echo "[$?]" >> threads.txt
+  >     diff built.txt threads.txt || return 1
+  >   fi
+  >   cat built.txt
+  > }
+  $ one=
+  $ ordered() {
+  >   one=1; both "$1"; s=$?; one=; return $s
   > }
 
 A link ties two lives: when either ends, the other ends with the same reason, and its crash
@@ -81,7 +97,7 @@ When a link ends the main process, the run crashes where the link was made.
   > print("#{d.ping()}")
   > print("never printed")
   > MORI
-  $ both main-link
+  $ ordered main-link
   crash in Worker#1 handling fail(): gone
     at main-link.mori:3:5 in Worker.fail()
   crash: linked to Worker#1, which crashed: gone
@@ -319,7 +335,7 @@ strategy.
   > print(trial(RestForOne, repeated: false))
   > print(trial(RestForOne, repeated: true))
   > MORI
-  $ both strategies
+  $ ordered strategies
   crash in Counter#2 handling fail(): b failed
     at strategies.mori:12:5 in Counter.fail()
   OneForOne over a, b, c: [2, 1, 2], 1 restart
@@ -418,7 +434,7 @@ no one, and the calls queued for its children fail; with one, its next life take
   > print("#{try team.restarts()} #{try a.ping()} #{try b.ping()}")
   > queued.await()
   > MORI
-  $ both unsupervised
+  $ ordered unsupervised
   crash in Worker#1 handling fail(): gone
     at workers.mori:5:5 in Worker.fail()
   Err(stopped) Err(stopped) Err(stopped)
@@ -468,7 +484,7 @@ A supervisor makes at most 3 restarts within 5 seconds, and ends on the fourth.
   > flaky.fail()
   > print("after 4: #{try flaky.ping()}, supervisor: #{try app.restarts()}")
   > MORI
-  $ both limit
+  $ ordered limit
   crash in Flaky#1 handling fail(): flaked
     at limit.mori:5:5 in Flaky.fail()
   crash in Flaky#1 handling fail(): flaked

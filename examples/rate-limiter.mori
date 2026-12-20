@@ -61,10 +61,13 @@ for line in stdin.lines() {
       print("#{at} #{line}: #{marks}")
     }
     /^burn (?<count>\d+)$/ -> {
-      // Spends tokens without waiting for answers: each `send` is a cast.
+      // Spends tokens without waiting for answers: each `send` is a cast. The casts may
+      // still be waiting in the limiter's mailbox, on another thread, when the clock next
+      // moves, so a call waits for them: the limiter answers it after them.
       for _ in 0..<(count.to_int() ?? 0) {
         send limiter.try_acquire()
       }
+      let _ = limiter.report()
       print("#{at} #{line}")
     }
     /^wait (?<span>\S+)$/ -> {
