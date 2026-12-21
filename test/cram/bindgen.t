@@ -1,7 +1,8 @@
 `mori bindgen` writes an `extern "C"` block for the functions a header declares whose C
 types Mori can pass, and lists the others after it with why (D0106). The C compiler's
 preprocessor reads the header, so macros such as `DEMO_API` and the typedefs from
-`stdint.h` are the ones a build sees. Only the header's own functions are written.
+`stdint.h` are the ones a build sees. Only the header's own functions are written. A C name
+that is not Mori's snake case becomes one, with its symbol, and `float` is `CFloat` (D0119).
 
   $ cat > demo.h <<'C'
   > #include <stddef.h>
@@ -28,7 +29,7 @@ preprocessor reads the header, so macros such as `DEMO_API` and the typedefs fro
   > C
   $ mori bindgen demo.h | tee demo.mori
   // Written by `mori bindgen` from demo.h (D0106): the functions it declares whose C types
-  // Mori can pass, found in the C library `demo`.
+  // Mori can pass, found in the C library `demo`, and the structs they use.
   
   extern "C" from "demo" {
     /// `uint32_t demo_sum(demo_bytes data, size_t length)`
@@ -53,15 +54,19 @@ preprocessor reads the header, so macros such as `DEMO_API` and the typedefs fro
       value: Int64,
       tolerance: UInt32,
     ) -> Int64
+  
+    /// `float demo_half(float x)`
+    fn demo_half(x: CFloat) -> CFloat
+  
+    /// `int Demo_Old(int x)`
+    fn demo_old(x: CInt) -> CInt = "Demo_Old"
   }
   
   // Not written, and why:
-  // - `demo_fill`: its parameter `out` is a pointer C may write through, and Mori's values never change
-  // - `demo_open`: it returns a pointer to the struct `demo_state`
+  // - `demo_fill`: its parameter `out` is a pointer C may write through; declare it `var` by hand if C writes one value there (D0120)
+  // - `demo_open`: it returns a pointer to the struct `demo_state`, which the header does not define
   // - `demo_each`: its parameter `each` is a function pointer, which C may keep; declare it with a function type by hand if C calls it only during the call (D0121)
   // - `demo_log`: it takes a variable number of arguments
-  // - `demo_half`: its parameter `x` is `float`, and Mori's `Float` is C's `double`
-  // - `Demo_Old`: its name begins with a capital letter, which a Mori function's cannot
   // - `demo_twice`: the header defines it, so no library has it
 
 The output is formatted Mori, and checks. Since a C function is private to the module that
