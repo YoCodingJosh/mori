@@ -612,6 +612,17 @@ A small game is the program that D0054 says structs, callbacks and writable buff
 
 **Gate:** a small raylib game in the corpus plays a round scripted by its `.in` in a virtual display, Xvfb in CI, and gives its `.out` built as run. A cram test's C library takes and returns structs, fills a buffer and calls back, in both tiers. zlib-crc gives its `.out` run as well as built.
 
+**Done 2026-12-21.** CI passed on `769897a`, the sanitizer passes included, and played the game under Xvfb. Josh chose `var` parameters, `= "Symbol"`, `CFloat` and callbacks that last for the call, and approved D0118 to D0122 before the work started. Deviations and notes:
+- D0118: a record an `extern` block declares is a C struct, passed by value, nested ones included. `s.ptr()` gives C a pointer to a copy, and `p.read()`, inside `unsafe` (E0117), copies one back. `mori bindgen` writes the structs a header's functions use: 396 functions and 21 structs from raylib.h, which gave none before.
+- D0119: `= "Symbol"` binds a C name other than the Mori one, and E0115 refuses one that is not a C identifier. `CFloat` is C's `float`, and bindgen writes C's names in snake case. The bytes `bytes.ptr()` points to end with a zero byte in both tiers, so `text.to_utf8().ptr()` is a C string.
+- D0120: a C function's `var` parameter is memory C writes: a C value, a struct or a `Bytes` buffer, which `Bytes.zeroed` makes. A built program lets C write a buffer in place when nothing else holds it, where `mori run` gives C a copy. E0118 refuses places that overlap, and E0119 a Mori function that takes `var`. bindgen cannot tell which pointers C writes through, so it skips those functions and says to declare `var` by hand.
+- D0121: C calls a Mori function back only during the call that passes it, on its thread. A callback that waits crashes; a crash in one gives C a zeroed result and is raised when C returns; and a callback after C returned, or from a thread C started, ends the program with status 101. A `blocking fn` may not take a function (E0120).
+- D0122: `mori run` and `mori test` compile a library of wrappers for a program's C calls with `$CC`, linked to its `from` libraries, which must be shared, and load it through `native/mori_ffi_stubs.c`. A library that fails to compile or load is E0116.
+- The game is firefly-jar, the corpus's 27th program. [game.t](test/cram/game.t) plays it in both tiers under `xvfb-run`. It needs raylib and a display, so it has an alias of its own, `@test/cram/game`, which `dune runtest` leaves out; CI builds raylib 5.5 from source for it, since Ubuntu's archive may lack raylib. raylib 5.5 crashes in `InitWindow` with no display, so the test passes the display through rather than running in an empty environment. The game reads its last frame back after `rlDrawRenderBatchActive`, from rlgl, which raylib.h does not declare.
+- [build-ffi.t](test/cram/build-ffi.t) ends with the gate's library, whose `fly` takes and returns a struct, calls back a closure and fills a `var` buffer.
+- The new corpus file moved the formatter's property test onto a bug: a comment before a match arm's `->` changed the arms' alignment when formatted twice. It is fixed.
+- Left for later: arrays, unions and bitfields inside structs; callbacks that C keeps after the call or makes from a thread of its own; and writing a `var` buffer in place under `mori run`.
+
 ### Phase 3 gate
 
 The CPU benchmarks run within 3× of their C versions, every corpus program but plugin-sandbox gives its `.out` built as run, and CI is green.
