@@ -77,8 +77,11 @@ let entries : entry list =
           (fun clock d ->
             (match (clock, d) with
             | V.Handle (Manual_clock m), V.Duration ns ->
+                Sched.no_wait rt ~at;
                 Sched.sleep_manual rt ~at m (Num.add at m.now (Int64.max ns 0L))
-            | _, V.Duration ns -> Sched.sleep rt ns
+            | _, V.Duration ns ->
+                if Int64.compare ns 0L > 0 then Sched.no_wait rt ~at;
+                Sched.sleep rt ns
             | _, v -> V.wrong "a Duration" v);
             V.Unit));
     pure "String.to_duration()"

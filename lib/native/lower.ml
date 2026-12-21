@@ -476,8 +476,10 @@ and call ctx env span (fn : Ir.expr) args k =
       direct (Hashtbl.find ctx.fn_of_global g.gid) [] (Self_global g.gid)
   | Global g when Hashtbl.mem ctx.c_functions g.gid ->
       let entry = Hashtbl.find ctx.c_functions g.gid in
+      (* A callback from C is called from the C function's call (D0121). *)
+      let at = if entry.callback then Some (site ctx env span) else None in
       conv_list ctx env args (fun env vs ->
-          let_ ctx env "c" (Prim { prim = entry; args = vs; site = None }) k)
+          let_ ctx env "c" (Prim { prim = entry; args = vs; site = at }) k)
   | Var v when match lookup env v with Known _ -> true | Value _ -> false -> (
       match lookup env v with
       | Known { fn; extra } -> direct fn extra (Self_local v.id)
@@ -921,7 +923,8 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
     }
   in
   (* A C function borrows its arguments, as a primitive does, and gives a value of its own; it
-     owns a `var` Bytes, which C may write in place when nothing else holds it (D0120). *)
+     owns a `var` Bytes, which C may write in place when nothing else holds it (D0120). One that
+     takes functions calls back into Mori, so its call's site stays in a crash's trace (D0121). *)
   List.iter
     (fun (x : Ir.extern_fn) ->
       let owned =
@@ -931,12 +934,22 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
                match p.param_type with
                | C_bytes when p.var -> [ i ]
                | C_bytes | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint
-               | C_long | C_ulong | C_size | C_ptr | C_void | C_struct _ ->
+               | C_long | C_ulong | C_size | C_ptr | C_void | C_struct _ | C_fn _ ->
                    [])
              x.c_params)
       in
+      let callback =
+        List.exists
+          (fun (p : Ir.c_param) ->
+            match p.param_type with
+            | C_fn _ -> true
+            | C_bytes | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long
+            | C_ulong | C_size | C_ptr | C_void | C_struct _ ->
+                false)
+          x.c_params
+      in
       Hashtbl.replace ctx.c_functions x.ext.gid
-        (Prim_table.prim ~consumes:(Positions owned) ("C " ^ x.c_name) (Nir.c_wrapper x)))
+        (Prim_table.prim ~consumes:(Positions owned) ~callback ("C " ^ x.c_name) (Nir.c_wrapper x)))
     p.externs;
   List.iter
     (fun (f : Ir.pointer_fn) ->

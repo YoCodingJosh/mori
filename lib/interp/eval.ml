@@ -285,6 +285,7 @@ and send ev sc at ~target ~message ~args reply =
   | Call -> (
       fun f ->
         let t, args = values f in
+        Sched.no_wait rt ~at;
         let reply = Sched.call rt ~at t message args in
         match Sched.await rt ~at reply with
         | Ok v -> v
@@ -292,6 +293,7 @@ and send ev sc at ~target ~message ~args reply =
   | Try -> (
       fun f ->
         let t, args = values f in
+        Sched.no_wait rt ~at;
         match Sched.await rt ~at (Sched.call rt ~at t message args) with
         | Ok v -> V.ok v
         | Error e -> V.err (V.call_error_value e))
@@ -593,7 +595,7 @@ and loop ev sc var collection body =
 and c_functions (rt : Rt.t) (program : Ir.program) =
   match (program.externs, program.pointer_fns, rt.st.c) with
   | [], [], _ -> []
-  | externs, pointer_fns, Some lib -> C_calls.functions lib externs pointer_fns
+  | externs, pointer_fns, Some lib -> C_calls.functions rt.st lib externs pointer_fns
   | _ :: _, _, None | [], _ :: _, None ->
       Mori_diag.Ice.fail "Eval.c_functions: C reached a run that loaded none, which No_c refuses"
 

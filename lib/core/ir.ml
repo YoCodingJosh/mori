@@ -137,6 +137,11 @@ type c_type =
   | C_void  (** a result of [()] *)
   | C_struct of c_struct  (** a record an extern block declares, passed by value (D0118) *)
   | C_bytes  (** a [var] parameter's [Bytes], whose bytes C writes (D0120) *)
+  | C_fn of c_fn
+      (** a parameter's Mori function, which C calls back through a pointer during the call (D0121)
+      *)
+
+and c_fn = { fn_params : c_type list; fn_result : c_type }
 
 and c_struct = {
   struct_id : int;  (** its type's definition, which names its C declaration *)

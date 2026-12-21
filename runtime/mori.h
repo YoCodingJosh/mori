@@ -22,6 +22,7 @@
 #ifndef MORI_H
 #define MORI_H
 
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -182,6 +183,7 @@ typedef struct mori_here {
   struct mori_proc *proc;     /* the process, or NULL on a scheduler thread's own stack */
   struct mori_worker *worker; /* the scheduler thread it runs on now */
   bool ended;                 /* another process ended this stack's life while it ran */
+  struct mori_c_callback *callback; /* the callback from C it runs, innermost, or NULL */
   mori_trace trace;
 } mori_here_t;
 
@@ -800,6 +802,36 @@ static inline mv mori_c_address(void *p) { return mori_int((int64_t)(intptr_t)p)
 void *mori_c_call_new(size_t size);
 void mori_c_blocking(void (*run)(void *call), void *call);
 void mori_c_call_free(void *call);
+
+/* Callbacks (D0121). A C function that takes Mori functions passes C a trampoline for each,
+   whose call runs the function it was given during the call. The wrapper puts the call's
+   frame on its thread's chain (rt_callback.c), where a trampoline finds it by the wrapper's
+   id, so a call of the same C function inside the callback hides the outer one's. A crash in
+   a callback jumps back to its trampoline, which gives C a zeroed result, as each later
+   callback of the call does; the process crashes once C returns. */
+typedef struct mori_c_frame {
+  struct mori_c_frame *up;
+  const void *id;  /* the wrapper's */
+  const mv *fns;   /* the functions given, which the caller holds */
+  bool crashed;
+  const char *site; /* the crash, which the process has when C returns */
+  char *text;
+  size_t len;
+  unsigned depth;
+} mori_c_frame;
+
+typedef struct mori_c_callback {
+  struct mori_c_callback *up;
+  mori_c_frame *frame;
+  unsigned depth; /* the calls the process was inside when C called back */
+  jmp_buf jump;
+} mori_c_callback;
+
+void mori_c_enter(mori_c_frame *f, const void *id, const mv *fns);
+void mori_c_leave(mori_c_frame *f);
+mori_c_frame *mori_c_frame_of(const void *id);
+void mori_c_callback_enter(mori_c_callback *cb, mori_c_frame *f);
+void mori_c_callback_leave(mori_c_callback *cb);
 
 /* A `for` loop steps an Int through its collection's positions: a list's indexes, a map's
    entries, or a range's own numbers, from first to last without stepping past the last,

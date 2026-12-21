@@ -438,3 +438,267 @@ agree, but for that address: `mori run` gives C a copy.
   4.5 45.0
   [122, 122, 122] 3 1
   0 Some(6)
+
+A C function's parameter may be a Mori function, closures included, which C calls back
+through a pointer during the call (D0121). C may call it as often as it likes, from inside
+other calls too: `visit` inside a callback of `visit` gets callbacks of its own. A callback
+takes and gives structs, and `qsort` sorts a `var` buffer with a comparator that reads
+through pointers. A callback runs without yielding, so a long one keeps the process even with
+an actor ready.
+
+  $ cat > calls.c <<'C'
+  > #include <stdio.h>
+  > #include <stdlib.h>
+  > 
+  > typedef struct { int x, y; } Pt;
+  > static int (*kept)(int);
+  > 
+  > int visit(int count, int (*each)(int)) {
+  >   int sum = 0;
+  >   for (int i = 0; i < count; i++) {
+  >     int r = each(i);
+  >     printf("C got %d\n", r);
+  >     fflush(stdout);
+  >     sum += r;
+  >   }
+  >   return sum;
+  > }
+  > double walk(Pt (*step)(Pt, double), int n) {
+  >   Pt p = {0, 0};
+  >   for (int i = 0; i < n; i++) p = step(p, 0.5);
+  >   return p.x + p.y;
+  > }
+  > void tell(void (*say)(int, int)) { say(1, 2); say(3, 4); }
+  > void sort_ints(void *xs, size_t n, int (*cmp)(const void *, const void *)) {
+  >   qsort(xs, n, sizeof(int), cmp);
+  > }
+  > int keep(int (*f)(int)) { kept = f; return f(1); }
+  > int call_kept(void) { return kept(2); }
+  > C
+  $ ${CC:-cc} -c calls.c -o calls.o && ar rcs libcalls.a calls.o
+  $ ${CC:-cc} -shared -fPIC calls.c -o shared/libcalls.so
+  $ cat > calls.mori <<'MORI'
+  > extern "C" from "calls" {
+  >   type Pt = { x: CInt, y: CInt }
+  >   fn visit(count: CInt, each: (CInt) -> CInt) -> CInt
+  >   fn walk(step: (Pt, Float) -> Pt, n: CInt) -> Float
+  >   fn tell(say: (CInt, CInt) -> ())
+  >   fn sort_ints(var xs: Bytes, n: CSize, cmp: (Ptr[CInt], Ptr[CInt]) -> CInt)
+  > }
+  > 
+  > actor Echo {
+  >   on hi() -> String { "hi from the actor" }
+  > }
+  > 
+  > fn spin(_ i: CInt) -> CInt {
+  >   var n = 0
+  >   for k in 0..<200_000 {
+  >     n = n + k % 3
+  >   }
+  >   CInt.from(i.to_int() + n % 7)
+  > }
+  > 
+  > fn order(_ a: Ptr[CInt], _ b: Ptr[CInt]) -> CInt {
+  >   let x = unsafe { a.read() }.to_int()
+  >   let y = unsafe { b.read() }.to_int()
+  >   CInt.from(if x < y { -1 } else if x > y { 1 } else { 0 })
+  > }
+  > 
+  > let base = 10
+  > let total = unsafe { visit(CInt.from(3), each: { CInt.from(it.to_int() * base) }) }
+  > print("#{total.to_int()}")
+  > let nested = unsafe {
+  >   visit(CInt.from(3), each: { i -> visit(i, each: { CInt.from(it.to_int() + 100) }) })
+  > }
+  > print("#{nested.to_int()}")
+  > let walked = unsafe {
+  >   walk({ p, by -> Pt { x: CInt.from(p.x.to_int() + 1), y: CInt.from(p.y.to_int() + 2) } },
+  >     n: CInt.from(3))
+  > }
+  > print("#{walked}")
+  > unsafe { tell { a, b -> print("#{a.to_int()} and #{b.to_int()}") } }
+  > var xs = Bytes.from_hex("05000000030000000900000001000000") ?? Bytes.zeroed(0)
+  > unsafe { sort_ints(xs, n: CSize.from(4), cmp: order) }
+  > print(xs.to_hex())
+  > let echo = spawn Echo()
+  > let pending = async echo.hi()
+  > print("#{unsafe { visit(CInt.from(2), each: spin) }.to_int()}")
+  > print(pending.await())
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks calls.mori && ./calls
+  C got 0
+  C got 10
+  C got 20
+  30
+  C got 0
+  C got 100
+  C got 100
+  C got 100
+  C got 101
+  C got 201
+  301
+  9.0
+  1 and 2
+  3 and 4
+  01000000030000000500000009000000
+  C got 2
+  C got 3
+  5
+  hi from the actor
+  $ CFLAGS=-Lshared mori run calls.mori
+  C got 0
+  C got 10
+  C got 20
+  30
+  C got 0
+  C got 100
+  C got 100
+  C got 100
+  C got 101
+  C got 201
+  301
+  9.0
+  1 and 2
+  3 and 4
+  01000000030000000500000009000000
+  C got 2
+  C got 3
+  5
+  hi from the actor
+
+A crash in a callback gives C a zeroed result, and each callback of the call after it the
+same without running Mori, so C runs to its end; then the process crashes, with the trace it
+had. A crash in a callback inside another call's callback gives the outer call a zeroed result
+too, and an actor's crash ends only its life. A callback cannot wait, which would leave C's
+frames on the stack: a sleep or a call to an actor crashes. C calling a function after the
+call that passed it returned stops the program.
+
+  $ cat > bad.mori <<'MORI'
+  > extern "C" from "calls" {
+  >   fn visit(count: CInt, each: (CInt) -> CInt) -> CInt
+  >   fn keep(f: (CInt) -> CInt) -> CInt
+  >   fn call_kept() -> CInt
+  > }
+  > 
+  > actor Counter {
+  >   state n: Int = 0
+  >   on bump() -> Int {
+  >     n = n + 1
+  >     n
+  >   }
+  > }
+  > 
+  > actor Summer {
+  >   on sum(_ n: Int) -> Int {
+  >     unsafe {
+  >       visit(CInt.from(n), each: { i -> visit(i, each: { CInt.from(100 / (it.to_int() - 1)) }) })
+  >     }.to_int()
+  >   }
+  > }
+  > 
+  > fn check(_ i: CInt) -> CInt {
+  >   panic("bad #{i.to_int()}") if i.to_int() == 1
+  >   CInt.from(i.to_int() + 100)
+  > }
+  > 
+  > let which = env.args.get(0) ?? ""
+  > if which == "crash" {
+  >   print("not here #{unsafe { visit(CInt.from(3), each: check) }.to_int()}")
+  > } else if which == "sleep" {
+  >   unsafe {
+  >     visit(CInt.from(2), each: { i ->
+  >       env.clock.sleep(for: 1ms)
+  >       i
+  >     })
+  >   }
+  > } else if which == "actor" {
+  >   let s = spawn Summer()
+  >   print("#{try s.sum(2)}")
+  >   print("#{try s.sum(3)}")
+  > } else if which == "call" {
+  >   let c = spawn Counter()
+  >   unsafe { visit(CInt.from(2), each: { CInt.from(c.bump()) }) }
+  > } else {
+  >   print("#{unsafe { keep { it } }.to_int()}")
+  >   print("#{unsafe { call_kept() }.to_int()}")
+  > }
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build bad.mori
+  $ for w in crash actor sleep call late; do ./bad $w; echo "[$?]"; done
+  C got 100
+  C got 0
+  C got 0
+  crash: bad 1
+    at bad.mori:24:3 in check(_:)
+    at bad.mori:30:30
+  [101]
+  C got 0
+  C got -100
+  C got -100
+  Ok(-100)
+  C got 0
+  C got -100
+  C got -100
+  C got -100
+  C got 0
+  C got 0
+  crash in Summer#1 handling sum(_:): division by zero
+    at bad.mori:18:67 in a block
+    at bad.mori:18:40 in a block
+    at bad.mori:18:7 in Summer.sum(_:)
+  Err(crashed: division by zero)
+  [0]
+  C got 0
+  C got 0
+  crash: a callback from C cannot wait
+    at bad.mori:34:7 in a block
+    at bad.mori:33:5
+  [101]
+  C got 0
+  C got 0
+  crash: a callback from C cannot wait
+    at bad.mori:44:50 in a block
+    at bad.mori:44:12
+  [101]
+  1
+  crash: C called a Mori function after the call that passed it returned, or from a thread of its own
+  [101]
+  $ for w in crash actor sleep call late; do CFLAGS=-Lshared mori run bad.mori $w; echo "[$?]"; done
+  C got 100
+  C got 0
+  C got 0
+  crash: bad 1
+    at bad.mori:24:3 in check(_:)
+    at bad.mori:30:30
+  [101]
+  C got 0
+  C got -100
+  C got -100
+  Ok(-100)
+  C got 0
+  C got -100
+  C got -100
+  C got -100
+  C got 0
+  C got 0
+  crash in Summer#1 handling sum(_:): division by zero
+    at bad.mori:18:67 in a block
+    at bad.mori:18:40 in a block
+    at bad.mori:18:7 in Summer.sum(_:)
+  Err(crashed: division by zero)
+  [0]
+  C got 0
+  C got 0
+  crash: a callback from C cannot wait
+    at bad.mori:34:7 in a block
+    at bad.mori:33:5
+  [101]
+  C got 0
+  C got 0
+  crash: a callback from C cannot wait
+    at bad.mori:44:50 in a block
+    at bad.mori:44:12
+  [101]
+  1
+  crash: C called a Mori function after the call that passed it returned, or from a thread of its own
+  [101]

@@ -22,3 +22,11 @@ external adopt : int64 -> int -> memory = "mori_ffi_adopt"
 
 external address : memory -> int64 = "mori_ffi_address"
 (** Where [memory]'s bytes are: outside OCaml's heap, so the collector never moves them. *)
+
+external connect : nativeint -> unit = "mori_ffi_connect"
+(** Gives the thunks' library, through its function at the address, what C's callbacks call, which
+    runs the function [serve] registered (D0121). *)
+
+(** Makes C's callbacks run [f], which takes the thunk whose call C is inside, the parameter whose
+    function C calls, and the argument slots, and gives the result slots. *)
+let serve (f : int -> int -> Bytes.t -> Bytes.t) = Callback.register "mori_ffi_callback" f

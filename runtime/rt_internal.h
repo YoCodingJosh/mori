@@ -98,6 +98,12 @@ int64_t mori_run_clock(void);
 /* Crashes with `text`, which the crash takes: it came from malloc and is `len` bytes long. */
 _Noreturn void mori_crash_owned(const char *site, char *text, size_t len);
 
+/* Callbacks from C (rt_callback.c, D0121). A crash in one jumps back to C rather than ending the
+   process's life there, a wait in one crashes, and a yield does nothing. */
+void mori_c_catch(const char *site, char *text, size_t len);
+void mori_c_no_wait(const char *site);
+bool mori_c_in_callback(void);
+
 /* Processes (rt_proc.c). A crash in an actor names it and what it was doing, then ends its life
    rather than the program: mori_crash_heading writes "crash in Name#n handling m: " and says
    whether it did, and mori_crashed ends the life, taking `text`, and returns only in the main

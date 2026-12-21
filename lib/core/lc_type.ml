@@ -1,5 +1,5 @@
 (* The C form of a Mori type that C takes: a C function's parameters and result, a C struct's
-   fields, and what a pointer reads (D0054, D0118). The checker has made sure the type has one. *)
+   fields, what a pointer reads and the functions C calls back (D0054, D0118, D0121). The checker has made sure the type has one. *)
 
 open Mori_diag
 module Def = Mori_resolve.Def
@@ -24,6 +24,8 @@ let rec of_type (ctx : L.t) span t : Ir.c_type =
       | Some { body = Variants _ | Opaque _ | Built_in | Other; _ } | None ->
           Ice.fail "Lc_type.of_type: the C struct `%s` is not a record" d.name)
   | Con (d, [ _ ]) when Mori_types.Known.is d k.ptr -> C_ptr
+  | Fn (params, result) ->
+      C_fn { fn_params = List.map (of_type ctx span) params; fn_result = of_type ctx span result }
   | Con (d, []) when Mori_types.Known.is d k.bytes -> C_bytes
   | Con (d, []) when List.exists (Mori_types.Known.is d) k.c_scalars -> (
       match d.name with
@@ -44,5 +46,5 @@ let rec of_type (ctx : L.t) span t : Ir.c_type =
       | "CSize" -> C_size
       | "CFloat" -> C_float
       | name -> Ice.fail "Lc_type.of_type: the C type `%s` has no C form" name)
-  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
+  | Con _ | Tuple _ | Var _ | Param _ | Error ->
       Ice.fail "Lc_type.of_type: a C function's type at %d is not a C type" span.Span.start

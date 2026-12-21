@@ -83,7 +83,7 @@ let rec expr ~here (e : expr) =
 
 and reply_tag = function Cast -> "cast" | Call -> "call" | Try -> "try" | Async -> "async"
 
-let c_type (t : Ir.c_type) =
+let rec c_type (t : Ir.c_type) =
   match t with
   | C_sized I8 -> "int8_t"
   | C_sized I16 -> "int16_t"
@@ -105,6 +105,10 @@ let c_type (t : Ir.c_type) =
   | C_void -> "void"
   | C_struct s -> "struct-" ^ s.struct_name
   | C_bytes -> "bytes"
+  | C_fn f ->
+      Printf.sprintf "(fn (%s) %s)"
+        (String.concat " " (List.map c_type f.fn_params))
+        (c_type f.fn_result)
 
 (* A C function: its global, its library, whether it blocks, and its C signature. *)
 let extern (x : Ir.extern_fn) =

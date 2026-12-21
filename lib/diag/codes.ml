@@ -181,6 +181,7 @@ let run_c_build = { id = "E0116"; title = "C functions `mori run` could not comp
 let read_outside_unsafe = { id = "E0117"; title = "a read through a pointer outside `unsafe`" }
 let overlapping_var = { id = "E0118"; title = "two `var` arguments that overlap" }
 let var_param = { id = "E0119"; title = "a `var` parameter on a Mori function" }
+let blocking_callback = { id = "E0120"; title = "a `blocking fn` that takes a function" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -314,6 +315,7 @@ let all =
     read_outside_unsafe;
     overlapping_var;
     var_param;
+    blocking_callback;
     plain_string_braces;
     unreachable_arm;
     catch_all;

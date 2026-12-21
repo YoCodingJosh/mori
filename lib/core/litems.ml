@@ -543,7 +543,7 @@ let rec drain (st : L.state) =
               st.pointer_fns <-
                 { pointer_fn = g; op = Copy_struct c; op_span = span } :: st.pointer_fns
           | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
-          | C_size | C_ptr | C_void | C_bytes ->
+          | C_size | C_ptr | C_void | C_bytes | C_fn _ ->
               Ice.fail "Litems.drain: the C struct `%s` is no struct" s.name)
       | Some (Fn_src _ | Const_src _ | Actor_src _ | Actor_fn_src _) | None ->
           L.define st g (definition st d));

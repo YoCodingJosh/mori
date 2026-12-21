@@ -5,11 +5,15 @@
 (** The C name of the struct [s] declares (D0118). *)
 let struct_type (s : Ir.c_struct) = Printf.sprintf "mori_s%d" s.struct_id
 
-(** How C writes [t] (D0054). *)
-let c_type (t : Ir.c_type) =
+(** How C writes [t] (D0054): a function pointer as an abstract declarator, as a prototype's
+    parameter is. *)
+let rec c_type (t : Ir.c_type) =
   match t with
   | C_struct s -> struct_type s
   | C_bytes -> "unsigned char"
+  | C_fn f ->
+      Printf.sprintf "%s (*)(%s)" (c_type f.fn_result)
+        (match f.fn_params with [] -> "void" | ps -> String.concat ", " (List.map c_type ps))
   | C_sized I8 -> "int8_t"
   | C_sized I16 -> "int16_t"
   | C_sized I32 -> "int32_t"
@@ -97,6 +101,7 @@ let structs (types : Ir.c_type list) =
         Hashtbl.replace seen s.struct_id ();
         List.iter (fun (_, f) -> visit f) s.fields;
         order := s :: !order
+    | C_fn f -> List.iter visit (f.fn_result :: f.fn_params)
     | C_struct _ | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long
     | C_ulong | C_size | C_ptr | C_void | C_bytes ->
         ()

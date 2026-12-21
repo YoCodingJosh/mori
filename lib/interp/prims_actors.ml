@@ -34,7 +34,10 @@ let entries : entry list =
     rt_at "Task.await()" (fun rt at -> A1 (await rt at));
     (* In the tasks' order, whatever order their replies came in. *)
     rt_at "Task.await_all(_:)" (fun rt at ->
-        A1 (fun tasks -> V.list (Array.map (await rt at) (V.to_list tasks))));
+        A1
+          (fun tasks ->
+            Sched.no_wait rt ~at;
+            V.list (Array.map (await rt at) (V.to_list tasks))));
     pure "Ref.show" (A1 ref_text);
     pure "Ref.debug" (A1 ref_text);
     rt_at "link(_:)" (fun rt at ->

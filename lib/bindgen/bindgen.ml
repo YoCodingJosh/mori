@@ -73,7 +73,13 @@ let rec value typedefs ~param (t : P.ctype) =
       let element =
         match target.shape with
         | Base ("void" | "char") -> Ok "UInt8"
-        | Function _ -> Error "a function pointer, which is a callback"
+        (* A header does not say whether C keeps the function for later, which a Mori function
+           C calls back may not be (D0121); and C gives Mori no function to call. *)
+        | Function _ when param ->
+            Error
+              "a function pointer, which C may keep; declare it with a function type by hand if C \
+               calls it only during the call (D0121)"
+        | Function _ -> Error "a function pointer, which Mori cannot call"
         | Tagged { keyword; tag } ->
             Error (Printf.sprintf "a pointer to the %s %s" keyword (tag_name tag))
         | Named _ | Base _ | Pointer _ | Array _ -> value typedefs ~param target

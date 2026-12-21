@@ -514,6 +514,45 @@ function takes a `var` parameter (E0119), whose fix removes the keyword.
   
   [1]
 
+A C function's parameter may be a function, which C calls back during the call (D0121). Its
+parameters and result must be C values, or no result. A `blocking fn` runs on the blocking
+pool, where no process can run Mori code, so it cannot take a function (E0120).
+
+  $ cat > callback.mori <<'MORI'
+  > extern "C" {
+  >   fn sort_with(cmp: (String) -> CInt)
+  >   fn each(f: (CInt) -> String)
+  >   blocking fn slow_visit(n: CInt, each: (CInt) -> CInt) -> CInt
+  >   fn fine(cmp: (Ptr[CInt], Ptr[CInt]) -> CInt, done: () -> ())
+  > }
+  > MORI
+  $ mori check callback.mori
+  error[E0112]: a C function cannot take a function of type `(String) -> CInt`
+   --> callback.mori:2:21
+    |
+  2 |   fn sort_with(cmp: (String) -> CInt)
+    |                     ^^^^^^^^^^^^^^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: a function C calls back takes C values and gives one, or nothing (D0121)
+  
+  error[E0112]: a C function cannot take a function of type `(CInt) -> String`
+   --> callback.mori:3:14
+    |
+  3 |   fn each(f: (CInt) -> String)
+    |              ^^^^^^^^^^^^^^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: a function C calls back takes C values and gives one, or nothing (D0121)
+  
+  error[E0120]: a `blocking fn` cannot take a function
+   --> callback.mori:4:41
+    |
+  4 |   blocking fn slow_visit(n: CInt, each: (CInt) -> CInt) -> CInt
+    |                                         ^^^^^^^^^^^^^^ a function C would call
+    |   -------- it runs on the blocking pool
+    = note: C calls a function back on the thread the call runs on, and a `blocking fn` runs on a thread of the blocking pool, where no process can run Mori code (D0114, D0121)
+  
+  [1]
+
 `mori run` and `mori test` call C through a library they compile for the program (D0122),
 here linked to zlib. Comptime code and `Mori.eval` cannot call C: each C function such code
 would call is E0113, at its declaration, so a plugin cannot reach C whatever it was granted.

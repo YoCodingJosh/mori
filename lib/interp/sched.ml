@@ -365,10 +365,15 @@ let call (rt : Rt.t) ~at ref_ message args : V.reply =
   | Some { life = Ended _; _ } | None -> reply.answer <- Failed (Ended Stopped));
   reply
 
+(** Crashes at [at] in a callback from C, which cannot wait, since C's frames lie under it (D0121).
+*)
+let no_wait (rt : Rt.t) ~at = if rt.st.callbacks > 0 then V.crash at "a callback from C cannot wait"
+
 (** Waits for [reply]: the handler's result, or why the call failed. A reply from a run this one is
     inside cannot come until this run ends, so waiting for one crashes, as sending to that run's
     actors does (D0083). A reply from a run that has ended never comes: its actors stopped. *)
 let await (rt : Rt.t) ~at (reply : V.reply) =
+  no_wait rt ~at;
   let s = rt.st.sched in
   (match reply.answer with
   | Pending _ when reply.callee.run <> s.run ->

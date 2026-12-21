@@ -10,4 +10,8 @@ type t = {
   adopt : int64 -> int -> Value.memory;
       (** the bytes a thunk allocated at the address, which the collector frees once nothing holds
           them *)
+  serve : (int -> int -> Bytes.t -> Bytes.t) -> unit;
+      (** makes C's callbacks run the function, which takes the thunk whose call C is inside, the
+          parameter whose function C calls, and the argument slots, and gives the result slots
+          (D0121) *)
 }

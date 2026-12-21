@@ -411,8 +411,9 @@ static void print_trace(const char *site) {
    sanitizer's, which runs at exit. A message's later lines are indented under its first, as
    the interpreter's Trace writes them. A crash takes the runtime's lock, so that two crashes
    print one after the other, and one that ends the program stops the other threads first
-   (rt_sched.c). */
+   (rt_sched.c). In a callback from C, the crash waits for C to return (rt_callback.c). */
 _Noreturn void mori_crash_owned(const char *site, char *text, size_t len) {
+  mori_c_catch(site, text, len);
   mori_crash_begin();
   fflush(stdout);
   if (!mori_crash_heading()) fputs("crash: ", stderr);

@@ -132,6 +132,7 @@ mv mori_p_clock_now(mv clock) {
 /* Only the sleeping process waits; the others run meanwhile. */
 mv mori_p_clock_sleep(mv clock, mv duration, const char *site) {
   int64_t ns = mori_nanoseconds(duration);
+  if (ns > 0 || manual(clock)) mori_c_no_wait(site);
   if (manual(clock)) mori_manual_sleep(clock, ns, site);
   else mori_sleep(ns);
   return MORI_UNIT;

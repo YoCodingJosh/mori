@@ -129,6 +129,33 @@ let not_c (env : Env.t) (m : P.module_) ?(also = []) span t ~what =
            `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, \
            D0119)" :: (instead @ also)))
 
+(* Whether [t] is a function C can call back during the call (D0121): one whose parameters
+   C can give and whose result it can take, or Unit. *)
+let callback (k : Known.t) t =
+  match Ty.repr t with
+  | Fn (params, result) -> List.for_all (c_value k) params && (Ty.is_unit result || c_value k result)
+  | Con _ | Tuple _ | Var _ | Param _ | Error -> false
+
+let is_fn t =
+  match Ty.repr t with Fn _ -> true | Con _ | Tuple _ | Var _ | Param _ | Error -> false
+
+(* A `blocking fn` runs on a pool thread, which has no process to run Mori code on, so it
+   takes no function (D0121). *)
+let blocking_callback (env : Env.t) (f : fn_def) (annot : type_expr) =
+  Option.iter
+    (fun keyword ->
+      Env.report env
+        (Diagnostic.error Codes.blocking_callback annot.span
+           "a `blocking fn` cannot take a function" ~label:"a function C would call"
+           ~labels:[ Diagnostic.label keyword "it runs on the blocking pool" ]
+           ~notes:
+             [
+               "C calls a function back on the thread the call runs on, and a `blocking fn` runs \
+                on a thread of the blocking pool, where no process can run Mori code (D0114, \
+                D0121)";
+             ]))
+    f.blocking
+
 let is_bytes (k : Known.t) t =
   match Ty.repr t with
   | Con (d, []) -> Known.is d k.bytes
@@ -153,6 +180,12 @@ let signature (env : Env.t) (m : P.module_) (f : fn_def) =
                 (Diagnostic.error Codes.c_type p.span "a C function takes no `self`"
                    ~label:"not a C value"
                    ~notes:[ "an `extern` block declares plain functions (D0054)" ])
+          | Param { var_ = None; annot; _ } when is_fn t ->
+              if not (callback k t) then
+                not_c env m annot.span t ~what:"a function of type"
+                  ~also:
+                    [ "a function C calls back takes C values and gives one, or nothing (D0121)" ]
+              else blocking_callback env f annot
           | Param { var_ = None; annot; _ } ->
               if not (c_value k t) then not_c env m annot.span t ~what:"a parameter of type"
           (* C writes a `var` parameter's memory: one C value, or a buffer's bytes (D0120). *)

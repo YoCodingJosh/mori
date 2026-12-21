@@ -42,6 +42,9 @@ let compile ~command ~dir (program : Mori_core.Ir.program) first =
             | address -> address
           in
           let thunks = Array.init (List.length externs + List.length program.pointer_fns) thunk in
+          (match Mori_ffi.symbol handle Mori_interp.C_calls.connect with
+          | 0n -> Ice.fail "Run_c.compile: the library has no `%s`" Mori_interp.C_calls.connect
+          | address -> Mori_ffi.connect address);
           Ok
             (Some
                {
@@ -49,6 +52,7 @@ let compile ~command ~dir (program : Mori_core.Ir.program) first =
                    (fun n input output -> Mori_ffi.call thunks.(n) input output);
                  address = Mori_ffi.address;
                  adopt = Mori_ffi.adopt;
+                 serve = Mori_ffi.serve;
                }))
   | status ->
       (* The compiler's own messages say what went wrong, as `mori build` shows them. *)

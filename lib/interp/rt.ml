@@ -48,6 +48,8 @@ type state = {
   c : C_library.t option;
       (** the program's C functions, loaded for `mori run` and `mori test` (D0122); [None] where
           code cannot call C, as comptime code cannot *)
+  mutable callbacks : int;
+      (** how many callbacks from C the running process is inside, which do not yield (D0121) *)
 }
 
 type t = {
@@ -106,6 +108,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         sampled = 0;
         profile = None;
         c;
+        callbacks = 0;
       };
   }
 
@@ -236,7 +239,9 @@ let yield_slice st =
   | None -> ());
   start_slice st (Proc.next_slice st.sched);
   Proc.wake_due st.sched;
-  if Proc.others_ready st.sched then Effect.perform (Proc.Suspend (fun wake -> wake ()))
+  (* C's frames lie under a callback from C, which the process cannot leave (D0121). *)
+  if Proc.others_ready st.sched && st.callbacks = 0 then
+    Effect.perform (Proc.Suspend (fun wake -> wake ()))
 
 (** Charges about [bytes] to the running process's plugins before a primitive builds a value whose
     size comes from an argument, not from values the program holds, such as [String.repeat]'s. A

@@ -254,6 +254,7 @@ void mori_task_timed_out(mv task) { answer(task, FAILED, call_error_timeout()); 
 
 /* Waits until `task` has its answer, or its deadline passes. */
 static void await_task(mv task) {
+  mori_c_no_wait(NULL);
   mori_task *t = TASK(task);
   if (t->answer != PENDING) return;
   mori_proc *me = running();
@@ -1030,6 +1031,7 @@ static mv send_call(mv target, mv message, mv args) {
 }
 
 mv mori_p_call(mv target, mv message, mv args, const char *site) {
+  mori_c_no_wait(site);
   mori_lock();
   mv task = send_call(target, message, args);
   await_task(task);
@@ -1057,6 +1059,7 @@ mv mori_p_async(mv target, mv message, mv args) {
 }
 
 mv mori_p_task_await(mv task, const char *site) {
+  mori_c_no_wait(site);
   mori_lock();
   await_task(task);
   mv v = result_of(mori_shared(task), site);
@@ -1066,6 +1069,7 @@ mv mori_p_task_await(mv task, const char *site) {
 
 /* In the tasks' order, whatever order their replies came in. */
 mv mori_p_task_await_all(mv tasks, const char *site) {
+  mori_c_no_wait(site);
   uint32_t n = MORI_BLOCK(tasks)->n;
   mv results = mori_list_new(n);
   mori_lock();

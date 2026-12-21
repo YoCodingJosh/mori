@@ -58,7 +58,7 @@ preprocessor reads the header, so macros such as `DEMO_API` and the typedefs fro
   // Not written, and why:
   // - `demo_fill`: its parameter `out` is a pointer C may write through, and Mori's values never change
   // - `demo_open`: it returns a pointer to the struct `demo_state`
-  // - `demo_each`: its parameter `each` is a function pointer, which is a callback
+  // - `demo_each`: its parameter `each` is a function pointer, which C may keep; declare it with a function type by hand if C calls it only during the call (D0121)
   // - `demo_log`: it takes a variable number of arguments
   // - `demo_half`: its parameter `x` is `float`, and Mori's `Float` is C's `double`
   // - `Demo_Old`: its name begins with a capital letter, which a Mori function's cannot

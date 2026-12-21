@@ -286,6 +286,9 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   (D0120). The arguments are computed left to right, a `var` one by reading its place; then
   the places take their values, left to right. Two `var` arguments of one call may not
   overlap (E0118). A Mori function takes no `var` parameter but `self` (E0119).
+- A C function's parameter may have a function type, as `each: (CInt) -> CInt` does, whose
+  parameters and result are C values or `()`: C calls the argument back during the call
+  (D0121). A `blocking fn` takes none (E0120).
 - `return` takes a value only if it starts on the same line. A postfix `if` on that line
   guards a jump (D0008). In `return if done`, the return has no value. To return the
   result of an `if`, write `return (if done { 1 } else { 0 })`. A whole match arm can be

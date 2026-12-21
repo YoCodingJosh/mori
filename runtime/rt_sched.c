@@ -291,7 +291,8 @@ void mori_lock(void) {
     __atomic_fetch_sub(&sched.executing, 1, __ATOMIC_ACQ_REL);
   }
   take(w);
-  if (here->ended) leave_ended();
+  /* A callback's process leaves an ended life once C returns, at its next safe point (D0121). */
+  if (here->ended && here->callback == NULL) leave_ended();
 }
 
 bool mori_lock_once(void) {
@@ -561,6 +562,7 @@ static void give_stack(mori_proc *p) {
   mori_here_t *here = p->stack->here;
   here->proc = p;
   here->ended = false;
+  here->callback = NULL;
   here->owner = p->pid;
   if (p->kind == P_MAIN) here->trace.depth = 0;
   else {
@@ -1070,8 +1072,13 @@ bool mori_waiting(void) {
 
 /* The running process has made its slice of calls and loop steps: it lets the others in its
    thread's queue run, if any are ready, those whose time has come included (Rt.yield_slice).
-   It is a safe point, where a thread ending lives waits for it. */
+   It is a safe point, where a thread ending lives waits for it. A callback from C does not
+   yield, since C's frames are on the process's stack (D0121). */
 void mori_yield(void) {
+  if (mori_c_in_callback()) {
+    mori_here()->reductions = MORI_SLICE;
+    return;
+  }
   mori_lock();
   mori_here_t *here = mori_here();
   here->reductions = MORI_SLICE;
@@ -1086,6 +1093,7 @@ void mori_yield(void) {
 }
 
 void mori_pause(void) {
+  mori_c_no_wait(NULL);
   mori_lock();
   mori_proc *me = mori_here()->proc;
   if (me != NULL) {
@@ -1125,6 +1133,7 @@ void mori_drop_stack(mori_proc *p) {
 mori_proc *mori_running(void) { return mori_here()->proc; }
 
 void mori_wait_begin(mori_wait *w) {
+  mori_c_no_wait(NULL);
   mori_proc *p = mori_here()->proc;
   w->p = p;
   w->gen = p->gen;

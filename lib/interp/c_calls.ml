@@ -14,8 +14,12 @@ module V = Value
 (** The symbol of the thunk of the program's [n]th C function. *)
 let thunk n = Printf.sprintf "mori_i%d" n
 
+(** The symbol of the function that gives the thunks' library what its callbacks call (D0121). *)
+let connect = "mori_connect"
+
 (** How many slots a value of type [t] takes: one for each scalar, a struct's fields' in order
-    (D0118), and none for a void result. *)
+    (D0118), and none for a void result or a function C calls back, which stays in the interpreter
+    (D0121). *)
 let rec width (t : Ir.c_type) =
   match t with
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
@@ -25,6 +29,7 @@ let rec width (t : Ir.c_type) =
   | C_struct s -> List.fold_left (fun n (_, f) -> n + width f) 0 s.fields
   (* A [var] parameter's bytes: the address of memory the interpreter made, read back after. *)
   | C_bytes -> 1
+  | C_fn _ -> 0
 
 (* The C value of [slot], of the scalar type [t]. A Float travels as its bits. *)
 let scalar_in (t : Ir.c_type) slot =
@@ -35,7 +40,7 @@ let scalar_in (t : Ir.c_type) slot =
   | C_float -> Printf.sprintf "(float)mori_i_double(%s)" slot
   | C_bool -> Printf.sprintf "%s != 0" slot
   | C_ptr -> Printf.sprintf "(void *)(intptr_t)%s" slot
-  | C_void | C_struct _ | C_bytes ->
+  | C_void | C_struct _ | C_bytes | C_fn _ ->
       Mori_diag.Ice.fail "C_calls.scalar_in: %s is no scalar" (C_abi.c_type t)
 
 (* The slot of [value], of the scalar type [t]. An integer is extended to 64 bits as its type is
@@ -48,7 +53,7 @@ let scalar_out (t : Ir.c_type) value =
   | C_float -> Printf.sprintf "mori_i_bits((double)%s)" value
   | C_bool -> Printf.sprintf "%s ? 1 : 0" value
   | C_ptr -> Printf.sprintf "(int64_t)(intptr_t)%s" value
-  | C_void | C_struct _ | C_bytes ->
+  | C_void | C_struct _ | C_bytes | C_fn _ ->
       Mori_diag.Ice.fail "C_calls.scalar_out: %s is no scalar" (C_abi.c_type t)
 
 (* The C value of type [t] whose slots start at [slots]. *)
@@ -56,6 +61,7 @@ let value_in (t : Ir.c_type) slots =
   match t with
   | C_struct s -> Printf.sprintf "%s_in(%s)" (C_abi.struct_type s) slots
   | C_bytes -> Printf.sprintf "(unsigned char *)(intptr_t)(%s)[0]" slots
+  | C_fn _ -> Mori_diag.Ice.fail "C_calls.value_in: a function C calls back is a trampoline"
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
   | C_ptr | C_void ->
       scalar_in t (Printf.sprintf "(%s)[0]" slots)
@@ -69,6 +75,7 @@ let value_out (t : Ir.c_type) value slots =
   | C_ptr ->
       Printf.sprintf "(%s)[0] = %s;" slots (scalar_out t value)
   | C_bytes -> Mori_diag.Ice.fail "C_calls.value_out: C gives no bytes but through memory"
+  | C_fn _ -> Mori_diag.Ice.fail "C_calls.value_out: C gives no function"
 
 (* What reads struct [s] from slots and writes it to them, field by field. *)
 let struct_slots b (s : Ir.c_struct) =
@@ -96,6 +103,10 @@ let prelude =
    #include <stdlib.h>\n\
    #include <string.h>\n\n" ^ C_abi.symbol_macros
   ^ "#define MORI_THUNK __attribute__((visibility(\"default\"))) void\n\n\
+     /* What a callback from C calls, which the interpreter gives (D0121). */\n\
+     typedef void (*mori_dispatcher)(int, int, const int64_t *, int, int64_t *, int);\n\
+     static mori_dispatcher mori_dispatch;\n\
+     MORI_THUNK mori_connect(mori_dispatcher d) { mori_dispatch = d; }\n\n\
      static double mori_i_double(int64_t bits) {\n\
     \  double d;\n\
     \  memcpy(&d, &bits, sizeof d);\n\
@@ -142,14 +153,48 @@ let pointer_thunk b n (f : Ir.pointer_fn) =
    value, after the result. A [var] Bytes is memory the interpreter reads itself. *)
 let written (p : Ir.c_param) =
   match p.param_type with
-  | C_bytes -> 0
+  | C_bytes | C_fn _ -> 0
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
   | C_ptr | C_void | C_struct _ ->
       if p.var then width p.param_type else 0
 
+let trampoline n i = Printf.sprintf "%s_cb%d" (thunk n) i
+
+(* The trampoline C calls back for the [i]th parameter of the [n]th thunk, a function [f]: it
+   puts its arguments in slots and has the interpreter run the function it was given (D0121). *)
+let callback b n i (f : Ir.c_fn) =
+  let args = List.mapi (fun j t -> (Printf.sprintf "x%d" j, t)) f.fn_params in
+  let offsets = snd (List.fold_left_map (fun o (_, t) -> (o + width t, o)) 0 args) in
+  let inputs = List.fold_left (fun w (_, t) -> w + width t) 0 args in
+  Printf.bprintf b "static %s %s(%s) {\n  int64_t in[%d], out[%d];\n  memset(out, 0, sizeof out);\n"
+    (C_abi.c_type f.fn_result) (trampoline n i)
+    (match args with
+    | [] -> "void"
+    | _ -> String.concat ", " (List.map (fun (x, t) -> C_abi.c_type t ^ " " ^ x) args))
+    (inputs + 1)
+    (width f.fn_result + 1);
+  List.iter2
+    (fun (x, t) o -> Printf.bprintf b "  %s\n" (value_out t x (Printf.sprintf "in + %d" o)))
+    args offsets;
+  Printf.bprintf b "  mori_dispatch(%d, %d, in, %d, out, %d);\n" n i inputs (width f.fn_result);
+  match f.fn_result with
+  | C_void -> Printf.bprintf b "}\n"
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr | C_struct _ | C_bytes | C_fn _ ->
+      Printf.bprintf b "  return %s;\n}\n" (value_in f.fn_result "out")
+
 (* The thunk of C function [x], the [n]th thunk. A [var] parameter that is not Bytes is a local
-   C writes through a pointer, put in the result slots after the result (D0120). *)
+   C writes through a pointer, put in the result slots after the result (D0120). A function
+   parameter is a trampoline (D0121). *)
 let c_thunk b n (x : Ir.extern_fn) =
+  List.iteri
+    (fun i (p : Ir.c_param) ->
+      match p.param_type with
+      | C_fn f -> callback b n i f
+      | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
+      | C_bool | C_ptr | C_void | C_struct _ | C_bytes ->
+          ())
+    x.c_params;
   let symbol = thunk n ^ "_symbol" in
   let offsets =
     snd (List.fold_left_map (fun o (p : Ir.c_param) -> (o + width p.param_type, o)) 0 x.c_params)
@@ -169,10 +214,15 @@ let c_thunk b n (x : Ir.extern_fn) =
   let call =
     Printf.sprintf "%s(%s)" symbol
       (String.concat ", "
-         (List.map2
-            (fun ((v, (p : Ir.c_param)) as l) o ->
-              if local_var l then "&" ^ v else value_in p.param_type (Printf.sprintf "in + %d" o))
-            locals offsets))
+         (List.mapi
+            (fun i (((v, (p : Ir.c_param)) as l), o) ->
+              match p.param_type with
+              | C_fn _ -> trampoline n i
+              | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double
+              | C_float | C_bool | C_ptr | C_void | C_struct _ | C_bytes ->
+                  if local_var l then "&" ^ v
+                  else value_in p.param_type (Printf.sprintf "in + %d" o))
+            (List.combine locals offsets)))
   in
   let stores =
     snd
@@ -229,7 +279,7 @@ let slot (lib : C_library.t) (t : Ir.c_type) (v : V.t) =
   | C_ptr, Pointer (Address a) -> a
   | C_ptr, Pointer (Memory m) -> lib.address m
   | ( ( C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
-      | C_bool | C_ptr | C_void | C_struct _ | C_bytes ),
+      | C_bool | C_ptr | C_void | C_struct _ | C_bytes | C_fn _ ),
       _ ) ->
       V.wrong "a C value" v
 
@@ -247,7 +297,7 @@ let scalar (t : Ir.c_type) n : V.t =
   | C_double | C_float -> V.Float (Int64.float_of_bits n)
   | C_bool -> V.bool (n <> 0L)
   | C_ptr -> V.Pointer (Address n)
-  | C_void | C_struct _ | C_bytes ->
+  | C_void | C_struct _ | C_bytes | C_fn _ ->
       Mori_diag.Ice.fail "C_calls.scalar: %s is no scalar" (C_abi.c_type t)
 
 (* Writes [v], of type [t], to [slots] from slot [at], a struct field by field (D0118), and gives
@@ -259,6 +309,7 @@ let rec write lib (t : Ir.c_type) (v : V.t) slots at =
   | C_struct _, _ -> V.wrong "a C struct" v
   | C_void, _ -> at
   | C_bytes, _ -> Mori_diag.Ice.fail "C_calls.write: a `var` Bytes is memory, not a slot"
+  | C_fn _, _ -> Mori_diag.Ice.fail "C_calls.write: a function C calls back takes no slot"
   | ( ( C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
       | C_bool | C_ptr ),
       _ ) ->
@@ -279,14 +330,120 @@ let rec read (t : Ir.c_type) slots at =
       (V.Record { type_name = s.struct_name; fields = Array.of_list fields }, at)
   | C_void -> (V.Unit, at)
   | C_bytes -> Mori_diag.Ice.fail "C_calls.read: a `var` Bytes is memory, not a slot"
+  | C_fn _ -> Mori_diag.Ice.fail "C_calls.read: C gives no function"
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
   | C_ptr ->
       (scalar t (Bytes.get_int64_ne slots (8 * at)), at + 1)
 
+(** {2 Callbacks}
+
+    C calls back a Mori function only during the call that passed it, on its thread (D0121). The
+    call's frame holds the functions while C runs; a trampoline in the thunks' library reaches
+    [dispatch] through the stub, which finds the innermost frame of its thunk, as a built program's
+    does. A crash in a callback, or a wait, which would leave C's frames, is kept: C gets a zeroed
+    result, and every callback after it too, and the crash goes on once C returns. *)
+
+type frame = {
+  frame_thunk : int;
+  fns : V.t array;  (** by parameter, [Unit] where the parameter is no function *)
+  mutable crash : (exn * int) option;  (** the crash, and the depth of the calls it was inside *)
+}
+
+type calls = { st : Rt.state; mutable frames : frame list  (** innermost first *) }
+
+(* No process waits for a callback that comes after its call, so the program stops. *)
+let stray () =
+  flush stdout;
+  prerr_endline
+    "crash: C called a Mori function after the call that passed it returned, or from a thread of \
+     its own";
+  exit 101
+
+(* A wait in a callback, which performed what only a scheduler beyond C's frames handles: a
+   crash where the program called what waits, the innermost call that has a site. *)
+let waited (st : Rt.state) =
+  match List.find_map (fun (c : V.call) -> c.site) (Rt.calls_above st 0) with
+  | Some at -> V.Crash { message = "a callback from C cannot wait"; at; inner = [] }
+  | None -> Mori_diag.Ice.fail "C_calls.waited: a callback waited outside the program"
+
+let fn_of (x : Ir.extern_fn) i =
+  match (List.nth x.c_params i).param_type with
+  | C_fn f -> f
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr | C_void | C_struct _ | C_bytes ->
+      Mori_diag.Ice.fail "C_calls.fn_of: `%s` takes no function at %d" x.c_name i
+
+(* Runs the function the [i]th parameter of thunk [n]'s innermost call was given, with the
+   arguments in [input], giving its result's slots. C runs no Mori code between its call and a
+   callback, so the innermost call noted is the C function's own. The callback is called from
+   that call's site, in its place, as a block `List.map` calls is from the map's, and as a built
+   program's trace has it. *)
+let dispatch calls lib (externs : Ir.extern_fn array) n i input =
+  match List.find_opt (fun f -> f.frame_thunk = n) calls.frames with
+  | None -> stray ()
+  | Some frame ->
+      let f = fn_of externs.(n) i in
+      let output = Bytes.make (8 * Int.max 1 (width f.fn_result)) '\000' in
+      if Option.is_none frame.crash then (
+        let st = calls.st in
+        let d = st.depth in
+        let site = st.sites.(d - 1) and callee = st.callees.(d - 1) in
+        st.depth <- d - 1;
+        st.callbacks <- st.callbacks + 1;
+        (try
+           let args, _ =
+             List.fold_left
+               (fun (args, at) t ->
+                 let v, next = read t input at in
+                 (v :: args, next))
+               ([], 0) f.fn_params
+           in
+           let v = st.apply site frame.fns.(i) (Array.of_list (List.rev args)) in
+           ignore (write lib f.fn_result v output 0)
+         with
+        | Effect.Unhandled (Proc.Suspend _) -> frame.crash <- Some (waited st, st.depth)
+        | e -> frame.crash <- Some (e, st.depth));
+        flush stdout;
+        st.callbacks <- st.callbacks - 1;
+        st.depth <- d;
+        (* A crash keeps its calls for its trace, the callback's in the C function's place. *)
+        if Option.is_none frame.crash then begin
+          st.sites.(d - 1) <- site;
+          st.callees.(d - 1) <- callee
+        end);
+      if Option.is_some frame.crash then Bytes.fill output 0 (Bytes.length output) '\000';
+      output
+
+(* Runs [call] inside a frame holding [args]' functions when [params] has any, and then has a
+   callback's crash. *)
+let framed calls n (params : Ir.c_param list) args call =
+  let takes_fn (p : Ir.c_param) =
+    match p.param_type with
+    | C_fn _ -> true
+    | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+    | C_ptr | C_void | C_struct _ | C_bytes ->
+        false
+  in
+  if not (List.exists takes_fn params) then call ()
+  else
+    let fns =
+      Array.mapi (fun i p -> if takes_fn p then args.(i) else V.Unit) (Array.of_list params)
+    in
+    let frame = { frame_thunk = n; fns; crash = None } in
+    let outer = calls.frames in
+    calls.frames <- frame :: outer;
+    call ();
+    calls.frames <- outer;
+    match frame.crash with
+    | Some (e, depth) ->
+        calls.st.depth <- depth;
+        raise e
+    | None -> ()
+
 (* The function that calls thunk [n] with arguments for [params], giving a value of type
    [result], or with [var] parameters, a tuple of it and what C wrote to each (D0120). A [var]
    Bytes is copied into memory C writes, which becomes the new value, as long as the old. *)
-let caller (lib : C_library.t) n (params : Ir.c_param list) result args =
+let caller calls (lib : C_library.t) n (params : Ir.c_param list) result args =
   let input =
     Bytes.create (8 * List.fold_left (fun w (p : Ir.c_param) -> w + width p.param_type) 0 params)
   in
@@ -300,6 +457,7 @@ let caller (lib : C_library.t) n (params : Ir.c_param list) result args =
                let memory = Prims_bytes.c_memory s in
                Bytes.set_int64_ne input (8 * at) (lib.address memory);
                (at + 1, Some (memory, String.length s))
+           | C_fn _ -> (at, None)
            | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
            | C_bool | C_ptr | C_void | C_struct _ ->
                (write lib p.param_type args.(i) input at, None))
@@ -308,7 +466,10 @@ let caller (lib : C_library.t) n (params : Ir.c_param list) result args =
   in
   let outputs = width result + List.fold_left (fun w p -> w + written p) 0 params in
   let output = Bytes.make (8 * Int.max 1 outputs) '\000' in
-  lib.call n input output;
+  (* C writes to standard output through its own buffer, so what the program printed goes first,
+     as a built program's does through the one buffer it shares with C. *)
+  flush stdout;
+  framed calls n params args (fun () -> lib.call n input output);
   let value, after = read result output 0 in
   if not (List.exists (fun (p : Ir.c_param) -> p.var) params) then value
   else
@@ -328,7 +489,7 @@ let caller (lib : C_library.t) n (params : Ir.c_param list) result args =
     V.Tuple (Array.of_list (value :: List.filter_map Fun.id wrote))
 
 (* Pointer function [f] as a function the program calls, which calls thunk [n] (D0118). *)
-let pointer (lib : C_library.t) n (f : Ir.pointer_fn) =
+let pointer calls (lib : C_library.t) n (f : Ir.pointer_fn) =
   let fn =
     match f.op with
     | Copy_struct s ->
@@ -339,13 +500,16 @@ let pointer (lib : C_library.t) n (f : Ir.pointer_fn) =
           lib.call n input output;
           let size = Int64.to_int (Bytes.get_int64_ne output 8) in
           V.Pointer (Memory (lib.adopt (Bytes.get_int64_ne output 0) size))
-    | Read t -> caller lib n [ { param_type = C_ptr; var = false } ] t
+    | Read t -> caller calls lib n [ { param_type = C_ptr; var = false } ] t
   in
   (f.pointer_fn, V.Native { name = f.pointer_fn.gname; arity = 1; fn })
 
 (** Each of [externs] and [pointer_fns] as a function the program calls, which calls its thunk in
     [lib]. *)
-let functions (lib : C_library.t) (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
+let functions (st : Rt.state) (lib : C_library.t) (externs : Ir.extern_fn list)
+    (pointer_fns : Ir.pointer_fn list) =
+  let calls = { st; frames = [] } in
+  lib.serve (dispatch calls lib (Array.of_list externs));
   List.mapi
     (fun n (x : Ir.extern_fn) ->
       ( x.ext,
@@ -353,7 +517,7 @@ let functions (lib : C_library.t) (externs : Ir.extern_fn list) (pointer_fns : I
           {
             name = x.c_name;
             arity = List.length x.c_params;
-            fn = caller lib n x.c_params x.c_result;
+            fn = caller calls lib n x.c_params x.c_result;
           } ))
     externs
-  @ List.mapi (fun i f -> pointer lib (List.length externs + i) f) pointer_fns
+  @ List.mapi (fun i f -> pointer calls lib (List.length externs + i) f) pointer_fns
