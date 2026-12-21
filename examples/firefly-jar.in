@@ -1,0 +1,12 @@
+right 100
+up 12
+left 100
+up 12
+right 100
+dance 3
+up 12
+left 100
+up 12
+right 100
+wait 20
+down-left 30

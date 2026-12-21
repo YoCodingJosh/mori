@@ -8,8 +8,9 @@ use each feature.
 json-pretty, shapes, bank-transfer, config-loader, csv-to-json, log-analyzer,
 markdown-lite, frame-parser, game-of-life, todo-cli, inventory, string-ext, list-props,
 rate-limiter, kv-store, job-queue, traffic-light, chat-room, plugin-sandbox, url-shortener,
-http-retry and zlib-crc. `examples/lib/inflect.mori` is a module that string-ext imports. Rows with
-nothing under "Used by" are listed at the end for the gate.
+http-retry and zlib-crc. M19 added a 27th, firefly-jar, a game drawn with raylib.
+`examples/lib/inflect.mori` is a module that string-ext imports. Rows with nothing under
+"Used by" are listed at the end for the gate.
 
 A few rows are checker or runtime behavior that a passing program cannot show, such as a
 lint or a crash. Those get negative cram tests in M6 and M7, and are marked "test".
@@ -22,7 +23,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | --- | --- |
 | Script mode: no `module` header, statements run in order (D0012) | every program except bank-transfer, todo-cli, inventory, list-props, chat-room, url-shortener and http-retry |
 | `#!` first line | grep-lite |
-| Module-level constants, `const` (D0052) | json-pretty |
+| Module-level constants, `const` (D0052) | json-pretty, firefly-jar |
 | `print` and `stdin` in script scope | every script |
 | `module` header and `pub fn main(env: Env)` (D0027) | bank-transfer, todo-cli, inventory, url-shortener, http-retry |
 | `env.stdio` passed explicitly | bank-transfer, todo-cli, inventory, url-shortener, http-retry |
@@ -40,7 +41,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Variant types (ADTs) | calc, json-pretty, shapes, bank-transfer, frame-parser, todo-cli, inventory, kv-store, traffic-light, url-shortener, http-retry |
 | Variant fields with labels (D0007) | calc, shapes, bank-transfer, frame-parser, inventory |
 | Nominal records, record literals, field punning | calc, bank-transfer, config-loader, log-analyzer, markdown-lite, frame-parser, game-of-life, todo-cli, inventory, traffic-light, chat-room, http-retry |
-| Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader, inventory |
+| Record update `{ ..r, f: v }` | calc, bank-transfer, config-loader, inventory, firefly-jar |
 | Tuples | every program except hello, json-pretty, shapes, inventory, rate-limiter, kv-store, traffic-light, plugin-sandbox, http-retry and zlib-crc |
 | The unit type `()` | bank-transfer, todo-cli, inventory |
 | `derive(...)` with built-in derives | csv-to-json (`Json`), game-of-life (`Eq`), inventory (`Show`, `Json`), traffic-light, url-shortener (`IntoResponse`, D0050) |
@@ -114,7 +115,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Escapes in strings | hello, json-pretty, csv-to-json, markdown-lite, frame-parser |
 | Triple-quoted strings | markdown-lite |
 | Raw strings `r"..."` | markdown-lite |
-| Regex literals | every program except hello, json-pretty, shapes, frame-parser, game-of-life, list-props, job-queue, chat-room, http-retry and zlib-crc |
+| Regex literals | every program except hello, json-pretty, shapes, frame-parser, game-of-life, list-props, job-queue, chat-room, http-retry, zlib-crc and firefly-jar |
 | `=~` | grep-lite, config-loader |
 | Named captures as typed fields | grep-lite, bank-transfer, config-loader, log-analyzer, markdown-lite, todo-cli |
 | Optional captures typed `String?` | csv-to-json, todo-cli |
@@ -124,7 +125,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | Built-in sigils `~d`, `~u`, `~v` | config-loader |
 | User-defined sigils (D0024) | config-loader |
 | Binary patterns and literals `<<...>>` (D0030) | frame-parser, zlib-crc |
-| Sized integers and `Bytes` | frame-parser, zlib-crc |
+| Sized integers and `Bytes` | frame-parser, zlib-crc, firefly-jar |
 
 ### Numbers and collections
 
@@ -177,7 +178,8 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `todo` holes | traffic-light |
 | `dbg(value)` | calc |
 | `panic` | inventory (inside `comptime`), kv-store |
-| `unsafe`, `extern "C"`, raw pointers (D0054) | zlib-crc |
+| `unsafe`, `extern "C"`, raw pointers (D0054) | zlib-crc, firefly-jar |
+| C structs passed by value, `CFloat`, and C names bound with `= "..."` (D0118, D0119) | firefly-jar |
 
 Every row now has a program. `env.os` was cut at the gate (D0051).
 

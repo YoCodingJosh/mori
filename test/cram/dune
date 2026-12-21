@@ -15,6 +15,14 @@
   (env_var CC)
   (env_var CFLAGS)))
 
+; The M19 gate's game opens a window, so it needs raylib and a display, which `dune runtest`
+; may not have. CI builds @test/cram/game in a job that has both, under Xvfb.
+
+(cram
+ (applies_to game)
+ (runtest_alias false)
+ (alias game))
+
 (cram
  (applies_to design)
  (deps %{project_root}/docs/design.md %{project_root}/docs/diagnostics.md))

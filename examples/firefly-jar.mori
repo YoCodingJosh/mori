@@ -1,0 +1,361 @@
+// firefly-jar: a small game drawn with raylib. A jar crosses a night meadow, catching the
+// fireflies that drift and bounce around it, while two wasps patrol; a sting costs one of
+// three lives. Standard input scripts the round, one move and its length in frames per line,
+// so the round plays the same each time, in a virtual display in CI. The game prints what
+// happens, then checks its last frame: the pixel under the jar must be the jar's colour.
+// raylib takes and gives its structs by value (D0118), its floats are `CFloat` and its
+// capitalized names are bound with `= "..."` (D0119), and its text is C strings.
+
+/// The functions this game calls and the structs they pass, as `mori bindgen raylib.h`
+/// writes them, with the batch flush from rlgl that raylib's own header leaves out.
+extern "C" from "raylib" {
+  /// `struct Vector2 { float x; float y; }`
+  type Vector2 = { x: CFloat, y: CFloat }
+
+  /// `struct Color { unsigned char r; unsigned char g; unsigned char b; unsigned char a; }`
+  type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 } derive(Eq, Show)
+
+  /// `struct Rectangle { float x; float y; float width; float height; }`
+  type Rectangle = { x: CFloat, y: CFloat, width: CFloat, height: CFloat }
+
+  /// `struct Image { void *data; int width; int height; int mipmaps; int format; }`
+  type Image = { data: Ptr[UInt8], width: CInt, height: CInt, mipmaps: CInt, format: CInt }
+
+  /// `void SetTraceLogLevel(int logLevel)`
+  fn set_trace_log_level(logLevel: CInt) = "SetTraceLogLevel"
+
+  /// `void InitWindow(int width, int height, const char *title)`
+  fn init_window(width: CInt, height: CInt, title: Ptr[UInt8]) = "InitWindow"
+
+  /// `void CloseWindow(void)`
+  fn close_window() = "CloseWindow"
+
+  /// `void SetTargetFPS(int fps)`
+  fn set_target_fps(fps: CInt) = "SetTargetFPS"
+
+  /// `void BeginDrawing(void)`
+  fn begin_drawing() = "BeginDrawing"
+
+  /// `void EndDrawing(void)`
+  fn end_drawing() = "EndDrawing"
+
+  /// `void ClearBackground(Color color)`
+  fn clear_background(color: Color) = "ClearBackground"
+
+  /// `void DrawRectangleRec(Rectangle rec, Color color)`
+  fn draw_rectangle_rec(rec: Rectangle, color: Color) = "DrawRectangleRec"
+
+  /// `void DrawCircleV(Vector2 center, float radius, Color color)`
+  fn draw_circle_v(center: Vector2, radius: CFloat, color: Color) = "DrawCircleV"
+
+  /// `void DrawText(const char *text, int posX, int posY, int fontSize, Color color)`
+  fn draw_text(text: Ptr[UInt8], posX: CInt, posY: CInt, fontSize: CInt, color: Color) = "DrawText"
+
+  /// `int MeasureText(const char *text, int fontSize)`
+  fn measure_text(text: Ptr[UInt8], fontSize: CInt) -> CInt = "MeasureText"
+
+  /// `Color Fade(Color color, float alpha)`
+  fn fade(color: Color, alpha: CFloat) -> Color = "Fade"
+
+  /// `_Bool CheckCollisionCircles(Vector2 center1, float radius1, Vector2 center2, float radius2)`
+  fn check_collision_circles(
+    center1: Vector2,
+    radius1: CFloat,
+    center2: Vector2,
+    radius2: CFloat,
+  ) -> Bool = "CheckCollisionCircles"
+
+  /// `Image LoadImageFromScreen(void)`
+  fn load_image_from_screen() -> Image = "LoadImageFromScreen"
+
+  /// `Color GetImageColor(Image image, int x, int y)`
+  fn get_image_color(image: Image, x: CInt, y: CInt) -> Color = "GetImageColor"
+
+  /// `void UnloadImage(Image image)`
+  fn unload_image(image: Image) = "UnloadImage"
+
+  /// `void rlDrawRenderBatchActive(void)`, from rlgl.h: draws what raylib has batched, so
+  /// the screen can be read before the frame ends.
+  fn draw_render_batch_active() = "rlDrawRenderBatchActive"
+}
+
+const width = 480
+const height = 320
+/// The strip at the top where the score is drawn, which nothing enters.
+const top = 36
+const log_none = 7
+
+const night = Color { r: 12, g: 16, b: 40, a: 255 }
+const grass = Color { r: 22, g: 52, b: 30, a: 255 }
+const glow = Color { r: 250, g: 226, b: 90, a: 255 }
+const wasp_colour = Color { r: 232, g: 120, b: 32, a: 255 }
+const jar_colour = Color { r: 150, g: 210, b: 240, a: 255 }
+const ink = Color { r: 230, g: 230, b: 210, a: 255 }
+
+/// A position on the screen, in whole pixels.
+type Point = { x: Int, y: Int }
+
+type Fly = { at: Point, dx: Int, dy: Int }
+
+/// A wasp flies back and forth along a row, between two columns.
+type Wasp = { at: Point, dx: Int, left: Int, right: Int }
+
+type Game = {
+  jar: Point,
+  flies: List[Fly],
+  wasps: List[Wasp],
+  caught: Int,
+  lives: Int,
+  /// Frames left in which a sting cannot land, after the last one.
+  safe: Int,
+  seed: Int,
+  frame: Int,
+  /// What happened in the last frame, for the script to print.
+  events: List[String],
+}
+
+/// One line of the script: a direction to move the jar, for some frames.
+type Move = { dx: Int, dy: Int, frames: Int }
+
+fn parse_move(_ line: String) -> Move? {
+  let parts = line.trim().split(" ")
+  let frames = parts.get(1)?.to_int()?
+  let (dx, dy) = match parts.get(0)? {
+    "up"         -> (0, -1)
+    "down"       -> (0, 1)
+    "left"       -> (-1, 0)
+    "right"      -> (1, 0)
+    "up-left"    -> (-1, -1)
+    "up-right"   -> (1, -1)
+    "down-left"  -> (-1, 1)
+    "down-right" -> (1, 1)
+    "wait"       -> (0, 0)
+    _            -> return None
+  }
+  Some(Move { dx, dy, frames })
+}
+
+/// The next number from a linear congruential generator, so each round is the same.
+fn next_seed(_ seed: Int) -> Int {
+  (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+}
+
+fn clamp(_ n: Int, low: Int, high: Int) -> Int {
+  if n < low { low } else if n > high { high } else { n }
+}
+
+fn vector(_ p: Point) -> Vector2 {
+  Vector2 { x: CFloat.from(p.x.to_float()), y: CFloat.from(p.y.to_float()) }
+}
+
+fn touching(_ a: Point, _ ra: Float, _ b: Point, _ rb: Float) -> Bool {
+  unsafe {
+    check_collision_circles(
+      vector(a),
+      radius1: CFloat.from(ra),
+      center2: vector(b),
+      radius2: CFloat.from(rb),
+    )
+  }
+}
+
+/// A fly somewhere in the meadow, heading somewhere, from the seed; and the next seed.
+fn new_fly(_ seed: Int) -> (Fly, Int) {
+  let a = next_seed(seed)
+  let b = next_seed(a)
+  let c = next_seed(b)
+  let d = next_seed(c)
+  let at = Point { x: 20 + a % (width - 40), y: top + 20 + b % (height - top - 40) }
+  let dx = if c % 2 == 0 { 1 + c % 3 } else { -1 - c % 3 }
+  let dy = if d % 2 == 0 { 1 + d % 2 } else { -1 - d % 2 }
+  (Fly { at, dx, dy }, d)
+}
+
+fn Fly.step(self) -> Fly {
+  let dx = if self.at.x + self.dx < 8 || self.at.x + self.dx > width - 8 {
+    -self.dx
+  } else {
+    self.dx
+  }
+  let dy = if self.at.y + self.dy < top + 8 || self.at.y + self.dy > height - 8 {
+    -self.dy
+  } else {
+    self.dy
+  }
+  Fly { at: Point { x: self.at.x + dx, y: self.at.y + dy }, dx, dy }
+}
+
+fn Wasp.step(self) -> Wasp {
+  let dx = if self.at.x + self.dx < self.left || self.at.x + self.dx > self.right {
+    -self.dx
+  } else {
+    self.dx
+  }
+  { ..self, at: Point { x: self.at.x + dx, y: self.at.y }, dx }
+}
+
+fn start() -> Game {
+  var seed = 2024
+  var flies: List[Fly] = []
+  for _ in 0..<5 {
+    let (fly, next) = new_fly(seed)
+    flies.append(fly)
+    seed = next
+  }
+  Game {
+    jar: Point { x: 40, y: height - 40 },
+    flies,
+    wasps: [
+      Wasp { at: Point { x: 120, y: 120 }, dx: 3, left: 60, right: 420 },
+      Wasp { at: Point { x: 360, y: 220 }, dx: -2, left: 200, right: 440 },
+    ],
+    caught: 0,
+    lives: 3,
+    safe: 0,
+    seed,
+    frame: 0,
+    events: [],
+  }
+}
+
+/// One frame: the jar moves by [move], the rest fly on, and the jar catches the fireflies it
+/// touches and is stung by a wasp it touches, unless one stung it just now.
+fn Game.step(self, move: Move) -> Game {
+  let frame = self.frame + 1
+  let jar = Point {
+    x: clamp(self.jar.x + 4 * move.dx, low: 16, high: width - 16),
+    y: clamp(self.jar.y + 4 * move.dy, low: top + 16, high: height - 16),
+  }
+  var seed = self.seed
+  var caught = self.caught
+  var flies: List[Fly] = []
+  var events: List[String] = []
+  for fly in (self.flies.map { it.step() }) {
+    if touching(jar, 14.0, fly.at, 5.0) {
+      caught += 1
+      events.append(
+        "frame #{frame}: caught a firefly at (#{fly.at.x}, #{fly.at.y}), #{caught} in the jar",
+      )
+      let (fresh, next) = new_fly(seed)
+      flies.append(fresh)
+      seed = next
+    } else {
+      flies.append(fly)
+    }
+  }
+  let wasps = self.wasps.map { it.step() }
+  var lives = self.lives
+  var safe = if self.safe > 0 { self.safe - 1 } else { 0 }
+  if safe == 0 && (wasps.any { touching(jar, 14.0, it.at, 9.0) }) {
+    lives -= 1
+    safe = 45
+    events.append(
+      "frame #{frame}: stung, #{lives} #{if lives == 1 { "life" } else { "lives" }} left",
+    )
+  }
+  Game { jar, flies, wasps, caught, lives, safe, seed, frame, events }
+}
+
+/// Writes [text] at a point. raylib takes a C string, which `to_utf8()` ends with a zero byte.
+fn write(_ text: String, x: Int, y: Int, size: Int) {
+  unsafe {
+    draw_text(
+      text.to_utf8().ptr(),
+      posX: CInt.from(x),
+      posY: CInt.from(y),
+      fontSize: CInt.from(size),
+      color: ink,
+    )
+  }
+}
+
+/// Draws the frame, leaving it open so the screen can be read before it ends.
+fn Game.draw(self) {
+  unsafe {
+    begin_drawing()
+    clear_background(night)
+    draw_rectangle_rec(
+      Rectangle {
+        x: CFloat.from(0.0),
+        y: CFloat.from(0.0),
+        width: CFloat.from(width.to_float()),
+        height: CFloat.from(top.to_float()),
+      },
+      color: grass,
+    )
+  }
+  for fly in self.flies {
+    unsafe {
+      draw_circle_v(
+        vector(fly.at),
+        radius: CFloat.from(9.0),
+        color: fade(glow, alpha: CFloat.from(0.3)),
+      )
+      draw_circle_v(vector(fly.at), radius: CFloat.from(4.0), color: glow)
+    }
+  }
+  for wasp in self.wasps {
+    unsafe { draw_circle_v(vector(wasp.at), radius: CFloat.from(9.0), color: wasp_colour) }
+  }
+  // The jar blinks while no sting can land.
+  if self.safe % 10 < 5 {
+    unsafe { draw_circle_v(vector(self.jar), radius: CFloat.from(14.0), color: jar_colour) }
+  }
+  write("caught #{self.caught}", x: 12, y: 10, size: 20)
+  let lives = "lives #{self.lives}"
+  let across = unsafe { measure_text(lives.to_utf8().ptr(), fontSize: CInt.from(20)) }.to_int()
+  write(lives, x: width - 12 - across, y: 10, size: 20)
+}
+
+/// The colour the screen shows at the jar's centre, read back from what was drawn.
+fn Game.under_jar(self) -> Color {
+  unsafe { draw_render_batch_active() }
+  let screen = unsafe { load_image_from_screen() }
+  let seen = unsafe { get_image_color(screen, x: CInt.from(self.jar.x), y: CInt.from(self.jar.y)) }
+  unsafe { unload_image(screen) }
+  seen
+}
+
+unsafe {
+  set_trace_log_level(CInt.from(log_none))
+  init_window(CInt.from(width), height: CInt.from(height), title: "firefly-jar".to_utf8().ptr())
+  set_target_fps(CInt.from(60))
+}
+
+var game = start()
+for line in stdin.lines() {
+  break if game.lives == 0
+  let Some(move) = parse_move(line) else {
+    print("skipping `#{line}`, which is no move")
+    continue
+  }
+  for _ in 0..<move.frames {
+    break if game.lives == 0
+    game = game.step(move)
+    for event in game.events {
+      print(event)
+    }
+    game.draw()
+    unsafe { end_drawing() }
+  }
+}
+
+// The last frame again, this time without blinking, read back before it ends.
+game.safe = 0
+game.draw()
+let seen = game.under_jar()
+unsafe {
+  end_drawing()
+  close_window()
+}
+let ending = if game.lives == 0 { "out of lives" } else { "the script ran out" }
+let fireflies = if game.caught == 1 { "firefly" } else { "fireflies" }
+let lives = if game.lives == 1 { "life" } else { "lives" }
+print(
+  "round over after #{game.frame} frames, #{ending}: #{game.caught} #{fireflies} caught, #{game.lives} #{lives} left",
+)
+if seen == jar_colour {
+  print("the last frame shows the jar at (#{game.jar.x}, #{game.jar.y})")
+} else {
+  print("the last frame shows #{seen} where the jar is, at (#{game.jar.x}, #{game.jar.y})")
+}

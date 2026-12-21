@@ -20,4 +20,4 @@ let%expect_test "every corpus file lexes and parses cleanly" =
         (Parser.diagnostics result))
     files;
   Printf.printf "%d files\n" (List.length files);
-  [%expect {| 27 files |}]
+  [%expect {| 28 files |}]

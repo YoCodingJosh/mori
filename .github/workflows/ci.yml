@@ -49,3 +49,17 @@ jobs:
         env:
           CC: clang
           CFLAGS: -fsanitize=thread -fno-omit-frame-pointer
+
+      # The M19 gate: firefly-jar plays a round drawn with raylib, in a virtual display that
+      # xvfb-run starts and Mesa renders in software. Ubuntu's archive may lack raylib, so
+      # this builds the release the game was written against, into /usr/local.
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libgl1-mesa-dev
+          libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+      - run: |
+          curl -fsSL https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/raylib-5.5" -B "$RUNNER_TEMP/raylib" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_EXAMPLES=OFF
+          cmake --build "$RUNNER_TEMP/raylib" --parallel
+          sudo cmake --install "$RUNNER_TEMP/raylib"
+          sudo ldconfig
+      - run: opam exec -- dune build @test/cram/game

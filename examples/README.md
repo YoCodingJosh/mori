@@ -1,11 +1,13 @@
 # The Mori corpus
 
-The bootstrap compiler checks all 26 programs in the [plan](../PLAN.md).
-The [corpus tests](../test/cram/run-corpus.t) run all of them, zlib-crc through a library
-`mori run` compiles for its C calls (D0122). The [native corpus tests](../test/cram/build-corpus.t) build and
-run the 16 single-process executables and compare both tiers with the expected output.
-The [coverage guide](../docs/coverage.md) maps each language feature to the programs
-that use it.
+The bootstrap compiler checks all 27 programs: the 26 in the [plan](../PLAN.md), and
+firefly-jar, a game M19 added. The [corpus tests](../test/cram/run-corpus.t) run the 26,
+zlib-crc through a library `mori run` compiles for its C calls (D0122), and the
+[game test](../test/cram/game.t) plays firefly-jar. The
+[native corpus tests](../test/cram/build-corpus.t) build and run the 16 single-process
+executables and compare both tiers with the expected output. The
+[coverage guide](../docs/coverage.md) maps each language feature to the programs that use
+it.
 
 From the repository root, try a script with its sample input or run a library's tests.
 
@@ -31,6 +33,10 @@ dune exec mori -- test examples/list-props.mori
 - A program that calls C, as zlib-crc does, runs in both tiers. `mori run` compiles a
   library for its C calls, which needs a C compiler and the C library's shared build
   (D0122).
+- firefly-jar opens a window with raylib, so it needs raylib and a display. `dune runtest`
+  leaves it out; `dune build @test/cram/game` plays it under `xvfb-run`, as CI does.
+  The round lasts about ten seconds at 60 frames a second. To watch it, run it on a desktop:
+  `dune exec mori -- run examples/firefly-jar.mori < examples/firefly-jar.in`.
 - Programs use only features in the [design](../docs/design.md), read as the
   [decision records](../docs/decisions.md) settle it. Library functions they call are
   listed in the [coverage guide](../docs/coverage.md), so the prelude knows what to provide.

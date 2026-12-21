@@ -21,7 +21,7 @@ let%expect_test "every corpus and stdlib file is committed formatted" =
       if format ~path text <> text then Printf.printf "not formatted: %s\n" path)
     files;
   Printf.printf "%d files\n" (List.length files);
-  [%expect {| 35 files |}]
+  [%expect {| 36 files |}]
 
 let show text = print_string (format text)
 
