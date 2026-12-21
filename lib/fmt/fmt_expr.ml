@@ -514,7 +514,7 @@ and match_arms ctx ~stop arms =
         in
         let current = p :: current in
         let pattern, result = p.value in
-        if hard pattern || hard result then runs [] (List.rev current :: acc) rest
+        if spans_lines pattern || spans_lines result then runs [] (List.rev current :: acc) rest
         else runs current acc rest
   in
   let laid_out =

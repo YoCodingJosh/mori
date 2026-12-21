@@ -43,6 +43,18 @@ let rec hard = function
   | If_broken { flat; _ } -> hard flat
   | Empty | Text _ | Line _ | Alt _ | Suffix _ | Verbatim_lines _ -> false
 
+(* Whether a document prints a newline wherever it stands. A [break_parent] outside any group,
+   which a comment moved to the end of the line leaves, breaks the groups around the document
+   but adds no newline of its own. *)
+let rec spans_lines = function
+  | Hard -> true
+  | Cat { left; right; _ } -> spans_lines left || spans_lines right
+  | Nest { doc; _ } -> spans_lines doc
+  | Group { broken; _ } -> broken
+  | If_broken { flat; _ } -> spans_lines flat
+  | Fill { hard; _ } -> hard
+  | Break_parent | Empty | Text _ | Line _ | Alt _ | Suffix _ | Verbatim_lines _ -> false
+
 (** {1 Building documents} *)
 
 let empty = Empty

@@ -74,6 +74,17 @@ let%expect_test "consecutive arms line up their arrows" =
     }
     |}]
 
+(* A comment before an arm's arrow moves to the end of its line, which stays one line, so the arm
+   still lines up with the rest, as it does when formatted again. *)
+let%expect_test "an arm whose comment moves to the end of the line still lines up" =
+  show "match x {\n  Some(v) // why\n -> v\n  None -> 0\n}";
+  [%expect {|
+    match x {
+      Some(v) -> v // why
+      None    -> 0
+    }
+    |}]
+
 let%expect_test "a long call hugs its last argument" =
   show
     "let hit = Some(Hit { method: m.method, path: m.path, status: m.status.to_int()?, millis: \
