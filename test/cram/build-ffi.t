@@ -702,3 +702,67 @@ call that passed it returned stops the program.
   1
   crash: C called a Mori function after the call that passed it returned, or from a thread of its own
   [101]
+
+The M19 gate in one C library: `fly` takes a struct and returns one, calls back a Mori
+closure for the force on each step, and fills a `var` buffer with the trail. C gets the
+start by value, so Mori's copy stays where it was. Both tiers agree.
+
+  $ cat > orbit.c <<'C'
+  > #include <stddef.h>
+  > #include <stdint.h>
+  > 
+  > typedef struct { float x, y; } Vec2;
+  > typedef struct { Vec2 at, vel; } Body;
+  > 
+  > /* Moves the body `steps` times, pushed each time by what `force` gives, and writes the
+  >    whole part of each x into `trail`, as far as `room` goes. */
+  > Body fly(Body b, int steps, Vec2 (*force)(Body, int), uint8_t *trail, size_t room) {
+  >   for (int i = 0; i < steps; i++) {
+  >     Vec2 push = force(b, i);
+  >     b.vel.x += push.x;
+  >     b.vel.y += push.y;
+  >     b.at.x += b.vel.x;
+  >     b.at.y += b.vel.y;
+  >     if ((size_t)i < room) trail[i] = (uint8_t)b.at.x;
+  >   }
+  >   return b;
+  > }
+  > C
+  $ ${CC:-cc} -c orbit.c -o orbit.o && ar rcs liborbit.a orbit.o
+  $ ${CC:-cc} -shared -fPIC orbit.c -o shared/liborbit.so
+  $ cat > orbit.mori <<'MORI'
+  > extern "C" from "orbit" {
+  >   type Vec2 = { x: CFloat, y: CFloat }
+  >   type Body = { at: Vec2, vel: Vec2 }
+  >   fn fly(b: Body, steps: CInt, force: (Body, CInt) -> Vec2, var trail: Bytes, room: CSize) -> Body
+  > }
+  > 
+  > fn v(_ x: Float, _ y: Float) -> Vec2 {
+  >   Vec2 { x: CFloat.from(x), y: CFloat.from(y) }
+  > }
+  > 
+  > fn show(_ p: Vec2) -> String {
+  >   "(#{p.x.to_float()}, #{p.y.to_float()})"
+  > }
+  > 
+  > let wind = 0.5
+  > let start = Body { at: v(0.0, 10.0), vel: v(1.0, 0.0) }
+  > var trail = Bytes.zeroed(8)
+  > let end = unsafe {
+  >   fly(
+  >     start,
+  >     steps: CInt.from(6),
+  >     force: { body, step -> v(wind, if body.at.y.to_float() > 0.0 { -1.0 } else { step.to_int().to_float() }) },
+  >     trail: trail,
+  >     room: CSize.from(trail.length()),
+  >   )
+  > }
+  > print("at #{show(end.at)}, moving #{show(end.vel)}, from #{show(start.at)}")
+  > print("trail #{trail.to_list()}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks orbit.mori && ./orbit
+  at (16.5, 5.0), moving (4.0, 5.0), from (0.0, 10.0)
+  trail [1, 3, 6, 9, 12, 16, 0, 0]
+  $ CFLAGS=-Lshared mori run orbit.mori
+  at (16.5, 5.0), moving (4.0, 5.0), from (0.0, 10.0)
+  trail [1, 3, 6, 9, 12, 16, 0, 0]
