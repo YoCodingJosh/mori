@@ -276,9 +276,10 @@ symbol, and a string that is not a C identifier is E0115.
   
   [1]
 
-The interpreter refuses each C function the code it runs would call, at its declaration:
-`mori run`, `mori test`, comptime code and `Mori.eval`, which rejects a plugin that calls C
-whatever it was granted. `mori check` runs nothing, so it has nothing to report.
+`mori run` and `mori test` call C through a library they compile for the program (D0122),
+here linked to zlib. Comptime code and `Mori.eval` cannot call C: each C function such code
+would call is E0113, at its declaration, so a plugin cannot reach C whatever it was granted.
+`mori check` runs nothing, so it has nothing to report.
 
   $ cat > crc.mori <<'MORI'
   > extern "C" from "z" {
@@ -299,25 +300,10 @@ whatever it was granted. `mori check` runs nothing, so it has nothing to report.
   > MORI
   $ mori check crc.mori
   $ mori run crc.mori
-  error[E0113]: `mori run` cannot call the C function `crc32`
-   --> crc.mori:2:6
-    |
-  2 |   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
-    |      ^^^^^ a C function
-    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
-    = note: build it with `mori build crc.mori`, then run the binary
-  
-  [1]
+  907060870
   $ mori test crc.mori
-  error[E0113]: `mori test` cannot call the C function `crc32`
-   --> crc.mori:2:6
-    |
-  2 |   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
-    |      ^^^^^ a C function
-    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
-    = note: build it with `mori build crc.mori`, then run the binary
-  
-  [1]
+  test "the check value" ... ok
+  1 passed, 0 failed
   $ cat > comptime.mori <<'MORI'
   > extern "C" {
   >   fn abs(n: CInt) -> CInt
@@ -333,7 +319,7 @@ whatever it was granted. `mori check` runs nothing, so it has nothing to report.
     |
   2 |   fn abs(n: CInt) -> CInt
     |      ^^^ a C function
-    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
+    = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)
   
   [1]
   $ cat > host.mori <<'MORI'

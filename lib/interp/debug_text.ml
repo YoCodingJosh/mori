@@ -62,3 +62,4 @@ let rec value (v : V.t) =
   | Monitor m -> V.monitor_text m
   | Regex r -> r.Mori_core.Regex_prog.source
   | Match _ -> "<match>"
+  | Pointer _ -> "<pointer>"

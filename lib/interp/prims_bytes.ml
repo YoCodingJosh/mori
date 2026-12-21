@@ -218,6 +218,14 @@ let c_integers : (string * Mori_core.Ir.sized option) list =
     ("CSize", if Sys.word_size = 64 then Some U64 else Some U32);
   ]
 
+(* [s] in memory C can read, followed by a zero byte. *)
+let c_memory s : V.memory =
+  let n = String.length s in
+  let m = Bigarray.Array1.create Bigarray.char Bigarray.c_layout (n + 1) in
+  String.iteri (fun i c -> Bigarray.Array1.unsafe_set m i c) s;
+  Bigarray.Array1.unsafe_set m n '\000';
+  m
+
 let c_methods =
   List.concat_map
     (fun (name, (s : Mori_core.Ir.sized option)) ->
@@ -252,9 +260,10 @@ let c_methods =
 let entries : entry list =
   sized_methods @ c_methods
   @ [
-      (* A pointer for C is the bytes themselves, as `mori build` makes it; nothing the
-         interpreter runs reads through it, since it cannot call C (D0054). *)
-      pure "Bytes.ptr()" (A1 (fun b -> b));
+      (* A pointer for C holds a copy of the bytes, which lives as long as the pointer, as a built
+         program's does (D0104). It is outside OCaml's heap, so the collector never moves what C
+         reads (D0122), and a zero byte follows, so a String's bytes are a C string (D0119). *)
+      pure "Bytes.ptr()" (A1 (fun b -> V.Pointer (Memory (c_memory (bytes b)))));
       at "Bytes.build" (fun at ->
           An
             (fun args -> build at (V.to_string args.(0)) (Array.sub args 1 (Array.length args - 1))));

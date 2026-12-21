@@ -1,8 +1,8 @@
 # The Mori corpus
 
 The bootstrap compiler checks all 26 programs in the [plan](../PLAN.md).
-The [corpus tests](../test/cram/run-corpus.t) run 25 of them; the zlib example calls C,
-which waits for M16. The [native corpus tests](../test/cram/build-corpus.t) build and
+The [corpus tests](../test/cram/run-corpus.t) run all of them, zlib-crc through a library
+`mori run` compiles for its C calls (D0122). The [native corpus tests](../test/cram/build-corpus.t) build and
 run the 16 single-process executables and compare both tiers with the expected output.
 The [coverage guide](../docs/coverage.md) maps each language feature to the programs
 that use it.
@@ -28,8 +28,9 @@ dune exec mori -- test examples/list-props.mori
   every run, and with no environment variables set (D0050).
 - A `// requires:` comment on the first line marks a program that needs a later phase.
   The compiler checks it, and the corpus runner skips execution. No program has one now.
-- A program that calls C, as zlib-crc does, runs only as the binary `mori build` makes,
-  since the interpreter cannot call C (D0104).
+- A program that calls C, as zlib-crc does, runs in both tiers. `mori run` compiles a
+  library for its C calls, which needs a C compiler and the C library's shared build
+  (D0122).
 - Programs use only features in the [design](../docs/design.md), read as the
   [decision records](../docs/decisions.md) settle it. Library functions they call are
   listed in the [coverage guide](../docs/coverage.md), so the prelude knows what to provide.

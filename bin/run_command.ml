@@ -34,17 +34,14 @@ let shell_word word =
   in
   if word <> "" && String.for_all plain word then word else Filename.quote word
 
-(* Whether [program] runs in the interpreter, which cannot call C. When it calls a C function, says
-   so, and that `mori build` makes a binary that can (D0054). *)
-let interpretable ~command ~sources ~path (program : Mori_core.Ir.program) =
-  let instead =
-    Printf.sprintf "build it with `mori build %s`, then run the binary" (shell_word path)
-  in
-  match Mori_interp.No_c.calls ~who:(Printf.sprintf "`mori %s`" command) ~instead program with
-  | [] -> true
-  | errors ->
+(* The C functions [program] calls, compiled and loaded (D0122), or [None] after saying why they
+   could not be. *)
+let c_library ~command ~sources (program : Mori_core.Ir.program) =
+  match Run_c.load ~command program with
+  | Ok c -> Some c
+  | Error errors ->
       Report.print Human ~sources errors;
-      false
+      None
 
 (* How many tests [m] has, when running it does nothing: it has no statements and no `main`. *)
 let idle (m : Mori_resolve.Program.module_) =
@@ -95,26 +92,28 @@ let run ?replay = function
   | path :: args -> (
       match checked ~command:"run" path with
       | Error code -> code
-      | Ok (program, { sources; _ }) when not (interpretable ~command:"run" ~sources ~path program)
-        ->
-          1
       | Ok (program, { sources; main = m; _ }) -> (
-          let rt =
-            Mori_interp.Rt.create ~position:(position sources) ?replay
-              ~rerun:(rerun "run" (path :: args))
-              ~args ()
-          in
-          match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
-          | Ok () ->
-              flush stdout;
-              Option.iter (say_idle path) (idle m);
-              0
-          | Error c ->
-              flush stdout;
-              let bottom : Mori_interp.Trace.bottom = if program.runs_main then Main else Script in
-              Printf.eprintf "crash: %s\n%!"
-                (Mori_interp.Trace.report ~position:(position sources) ~bottom c);
-              exit_crash))
+          match c_library ~command:"run" ~sources program with
+          | None -> 1
+          | Some c -> (
+              let rt =
+                Mori_interp.Rt.create ~position:(position sources) ?replay
+                  ~rerun:(rerun "run" (path :: args))
+                  ?c ~args ()
+              in
+              match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
+              | Ok () ->
+                  flush stdout;
+                  Option.iter (say_idle path) (idle m);
+                  0
+              | Error c ->
+                  flush stdout;
+                  let bottom : Mori_interp.Trace.bottom =
+                    if program.runs_main then Main else Script
+                  in
+                  Printf.eprintf "crash: %s\n%!"
+                    (Mori_interp.Trace.report ~position:(position sources) ~bottom c);
+                  exit_crash)))
 
 (** Runs each file's tests, and exits with 1 if any fail or a file has errors. With [replay], each
     `simulate` makes only the run with that seed (D0083). *)
@@ -127,15 +126,15 @@ let test ?replay paths =
     let ok path =
       match checked ~tests:true ~command:"test" path with
       | Error _ -> false
-      | Ok (program, { sources; _ }) when not (interpretable ~command:"test" ~sources ~path program)
-        ->
-          false
-      | Ok (program, { sources; _ }) ->
-          let rt =
-            Mori_interp.Rt.create ~position:(position sources) ?replay
-              ~rerun:(rerun "test" [ path ]) ~args:[] ()
-          in
-          Mori_interp.Test_runner.run rt program ~position:(position sources)
+      | Ok (program, { sources; _ }) -> (
+          match c_library ~command:"test" ~sources program with
+          | None -> false
+          | Some c ->
+              let rt =
+                Mori_interp.Rt.create ~position:(position sources) ?replay
+                  ~rerun:(rerun "test" [ path ]) ?c ~args:[] ()
+              in
+              Mori_interp.Test_runner.run rt program ~position:(position sources))
     in
     if List.for_all Fun.id (List.map ok paths) then 0 else 1
 

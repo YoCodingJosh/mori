@@ -36,6 +36,14 @@ type t =
   | Ref of proc_ref  (** an actor, which takes messages (D0041) *)
   | Task of reply  (** a call whose reply is awaited later (D0041) *)
   | Monitor of monitor_ref  (** a monitor (D0047) *)
+  | Pointer of pointer  (** a [Ptr[T]], for C (D0054, D0122) *)
+
+(** A pointer for C: an address C gave, or memory Mori made, as [bytes.ptr()] does, which lives as
+    long as the pointer. The memory is outside OCaml's heap, so the collector never moves what C
+    reads. *)
+and pointer = Address of int64 | Memory of memory
+
+and memory = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
 
 and proc_ref = { run : int; pid : int; actor : string }
 (** An actor, by its run's number and its process's, which the scheduler looks up, and its name for
@@ -175,6 +183,7 @@ let wrong what (v : t) =
     | Ref _ -> "a Ref"
     | Task _ -> "a Task"
     | Monitor _ -> "a Monitor"
+    | Pointer _ -> "a Ptr"
   in
   Mori_diag.Ice.fail "the interpreter expected %s, found %s" what kind
 

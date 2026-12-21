@@ -1,0 +1,10 @@
+; The compiler's only C (D0122): what lets `mori run` and `mori test` load the library of
+; thunks they compile for a program's C functions, and call them. The `mori` command links
+; it; the interpreter holds no C, so a build that leaves this out, as the playground's will,
+; refuses C calls (E0113).
+
+(library
+ (name mori_ffi)
+ (foreign_stubs
+  (language c)
+  (names mori_ffi_stubs)))

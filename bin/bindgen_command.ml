@@ -34,15 +34,14 @@ let run ~from header =
     1
   end
   else
-    Build_command.with_temp_dir (fun dir ->
-        let cc = Build_command.env_words "CC" [ "cc" ] in
+    C_compiler.with_temp_dir (fun dir ->
+        let cc = C_compiler.cc () in
         let output = Filename.concat dir "header.i" in
         let errors = Filename.concat dir "cc.log" in
         let command =
           Filename.quote_command (List.hd cc) ~stderr:errors
-            (List.tl cc @ [ "-E"; "-std=gnu11" ]
-            @ Build_command.env_words "CFLAGS" []
-            @ [ header; "-o"; output ])
+            (List.tl cc @ [ "-E"; "-std=gnu11" ] @ C_compiler.env_words "CFLAGS" []
+           @ [ header; "-o"; output ])
         in
         match Sys.command command with
         | 0 ->

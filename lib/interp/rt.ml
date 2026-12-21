@@ -45,6 +45,9 @@ type state = {
   mutable evaluated : Source.t list;  (** the code of the plugins running now, for reports *)
   mutable sampled : int;  (** how many plugins are running, whose memory is sampled (Sampling) *)
   mutable profile : Gc.Memprof.t option;  (** the sampling, while any plugin runs *)
+  c : C_library.t option;
+      (** the program's C functions, loaded for `mori run` and `mori test` (D0122); [None] where
+          code cannot call C, as comptime code cannot *)
 }
 
 type t = {
@@ -66,8 +69,8 @@ let first_evaluated_file = 1_000_000
 (* A command for a seed when the caller knows no better, as in unit tests. *)
 let any_rerun seed = Printf.sprintf "mori test --seed %016Lx" seed
 
-let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ~args
-    () =
+let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ?c
+    ~args () =
   let started = Unix.gettimeofday () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
@@ -102,6 +105,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         evaluated = [];
         sampled = 0;
         profile = None;
+        c;
       };
   }
 

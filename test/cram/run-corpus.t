@@ -70,19 +70,11 @@ D0092). http-retry's timeouts are real, so it takes about two seconds.
   $ run url-shortener
   $ run http-retry
 
-zlib-crc calls C, which only its binary can (build-corpus.t), so `mori run` refuses it
-before it starts (D0104).
+The M19 gate: zlib-crc calls zlib's `crc32`, through a library `mori run` compiles for it
+(D0122). The C compiler finds its own parts through `PATH`, so this run keeps it.
 
-  $ (cd "$ex" && "$mori" run zlib-crc.mori < zlib-crc.in)
-  error[E0113]: `mori run` cannot call the C function `crc32`
-    --> zlib-crc.mori:12:6
-     |
-  12 |   fn crc32(crc: CULong, buf: Ptr[UInt8], len: CUInt) -> CULong
-     |      ^^^^^ a C function
-     = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
-     = note: build it with `mori build zlib-crc.mori`, then run the binary
-  
-  [1]
+  $ (cd "$(mktemp -d)" && env -i PATH="$PATH" "$mori" run "$ex/zlib-crc.mori") < "$ex/zlib-crc.in" > zlib-crc.txt
+  $ diff "$ex/zlib-crc.out" zlib-crc.txt
 
 bank-transfer defaults the count of payments only when the request has none. A count too
 large for an `Int` stops the run with an error rather than sending one payment.

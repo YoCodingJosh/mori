@@ -48,3 +48,4 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
   | Task _ -> raise (Not_data "a task")
   | Monitor _ -> raise (Not_data "a monitor")
   | Match _ -> raise (Not_data "a regex match")
+  | Pointer _ -> raise (Not_data "a pointer")

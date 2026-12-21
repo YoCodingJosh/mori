@@ -2974,7 +2974,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     the pointer does, and C must only read through it.
   - `p.read()` copies the value a `Ptr[T]` points to into Mori, where `T` is a C type or
     such a struct, for a function that returns `const S *`. Reading through a pointer can
-    break any rule, so it needs `unsafe`, as D0054 foresaw; outside `unsafe` it is E0116.
+    break any rule, so it needs `unsafe`, as D0054 foresaw; outside `unsafe` it is E0117.
     A null pointer crashes with "read through a null pointer", and `p.is_null()`, which
     is safe, tests for one first.
   - Arrays inside a struct, unions, bitfields and packed structs have no declaration yet.
@@ -3041,14 +3041,14 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     places take their values, left to right.
   - Two `var` arguments of one call may not name the same place, or one place inside the
     other, since which of C's writes survived would depend on the order of the stores
-    (E0117).
+    (E0118).
   - C writes into memory made for the call, valid only until C returns, so C must not keep
     the pointer. A built program lets C write a `Bytes` in place when its place holds the
     only reference, as reuse does (D0096), and copies it otherwise.
   - C must write no further than the value's size. A `Bytes` buffer is as long as its
     value, so the caller passes C that length, and C's result says how much it wrote.
     `Bytes.zeroed(_ count: Int)`, new in the prelude, gives `count` zero bytes to fill.
-  - A Mori function still takes no `var` parameter other than `self` (E0118).
+  - A Mori function still takes no `var` parameter other than `self` (E0119).
   - A `blocking fn` may take `var` parameters: the record its call puts on the heap holds
     the memory (D0114).
   - bindgen still skips a pointer to non-const data, since a header does not say whether
@@ -3089,7 +3089,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - C calling the pointer after that call returned, or from a thread the runtime did not
     start, stops the program with a message, since no process is there to run Mori code.
   - A `blocking fn` cannot take a function, since the pool thread that runs it has no
-    process to run Mori code on (E0119). A C function is still never a value (E0111).
+    process to run Mori code on (E0120). A C function is still never a value (E0111).
   - bindgen skips a function-pointer parameter, since a header does not say whether C
     keeps the function. Its reason says to declare it with a function type by hand when C
     calls it only during the call.
@@ -3123,7 +3123,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     whatever it was granted.
   - A library must be shared, as `libz.so` or `libz.dylib`, since a static one cannot be
     loaded. When the C does not compile or link, `mori run` reports the compiler's output
-    (E0120), and the program does not start.
+    (E0116), and the program does not start.
   - A `Ptr` from `bytes.ptr()` or `s.ptr()` holds a C copy of the bytes or struct, outside
     OCaml's heap so that the collector never moves it, which lives as long as the pointer,
     as a built program's does. A `var` argument's memory lives for the call.

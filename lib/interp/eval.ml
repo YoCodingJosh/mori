@@ -588,6 +588,16 @@ and loop ev sc var collection body =
 
 (** {1 Running} *)
 
+(* [program]'s C functions, which call the library the `mori` command loaded (D0122). Code that
+   cannot call C, as comptime code cannot, has its calls refused before it runs (No_c). *)
+and c_functions (rt : Rt.t) (program : Ir.program) =
+  match (program.externs, rt.st.c) with
+  | [], _ -> []
+  | externs, Some lib -> C_calls.functions lib externs
+  | x :: _, None ->
+      Mori_diag.Ice.fail "Eval.c_functions: `%s` reached a run that loaded no C, which No_c refuses"
+        x.c_name
+
 (** Compiles [program] in [rt], making its globals ready, each computed the first time it is read,
     and gives back what compiles an expression among them, giving what runs it. `Mori.eval` runs a
     plugin's code with it in a process of the plugin's own (Sandbox). *)
@@ -607,8 +617,15 @@ and prepare (rt : Rt.t) (program : Ir.program) : Ir.expr -> unit -> V.t =
     program.actors;
   rt.st.apply <- apply rt.st;
   List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid i) program.defs;
+  (* The C functions follow the definitions, ready at once (D0122). *)
+  let c = c_functions rt program in
+  let defined = List.length program.defs in
+  List.iteri (fun i ((g : Ir.global), _) -> Hashtbl.replace ev.index g.gid (defined + i)) c;
   (* The cells exist before any code is compiled, so a read holds its global's cell. *)
-  ev.cells <- Array.of_list (List.map (fun _ -> { state = Computing }) program.defs);
+  ev.cells <-
+    Array.of_list
+      (List.map (fun _ -> { state = Computing }) program.defs
+      @ List.map (fun (_, f) -> { state = Ready f }) c);
   let top ?(defines : Ir.global option) (e : Ir.expr) =
     let sc = new_scope () in
     let code =

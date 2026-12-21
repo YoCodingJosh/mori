@@ -70,18 +70,7 @@ let find_fn ctx index = Hashtbl.find ctx.fns index
 
 (* [s] as a C string literal. Each byte that is not plain printable ASCII is a three-digit
    octal escape, which no following digit can extend. *)
-let c_string s =
-  let b = Buffer.create (String.length s + 2) in
-  Buffer.add_char b '"';
-  String.iter
-    (fun c ->
-      match c with
-      | ' ' .. '~' when c <> '"' && c <> '\\' && c <> '?' -> Buffer.add_char b c
-      | _ -> Printf.bprintf b "\\%03o" (Char.code c))
-    s;
-  Buffer.add_char b '"';
-  Buffer.contents b
-
+let c_string = Mori_core.C_abi.c_string
 let int64 n = Printf.sprintf "(int64_t)UINT64_C(0x%Lx)" n
 
 (* An unboxed Int constant, in decimal where C reads it as one. *)
@@ -848,27 +837,7 @@ let fn ctx (f : Nir.fn) =
 
 (** {1 C functions} *)
 
-(* How C writes a C type (D0054). *)
-let c_type (t : Mori_core.Ir.c_type) =
-  match t with
-  | C_sized I8 -> "int8_t"
-  | C_sized I16 -> "int16_t"
-  | C_sized I32 -> "int32_t"
-  | C_sized U8 -> "uint8_t"
-  | C_sized U16 -> "uint16_t"
-  | C_sized U32 -> "uint32_t"
-  | C_sized U64 -> "uint64_t"
-  | C_int64 -> "int64_t"
-  | C_double -> "double"
-  | C_float -> "float"
-  | C_bool -> "bool"
-  | C_int -> "int"
-  | C_uint -> "unsigned int"
-  | C_long -> "long"
-  | C_ulong -> "unsigned long"
-  | C_size -> "size_t"
-  | C_ptr -> "void *"
-  | C_void -> "void"
+let c_type = Mori_core.C_abi.c_type
 
 (* The C value of the Mori value [v], a C function's argument of type [t]. *)
 let to_c (t : Mori_core.Ir.c_type) v =
@@ -943,13 +912,10 @@ let c_function b (x : Mori_core.Ir.extern_fn) =
   let symbol = wrapper ^ "_symbol" in
   let params = List.mapi (fun i t -> (Printf.sprintf "a%d" i, t)) x.c_params in
   let list f = match params with [] -> "void" | _ -> String.concat ", " (List.map f params) in
-  Printf.bprintf b "/* `%s`, from %s (D0054%s). */\n%s %s(%s) __asm__(MORI_C_SYMBOL(%s));\n"
-    x.c_name
+  Printf.bprintf b "/* `%s`, from %s (D0054%s). */\n%s\n" x.c_name
     (match x.library with Some l -> Printf.sprintf "the library `%s`" l | None -> "the C library")
     (if x.blocking then ", run on the blocking pool, D0114" else "")
-    (c_type x.c_result) symbol
-    (list (fun (_, t) -> c_type t))
-    (c_string x.symbol);
+    (Mori_core.C_abi.declaration ~name:symbol x);
   if x.blocking then blocking_wrapper b x ~wrapper ~symbol params
   else begin
     let call =

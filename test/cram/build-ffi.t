@@ -40,6 +40,11 @@ the test makes, found through `-L.` in `CFLAGS`. A function from C's own library
 returns can be passed back to C, and a C result past `Int`'s largest crashes at
 `to_int()`.
 
+`mori run` calls the same functions through a library it compiles for the program
+(D0122), which links the shared `libdemo.so` the test makes too. Its `CFLAGS` name only
+that library's directory, since the sanitizers CI adds would make a library the `mori`
+command cannot load, and `LD_LIBRARY_PATH` finds `libdemo.so` when the library loads.
+
   $ cat > demo.c <<'C'
   > #include <stdbool.h>
   > #include <stddef.h>
@@ -63,6 +68,8 @@ returns can be passed back to C, and a C result past `Int`'s largest crashes at
   > float scale(float x, float by) { return x * by; }
   > C
   $ ${CC:-cc} -c demo.c -o demo.o && ar rcs libdemo.a demo.o
+  $ mkdir shared && ${CC:-cc} -shared -fPIC demo.c -o shared/libdemo.so
+  $ export LD_LIBRARY_PATH=shared
   $ cat > ffi.mori <<'MORI'
   > extern "C" from "demo" {
   >   fn is_even(n: Int64) -> Bool
@@ -103,6 +110,13 @@ returns can be passed back to C, and a C result past `Int`'s largest crashes at
   crash: integer overflow
     at ffi.mori:31:10
   [101]
+  $ CFLAGS=-Lshared mori run ffi.mori
+  true false 2 5 1.5
+  2 3 4
+  5 1.4142135623730951 294
+  crash: integer overflow
+    at ffi.mori:31:10
+  [101]
   $ mori build --emit-c ffi.mori | grep -A3 '^/\* `sum`' | sed 's/mori_c[0-9][0-9]*_/mori_cN_/g'
   /* `sum`, from the library `demo` (D0054). */
   size_t mori_cN_sum_symbol(void *, size_t) __asm__(MORI_C_SYMBOL("sum"));
@@ -111,8 +125,10 @@ returns can be passed back to C, and a C result past `Int`'s largest crashes at
 
 
 A module's `pub extern "C"` block gives its functions to the modules that import it
-(D0109). The program links each library a module it imports names, here `demo`. `mori run`
-refuses the call at its declaration, in the module that declares it.
+(D0109). The program links each library a module it imports names, here `demo`, in both
+tiers. When `mori run` cannot compile or load its library, as when the linker cannot find
+`libdemo`, the program does not start (E0116), and the error points at the first C
+function it calls.
 
   $ mkdir lib
   $ cat > lib/demo.mori <<'MORI'
@@ -130,24 +146,17 @@ refuses the call at its declaration, in the module that declares it.
   > MORI
   $ CFLAGS="-L. $CFLAGS" mori build --check-leaks imported.mori && ./imported
   true 2.5
-  $ mori run imported.mori
-  error[E0113]: `mori run` cannot call the C function `is_even`
+  $ CFLAGS=-Lshared mori run imported.mori
+  true 2.5
+  $ CFLAGS= mori run imported.mori 2>&1 | sed -n '/^error/,$p'
+  error[E0116]: `mori run` could not make the C functions this program calls
    --> lib/demo.mori:4:6
     |
   4 |   fn is_even(n: Int64) -> Bool
-    |      ^^^^^^^ a C function
-    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
-    = note: build it with `mori build imported.mori`, then run the binary
+    |      ^^^^^^^ the first of them
+    = note: `cc` failed with status 1
+    = note: it compiles a thunk for each C function with `$CC` and `$CFLAGS`, and loads them with the libraries they come from, which must be shared, as `libz.so` is (D0122)
   
-  error[E0113]: `mori run` cannot call the C function `half`
-   --> lib/demo.mori:5:6
-    |
-  5 |   fn half(x: Float) -> Float
-    |      ^^^^ a C function
-    = note: the interpreter cannot call C: `mori build` links the library, and the binary it makes calls it (D0054)
-    = note: build it with `mori build imported.mori`, then run the binary
-  
-  [1]
 
 A C function declared with `= "symbol"` binds that symbol under its Mori name (D0119), so
 a library's capitalized names, as raylib's are, can be called.
@@ -164,6 +173,8 @@ a library's capitalized names, as raylib's are, can be called.
   > unsafe { print("#{absolute(CInt.from(-7)).to_int()} #{halve(9.0)}") }
   > MORI
   $ CFLAGS="-L. $CFLAGS" mori build --check-leaks symbols.mori && ./symbols
+  7 4.5
+  $ CFLAGS=-Lshared mori run symbols.mori
   7 4.5
   $ mori build --emit-c symbols.mori | grep '__asm__' | sed 's/mori_c[0-9][0-9]*_/mori_cN_/g'
   int mori_cN_absolute_symbol(int) __asm__(MORI_C_SYMBOL("abs"));
@@ -185,5 +196,8 @@ one as a `float`.
   > print("#{unsafe { scale(CFloat.from(1.5), by: CFloat.from(0.1)) }.to_float()}")
   > MORI
   $ CFLAGS="-L. $CFLAGS" mori build --check-leaks cfloat.mori && ./cfloat
+  0.10000000149011612 Infinity -Infinity 3.4028234663852886e+38
+  0.15000000596046448
+  $ CFLAGS=-Lshared mori run cfloat.mori
   0.10000000149011612 Infinity -Infinity 3.4028234663852886e+38
   0.15000000596046448

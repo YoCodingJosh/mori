@@ -174,9 +174,10 @@ let extern_abi = { id = "E0109"; title = "an ABI other than `\"C\"`" }
 let extern_outside_unsafe = { id = "E0110"; title = "a C function called outside `unsafe`" }
 let extern_value = { id = "E0111"; title = "a C function used as a value" }
 let c_type = { id = "E0112"; title = "a type C cannot take" }
-let run_c = { id = "E0113"; title = "`mori run` cannot call C" }
+let run_c = { id = "E0113"; title = "C called from comptime code or `Mori.eval`" }
 let misplaced_blocking = { id = "E0114"; title = "`blocking` on a function C does not supply" }
 let c_symbol = { id = "E0115"; title = "a C symbol that is not a C identifier" }
+let run_c_build = { id = "E0116"; title = "C functions `mori run` could not compile or load" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -306,6 +307,7 @@ let all =
     run_c;
     misplaced_blocking;
     c_symbol;
+    run_c_build;
     plain_string_braces;
     unreachable_arm;
     catch_all;

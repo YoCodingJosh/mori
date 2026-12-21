@@ -13,31 +13,7 @@ type options = {
       (** make a binary to ship: no `dbg`, and no unused runtime code or symbol table (D0105) *)
 }
 
-let words s = String.split_on_char ' ' s |> List.filter (fun w -> w <> "")
-
-let env_words name default =
-  match Sys.getenv_opt name with Some v when words v <> [] -> words v | Some _ | None -> default
-
-(* A fresh directory for the C, removed once the binary is made. *)
-let with_temp_dir f =
-  let dir = Filename.temp_dir "mori-build" "" in
-  Fun.protect
-    ~finally:(fun () ->
-      Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
-      Sys.rmdir dir)
-    (fun () -> f dir)
-
-let write path text = Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
-
-(* The libraries [program]'s C functions come from, each once, in the order first used: `from "z"`
-   links `-lz` (D0054). C's own library needs no flag. *)
-let libraries (program : Mori_core.Ir.program) =
-  List.fold_left
-    (fun seen (x : Mori_core.Ir.extern_fn) ->
-      match x.library with
-      | Some l when not (List.mem l seen) -> seen @ [ l ]
-      | Some _ | None -> seen)
-    [] program.externs
+open C_compiler
 
 (* Whether the target of [cc], the compiler's command, names [part], as in
    `x86_64-linux-gnu`. *)
@@ -84,7 +60,7 @@ let compile_c ~options ~output ~libraries ~actors c =
           Runtime_files.all
         @ [ Filename.concat dir "program.c" ]
       in
-      let cc = env_words "CC" [ "cc" ] in
+      let cc = cc () in
       (* -O3 rather than -O2 (D0095): with overflow checked, gcc gets recursion like
          fibonacci's fast only by inlining it into itself. *)
       let has = if options.release || actors then targets ~dir cc else fun _ -> false in
@@ -163,5 +139,6 @@ let run options path =
             1
           end
           else
-            compile_c ~options ~output ~libraries:(libraries program) ~actors:(program.actors <> [])
-              c)
+            compile_c ~options ~output
+              ~libraries:(Mori_core.C_abi.libraries program.externs)
+              ~actors:(program.actors <> []) c)

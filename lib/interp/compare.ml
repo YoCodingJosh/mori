@@ -69,7 +69,7 @@ let rec order ~keys (a : V.t) (b : V.t) =
       | order -> order)
   | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
       | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
-      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ ),
+      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ | Pointer _ ),
       _ ) ->
       Mori_diag.Ice.fail "Compare.compare: values of different kinds, or functions"
 
@@ -112,7 +112,7 @@ let rec equal (a : V.t) (b : V.t) =
            true x.entries
   | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
       | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
-      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ ),
+      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ | Pointer _ ),
       _ ) ->
       compare a b = 0
 

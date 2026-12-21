@@ -1,0 +1,20 @@
+(* Loading and calling the thunks `mori run` compiles for a program's C functions (D0122). A
+   thunk takes its arguments as 64-bit slots and writes its result to others, so one OCaml
+   signature calls every C function, and the C compiler that built the thunk handles the
+   platform's calling convention. *)
+
+type memory = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
+
+external open_library : string -> (nativeint, string) result = "mori_ffi_open"
+(** Loads the shared library at the path, with every symbol bound now, or gives the loader's
+    message. *)
+
+external symbol : nativeint -> string -> nativeint = "mori_ffi_symbol"
+(** The address of the named symbol in a loaded library, or 0. *)
+
+external call : nativeint -> Bytes.t -> Bytes.t -> unit = "mori_ffi_call"
+(** Calls the thunk at the address with the argument slots, eight bytes each in the machine's order,
+    and fills the result slots. *)
+
+external address : memory -> int64 = "mori_ffi_address"
+(** Where [memory]'s bytes are: outside OCaml's heap, so the collector never moves them. *)
