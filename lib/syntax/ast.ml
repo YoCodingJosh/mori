@@ -170,7 +170,13 @@ type param = { param : param_kind; span : Span.t }
 
 and param_kind =
   | Self_param of { var_ : bool }  (** [self], or [var self] (D0029) *)
-  | Param of { label : label option; name : name; annot : type_expr }
+  | Param of {
+      var_ : Span.t option;
+          (** the [var] keyword, which only a C function's parameter may have (D0120) *)
+      label : label option;
+      name : name;
+      annot : type_expr;
+    }
 
 type type_param = { param_name : name; bounds : name list; span : Span.t }
 

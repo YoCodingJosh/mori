@@ -56,7 +56,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                     ^^^^^ not a C type
     = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
-    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
+    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives, and writes them through a `var` parameter (D0120)
   
   error[E0112]: a C function cannot take a result of type `List[Int]`
    --> types.mori:4:31
@@ -427,6 +427,90 @@ a `ptr` method of its own, wherever it writes it.
   1 | fn Color.ptr(self) -> Int {
     |          ^^^
     = note: a C struct has a `ptr()` method of its own, which copies it for C (D0118); give this one another name
+  
+  [1]
+
+A C function's `var` parameter is memory C writes (D0120): a C type, a C struct or `Bytes`.
+`mori fmt` keeps the keyword. The argument is a place, which takes what C wrote: anything
+else is E0085, and a binding that is not `var` is E0061. Two `var` arguments of one call
+cannot overlap (E0118), though two fields of one record can both be written. Only a C
+function takes a `var` parameter (E0119), whose fix removes the keyword.
+
+  $ cat > var.mori <<'MORI'
+  > extern "C" {
+  >   type Pt = { x: CInt, y: CInt }
+  >   fn fill(var   buf: Bytes, n: CSize) -> CSize
+  >   fn swap(var a: CInt, var b: CInt)
+  >   fn name(var s: String)
+  >   fn nudge(var p: Pt, var x: CInt)
+  > }
+  > 
+  > let fixed = Bytes.zeroed(4)
+  > var n = CInt.from(1)
+  > var pt = Pt { x: CInt.from(0), y: CInt.from(0) }
+  > unsafe {
+  >   fill(fixed, n: CSize.from(4))
+  >   fill(Bytes.zeroed(2), n: CSize.from(2))
+  >   swap(n, b: n)
+  >   swap(pt.x, b: pt.y)
+  >   nudge(pt, x: pt.x)
+  > }
+  > MORI
+  $ mori check var.mori
+  error[E0112]: a C function cannot take a `var` parameter of type `String`
+   --> var.mori:5:18
+    |
+  5 |   fn name(var s: String)
+    |                  ^^^^^^ not a C type
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
+    = note: a `var` parameter may also be `Bytes`, whose bytes C writes (D0120)
+  
+  error[E0061]: `fixed` is not a `var`, so `fill` cannot write it
+    --> var.mori:13:8
+     |
+   9 | let fixed = Bytes.zeroed(4)
+     |     ----- bound here
+  13 |   fill(fixed, n: CSize.from(4))
+     |        ^^^^^ `fill` takes it as `var`
+     = help: bind it with `var`
+  
+  error[E0085]: `fill` writes this argument, but it is not stored anywhere
+    --> var.mori:14:8
+     |
+  14 |   fill(Bytes.zeroed(2), n: CSize.from(2))
+     |        ^^^^^^^^^^^^^^^ a temporary value
+     = note: C writes a `var` parameter, and the argument's place takes what it wrote: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes (D0120); bind the value with `var` first
+  
+  error[E0118]: `n` overlaps `n`, which `swap` also writes
+    --> var.mori:15:14
+     |
+  15 |   swap(n, b: n)
+     |              ^ the second `var` argument
+     |        - the first
+     = note: C writes both, and the places take what it wrote one after the other, so one write would be lost (D0120); two indexes may be the same, so they count as one place
+  
+  error[E0118]: `pt.x` overlaps `pt`, which `nudge` also writes
+    --> var.mori:17:16
+     |
+  17 |   nudge(pt, x: pt.x)
+     |                ^^^^ the second `var` argument
+     |         -- the first
+     = note: C writes both, and the places take what it wrote one after the other, so one write would be lost (D0120); two indexes may be the same, so they count as one place
+  
+  [1]
+  $ mori fmt var.mori && sed -n 3p var.mori
+    fn fill(var buf: Bytes, n: CSize) -> CSize
+  $ printf 'fn grow(var by n: Int) -> Int {\n  n\n}\n' > mori-var.mori
+  $ mori check mori-var.mori
+  error[E0119]: only a C function takes a `var` parameter
+   --> mori-var.mori:1:9
+    |
+  1 | fn grow(var by n: Int) -> Int {
+    |         ^^^ a `var` parameter
+    = note: a Mori function changes only `self`, as a `var self` method (D0029); C writes a `var` parameter of a function an `extern` block declares (D0120)
+    = note: return the new value instead, and let the caller store it
+    = help: remove `var`
   
   [1]
 

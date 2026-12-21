@@ -920,11 +920,23 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
       ticks = p.actors <> [];
     }
   in
-  (* A C function borrows its arguments, as a primitive does, and gives a value of its own. *)
+  (* A C function borrows its arguments, as a primitive does, and gives a value of its own; it
+     owns a `var` Bytes, which C may write in place when nothing else holds it (D0120). *)
   List.iter
     (fun (x : Ir.extern_fn) ->
+      let owned =
+        List.concat
+          (List.mapi
+             (fun i (p : Ir.c_param) ->
+               match p.param_type with
+               | C_bytes when p.var -> [ i ]
+               | C_bytes | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint
+               | C_long | C_ulong | C_size | C_ptr | C_void | C_struct _ ->
+                   [])
+             x.c_params)
+      in
       Hashtbl.replace ctx.c_functions x.ext.gid
-        (Prim_table.prim ("C " ^ x.c_name) (Nir.c_wrapper x)))
+        (Prim_table.prim ~consumes:(Positions owned) ("C " ^ x.c_name) (Nir.c_wrapper x)))
     p.externs;
   List.iter
     (fun (f : Ir.pointer_fn) ->

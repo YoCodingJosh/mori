@@ -201,8 +201,14 @@ let label m = function Label n -> Label (name m n) | No_label span -> No_label (
 let param m (p : param) : param =
   let kind =
     match p.param with
-    | Param { label = l; name = n; annot } ->
-        Param { label = Option.map (label m) l; name = name m n; annot = m.on_type m annot }
+    | Param { var_; label = l; name = n; annot } ->
+        Param
+          {
+            var_ = Option.map m.span var_;
+            label = Option.map (label m) l;
+            name = name m n;
+            annot = m.on_type m annot;
+          }
     | Self_param _ as k -> k
   in
   { param = kind; span = m.span p.span }

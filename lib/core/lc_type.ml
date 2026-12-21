@@ -24,6 +24,7 @@ let rec of_type (ctx : L.t) span t : Ir.c_type =
       | Some { body = Variants _ | Opaque _ | Built_in | Other; _ } | None ->
           Ice.fail "Lc_type.of_type: the C struct `%s` is not a record" d.name)
   | Con (d, [ _ ]) when Mori_types.Known.is d k.ptr -> C_ptr
+  | Con (d, []) when Mori_types.Known.is d k.bytes -> C_bytes
   | Con (d, []) when List.exists (Mori_types.Known.is d) k.c_scalars -> (
       match d.name with
       | "Int8" -> C_sized I8

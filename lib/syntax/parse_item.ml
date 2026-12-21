@@ -15,14 +15,21 @@ let next_is p n (k : Token.kind) = (P.peek_nth p n).kind = k
 
 (** {1 Parameters} *)
 
-(* `self`, `var self`, `name: T`, `label name: T` or `_ name: T`. *)
+(* `self`, `var self`, `name: T`, `label name: T` or `_ name: T`, any but `self` after `var`
+   too, which the resolver allows only in an `extern` block (D0120). *)
 let param p : param option =
   let start = P.start_of p in
   let finish param = Some { param; span = P.span_from p start } in
+  let var_ =
+    match (P.kind p, (P.peek_nth p 1).kind) with
+    | Keyword Var, Keyword Self -> None
+    | Keyword Var, _ -> Some (P.advance p).span
+    | _ -> None
+  in
   let typed label name =
     ignore (C.expect p Colon);
     let annot = T.type_ p in
-    finish (Param { label; name; annot })
+    finish (Param { var_; label; name; annot })
   in
   match (P.kind p, C.label_at p 0, (P.peek_nth p 1).kind) with
   | Keyword Self, _, _ ->

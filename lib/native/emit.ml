@@ -850,6 +850,7 @@ let to_c (t : Mori_core.Ir.c_type) v =
   | C_ptr -> Printf.sprintf "mori_c_pointer(%s)" v
   | C_struct s -> Printf.sprintf "%s_to_c(%s)" (Mori_core.C_abi.struct_type s) v
   | C_void -> Ice.fail "Emit.to_c: a C function parameter of type void"
+  | C_bytes -> Ice.fail "Emit.to_c: a `var` Bytes is a block C writes, not a C value"
 
 (* The Mori value of [r], a C function's result of type [t] other than void. *)
 let of_c (t : Mori_core.Ir.c_type) r =
@@ -867,6 +868,7 @@ let of_c (t : Mori_core.Ir.c_type) r =
   | C_ptr -> Printf.sprintf "mori_c_address(%s)" r
   | C_struct s -> Printf.sprintf "%s_of_c(%s)" (Mori_core.C_abi.struct_type s) r
   | C_void -> Ice.fail "Emit.of_c: a void result has no value"
+  | C_bytes -> Ice.fail "Emit.of_c: C gives no Bytes"
 
 (* C struct [s]'s declaration, and what converts a record to it and back (D0118). A record's
    fields are in declaration order, as the struct's are. Converting to C borrows the record;
@@ -892,64 +894,175 @@ let c_struct b (s : Mori_core.Ir.c_struct) =
    values, into a record of C values, and the result back from it; between the two the C call
    runs on the blocking pool, which touches no Mori value. The record is on the heap, since the
    process may stop waiting for the call before it returns, if its life ends. *)
+(* {2 Wrappers}
+
+   A wrapper converts each argument to its C type and the result back, borrowing each. A [var]
+   parameter (D0120) is a local C writes through a pointer, or for a Bytes, which the wrapper
+   owns, the data of a block C may write (mori_c_writable); the wrapper then gives a tuple of
+   the result and what C wrote to each, in order, which Core stores back in the arguments'
+   places. *)
+
+type param = { a : string; p : Mori_core.Ir.c_param }
+
+let is_var { p; _ } = p.var
+
+(* What holds [var] parameter [q] for C: [where] says where the call's C values are, as
+   ["v_"] for locals or ["c->"] for a blocking call's record. *)
+let var_arg ~where { a; p } =
+  match p.param_type with
+  | C_bytes -> Printf.sprintf "%s%s" where a
+  | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
+  | C_ptr | C_void | C_struct _ ->
+      Printf.sprintf "&%s%s" where a
+
+(* The tuple of [r] and what C wrote to each [var] parameter, read from [where]. *)
+let wrote b params ~where ~r =
+  let vars = List.filter is_var params in
+  Printf.bprintf b "  mv t = mori_make(MK_TUPLE, 0, %d);\n  MORI_FIELDS(t)[0] = %s;\n"
+    (1 + List.length vars)
+    r;
+  List.iteri
+    (fun i { a; p } ->
+      Printf.bprintf b "  MORI_FIELDS(t)[%d] = %s;\n" (i + 1)
+        (match p.param_type with
+        | C_bytes -> "w_" ^ a
+        | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+          | C_size | C_ptr | C_void | C_struct _ ) as t ->
+            of_c t (where ^ a)))
+    vars
+
+(* Makes the block a [var] Bytes parameter's C writes, as [w_a]. *)
+let writable b params =
+  List.iter
+    (fun { a; p } ->
+      match p.param_type with
+      | C_bytes when p.var -> Printf.bprintf b "  mv w_%s = mori_c_writable(%s);\n" a a
+      | C_bytes | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long
+      | C_ulong | C_size | C_ptr | C_void | C_struct _ ->
+          ())
+    params
+
+let bytes_data a = Printf.sprintf "(unsigned char *)mori_c_pointer(w_%s)" a
+
+(* The wrapper of `blocking fn` [x] (D0114). The process converts the arguments, which are Mori
+   values, into a record of C values, and the result back from it; between the two the C call
+   runs on the blocking pool, or on the main thread for an actor kept there (D0115). The record
+   holds a [var] parameter's memory (D0120). *)
 let blocking_wrapper b (x : Mori_core.Ir.extern_fn) ~wrapper ~symbol params =
   let record = wrapper ^ "_call" in
   let result =
     match x.c_result with
     | C_void -> []
-    | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
-      | C_size | C_ptr | C_struct _ ) as t ->
-        [ ("result", t) ]
+    | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
+    | C_ptr | C_struct _ | C_bytes ->
+        [ "  " ^ c_type x.c_result ^ " result;\n" ]
   in
-  let fields = params @ result in
-  Printf.bprintf b "typedef struct {\n";
-  (match fields with [] -> Printf.bprintf b "  char none;\n" | _ :: _ -> ());
-  List.iter (fun (f, t) -> Printf.bprintf b "  %s %s;\n" (c_type t) f) fields;
-  Printf.bprintf b "} %s;\n" record;
+  let fields =
+    List.map
+      (fun { a; p } ->
+        match p.param_type with
+        | C_bytes -> Printf.sprintf "  unsigned char *%s;\n" a
+        | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+          | C_size | C_ptr | C_void | C_struct _ ) as t ->
+            Printf.sprintf "  %s %s;\n" (c_type t) a)
+      params
+    @ result
+  in
+  Printf.bprintf b "typedef struct {\n%s} %s;\n"
+    (match fields with [] -> "  char none;\n" | _ :: _ -> String.concat "" fields)
+    record;
   let call =
-    Printf.sprintf "%s(%s)" symbol (String.concat ", " (List.map (fun (a, _) -> "c->" ^ a) params))
+    Printf.sprintf "%s(%s)" symbol
+      (String.concat ", "
+         (List.map (fun q -> if is_var q then var_arg ~where:"c->" q else "c->" ^ q.a) params))
   in
   Printf.bprintf b "static void %s_run(void *data) {\n  %s *c = data;\n  (void)c;\n  %s;\n}\n"
     wrapper record
     (match result with [] -> call | _ :: _ -> "c->result = " ^ call);
-  Printf.bprintf b "static mv %s(%s) {\n  %s *c = mori_c_call_new(sizeof *c);\n" wrapper
+  Printf.bprintf b "static mv %s(%s) {\n" wrapper
     (match params with
     | [] -> "void"
-    | _ -> String.concat ", " (List.map (fun (a, _) -> "mv " ^ a) params))
-    record;
-  List.iter (fun (a, t) -> Printf.bprintf b "  c->%s = %s;\n" a (to_c t a)) params;
+    | _ -> String.concat ", " (List.map (fun { a; _ } -> "mv " ^ a) params));
+  writable b params;
+  Printf.bprintf b "  %s *c = mori_c_call_new(sizeof *c);\n" record;
+  List.iter
+    (fun { a; p } ->
+      match p.param_type with
+      | C_bytes -> Printf.bprintf b "  c->%s = %s;\n" a (bytes_data a)
+      | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+        | C_size | C_ptr | C_void | C_struct _ ) as t ->
+          Printf.bprintf b "  c->%s = %s;\n" a (to_c t a))
+    params;
   Printf.bprintf b "  mori_c_blocking(%s_run, c);\n" wrapper;
-  (match x.c_result with
-  | C_void -> Printf.bprintf b "  mori_c_call_free(c);\n  return MORI_UNIT;\n"
-  | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
-  | C_ptr | C_struct _ ->
-      Printf.bprintf b "  mv r = %s;\n  mori_c_call_free(c);\n  return r;\n"
-        (of_c x.c_result "c->result"));
-  Buffer.add_string b "}\n"
+  let r =
+    match x.c_result with
+    | C_void -> "MORI_UNIT"
+    | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
+    | C_ptr | C_struct _ | C_bytes ->
+        of_c x.c_result "c->result"
+  in
+  Printf.bprintf b "  mv r = %s;\n" r;
+  if List.exists is_var params then begin
+    wrote b params ~where:"c->" ~r:"r";
+    Printf.bprintf b "  mori_c_call_free(c);\n  return t;\n}\n"
+  end
+  else Printf.bprintf b "  mori_c_call_free(c);\n  return r;\n}\n"
 
 (* C function [x]'s declaration, bound to its symbol, and the wrapper the program calls it
    through (Nir.c_wrapper), which takes and gives Mori values and borrows its arguments. *)
 let c_function b (x : Mori_core.Ir.extern_fn) =
   let wrapper = Nir.c_wrapper x in
   let symbol = wrapper ^ "_symbol" in
-  let params = List.mapi (fun i t -> (Printf.sprintf "a%d" i, t)) x.c_params in
-  let list f = match params with [] -> "void" | _ -> String.concat ", " (List.map f params) in
+  let params = List.mapi (fun i p -> { a = Printf.sprintf "a%d" i; p }) x.c_params in
   Printf.bprintf b "/* `%s`, from %s (D0054%s). */\n%s\n" x.c_name
     (match x.library with Some l -> Printf.sprintf "the library `%s`" l | None -> "the C library")
     (if x.blocking then ", run on the blocking pool, D0114" else "")
     (Mori_core.C_abi.declaration ~name:symbol x);
   if x.blocking then blocking_wrapper b x ~wrapper ~symbol params
   else begin
+    Printf.bprintf b "static mv %s(%s) {\n" wrapper
+      (match params with
+      | [] -> "void"
+      | _ -> String.concat ", " (List.map (fun { a; _ } -> "mv " ^ a) params));
+    writable b params;
+    List.iter
+      (fun { a; p } ->
+        match p.param_type with
+        | C_bytes -> ()
+        | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+          | C_size | C_ptr | C_void | C_struct _ ) as t ->
+            if p.var then Printf.bprintf b "  %s v_%s = %s;\n" (c_type t) a (to_c t a))
+      params;
     let call =
-      Printf.sprintf "%s(%s)" symbol (String.concat ", " (List.map (fun (a, t) -> to_c t a) params))
+      Printf.sprintf "%s(%s)" symbol
+        (String.concat ", "
+           (List.map
+              (fun ({ a; p } as q) ->
+                match p.param_type with
+                | C_bytes -> bytes_data a
+                | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long
+                  | C_ulong | C_size | C_ptr | C_void | C_struct _ ) as t ->
+                    if p.var then var_arg ~where:"v_" q else to_c t a)
+              params))
     in
-    Printf.bprintf b "static mv %s(%s) {\n" wrapper (list (fun (a, _) -> "mv " ^ a));
-    (match x.c_result with
-    | C_void -> Printf.bprintf b "  %s;\n  return MORI_UNIT;\n" call
-    | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
-    | C_ptr | C_struct _ ->
-        Printf.bprintf b "  return %s;\n" (of_c x.c_result call));
-    Buffer.add_string b "}\n"
+    let r =
+      match x.c_result with
+      | C_void -> None
+      | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+      | C_size | C_ptr | C_struct _ | C_bytes ->
+          Some (of_c x.c_result call)
+    in
+    if List.exists is_var params then begin
+      (match r with
+      | None -> Printf.bprintf b "  %s;\n  mv r = MORI_UNIT;\n" call
+      | Some r -> Printf.bprintf b "  mv r = %s;\n" r);
+      wrote b params ~where:"v_" ~r:"r";
+      Printf.bprintf b "  return t;\n}\n"
+    end
+    else
+      match r with
+      | None -> Printf.bprintf b "  %s;\n  return MORI_UNIT;\n}\n" call
+      | Some r -> Printf.bprintf b "  return %s;\n}\n" r
   end
 
 (* Pointer function [f] (D0118), which borrows its argument as a C function's wrapper does. A

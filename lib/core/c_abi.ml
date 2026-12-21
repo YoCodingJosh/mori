@@ -9,6 +9,7 @@ let struct_type (s : Ir.c_struct) = Printf.sprintf "mori_s%d" s.struct_id
 let c_type (t : Ir.c_type) =
   match t with
   | C_struct s -> struct_type s
+  | C_bytes -> "unsigned char"
   | C_sized I8 -> "int8_t"
   | C_sized I16 -> "int16_t"
   | C_sized I32 -> "int32_t"
@@ -49,12 +50,16 @@ let symbol_macros =
    #define MORI_C_QUOTE(x) MORI_C_QUOTE_(x)\n\
    #define MORI_C_SYMBOL(name) MORI_C_QUOTE(__USER_LABEL_PREFIX__) name\n"
 
+(* How C writes a parameter's type: a [var] one is a pointer to it (D0120). *)
+
 (** C function [x] declared as [name], bound to its symbol by an `asm` label: the program declares
     each under a name of its own, so a declaration that differs from a header's, or a name a header
     uses, does not clash (D0104), and the symbol may differ from its Mori name (D0119). *)
+let param_type (p : Ir.c_param) = if p.var then c_type p.param_type ^ " *" else c_type p.param_type
+
 let declaration ~name (x : Ir.extern_fn) =
   let params =
-    match x.c_params with [] -> "void" | ps -> String.concat ", " (List.map c_type ps)
+    match x.c_params with [] -> "void" | ps -> String.concat ", " (List.map param_type ps)
   in
   Printf.sprintf "%s %s(%s) __asm__(MORI_C_SYMBOL(%s));" (c_type x.c_result) name params
     (c_string x.symbol)
@@ -73,7 +78,10 @@ let libraries (externs : Ir.extern_fn list) =
 
 (** The C types [externs] and [pointer_fns] pass. *)
 let types (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
-  List.concat_map (fun (x : Ir.extern_fn) -> x.c_result :: x.c_params) externs
+  List.concat_map
+    (fun (x : Ir.extern_fn) ->
+      x.c_result :: List.map (fun (p : Ir.c_param) -> p.param_type) x.c_params)
+    externs
   @ List.map
       (fun (f : Ir.pointer_fn) -> match f.op with Copy_struct s -> Ir.C_struct s | Read t -> t)
       pointer_fns
@@ -90,7 +98,7 @@ let structs (types : Ir.c_type list) =
         List.iter (fun (_, f) -> visit f) s.fields;
         order := s :: !order
     | C_struct _ | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long
-    | C_ulong | C_size | C_ptr | C_void ->
+    | C_ulong | C_size | C_ptr | C_void | C_bytes ->
         ()
   in
   List.iter visit types;

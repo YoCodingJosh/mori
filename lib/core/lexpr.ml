@@ -483,6 +483,8 @@ and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
       call_fn ctx span ~evidence d (supplied ctx ~piped args trailing @ [ L.string span where ])
   | Fn _ when Hashtbl.mem ctx.st.env.actor_fns d.id ->
       actor_fn_call ctx span d (supplied ctx ~piped args trailing)
+  | Fn _ when Hashtbl.mem ctx.st.env.var_params d.id ->
+      var_call ctx span ~evidence callee d ~piped args trailing
   | Fn _ ->
       call_fn ctx span ~evidence ~fn_type:(L.expr_type ctx callee) d
         (supplied ctx ~piped args trailing)
@@ -492,6 +494,47 @@ and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
       L.app span fn (supplied ctx ~piped args trailing)
   | Module _ | Type _ | Protocol | Actor _ | Type_param | Sigil | Field ->
       Ice.fail "Lexpr.named_call: %s `%s` is not callable" (Def.describe d) d.name
+
+(* A call of C function [d], which takes [var] parameters (D0120). The arguments are computed
+   left to right, a [var] one by reading its place; C runs; then each place takes what C wrote,
+   left to right. Each store reads the place's holders again, so two fields of one record both
+   keep what C wrote to them. The call gives a tuple of C's result and what it wrote. A piped
+   value or a block is never [var], which the checker made sure of. *)
+and var_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
+  let vars = Hashtbl.find ctx.st.env.var_params d.id in
+  let given =
+    List.map Either.left (Option.to_list piped)
+    @ List.map (fun (a : arg) -> Either.right a.value) args
+    @ match trailing with Some b -> [ Either.left (block ctx b) ] | None -> []
+  in
+  if List.length given <> List.length vars then
+    Ice.fail "Lexpr.var_call: `%s` at %s takes %d arguments" d.name (Lbasic.span_text span)
+      (List.length vars);
+  let rec compute values paths = function
+    | [] -> finish (List.rev values) (List.rev paths)
+    | (Either.Left value, _) :: rest ->
+        L.share ctx span "arg" Ty.Error value (fun v -> compute (v :: values) paths rest)
+    | (Either.Right (a : expr), false) :: rest ->
+        L.share ctx a.span "arg" (L.expr_type ctx a) (expr ctx a) (fun v ->
+            compute (v :: values) paths rest)
+    | (Either.Right (a : expr), true) :: rest ->
+        place ctx a (fun path ->
+            access ctx path (fun ~read ~write:_ ->
+                L.share ctx a.span "arg" (L.expr_type ctx a) read (fun v ->
+                    compute (v :: values) (path :: paths) rest)))
+  and finish values paths =
+    let wrote = L.fresh ctx "wrote" Ty.Error in
+    let part i = mk span (Ir.Proj { target = L.var span wrote; index = i }) in
+    let rec store i = function
+      | [] -> part 0
+      | path :: rest ->
+          L.seq span (access ctx path (fun ~read:_ ~write -> write (part i))) (store (i + 1) rest)
+    in
+    L.let_ span wrote
+      (call_fn ctx span ~evidence ~fn_type:(L.expr_type ctx callee) d values)
+      (store 1 paths)
+  in
+  compute [] [] (List.combine given vars)
 
 (* A call of an actor's private function, inside the actor: a [var self] method of the state,
    given the header's values before its own arguments (D0041, D0029). The arguments are

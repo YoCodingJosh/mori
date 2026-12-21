@@ -187,6 +187,7 @@ let entries =
       prim "Bytes.match" "mori_p_bytes_match";
       prim "Bytes.length()" "mori_p_bytes_length";
       prim "Bytes.take(_:)" "mori_p_bytes_take";
+      prim ~site:true "Bytes.zeroed(_:)" "mori_p_bytes_zeroed";
       prim "Bytes.to_hex()" "mori_p_bytes_to_hex";
       prim "Bytes.from_hex(_:)" "mori_p_bytes_from_hex";
       prim "Bytes.show" "mori_p_bytes_show";

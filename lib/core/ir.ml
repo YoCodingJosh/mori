@@ -136,6 +136,7 @@ type c_type =
   | C_ptr  (** any [Ptr[T]] *)
   | C_void  (** a result of [()] *)
   | C_struct of c_struct  (** a record an extern block declares, passed by value (D0118) *)
+  | C_bytes  (** a [var] parameter's [Bytes], whose bytes C writes (D0120) *)
 
 and c_struct = {
   struct_id : int;  (** its type's definition, which names its C declaration *)
@@ -143,13 +144,19 @@ and c_struct = {
   fields : (string * c_type) list;  (** in C's order, which is the record's *)
 }
 
+type c_param = { param_type : c_type; var : bool }
+(** A C function's parameter. C takes a [var] one as a pointer to memory holding the argument, which
+    it may write, and the argument's place takes what it wrote (D0120). *)
+
 type extern_fn = {
   ext : global;  (** what the program's calls name it by *)
   c_name : string;  (** its Mori name, which names its wrapper and its errors *)
   symbol : string;  (** the C symbol it binds: its Mori name unless [= "..."] gives one (D0119) *)
   library : string option;  (** the library `from` names, or [None] for C's own *)
-  c_params : c_type list;
+  c_params : c_param list;
   c_result : c_type;
+      (** the call gives this, or with [var] parameters, a tuple of it and then what C wrote to
+          each, in order (D0120) *)
   blocking : bool;
       (** declared [blocking fn]: a built program runs it on the blocking pool (D0114) *)
   ext_span : Span.t;  (** its name in its `extern` block *)

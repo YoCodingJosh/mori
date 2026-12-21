@@ -41,7 +41,52 @@ let rec call (ctx : Ctx.t) ?expected ?whole ~piped callee (args : arg list) trai
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
   | E_unary _ | E_message _ | E_binary _ | E_error ->
-      apply ctx ?expected ~callee (callee_type ctx ?whole callee) supplied
+      let t = apply ctx ?expected ~callee (callee_type ctx ?whole callee) supplied in
+      var_arguments ctx callee supplied;
+      t
+
+(* A C function's [var] arguments (D0120): each is a place for what C writes, and no two
+   overlap. [supplied] is in parameter order. *)
+and var_arguments (ctx : Ctx.t) (callee : expr) supplied =
+  let site =
+    match callee.expr with
+    | E_field { field; _ } -> field.span
+    | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+    | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+    | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
+    | E_message _ | E_binary _ | E_error ->
+        callee.span
+  in
+  match Env.def_at ctx.env site with
+  | None -> ()
+  | Some (d : Def.t) -> (
+      match Hashtbl.find_opt ctx.env.var_params d.id with
+      | Some vars when List.length vars = List.length supplied ->
+          let places =
+            List.concat
+              (List.map2
+                 (fun var s ->
+                   match (var, s) with
+                   | false, (Arg _ | Piped _ | Trailing _) | true, Trailing _ -> []
+                   | true, Arg e ->
+                       Place.written ctx e ~fn:d.name;
+                       [ e ]
+                   | true, Piped (_, span) ->
+                       Ctx.report ctx
+                         (Diagnostic.error Codes.not_place span
+                            (Printf.sprintf "`%s` writes this argument, which a pipe cannot pass"
+                               d.name)
+                            ~label:"piped into a `var` parameter"
+                            ~notes:
+                              [
+                                "the argument's place takes what C wrote (D0120); pass the place \
+                                 inside the parentheses";
+                              ]);
+                       [])
+                 vars supplied)
+          in
+          Place.overlapping ctx ~fn:d.name places
+      | Some _ | None -> ())
 
 (* The type of what a call calls. An actor's private function may be called, though not
    used as a value, so its name is typed here rather than by [infer] (D0077). *)

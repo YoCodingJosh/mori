@@ -115,6 +115,7 @@ mv mori_p_bytes_build(uint32_t n, const mv *args, const char *site);
 mv mori_p_bytes_match(mv bytes, mv layout);
 mv mori_p_bytes_length(mv b);
 mv mori_p_bytes_take(mv b, mv count);
+mv mori_p_bytes_zeroed(mv count, const char *site);
 mv mori_p_bytes_to_hex(mv b);
 mv mori_p_bytes_from_hex(mv text);
 mv mori_p_bytes_show(mv b);

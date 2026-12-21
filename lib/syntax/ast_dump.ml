@@ -217,9 +217,15 @@ let param (p : param) =
   match p.param with
   | Self_param { var_ = false } -> atom "self"
   | Self_param { var_ = true } -> S.List [ atom "var"; atom "self" ]
-  | Param { label = None; name = n; annot } -> S.List [ name n; type_ annot ]
-  | Param { label = Some (Label l); name = n; annot } -> S.List [ name l; name n; type_ annot ]
-  | Param { label = Some (No_label _); name = n; annot } -> S.List [ atom "_"; name n; type_ annot ]
+  | Param { var_; label; name = n; annot } ->
+      let var_ = match var_ with Some _ -> [ atom "var" ] | None -> [] in
+      let label =
+        match label with
+        | None -> []
+        | Some (Label l) -> [ name l ]
+        | Some (No_label _) -> [ atom "_" ]
+      in
+      S.List (var_ @ label @ [ name n; type_ annot ])
 
 let params ps = tagged "params" (List.map param ps)
 let pub_flag = function Some _ -> [ atom "pub" ] | None -> []

@@ -23,6 +23,8 @@ let rec width (t : Ir.c_type) =
       1
   | C_void -> 0
   | C_struct s -> List.fold_left (fun n (_, f) -> n + width f) 0 s.fields
+  (* A [var] parameter's bytes: the address of memory the interpreter made, read back after. *)
+  | C_bytes -> 1
 
 (* The C value of [slot], of the scalar type [t]. A Float travels as its bits. *)
 let scalar_in (t : Ir.c_type) slot =
@@ -33,7 +35,8 @@ let scalar_in (t : Ir.c_type) slot =
   | C_float -> Printf.sprintf "(float)mori_i_double(%s)" slot
   | C_bool -> Printf.sprintf "%s != 0" slot
   | C_ptr -> Printf.sprintf "(void *)(intptr_t)%s" slot
-  | C_void | C_struct _ -> Mori_diag.Ice.fail "C_calls.scalar_in: %s is no scalar" (C_abi.c_type t)
+  | C_void | C_struct _ | C_bytes ->
+      Mori_diag.Ice.fail "C_calls.scalar_in: %s is no scalar" (C_abi.c_type t)
 
 (* The slot of [value], of the scalar type [t]. An integer is extended to 64 bits as its type is
    signed or not, so the slot reads back as the number C gave. *)
@@ -45,12 +48,14 @@ let scalar_out (t : Ir.c_type) value =
   | C_float -> Printf.sprintf "mori_i_bits((double)%s)" value
   | C_bool -> Printf.sprintf "%s ? 1 : 0" value
   | C_ptr -> Printf.sprintf "(int64_t)(intptr_t)%s" value
-  | C_void | C_struct _ -> Mori_diag.Ice.fail "C_calls.scalar_out: %s is no scalar" (C_abi.c_type t)
+  | C_void | C_struct _ | C_bytes ->
+      Mori_diag.Ice.fail "C_calls.scalar_out: %s is no scalar" (C_abi.c_type t)
 
 (* The C value of type [t] whose slots start at [slots]. *)
 let value_in (t : Ir.c_type) slots =
   match t with
   | C_struct s -> Printf.sprintf "%s_in(%s)" (C_abi.struct_type s) slots
+  | C_bytes -> Printf.sprintf "(unsigned char *)(intptr_t)(%s)[0]" slots
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
   | C_ptr | C_void ->
       scalar_in t (Printf.sprintf "(%s)[0]" slots)
@@ -63,6 +68,7 @@ let value_out (t : Ir.c_type) value slots =
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
   | C_ptr ->
       Printf.sprintf "(%s)[0] = %s;" slots (scalar_out t value)
+  | C_bytes -> Mori_diag.Ice.fail "C_calls.value_out: C gives no bytes but through memory"
 
 (* What reads struct [s] from slots and writes it to them, field by field. *)
 let struct_slots b (s : Ir.c_struct) =
@@ -132,6 +138,65 @@ let pointer_thunk b n (f : Ir.pointer_fn) =
          }\n"
         (C_abi.c_type t) (thunk n) (C_abi.c_type t) (value_out t "x" "out")
 
+(* What C writes back to the result slots for parameter [p]: a scalar or struct [var] one's
+   value, after the result. A [var] Bytes is memory the interpreter reads itself. *)
+let written (p : Ir.c_param) =
+  match p.param_type with
+  | C_bytes -> 0
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr | C_void | C_struct _ ->
+      if p.var then width p.param_type else 0
+
+(* The thunk of C function [x], the [n]th thunk. A [var] parameter that is not Bytes is a local
+   C writes through a pointer, put in the result slots after the result (D0120). *)
+let c_thunk b n (x : Ir.extern_fn) =
+  let symbol = thunk n ^ "_symbol" in
+  let offsets =
+    snd (List.fold_left_map (fun o (p : Ir.c_param) -> (o + width p.param_type, o)) 0 x.c_params)
+  in
+  let locals = List.mapi (fun i p -> (Printf.sprintf "v%d" i, p)) x.c_params in
+  let local_var ((_ : string), (p : Ir.c_param)) = p.var && written p > 0 in
+  let declare =
+    String.concat ""
+      (List.map2
+         (fun ((v, (p : Ir.c_param)) as l) o ->
+           if local_var l then
+             Printf.sprintf "  %s %s = %s;\n" (C_abi.c_type p.param_type) v
+               (value_in p.param_type (Printf.sprintf "in + %d" o))
+           else "")
+         locals offsets)
+  in
+  let call =
+    Printf.sprintf "%s(%s)" symbol
+      (String.concat ", "
+         (List.map2
+            (fun ((v, (p : Ir.c_param)) as l) o ->
+              if local_var l then "&" ^ v else value_in p.param_type (Printf.sprintf "in + %d" o))
+            locals offsets))
+  in
+  let stores =
+    snd
+      (List.fold_left_map
+         (fun at ((v, (p : Ir.c_param)) as l) ->
+           if local_var l then
+             ( at + written p,
+               Printf.sprintf "  %s\n" (value_out p.param_type v (Printf.sprintf "out + %d" at)) )
+           else (at, ""))
+         (width x.c_result) locals)
+  in
+  Printf.bprintf b
+    "\n\
+     /* `%s` */\n\
+     %s\n\
+     MORI_THUNK %s(const int64_t *in, int64_t *out) {\n\
+    \  (void)in;\n\
+    \  (void)out;\n\
+     %s  %s\n\
+     %s}\n"
+    x.c_name
+    (C_abi.declaration ~name:symbol x)
+    (thunk n) declare (value_out x.c_result call "out") (String.concat "" stores)
+
 (** The C of the thunks of [externs], the program's C functions in order, and then of its
     [pointer_fns]. *)
 let source (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
@@ -143,28 +208,7 @@ let source (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
       Buffer.add_string b (C_abi.struct_declaration s);
       struct_slots b s)
     (C_abi.structs (C_abi.types externs pointer_fns));
-  List.iteri
-    (fun n (x : Ir.extern_fn) ->
-      let symbol = thunk n ^ "_symbol" in
-      let offsets = snd (List.fold_left_map (fun o t -> (o + width t, o)) 0 x.c_params) in
-      let call =
-        Printf.sprintf "%s(%s)" symbol
-          (String.concat ", "
-             (List.map2 (fun t o -> value_in t (Printf.sprintf "in + %d" o)) x.c_params offsets))
-      in
-      Printf.bprintf b
-        "\n\
-         /* `%s` */\n\
-         %s\n\
-         MORI_THUNK %s(const int64_t *in, int64_t *out) {\n\
-        \  (void)in;\n\
-        \  (void)out;\n\
-        \  %s\n\
-         }\n"
-        x.c_name
-        (C_abi.declaration ~name:symbol x)
-        (thunk n) (value_out x.c_result call "out"))
-    externs;
+  List.iteri (fun n x -> c_thunk b n x) externs;
   List.iteri (fun i f -> pointer_thunk b (List.length externs + i) f) pointer_fns;
   Buffer.contents b
 
@@ -185,7 +229,7 @@ let slot (lib : C_library.t) (t : Ir.c_type) (v : V.t) =
   | C_ptr, Pointer (Address a) -> a
   | C_ptr, Pointer (Memory m) -> lib.address m
   | ( ( C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
-      | C_bool | C_ptr | C_void | C_struct _ ),
+      | C_bool | C_ptr | C_void | C_struct _ | C_bytes ),
       _ ) ->
       V.wrong "a C value" v
 
@@ -203,7 +247,8 @@ let scalar (t : Ir.c_type) n : V.t =
   | C_double | C_float -> V.Float (Int64.float_of_bits n)
   | C_bool -> V.bool (n <> 0L)
   | C_ptr -> V.Pointer (Address n)
-  | C_void | C_struct _ -> Mori_diag.Ice.fail "C_calls.scalar: %s is no scalar" (C_abi.c_type t)
+  | C_void | C_struct _ | C_bytes ->
+      Mori_diag.Ice.fail "C_calls.scalar: %s is no scalar" (C_abi.c_type t)
 
 (* Writes [v], of type [t], to [slots] from slot [at], a struct field by field (D0118), and gives
    the slot after it. *)
@@ -213,6 +258,7 @@ let rec write lib (t : Ir.c_type) (v : V.t) slots at =
       List.fold_left2 (fun at (_, f) x -> write lib f x slots at) at s.fields (Array.to_list fields)
   | C_struct _, _ -> V.wrong "a C struct" v
   | C_void, _ -> at
+  | C_bytes, _ -> Mori_diag.Ice.fail "C_calls.write: a `var` Bytes is memory, not a slot"
   | ( ( C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
       | C_bool | C_ptr ),
       _ ) ->
@@ -232,18 +278,54 @@ let rec read (t : Ir.c_type) slots at =
       in
       (V.Record { type_name = s.struct_name; fields = Array.of_list fields }, at)
   | C_void -> (V.Unit, at)
+  | C_bytes -> Mori_diag.Ice.fail "C_calls.read: a `var` Bytes is memory, not a slot"
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
   | C_ptr ->
       (scalar t (Bytes.get_int64_ne slots (8 * at)), at + 1)
 
-(* The function that calls thunk [n] with arguments of C types [params], giving a value of
-   type [result]. *)
-let caller (lib : C_library.t) n params result args =
-  let input = Bytes.create (8 * List.fold_left (fun w t -> w + width t) 0 params) in
-  ignore (List.fold_left (fun (at, i) t -> (write lib t args.(i) input at, i + 1)) (0, 0) params);
-  let output = Bytes.make (8 * Int.max 1 (width result)) '\000' in
+(* The function that calls thunk [n] with arguments for [params], giving a value of type
+   [result], or with [var] parameters, a tuple of it and what C wrote to each (D0120). A [var]
+   Bytes is copied into memory C writes, which becomes the new value, as long as the old. *)
+let caller (lib : C_library.t) n (params : Ir.c_param list) result args =
+  let input =
+    Bytes.create (8 * List.fold_left (fun w (p : Ir.c_param) -> w + width p.param_type) 0 params)
+  in
+  let buffers =
+    snd
+      (List.fold_left_map
+         (fun at (i, (p : Ir.c_param)) ->
+           match p.param_type with
+           | C_bytes ->
+               let s = Prims_bytes.bytes args.(i) in
+               let memory = Prims_bytes.c_memory s in
+               Bytes.set_int64_ne input (8 * at) (lib.address memory);
+               (at + 1, Some (memory, String.length s))
+           | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
+           | C_bool | C_ptr | C_void | C_struct _ ->
+               (write lib p.param_type args.(i) input at, None))
+         0
+         (List.mapi (fun i p -> (i, p)) params))
+  in
+  let outputs = width result + List.fold_left (fun w p -> w + written p) 0 params in
+  let output = Bytes.make (8 * Int.max 1 outputs) '\000' in
   lib.call n input output;
-  fst (read result output 0)
+  let value, after = read result output 0 in
+  if not (List.exists (fun (p : Ir.c_param) -> p.var) params) then value
+  else
+    let wrote =
+      snd
+        (List.fold_left_map
+           (fun at ((p : Ir.c_param), buffer) ->
+             match (p.var, buffer) with
+             | true, Some (memory, length) ->
+                 (at, Some (V.Bytes (String.init length (Bigarray.Array1.get memory))))
+             | true, None ->
+                 let v, next = read p.param_type output at in
+                 (next, Some v)
+             | false, (Some _ | None) -> (at, None))
+           after (List.combine params buffers))
+    in
+    V.Tuple (Array.of_list (value :: List.filter_map Fun.id wrote))
 
 (* Pointer function [f] as a function the program calls, which calls thunk [n] (D0118). *)
 let pointer (lib : C_library.t) n (f : Ir.pointer_fn) =
@@ -257,7 +339,7 @@ let pointer (lib : C_library.t) n (f : Ir.pointer_fn) =
           lib.call n input output;
           let size = Int64.to_int (Bytes.get_int64_ne output 8) in
           V.Pointer (Memory (lib.adopt (Bytes.get_int64_ne output 0) size))
-    | Read t -> caller lib n [ C_ptr ] t
+    | Read t -> caller lib n [ { param_type = C_ptr; var = false } ] t
   in
   (f.pointer_fn, V.Native { name = f.pointer_fn.gname; arity = 1; fn })
 

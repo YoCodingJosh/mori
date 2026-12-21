@@ -29,23 +29,51 @@ let self_fix (ctx : Ctx.t) (f : fn_def) (name : name) =
 let fn_name_span (f : fn_def) =
   match f.fn_name with Fn_plain n | Fn_sigil n | Fn_in_type { name = n; _ } -> n
 
-let params (ctx : Ctx.t) frame (ps : param list) =
+(* A Mori function takes `var self` and no other `var` parameter (D0029); C writes a C
+   function's (D0120). The fix deletes the keyword, up to the name or label after it. *)
+let var_param (ctx : Ctx.t) (keyword : Span.t) ~(next : Span.t) =
+  Ctx.report ctx
+    (Diagnostic.error Codes.var_param keyword "only a C function takes a `var` parameter"
+       ~label:"a `var` parameter"
+       ~notes:
+         [
+           "a Mori function changes only `self`, as a `var self` method (D0029); C writes a `var` \
+            parameter of a function an `extern` block declares (D0120)";
+           "return the new value instead, and let the caller store it";
+         ]
+       ~fixes:
+         [
+           Diagnostic.fix "remove `var`"
+             [ Diagnostic.replace { keyword with stop = next.start } "" ];
+         ])
+
+let params (ctx : Ctx.t) ?(c = false) frame (ps : param list) =
   List.iter
     (fun (p : param) ->
       match p.param with
       | Self_param { var_ } ->
           ignore (Ctx.bind_value ctx frame ~span:p.span "self" (Local { var = var_ }))
-      | Param { name; annot; _ } ->
+      | Param { var_; label; name; annot } ->
+          (match var_ with
+          | Some keyword when not c ->
+              let next =
+                match label with
+                | Some (Label l) -> l.span
+                | Some (No_label s) -> s
+                | None -> name.span
+              in
+              var_param ctx keyword ~next
+          | Some _ | None -> ());
           Annot.type_expr ctx annot;
           ignore (Ctx.bind_value ctx frame ~span:name.span name.text (Local { var = false })))
     ps
 
 (** A function's type parameters and parameters enclose its body (D0061). [method_like] says whether
     it could take [self], for the fix when its body uses [self] without it. *)
-let fn_def (ctx : Ctx.t) ~method_like (f : fn_def) =
+let fn_def (ctx : Ctx.t) ?c ~method_like (f : fn_def) =
   let frame, inner = Ctx.push ctx in
   Annot.type_params inner frame f.type_params;
-  params inner frame f.params;
+  params inner ?c frame f.params;
   Option.iter (Annot.type_expr inner) f.result;
   let fix = if method_like then self_fix ctx f (fn_name_span f) else None in
   Option.iter (Walk.body { inner with self_site = Some { fix; reported = false } }) f.fn_body
@@ -245,11 +273,11 @@ let extension (ctx : Ctx.t) (i : item) (extended : type_expr) (members : member 
 
 (** {1 Items} *)
 
-let members (ctx : Ctx.t) ~method_like (ms : member list) =
+let members (ctx : Ctx.t) ?c ~method_like (ms : member list) =
   List.iter
     (fun (m : member) ->
       match m.member with
-      | M_fn f -> fn_def ctx ~method_like f
+      | M_fn f -> fn_def ctx ?c ~method_like f
       | M_handler h -> handler ctx h
       | M_state { annot; init; _ } ->
           Annot.type_expr ctx annot;
@@ -427,5 +455,5 @@ let item (ctx : Ctx.t) (i : item) =
             (Printf.sprintf "constant `%s` has no value" const_name.text)
             ~fix:(Some (i.span.stop, " = todo")));
       ()
-  | I_extern { functions; _ } -> members ctx ~method_like:false functions
+  | I_extern { functions; _ } -> members ctx ~c:true ~method_like:false functions
   | I_error -> ()

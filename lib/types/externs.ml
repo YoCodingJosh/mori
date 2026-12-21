@@ -105,13 +105,18 @@ let rec c_value (k : Known.t) t =
   | Error -> true
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ -> false
 
-let not_c (env : Env.t) (m : P.module_) span t ~what =
+let not_c (env : Env.t) (m : P.module_) ?(also = []) span t ~what =
   let k = env.known in
   let instead =
     match Ty.repr t with
     | Con (d, []) when Known.is d k.int ->
         [ "an `Int` becomes a C integer with `CLong.from(n)` or a sibling such as `CUInt.from(n)`" ]
-    | Con (d, []) when Known.is d k.bytes || Known.is d k.string ->
+    | Con (d, []) when Known.is d k.bytes ->
+        [
+          "C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives, and writes them \
+           through a `var` parameter (D0120)";
+        ]
+    | Con (d, []) when Known.is d k.string ->
         [ "C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives" ]
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
   in
@@ -122,7 +127,12 @@ let not_c (env : Env.t) (m : P.module_) span t ~what =
        ~notes:
          ("C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, \
            `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, \
-           D0119)" :: instead))
+           D0119)" :: (instead @ also)))
+
+let is_bytes (k : Known.t) t =
+  match Ty.repr t with
+  | Con (d, []) -> Known.is d k.bytes
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
 
 (* Checks one C function's parameters and result against its type, once Items has signed it.
    The type lists `self`'s too, as an [Error] Items gave it, so each parameter has one. *)
@@ -143,9 +153,26 @@ let signature (env : Env.t) (m : P.module_) (f : fn_def) =
                 (Diagnostic.error Codes.c_type p.span "a C function takes no `self`"
                    ~label:"not a C value"
                    ~notes:[ "an `extern` block declares plain functions (D0054)" ])
-          | Param { annot; _ } ->
-              if not (c_value k t) then not_c env m annot.span t ~what:"a parameter of type")
+          | Param { var_ = None; annot; _ } ->
+              if not (c_value k t) then not_c env m annot.span t ~what:"a parameter of type"
+          (* C writes a `var` parameter's memory: one C value, or a buffer's bytes (D0120). *)
+          | Param { var_ = Some _; annot; _ } ->
+              if not (c_value k t || is_bytes k t) then
+                not_c env m annot.span t ~what:"a `var` parameter of type"
+                  ~also:[ "a `var` parameter may also be `Bytes`, whose bytes C writes (D0120)" ])
         f.params param_types;
+      let vars =
+        List.map
+          (fun (p : param) ->
+            match p.param with
+            | Param { var_ = Some _; _ } -> true
+            | Param { var_ = None; _ } | Self_param _ -> false)
+          f.params
+      in
+      if List.mem true vars then
+        Option.iter
+          (fun (d : Def.t) -> Hashtbl.replace env.var_params d.id vars)
+          (Env.def_at env name.span);
       Option.iter
         (fun (annot : type_expr) ->
           if not (Ty.is_unit result_type || c_value k result_type) then

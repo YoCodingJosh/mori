@@ -286,6 +286,11 @@ let entries : entry list =
       pure "Bytes.show" (A1 (fun b -> str (Debug_text.bytes_literal (bytes b))));
       pure "Bytes.debug" (A1 (fun b -> str (Debug_text.bytes_literal (bytes b))));
       pure "Bytes.length()" (A1 (fun b -> int (String.length (bytes b))));
+      rt_at "Bytes.zeroed(_:)" (fun rt at ->
+          A1
+            (fun n ->
+              let n = allocation_count rt at ~limit:Sys.max_string_length ~bytes:1.0 (V.to_int n) in
+              V.Bytes (String.make n '\000')));
       pure "Bytes.take(_:)"
         (A2
            (fun b n ->

@@ -770,6 +770,18 @@ static inline void *mori_c_pointer(mv v) {
   return (void *)(intptr_t)mori_int_value(v);
 }
 
+
+/* A Bytes block C may write for a `var` parameter (D0120), from [b], which the wrapper owns: [b]
+   itself when that is the only reference, as reuse writes in place (D0096), and otherwise a
+   copy, releasing [b]. The call gives it back as what C wrote. */
+static inline mv mori_c_writable(mv b) {
+  if (mori_unique(b)) return b;
+  mori_string *s = (mori_string *)(uintptr_t)b;
+  mv copy = mori_bytes_new(s->data, s->len);
+  mori_drop(b);
+  return copy;
+}
+
 static inline mv mori_c_long(long n) {
   return sizeof(long) == 8 ? mori_int((int64_t)n) : mori_sized_new(MS_I32, (int64_t)n);
 }

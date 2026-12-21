@@ -172,7 +172,7 @@ const_item = "const" [ UPPER_IDENT "." ] LOWER_IDENT [ ":" type ] "=" expr ;
 extern_item = "extern" STRING [ "from" STRING ] "{" { { doc_comment } ( extern_fn | type_item ) } "}" ;
 extern_fn  = [ "blocking" ] "fn" LOWER_IDENT "(" [ params ] ")" [ "->" type ] [ "=" STRING ] ;
 params     = param { "," param } [ "," ] ;
-param      = [ "var" ] "self" | [ label ] LOWER_IDENT ":" type ;
+param      = [ "var" ] "self" | [ "var" ] [ label ] LOWER_IDENT ":" type ;
 label      = label_name | "_" ;
 label_name = LOWER_IDENT | KEYWORD ;
 type_params = "[" type_param { "," type_param } "]" ;
@@ -281,6 +281,11 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
   place, so `xs?.append(x)` is an error.
 - An assignment or a `var self` call computes the indexes in its place, then its value or
   arguments, and only then reads the place and stores into it (D0075).
+- A C function's parameter may be `var`, as `fn fill(var buf: Bytes, n: CSize)` is: C writes
+  the memory it points to, and the argument, a place, takes what C wrote when C returns
+  (D0120). The arguments are computed left to right, a `var` one by reading its place; then
+  the places take their values, left to right. Two `var` arguments of one call may not
+  overlap (E0118). A Mori function takes no `var` parameter but `self` (E0119).
 - `return` takes a value only if it starts on the same line. A postfix `if` on that line
   guards a jump (D0008). In `return if done`, the return has no value. To return the
   result of an `if`, write `return (if done { 1 } else { 0 })`. A whole match arm can be

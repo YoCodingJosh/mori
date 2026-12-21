@@ -16,9 +16,10 @@ let param ctx (p : param) =
   match p.param with
   | Self_param { var_ = false } -> text "self"
   | Self_param { var_ = true } -> text "var self"
-  | Param { label = l; name; annot } ->
+  | Param { var_; label = l; name; annot } ->
+      let var_ = match var_ with Some _ -> text "var " | None -> empty in
       let l = match l with Some l -> label l | None -> empty in
-      l ^^ Leaf.name name ^^ text ": " ^^ Ty.type_ ctx annot
+      var_ ^^ l ^^ Leaf.name name ^^ text ": " ^^ Ty.type_ ctx annot
 
 (** [(a: A, b: B)], opening at the first `(` from [offset]. A list too long for one line puts each
     parameter on its own line, with a trailing comma (grammar §4). *)

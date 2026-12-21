@@ -112,7 +112,7 @@ let duplicate_impl = { id = "E0081"; title = "type that implements a protocol tw
 let not_protocol = { id = "E0082"; title = "bound or `impl` that names something not a protocol" }
 let unknown_method = { id = "E0083"; title = "method the receiver's type does not have" }
 let unknown_receiver = { id = "E0084"; title = "method call on a value whose type is not known" }
-let not_place = { id = "E0085"; title = "`var self` method called on a value that is not a place" }
+let not_place = { id = "E0085"; title = "a `var` argument that is not a place" }
 let segment_kind = { id = "E0086"; title = "binary segment kind that does not exist" }
 let rest_not_last = { id = "E0087"; title = "`bytes` segment before the end of a pattern" }
 let sigil_rejected = { id = "E0088"; title = "sigil literal whose text the sigil rejects" }
@@ -179,6 +179,8 @@ let misplaced_blocking = { id = "E0114"; title = "`blocking` on a function C doe
 let c_symbol = { id = "E0115"; title = "a C symbol that is not a C identifier" }
 let run_c_build = { id = "E0116"; title = "C functions `mori run` could not compile or load" }
 let read_outside_unsafe = { id = "E0117"; title = "a read through a pointer outside `unsafe`" }
+let overlapping_var = { id = "E0118"; title = "two `var` arguments that overlap" }
+let var_param = { id = "E0119"; title = "a `var` parameter on a Mori function" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -310,6 +312,8 @@ let all =
     c_symbol;
     run_c_build;
     read_outside_unsafe;
+    overlapping_var;
+    var_param;
     plain_string_braces;
     unreachable_arm;
     catch_all;

@@ -10,6 +10,17 @@
 
 mv mori_p_bytes_length(mv b) { return mori_small((int64_t)mori_text_len(b)); }
 
+/* A buffer for C to fill (D0120). mori_string_alloc leaves the bytes as they were. */
+mv mori_p_bytes_zeroed(mv count, const char *site) {
+  int64_t n = mori_int_value(count);
+  if (n < 0) n = 0;
+  if ((uint64_t)n > PTRDIFF_MAX - sizeof(mori_string) - 1) mori_crash(site, "out of memory");
+  mv b = mori_string_alloc((size_t)n);
+  memset(MORI_STRING(b)->data, 0, (size_t)n);
+  MORI_BLOCK(b)->kind = MK_BYTES;
+  return b;
+}
+
 mv mori_p_bytes_take(mv b, mv count) {
   int64_t k = mori_int_value(count), n = (int64_t)mori_text_len(b);
   if (k >= n) {

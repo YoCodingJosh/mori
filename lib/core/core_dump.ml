@@ -104,6 +104,7 @@ let c_type (t : Ir.c_type) =
   | C_ptr -> "ptr"
   | C_void -> "void"
   | C_struct s -> "struct-" ^ s.struct_name
+  | C_bytes -> "bytes"
 
 (* A C function: its global, its library, whether it blocks, and its C signature. *)
 let extern (x : Ir.extern_fn) =
@@ -116,7 +117,12 @@ let extern (x : Ir.extern_fn) =
        @ (if x.blocking then [ atom "blocking" ] else [])
        @ [
            tagged "fn"
-             (List.map (fun t -> atom (c_type t)) x.c_params @ [ atom (c_type x.c_result) ]);
+             (List.map
+                (fun (p : c_param) ->
+                  if p.var then tagged "var" [ atom (c_type p.param_type) ]
+                  else atom (c_type p.param_type))
+                x.c_params
+             @ [ atom (c_type x.c_result) ]);
          ]))
   ^ "\n"
 

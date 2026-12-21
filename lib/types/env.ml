@@ -64,6 +64,9 @@ type t = {
   mutable literals : (Span.t * string * Ty.t) list;
       (** integer literals, checked against their type once the item is done (D0031) *)
   var_self : (int, unit) Hashtbl.t;  (** the methods that take [var self] (D0029), by id *)
+  var_params : (int, bool list) Hashtbl.t;
+      (** the C functions that take [var] parameters, by id, with which of their parameters are
+          (D0120) *)
   methods : (int * int, method_choice) Hashtbl.t;
       (** the method each call chose, by the file and offset of the method's name *)
   sends : (int * int, Proto.handler) Hashtbl.t;
@@ -111,6 +114,7 @@ let create prog =
     nodes = Hashtbl.create 4096;
     literals = [];
     var_self = Hashtbl.create 64;
+    var_params = Hashtbl.create 8;
     methods = Hashtbl.create 256;
     sends = Hashtbl.create 32;
     protos = Hashtbl.create 32;

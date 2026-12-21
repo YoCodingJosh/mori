@@ -509,7 +509,16 @@ let extern_fn (ctx : L.t) (d : Def.t) g library (f : Ast.fn_def) : Ir.extern_fn 
         c_name = d.name;
         symbol = (match f.c_symbol with Some (s, _) -> s | None -> d.name);
         library;
-        c_params = List.map (Lc_type.of_type ctx span) params;
+        c_params =
+          List.map2
+            (fun (p : param) t : Ir.c_param ->
+              let var =
+                match p.param with
+                | Param { var_; _ } -> Option.is_some var_
+                | Self_param _ -> false
+              in
+              { param_type = Lc_type.of_type ctx span t; var })
+            f.params params;
         c_result = Lc_type.of_type ctx span result;
         blocking = Option.is_some f.blocking;
         ext_span = span;
@@ -534,7 +543,7 @@ let rec drain (st : L.state) =
               st.pointer_fns <-
                 { pointer_fn = g; op = Copy_struct c; op_span = span } :: st.pointer_fns
           | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
-          | C_size | C_ptr | C_void ->
+          | C_size | C_ptr | C_void | C_bytes ->
               Ice.fail "Litems.drain: the C struct `%s` is no struct" s.name)
       | Some (Fn_src _ | Const_src _ | Actor_src _ | Actor_fn_src _) | None ->
           L.define st g (definition st d));

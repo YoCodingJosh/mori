@@ -339,3 +339,102 @@ Both tiers agree; `mori run` frees its copies as the collector finds them unused
   crash: read through a null pointer
     at ptrs.mori:29:19
   [101]
+
+A C function's `var` parameter is memory C writes, and the argument's place takes what it
+wrote when C returns (D0120): a C value or struct through a pointer, and a buffer's bytes,
+which `Bytes.zeroed` makes. Places are stored left to right, so two fields of one record
+both keep what C wrote, and a `blocking fn` may take them too. A copy of the buffer kept
+before the call does not change. A built program lets C write a buffer in place when
+nothing else holds it, so `same` sees one address each time round the loop. Both tiers
+agree, but for that address: `mori run` gives C a copy.
+
+  $ cat > fill.c <<'C'
+  > #include <stddef.h>
+  > #include <stdint.h>
+  > #include <string.h>
+  > 
+  > typedef struct { int x, y; } Pt;
+  > static uintptr_t last;
+  > 
+  > size_t fill(unsigned char *buf, size_t n) {
+  >   const char *s = "hello world";
+  >   size_t k = strlen(s) < n ? strlen(s) : n;
+  >   memcpy(buf, s, k);
+  >   return k;
+  > }
+  > void swap(int *a, int *b) { int t = *a; *a = *b; *b = t; }
+  > void move_pt(Pt *p, int by) { p->x += by; p->y -= by; }
+  > void bump(int *n) { (*n)++; }
+  > double halve(double *d) { *d /= 2; return *d * 10; }
+  > size_t slow_fill(unsigned char *buf, size_t n, int *calls) {
+  >   (*calls)++;
+  >   memset(buf, 'z', n);
+  >   return n;
+  > }
+  > int same(unsigned char *buf) {
+  >   int s = (uintptr_t)buf == last;
+  >   last = (uintptr_t)buf;
+  >   buf[0]++;
+  >   return s;
+  > }
+  > C
+  $ ${CC:-cc} -c fill.c -o fill.o && ar rcs libfill.a fill.o
+  $ ${CC:-cc} -shared -fPIC fill.c -o shared/libfill.so
+  $ cat > var.mori <<'MORI'
+  > extern "C" from "fill" {
+  >   type Pt = { x: CInt, y: CInt }
+  >   fn fill(var buf: Bytes, n: CSize) -> CSize
+  >   fn swap(var a: CInt, var b: CInt)
+  >   fn move_pt(var p: Pt, by: CInt)
+  >   fn bump(var n: CInt)
+  >   fn halve(var d: Float) -> Float
+  >   blocking fn slow_fill(var buf: Bytes, n: CSize, var calls: CInt) -> CSize
+  >   fn same(var buf: Bytes) -> CInt
+  > }
+  > 
+  > var buf = Bytes.zeroed(8)
+  > let kept = buf
+  > let n = unsafe { fill(buf, n: CSize.from(buf.length())) }
+  > print("#{buf.take(n.to_int()).to_list()} #{kept.to_list()}")
+  > var a = CInt.from(1)
+  > var b = CInt.from(2)
+  > unsafe { swap(a, b: b) }
+  > print("#{a.to_int()} #{b.to_int()}")
+  > var pt = Pt { x: CInt.from(10), y: CInt.from(20) }
+  > unsafe { move_pt(pt, by: CInt.from(3)) }
+  > unsafe { swap(pt.x, b: pt.y) }
+  > print("#{pt.x.to_int()} #{pt.y.to_int()}")
+  > var counts = [CInt.from(0), CInt.from(5)]
+  > unsafe { bump(counts[1]) }
+  > print("#{counts.map { it.to_int() }}")
+  > var d = 9.0
+  > let r = unsafe { halve(d) }
+  > print("#{d} #{r}")
+  > var big = Bytes.zeroed(3)
+  > var calls = CInt.from(0)
+  > let m = unsafe { slow_fill(big, n: CSize.from(3), calls: calls) }
+  > print("#{big.to_list()} #{m.to_int()} #{calls.to_int()}")
+  > var scratch = Bytes.zeroed(64)
+  > unsafe { same(scratch) }
+  > var hits = 0
+  > for _ in 0..<5 {
+  >   hits = hits + unsafe { same(scratch) }.to_int()
+  > }
+  > print("#{hits} #{scratch.to_list().get(0)}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks var.mori && ./var
+  [104, 101, 108, 108, 111, 32, 119, 111] [0, 0, 0, 0, 0, 0, 0, 0]
+  2 1
+  17 13
+  [0, 6]
+  4.5 45.0
+  [122, 122, 122] 3 1
+  5 Some(6)
+  $ CFLAGS=-Lshared mori run var.mori
+  [104, 101, 108, 108, 111, 32, 119, 111] [0, 0, 0, 0, 0, 0, 0, 0]
+  2 1
+  17 13
+  [0, 6]
+  4.5 45.0
+  [122, 122, 122] 3 1
+  0 Some(6)

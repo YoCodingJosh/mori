@@ -172,6 +172,10 @@ pub fn Bytes.is_empty(self) -> Bool {
   self.length() == 0
 }
 
+/// `count` zero bytes, as a buffer for C to fill through a `var` parameter (D0120). No bytes for
+/// a count below one.
+pub fn Bytes.zeroed(_ count: Int) -> Bytes
+
 /// The first `count` bytes.
 pub fn Bytes.take(self, _ count: Int) -> Bytes
 
