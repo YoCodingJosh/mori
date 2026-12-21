@@ -238,7 +238,8 @@ let fn_def ~pub (f : fn_def) =
     @ type_params f.type_params
     @ [ params f.params ]
     @ opt (fun t -> tagged "->" [ type_ t ]) f.result
-    @ opt (fun b -> tagged "body" (body b)) f.fn_body)
+    @ opt (fun b -> tagged "body" (body b)) f.fn_body
+    @ opt (fun (s, _) -> tagged "=" [ atom (S.quote s) ]) f.c_symbol)
 
 let docs (comments : Token.comment list) =
   match comments with

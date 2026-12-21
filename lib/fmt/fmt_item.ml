@@ -48,12 +48,15 @@ let fn_def ctx (f : fn_def) =
   let params = params ctx ~from:(fn_name_stop f.fn_name) f.params in
   let result = result ctx f.result in
   let body = match f.fn_body with Some b -> text " " ^^ E.broken_body ctx b | None -> empty in
+  let symbol =
+    match f.c_symbol with Some (_, span) -> text " = " ^^ text (Tr.slice ctx span) | None -> empty
+  in
   let head =
     (if f.comptime then text "comptime " else empty)
     ^^ (match f.blocking with Some _ -> text "blocking " | None -> empty)
     ^^ text "fn " ^^ name ^^ type_params
   in
-  signature head params result ^^ body
+  signature head params (result ^^ symbol) ^^ body
 
 (** {1 Members} *)
 

@@ -945,7 +945,7 @@ let c_function b (x : Mori_core.Ir.extern_fn) =
     (if x.blocking then ", run on the blocking pool, D0114" else "")
     (c_type x.c_result) symbol
     (list (fun (_, t) -> c_type t))
-    (c_string x.c_name);
+    (c_string x.symbol);
   if x.blocking then blocking_wrapper b x ~wrapper ~symbol params
   else begin
     let call =

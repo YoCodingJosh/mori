@@ -137,7 +137,8 @@ type c_type =
 
 type extern_fn = {
   ext : global;  (** what the program's calls name it by *)
-  c_name : string;  (** the C function's symbol: its Mori name (D0054) *)
+  c_name : string;  (** its Mori name, which names its wrapper and its errors *)
+  symbol : string;  (** the C symbol it binds: its Mori name unless [= "..."] gives one (D0119) *)
   library : string option;  (** the library `from` names, or [None] for C's own *)
   c_params : c_type list;
   c_result : c_type;

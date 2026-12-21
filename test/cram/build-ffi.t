@@ -147,3 +147,23 @@ refuses the call at its declaration, in the module that declares it.
     = note: build it with `mori build imported.mori`, then run the binary
   
   [1]
+
+A C function declared with `= "symbol"` binds that symbol under its Mori name (D0119), so
+a library's capitalized names, as raylib's are, can be called.
+
+  $ cat > symbols.mori <<'MORI'
+  > extern "C" {
+  >   fn absolute(n: CInt) -> CInt = "abs"
+  > }
+  > 
+  > extern "C" from "demo" {
+  >   fn halve(x: Float) -> Float = "half"
+  > }
+  > 
+  > unsafe { print("#{absolute(CInt.from(-7)).to_int()} #{halve(9.0)}") }
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks symbols.mori && ./symbols
+  7 4.5
+  $ mori build --emit-c symbols.mori | grep '__asm__' | sed 's/mori_c[0-9][0-9]*_/mori_cN_/g'
+  int mori_cN_absolute_symbol(int) __asm__(MORI_C_SYMBOL("abs"));
+  double mori_cN_halve_symbol(double) __asm__(MORI_C_SYMBOL("half"));

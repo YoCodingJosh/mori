@@ -106,6 +106,31 @@ let blocking p ~in_extern =
   end
   else Some span
 
+(* Whether [s] is a C identifier, which a symbol must be to be linked. *)
+let c_identifier s =
+  s <> ""
+  && (match s.[0] with 'a' .. 'z' | 'A' .. 'Z' | '_' -> true | _ -> false)
+  && String.for_all (function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false) s
+
+(* `= "InitWindow"` after a C function's signature names the symbol it binds (D0119). *)
+let c_symbol p =
+  if P.eat p Assign then
+    match C.plain_string p ~what:"a C symbol" with
+    | Some (text, span) when c_identifier text -> Some (text, span)
+    | Some (text, span) ->
+        P.report p
+          (Diagnostic.error Codes.c_symbol span
+             (Printf.sprintf "`%s` is not a C symbol" (String.escaped text))
+             ~label:"not a C identifier"
+             ~notes:
+               [
+                 "a C symbol is a letter or `_`, then letters, digits and `_`, as `\"InitWindow\"` \
+                  is (D0119)";
+               ]);
+        None
+    | None -> None
+  else None
+
 (* At `fn`. *)
 let fn_def ?blocking p ~comptime ~body:rule : fn_def option =
   ignore (P.advance p);
@@ -114,6 +139,9 @@ let fn_def ?blocking p ~comptime ~body:rule : fn_def option =
       let type_params = T.type_params p in
       let params = params p in
       let result = if P.eat p Arrow then Some (T.type_ p) else None in
+      let c_symbol =
+        match rule with Forbidden -> c_symbol p | Required | Optional | Built_in -> None
+      in
       let fn_body =
         match rule with
         | Required -> Some (E.body p)
@@ -127,7 +155,7 @@ let fn_def ?blocking p ~comptime ~body:rule : fn_def option =
             end
             else None
       in
-      { comptime; blocking; fn_name; type_params; params; result; fn_body })
+      { comptime; blocking; fn_name; type_params; params; result; fn_body; c_symbol })
     (fn_name p)
 
 (** {1 Members} *)

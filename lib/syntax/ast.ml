@@ -190,6 +190,9 @@ type fn_def = {
   result : type_expr option;
   fn_body : body option;
       (** [None] in a protocol's required method, an extern block or a built-in (D0057) *)
+  c_symbol : (string * Span.t) option;
+      (** [= "InitWindow"] after a function in an extern block: the C symbol it binds, when that
+          differs from its name (D0119) *)
 }
 
 type variant_field = { field_label : name option; field_type : type_expr; span : Span.t }

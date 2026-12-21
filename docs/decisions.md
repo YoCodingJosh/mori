@@ -2974,7 +2974,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     the pointer does, and C must only read through it.
   - `p.read()` copies the value a `Ptr[T]` points to into Mori, where `T` is a C type or
     such a struct, for a function that returns `const S *`. Reading through a pointer can
-    break any rule, so it needs `unsafe`, as D0054 foresaw; outside `unsafe` it is E0115.
+    break any rule, so it needs `unsafe`, as D0054 foresaw; outside `unsafe` it is E0116.
     A null pointer crashes with "read through a null pointer", and `p.is_null()`, which
     is safe, tests for one first.
   - Arrays inside a struct, unions, bitfields and packed structs have no declaration yet.
@@ -3001,7 +3001,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A function in an `extern` block may end with `=` and a string naming its C symbol:
     `fn init_window(width: CInt, height: CInt, title: Ptr[UInt8]) = "InitWindow"`. Mori
     code calls it by its Mori name, and the program links the symbol. Without `=`, the
-    symbol is the Mori name, as before. A string that is not a C identifier is E0116.
+    symbol is the Mori name, as before. A string that is not a C identifier is E0115.
   - `CFloat` is C's `float`. `CFloat.from(_ x: Float)` rounds to the nearest `float`, a
     number past its range becoming an infinity of the same sign, and `to_float()` gives
     the `Float` back exactly. Like the C integer types, it has no arithmetic and no

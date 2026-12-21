@@ -523,6 +523,7 @@ let extern_fn (ctx : L.t) (d : Def.t) g library (f : Ast.fn_def) : Ir.extern_fn 
       {
         ext = g;
         c_name = d.name;
+        symbol = (match f.c_symbol with Some (s, _) -> s | None -> d.name);
         library;
         c_params = List.map (c_type ctx span) params;
         c_result = c_type ctx span result;

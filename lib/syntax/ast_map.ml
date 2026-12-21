@@ -225,6 +225,7 @@ let fn_def m (f : fn_def) : fn_def =
     params = List.map (param m) f.params;
     result = Option.map (m.on_type m) f.result;
     fn_body = Option.map (body m) f.fn_body;
+    c_symbol = Option.map (fun (s, span) -> (s, m.span span)) f.c_symbol;
   }
 
 let member m (mem : member) : member =

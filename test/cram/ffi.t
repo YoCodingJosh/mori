@@ -231,6 +231,45 @@ elsewhere, as `from` does, and `mori fmt` keeps it.
   
   [1]
 
+A C function whose symbol is not a Mori function name, as raylib's capitalized ones are,
+names it after `=` (D0119). Mori code calls it by its Mori name. `mori fmt` keeps the
+symbol, and a string that is not a C identifier is E0115.
+
+  $ cat > symbol.mori <<'MORI'
+  > extern "C" {
+  >   fn absolute(n: CInt) -> CInt   =  "abs"
+  >   fn bump()="Bump"
+  > }
+  > MORI
+  $ mori fmt symbol.mori && cat symbol.mori
+  extern "C" {
+    fn absolute(n: CInt) -> CInt = "abs"
+    fn bump() = "Bump"
+  }
+  $ mori check symbol.mori
+  $ cat > bad-symbol.mori <<'MORI'
+  > extern "C" {
+  >   fn draw() = "Draw Text"
+  >   fn shout() = "#{x}"
+  > }
+  > MORI
+  $ mori check bad-symbol.mori
+  error[E0115]: `Draw Text` is not a C symbol
+   --> bad-symbol.mori:2:15
+    |
+  2 |   fn draw() = "Draw Text"
+    |               ^^^^^^^^^^^ not a C identifier
+    = note: a C symbol is a letter or `_`, then letters, digits and `_`, as `"InitWindow"` is (D0119)
+  
+  error[E0033]: a C symbol cannot interpolate
+   --> bad-symbol.mori:3:16
+    |
+  3 |   fn shout() = "#{x}"
+    |                ^^^^^^
+    = note: write `\#{` for a literal `#{`
+  
+  [1]
+
 The interpreter refuses each C function the code it runs would call, at its declaration:
 `mori run`, `mori test`, comptime code and `Mori.eval`, which rejects a plugin that calls C
 whatever it was granted. `mori check` runs nothing, so it has nothing to report.
