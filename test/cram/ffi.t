@@ -38,7 +38,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   2 |   fn strlen(s: String) -> Int
     |                ^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
     = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
   
   error[E0112]: a C function cannot take a result of type `Int`
@@ -46,7 +46,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   2 |   fn strlen(s: String) -> Int
     |                           ^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
     = note: an `Int` becomes a C integer with `CLong.from(n)` or a sibling such as `CUInt.from(n)`
   
   error[E0112]: a C function cannot take a parameter of type `Bytes`
@@ -54,7 +54,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                     ^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
     = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
   
   error[E0112]: a C function cannot take a result of type `List[Int]`
@@ -62,7 +62,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                               ^^^^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
   
   error[E0112]: a C function takes no `self`
    --> types.mori:5:11
@@ -273,6 +273,91 @@ symbol, and a string that is not a C identifier is E0115.
   3 |   fn shout() = "#{x}"
     |                ^^^^^^
     = note: write `\#{` for a literal `#{`
+  
+  [1]
+
+An `extern` block declares a C struct as a record type (D0118), which Mori code makes, reads
+and derives for as it does any record. `mori fmt` formats it where it is written. Its
+fields are C values; it takes no type parameters, is no variant type, and cannot hold
+itself, which would make it endless. Each is E0112. A struct may hold a pointer to its own
+type, and other structs.
+
+  $ cat > structs.mori <<'MORI'
+  > extern "C" from "raylib" {
+  >   /// A point, as raylib's `Vector2` is.
+  >   type Vector2 = {x: CFloat,   y: CFloat}
+  >   type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }   derive(Eq,Show)
+  >   type Node = { at: Vector2, next: Ptr[Node] }
+  >   fn draw_pixel(at: Vector2, color: Color) = "DrawPixelV"
+  > }
+  > 
+  > let red = Color { r: 230, g: 41, b: 55, a: 255 }
+  > print("#{red} #{{ ..red, a: 0 } == red}")
+  > MORI
+  $ mori fmt structs.mori && head -7 structs.mori
+  extern "C" from "raylib" {
+    /// A point, as raylib's `Vector2` is.
+    type Vector2 = { x: CFloat, y: CFloat }
+    type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 } derive(Eq, Show)
+    type Node = { at: Vector2, next: Ptr[Node] }
+    fn draw_pixel(at: Vector2, color: Color) = "DrawPixelV"
+  }
+  $ mori check structs.mori
+  $ cat > bad-structs.mori <<'MORI'
+  > extern "C" {
+  >   type Pair[T] = { a: T, b: T }
+  >   type Shape =
+  >     | Circle(radius: Float)
+  >   type Named = { name: String, size: CSize }
+  >   type Ring = { link: Link }
+  >   type Link = { ring: Ring }
+  > }
+  > MORI
+  $ mori check bad-structs.mori
+  error[E0112]: a C struct takes no type parameters
+   --> bad-structs.mori:2:13
+    |
+  2 |   type Pair[T] = { a: T, b: T }
+    |             ^ a type parameter
+    = note: C lays a struct out once, so its fields' types are fixed (D0118)
+  
+  error[E0112]: a C struct is a record of C fields
+   --> bad-structs.mori:3:8
+    |
+  3 |   type Shape =
+    |        ^^^^^ not a record
+    = note: an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` (D0118)
+  
+  error[E0112]: a C struct cannot hold a field of type `String`
+   --> bad-structs.mori:5:24
+    |
+  5 |   type Named = { name: String, size: CSize }
+    |                        ^^^^^^ not a C type
+    = note: a field takes what a C function does: the sized integers, `Float`, `Bool`, the C integer types, `CFloat`, `Ptr[T]` and other C structs (D0118)
+  
+  error[E0112]: the C struct `Ring` holds itself
+   --> bad-structs.mori:6:8
+    |
+  6 |   type Ring = { link: Link }
+    |        ^^^^ held by value through its fields
+    = note: C cannot lay out a struct that holds itself; hold a `Ptr` to it instead
+  
+  error[E0112]: the C struct `Link` holds itself
+   --> bad-structs.mori:7:8
+    |
+  7 |   type Link = { ring: Ring }
+    |        ^^^^ held by value through its fields
+    = note: C cannot lay out a struct that holds itself; hold a `Ptr` to it instead
+  
+  [1]
+  $ printf 'extern "C" {\n  opaque type Handle = CInt\n}\n' > opaque.mori
+  $ mori check opaque.mori
+  error[E0112]: a C struct is a record of C fields
+   --> opaque.mori:2:15
+    |
+  2 |   opaque type Handle = CInt
+    |               ^^^^^^ not a record
+    = note: an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` (D0118)
   
   [1]
 

@@ -31,11 +31,40 @@ let read_source prog path =
   | Some plugin when path = "std/script" -> Some (plugin.script, "stdlib/script.mori", true)
   | Some _ | None -> read_file prog path
 
+(* Each C struct an extern block declares becomes a type item of its own after the block,
+   marked as a C struct and public when the block is (D0109, D0118). So the passes that read
+   types see it as any record type; the block keeps its functions. *)
+let hoist_c_structs (file : Ast.file) =
+  let hoist = function
+    | Ast.Top_item ({ item = I_extern block; pub; _ } as i) ->
+        let structs, functions =
+          List.partition_map
+            (fun (m : Ast.member) ->
+              match m.member with
+              | M_type t ->
+                  Either.Left
+                    (Ast.Top_item
+                       {
+                         item = I_type { t with c_struct = true };
+                         span = m.span;
+                         id = m.id;
+                         docs = m.docs;
+                         pub;
+                       })
+              | M_fn _ | M_handler _ | M_state _ | M_error -> Right m)
+            block.functions
+        in
+        Ast.Top_item { i with item = I_extern { block with functions } } :: structs
+    | (Top_item _ | Top_stmt _) as top -> [ top ]
+  in
+  { file with top = List.concat_map hoist file.top }
+
 (* The new module's tables are empty until [Collect] fills them. With [examples], its doc
    examples join it as tests (D0040). *)
 let make prog ~path ~std ~examples src =
   let result = Parser.parse src in
   List.iter (P.report prog) (Parser.diagnostics result);
+  let result = { result with file = hoist_c_structs result.file } in
   let file =
     if not examples then result.file
     else

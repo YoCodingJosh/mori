@@ -14,29 +14,73 @@ module V = Value
 (** The symbol of the thunk of the program's [n]th C function. *)
 let thunk n = Printf.sprintf "mori_i%d" n
 
-(* The C value of slot [i], an argument of type [t]. A Float travels as its bits. *)
-let argument (t : Ir.c_type) i =
+(** How many slots a value of type [t] takes: one for each scalar, a struct's fields' in order
+    (D0118), and none for a void result. *)
+let rec width (t : Ir.c_type) =
   match t with
-  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size ->
-      Printf.sprintf "(%s)in[%d]" (C_abi.c_type t) i
-  | C_double -> Printf.sprintf "mori_i_double(in[%d])" i
-  | C_float -> Printf.sprintf "(float)mori_i_double(in[%d])" i
-  | C_bool -> Printf.sprintf "in[%d] != 0" i
-  | C_ptr -> Printf.sprintf "(void *)(intptr_t)in[%d]" i
-  | C_void -> Mori_diag.Ice.fail "C_calls.argument: a C function parameter of type void"
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr ->
+      1
+  | C_void -> 0
+  | C_struct s -> List.fold_left (fun n (_, f) -> n + width f) 0 s.fields
 
-(* The statement that makes the call [call], of type [t], and puts its value in the result slot.
-   An integer is extended to 64 bits as its type is signed or not, so the slot reads back as the
-   number C gave. *)
-let result (t : Ir.c_type) call =
+(* The C value of [slot], of the scalar type [t]. A Float travels as its bits. *)
+let scalar_in (t : Ir.c_type) slot =
   match t with
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size ->
-      Printf.sprintf "out[0] = (int64_t)%s;" call
-  | C_double -> Printf.sprintf "out[0] = mori_i_bits(%s);" call
-  | C_float -> Printf.sprintf "out[0] = mori_i_bits((double)%s);" call
-  | C_bool -> Printf.sprintf "out[0] = %s ? 1 : 0;" call
-  | C_ptr -> Printf.sprintf "out[0] = (int64_t)(intptr_t)%s;" call
-  | C_void -> call ^ ";"
+      Printf.sprintf "(%s)%s" (C_abi.c_type t) slot
+  | C_double -> Printf.sprintf "mori_i_double(%s)" slot
+  | C_float -> Printf.sprintf "(float)mori_i_double(%s)" slot
+  | C_bool -> Printf.sprintf "%s != 0" slot
+  | C_ptr -> Printf.sprintf "(void *)(intptr_t)%s" slot
+  | C_void | C_struct _ -> Mori_diag.Ice.fail "C_calls.scalar_in: %s is no scalar" (C_abi.c_type t)
+
+(* The slot of [value], of the scalar type [t]. An integer is extended to 64 bits as its type is
+   signed or not, so the slot reads back as the number C gave. *)
+let scalar_out (t : Ir.c_type) value =
+  match t with
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size ->
+      Printf.sprintf "(int64_t)%s" value
+  | C_double -> Printf.sprintf "mori_i_bits(%s)" value
+  | C_float -> Printf.sprintf "mori_i_bits((double)%s)" value
+  | C_bool -> Printf.sprintf "%s ? 1 : 0" value
+  | C_ptr -> Printf.sprintf "(int64_t)(intptr_t)%s" value
+  | C_void | C_struct _ -> Mori_diag.Ice.fail "C_calls.scalar_out: %s is no scalar" (C_abi.c_type t)
+
+(* The C value of type [t] whose slots start at [slots]. *)
+let value_in (t : Ir.c_type) slots =
+  match t with
+  | C_struct s -> Printf.sprintf "%s_in(%s)" (C_abi.struct_type s) slots
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr | C_void ->
+      scalar_in t (Printf.sprintf "(%s)[0]" slots)
+
+(* The statement that puts [value], of type [t], in the slots at [slots]. *)
+let value_out (t : Ir.c_type) value slots =
+  match t with
+  | C_struct s -> Printf.sprintf "%s_out(%s, %s);" (C_abi.struct_type s) value slots
+  | C_void -> value ^ ";"
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr ->
+      Printf.sprintf "(%s)[0] = %s;" slots (scalar_out t value)
+
+(* What reads struct [s] from slots and writes it to them, field by field. *)
+let struct_slots b (s : Ir.c_struct) =
+  let name = C_abi.struct_type s in
+  let offsets = snd (List.fold_left_map (fun o (_, t) -> (o + width t, o)) 0 s.fields) in
+  Printf.bprintf b "static %s %s_in(const int64_t *in) {\n  %s s;\n" name name name;
+  List.iteri
+    (fun i ((_, t), o) ->
+      Printf.bprintf b "  s.f%d = %s;\n" i (value_in t (Printf.sprintf "in + %d" o)))
+    (List.combine s.fields offsets);
+  Printf.bprintf b "  return s;\n}\n";
+  Printf.bprintf b "static void %s_out(%s s, int64_t *out) {\n" name name;
+  List.iteri
+    (fun i ((_, t), o) ->
+      Printf.bprintf b "  %s\n"
+        (value_out t (Printf.sprintf "s.f%d" i) (Printf.sprintf "out + %d" o)))
+    (List.combine s.fields offsets);
+  Printf.bprintf b "}\n"
 
 let prelude =
   "/* The thunks `mori run` calls C through (D0122), written for one program. */\n\n\
@@ -60,12 +104,20 @@ let prelude =
 let source (externs : Ir.extern_fn list) =
   let b = Buffer.create 4096 in
   Buffer.add_string b prelude;
+  List.iter
+    (fun s ->
+      Buffer.add_char b '\n';
+      Buffer.add_string b (C_abi.struct_declaration s);
+      struct_slots b s)
+    (C_abi.structs externs);
   List.iteri
     (fun n (x : Ir.extern_fn) ->
       let symbol = thunk n ^ "_symbol" in
+      let offsets = snd (List.fold_left_map (fun o t -> (o + width t, o)) 0 x.c_params) in
       let call =
         Printf.sprintf "%s(%s)" symbol
-          (String.concat ", " (List.mapi (fun i t -> argument t i) x.c_params))
+          (String.concat ", "
+             (List.map2 (fun t o -> value_in t (Printf.sprintf "in + %d" o)) x.c_params offsets))
       in
       Printf.bprintf b
         "\n\
@@ -78,17 +130,17 @@ let source (externs : Ir.extern_fn list) =
          }\n"
         x.c_name
         (C_abi.declaration ~name:symbol x)
-        (thunk n) (result x.c_result call))
+        (thunk n) (value_out x.c_result call "out"))
     externs;
   Buffer.contents b
 
 (** {1 Calls} *)
 
 (* How wide the platform's C type [name] is, as Prims_bytes makes its values. *)
-let width name = List.assoc name Prims_bytes.c_integers
+let platform name = List.assoc name Prims_bytes.c_integers
 let sized (s : Ir.sized option) n = match s with None -> V.int64 n | Some s -> V.Sized (s, n)
 
-(* The slot of [v], an argument of type [t]. *)
+(* The slot of [v], an argument of the scalar type [t]. *)
 let slot (lib : C_library.t) (t : Ir.c_type) (v : V.t) =
   match (t, v) with
   | (C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size), Sized (_, n) -> n
@@ -99,36 +151,72 @@ let slot (lib : C_library.t) (t : Ir.c_type) (v : V.t) =
   | C_ptr, Pointer (Address a) -> a
   | C_ptr, Pointer (Memory m) -> lib.address m
   | ( ( C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
-      | C_bool | C_ptr | C_void ),
+      | C_bool | C_ptr | C_void | C_struct _ ),
       _ ) ->
       V.wrong "a C value" v
 
-(* The Mori value of the result slot [n], of type [t], as a built program makes it (D0104). *)
-let value (t : Ir.c_type) n : V.t =
+(* The Mori value of [n], a result slot of the scalar type [t], as a built program makes it
+   (D0104). *)
+let scalar (t : Ir.c_type) n : V.t =
   match t with
   | C_sized s -> V.Sized (s, n)
   | C_int64 -> V.int64 n
-  | C_int -> sized (width "CInt") n
-  | C_uint -> sized (width "CUInt") n
-  | C_long -> sized (width "CLong") n
-  | C_ulong -> sized (width "CULong") n
-  | C_size -> sized (width "CSize") n
+  | C_int -> sized (platform "CInt") n
+  | C_uint -> sized (platform "CUInt") n
+  | C_long -> sized (platform "CLong") n
+  | C_ulong -> sized (platform "CULong") n
+  | C_size -> sized (platform "CSize") n
   | C_double | C_float -> V.Float (Int64.float_of_bits n)
   | C_bool -> V.bool (n <> 0L)
   | C_ptr -> V.Pointer (Address n)
-  | C_void -> V.Unit
+  | C_void | C_struct _ -> Mori_diag.Ice.fail "C_calls.scalar: %s is no scalar" (C_abi.c_type t)
+
+(* Writes [v], of type [t], to [slots] from slot [at], a struct field by field (D0118), and gives
+   the slot after it. *)
+let rec write lib (t : Ir.c_type) (v : V.t) slots at =
+  match (t, v) with
+  | C_struct s, Record { fields; _ } when Array.length fields = List.length s.fields ->
+      List.fold_left2 (fun at (_, f) x -> write lib f x slots at) at s.fields (Array.to_list fields)
+  | C_struct _, _ -> V.wrong "a C struct" v
+  | C_void, _ -> at
+  | ( ( C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float
+      | C_bool | C_ptr ),
+      _ ) ->
+      Bytes.set_int64_ne slots (8 * at) (slot lib t v);
+      at + 1
+
+(* The value of type [t] in [slots] from slot [at], and the slot after it. *)
+let rec read (t : Ir.c_type) slots at =
+  match t with
+  | C_struct s ->
+      let at, fields =
+        List.fold_left_map
+          (fun at (_, f) ->
+            let v, next = read f slots at in
+            (next, v))
+          at s.fields
+      in
+      (V.Record { type_name = s.struct_name; fields = Array.of_list fields }, at)
+  | C_void -> (V.Unit, at)
+  | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size | C_double | C_float | C_bool
+  | C_ptr ->
+      (scalar t (Bytes.get_int64_ne slots (8 * at)), at + 1)
 
 (** Each of [externs] as a function the program calls, which calls its thunk in [lib]. *)
 let functions (lib : C_library.t) (externs : Ir.extern_fn list) =
   List.mapi
     (fun n (x : Ir.extern_fn) ->
       let arity = List.length x.c_params in
+      let inputs = List.fold_left (fun w t -> w + width t) 0 x.c_params in
       let fn args =
-        let input = Bytes.create (8 * arity) in
-        List.iteri (fun i t -> Bytes.set_int64_ne input (8 * i) (slot lib t args.(i))) x.c_params;
-        let output = Bytes.make 8 '\000' in
+        let input = Bytes.create (8 * inputs) in
+        ignore
+          (List.fold_left
+             (fun (at, i) t -> (write lib t args.(i) input at, i + 1))
+             (0, 0) x.c_params);
+        let output = Bytes.make (8 * Int.max 1 (width x.c_result)) '\000' in
         lib.call n input output;
-        value x.c_result (Bytes.get_int64_ne output 0)
+        fst (read x.c_result output 0)
       in
       (x.ext, V.Native { name = x.c_name; arity; fn }))
     externs

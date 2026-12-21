@@ -15,7 +15,9 @@ let items (m : P.module_) = Items.items m
 let fns (members : member list) =
   List.filter_map
     (fun (mem : member) ->
-      match mem.member with M_fn f -> Some f | M_handler _ | M_state _ | M_error -> None)
+      match mem.member with
+      | M_fn f -> Some f
+      | M_handler _ | M_state _ | M_type _ | M_error -> None)
     members
 
 let add_impl (env : Env.t) (i : Proto.impl) =

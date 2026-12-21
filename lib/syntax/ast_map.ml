@@ -228,6 +228,47 @@ let fn_def m (f : fn_def) : fn_def =
     c_symbol = Option.map (fun (s, span) -> (s, m.span span)) f.c_symbol;
   }
 
+let type_body m = function
+  | Variants vs ->
+      Variants
+        (List.map
+           (fun (v : variant) ->
+             {
+               variant_name = name m v.variant_name;
+               fields =
+                 List.map
+                   (fun (f : variant_field) ->
+                     {
+                       field_label = Option.map (name m) f.field_label;
+                       field_type = m.on_type m f.field_type;
+                       span = m.span f.span;
+                     })
+                   v.fields;
+               span = m.span v.span;
+             })
+           vs)
+  | Record fs ->
+      Record
+        (List.map
+           (fun (f : record_field) ->
+             {
+               field_name = name m f.field_name;
+               field_type = m.on_type m f.field_type;
+               span = m.span f.span;
+             })
+           fs)
+  | Alias t -> Alias (m.on_type m t)
+  | Built_in -> Built_in
+
+let type_def m (t : type_def) : type_def =
+  {
+    t with
+    type_name = name m t.type_name;
+    type_params = List.map (type_param m) t.type_params;
+    type_body = type_body m t.type_body;
+    derives = List.map (name m) t.derives;
+  }
+
 let member m (mem : member) : member =
   let kind =
     match mem.member with
@@ -243,6 +284,7 @@ let member m (mem : member) : member =
     | M_state { state_name; annot; init } ->
         M_state
           { state_name = name m state_name; annot = m.on_type m annot; init = m.on_expr m init }
+    | M_type t -> M_type (type_def m t)
     | M_error -> M_error
   in
   { mem with member = kind; span = m.span mem.span; docs = []; pub = Option.map m.span mem.pub }

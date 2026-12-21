@@ -52,7 +52,8 @@ let literal (ctx : Ctx.t) (span : Span.t) text =
   in
   let def =
     P.def ctx.env.prog ctx.m "Match"
-      (Type { fields = Some (List.map fst fields); opaque = false; built_in = false })
+      (Type
+         { fields = Some (List.map fst fields); opaque = false; built_in = false; c_struct = false })
   in
   Hashtbl.replace ctx.env.decls def.id { def; params = []; body = Record fields };
   Ty.Con (k.regex, [ Known.con def ])

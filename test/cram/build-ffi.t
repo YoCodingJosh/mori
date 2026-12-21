@@ -148,7 +148,7 @@ function it calls.
   true 2.5
   $ CFLAGS=-Lshared mori run imported.mori
   true 2.5
-  $ CFLAGS= mori run imported.mori 2>&1 | sed -n '/^error/,$p'
+  $ CC=cc CFLAGS= mori run imported.mori 2>&1 | sed -n '/^error/,$p'
   error[E0116]: `mori run` could not make the C functions this program calls
    --> lib/demo.mori:4:6
     |
@@ -201,3 +201,65 @@ one as a `float`.
   $ CFLAGS=-Lshared mori run cfloat.mori
   0.10000000149011612 Infinity -Infinity 3.4028234663852886e+38
   0.15000000596046448
+
+C takes and returns an `extern` block's structs by value, nested ones too (D0118). Each
+struct is a C `typedef` of the fields' C types in their order, and a struct C returns is a
+new record, which derives as any record does. Both tiers agree.
+
+  $ cat > shapes.c <<'C'
+  > #include <stdint.h>
+  > 
+  > typedef struct { float x, y; } Vec2;
+  > typedef struct { uint8_t r, g, b, a; } Color;
+  > typedef struct { Vec2 at; float radius; Color color; int id; } Dot;
+  > 
+  > Vec2 vec_add(Vec2 a, Vec2 b) { return (Vec2){a.x + b.x, a.y + b.y}; }
+  > Color fade(Color c, float alpha) { c.a = (uint8_t)(c.a * alpha); return c; }
+  > Dot grow(Dot d, float by) { d.radius *= by; d.at.x += 1; d.id++; return d; }
+  > double area(Dot d) { return 3.0 * d.radius * d.radius; }
+  > C
+  $ ${CC:-cc} -c shapes.c -o shapes.o && ar rcs libshapes.a shapes.o
+  $ ${CC:-cc} -shared -fPIC shapes.c -o shared/libshapes.so
+  $ cat > structs.mori <<'MORI'
+  > extern "C" from "shapes" {
+  >   type Vec2 = { x: CFloat, y: CFloat }
+  >   type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 } derive(Eq, Show)
+  >   type Dot = { at: Vec2, radius: CFloat, color: Color, id: CInt }
+  >   fn vec_add(a: Vec2, b: Vec2) -> Vec2
+  >   fn fade(c: Color, alpha: CFloat) -> Color
+  >   fn grow(d: Dot, by: CFloat) -> Dot
+  >   fn area(d: Dot) -> Float
+  > }
+  > 
+  > fn v(_ x: Float, _ y: Float) -> Vec2 {
+  >   Vec2 { x: CFloat.from(x), y: CFloat.from(y) }
+  > }
+  > 
+  > let sum = unsafe { vec_add(v(1.5, 2.0), b: v(0.25, -4.0)) }
+  > print("#{sum.x.to_float()} #{sum.y.to_float()}")
+  > let red = Color { r: 230, g: 41, b: 55, a: 255 }
+  > let faded = unsafe { fade(red, alpha: CFloat.from(0.5)) }
+  > print("#{faded} #{faded == red} #{{ ..faded, a: 255 } == red}")
+  > let dot = Dot { at: v(3.0, 4.0), radius: CFloat.from(2.0), color: red, id: CInt.from(7) }
+  > let bigger = unsafe { grow(dot, by: CFloat.from(1.5)) }
+  > print("#{bigger.at.x.to_float()} #{bigger.radius.to_float()} #{bigger.color} #{bigger.id.to_int()}")
+  > print("#{unsafe { area(bigger) }} #{dot.radius.to_float()}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks structs.mori && ./structs
+  1.75 -2.0
+  Color { r: 230, g: 41, b: 55, a: 127 } false true
+  4.0 3.0 Color { r: 230, g: 41, b: 55, a: 255 } 8
+  27.0 2.0
+  $ CFLAGS=-Lshared mori run structs.mori
+  1.75 -2.0
+  Color { r: 230, g: 41, b: 55, a: 127 } false true
+  4.0 3.0 Color { r: 230, g: 41, b: 55, a: 255 } 8
+  27.0 2.0
+  $ mori build --emit-c structs.mori | sed -n '/`Color`/,/^}/p' | sed 's/mori_s[0-9]*/mori_sN/g'
+  /* `Color` (D0118). */
+  typedef struct {
+    uint8_t f0; /* r */
+    uint8_t f1; /* g */
+    uint8_t f2; /* b */
+    uint8_t f3; /* a */
+  } mori_sN;

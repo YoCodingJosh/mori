@@ -128,7 +128,8 @@ let extension prog (m : P.module_) (extended : type_expr) (members : member list
               match List.find_opt same m.extensions with
               | Some first -> duplicate prog first d
               | None -> m.extensions <- m.extensions @ [ d ])
-          | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error ->
+          | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ }
+          | M_handler _ | M_state _ | M_type _ | M_error ->
               ())
         members
   | T_option _ | T_unit | T_tuple _ | T_function _ | T_error -> ()
@@ -150,7 +151,7 @@ let item prog (m : P.module_) (i : item) : pending list =
       | Some first -> duplicate prog first d
       | None -> Hashtbl.replace m.sigils n.text d);
       []
-  | I_type { opaque; type_name; type_body; _ } ->
+  | I_type { opaque; type_name; type_body; c_struct; _ } ->
       let fields =
         match type_body with
         | Record fields ->
@@ -164,7 +165,8 @@ let item prog (m : P.module_) (i : item) : pending list =
       let built_in =
         match type_body with Built_in -> true | Variants _ | Record _ | Alias _ -> false
       in
-      add_type prog m (def ~site:type_name.span type_name.text (Type { fields; opaque; built_in }));
+      add_type prog m
+        (def ~site:type_name.span type_name.text (Type { fields; opaque; built_in; c_struct }));
       (match type_body with
       | Variants variants ->
           List.iter
@@ -206,7 +208,9 @@ let item prog (m : P.module_) (i : item) : pending list =
           match member.member with
           | M_fn ({ fn_name = Fn_plain n; _ } as f) ->
               add_to prog m.values (def ~site:n.span n.text (fn_kind f ~owner:None ~extern:true))
-          | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error ->
+          (* The loader hoisted the block's C structs to types of their own (Load). *)
+          | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ }
+          | M_handler _ | M_state _ | M_type _ | M_error ->
               ())
         functions;
       []

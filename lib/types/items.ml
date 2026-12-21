@@ -95,7 +95,7 @@ let declarations (env : Env.t) (m : P.module_) =
   List.iter
     (fun (i : item) ->
       match i.item with
-      | I_type { opaque; type_name; type_params; type_body; derives = _ } ->
+      | I_type { opaque; type_name; type_params; type_body; derives = _; c_struct = _ } ->
           declare env m ~opaque ~type_name ~type_params ~type_body
       | I_fn _ | I_protocol _ | I_impl _ | I_derive _ | I_extend _ | I_actor _ | I_test _
       | I_const _ | I_extern _ | I_error ->
@@ -174,7 +174,7 @@ let mono_at (env : Env.t) (span : Mori_diag.Span.t) t =
 let member_fns (ms : member list) =
   List.filter_map
     (fun (m : member) ->
-      match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_error -> None)
+      match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_type _ | M_error -> None)
     ms
 
 (** A handler's parameters and result, as a [Ref] sends to it; no [->] returns [()] (D0062). *)
@@ -203,7 +203,7 @@ let handler_of (env : Env.t) ~owner (h : handler) : Proto.handler =
 let member_handlers (ms : member list) =
   List.filter_map
     (fun (m : member) ->
-      match m.member with M_handler h -> Some h | M_fn _ | M_state _ | M_error -> None)
+      match m.member with M_handler h -> Some h | M_fn _ | M_state _ | M_type _ | M_error -> None)
     ms
 
 (* An actor's header, handlers and [State], the record of its fields (D0041, D0053). *)
@@ -234,7 +234,7 @@ let actor_signature (env : Env.t) (a : Def.t) ~header (members : member list) =
               (fun (d : Def.t) -> Hashtbl.replace env.actor_fns d.id a)
               (Env.def_at env (fn_name f).span);
             None
-        | M_handler _ | M_error -> None)
+        | M_handler _ | M_type _ | M_error -> None)
       members
   in
   Option.iter
@@ -321,7 +321,7 @@ let member_bodies (ctx : Ctx.t) ~self (ms : member list) =
     (fun (mem : member) ->
       match mem.member with
       | M_fn f -> fn_body ctx f (fn_type ctx.env ~self f)
-      | M_handler _ | M_state _ | M_error -> ())
+      | M_handler _ | M_state _ | M_type _ | M_error -> ())
     ms
 
 let actor_bodies (ctx : Ctx.t) (ms : member list) =
@@ -353,7 +353,7 @@ let actor_bodies (ctx : Ctx.t) (ms : member list) =
               bind_params ctx h.params params;
               check_body ctx b ~result
           | None -> ())
-      | M_error -> ())
+      | M_type _ | M_error -> ())
     ms
 
 let bodies (env : Env.t) (m : P.module_) =

@@ -157,7 +157,7 @@ let relabel (actor : item) (h : Proto.handler) =
           (fun (mem : member) ->
             match mem.member with
             | M_handler d when d.handler_name.span = h.site -> Some d.params
-            | M_handler _ | M_fn _ | M_state _ | M_error -> None)
+            | M_handler _ | M_fn _ | M_state _ | M_type _ | M_error -> None)
           members
     | I_fn _ | I_type _ | I_protocol _ | I_impl _ | I_derive _ | I_extend _ | I_test _ | I_const _
     | I_extern _ | I_error ->

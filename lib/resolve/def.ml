@@ -35,6 +35,7 @@ and type_info = {
   fields : t list option;  (** a record's fields, in order; [None] for any other type *)
   opaque : bool;
   built_in : bool;  (** declared in the standard library with no [=] (D0057) *)
+  c_struct : bool;  (** declared in an extern block, so also a C struct's layout (D0118) *)
 }
 
 and fn_info = {

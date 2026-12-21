@@ -208,6 +208,17 @@ type type_body =
   | Alias of type_expr  (** only with [opaque] (D0023) *)
   | Built_in  (** [type Int] with no [=], allowed only in the standard library (D0057) *)
 
+type type_def = {
+  opaque : bool;
+  type_name : name;
+  type_params : type_param list;
+  type_body : type_body;
+  derives : name list;
+  c_struct : bool;
+      (** declared in an extern block, so it is also a C struct's layout (D0118). The resolver's
+          loader hoists each such member to a top-level type with this set. *)
+}
+
 type handler = {
   handler_name : name;
   params : param list;
@@ -229,6 +240,7 @@ and member_kind =
   | M_fn of fn_def
   | M_handler of handler
   | M_state of { state_name : name; annot : type_expr; init : expr }
+  | M_type of type_def  (** a C struct in an extern block (D0118) *)
   | M_error
 
 type item = {
@@ -241,13 +253,7 @@ type item = {
 
 and item_kind =
   | I_fn of fn_def
-  | I_type of {
-      opaque : bool;
-      type_name : name;
-      type_params : type_param list;
-      type_body : type_body;
-      derives : name list;
-    }
+  | I_type of type_def
   | I_protocol of { protocol_name : name; type_params : type_param list; members : member list }
   | I_impl of { protocol : type_expr; target : type_expr; members : member list }
   | I_derive of { derived : name; target : name; members : member list }  (** [derive Row for T] *)

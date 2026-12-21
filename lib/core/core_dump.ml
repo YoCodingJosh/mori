@@ -103,6 +103,7 @@ let c_type (t : Ir.c_type) =
   | C_size -> "size_t"
   | C_ptr -> "ptr"
   | C_void -> "void"
+  | C_struct s -> "struct-" ^ s.struct_name
 
 (* A C function: its global, its library, whether it blocks, and its C signature. *)
 let extern (x : Ir.extern_fn) =

@@ -71,11 +71,20 @@ let called (ctx : Ctx.t) span ~(whole : Span.t option) =
 
 (** {1 Signatures} *)
 
-(* Whether C can take a value of type [t]: a sized integer, a C integer type, `Float`, `Bool`, or a
-   pointer to one of those or to another pointer. An [Error] was reported where it was made. *)
+(** Whether [d] is a C struct, a record an extern block declares (D0118). *)
+let is_struct (d : Def.t) =
+  match d.kind with
+  | Type { c_struct; _ } -> c_struct
+  | Module _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil | Local _
+  | Field ->
+      false
+
+(* Whether C can take a value of type [t]: a sized integer, a C integer type, `Float`, `Bool`,
+   `CFloat`, a C struct, or a pointer to one of those or to another pointer. An [Error] was
+   reported where it was made. *)
 let rec c_value (k : Known.t) t =
   match Ty.repr t with
-  | Con (d, []) -> List.exists (Known.is d) k.c_scalars
+  | Con (d, []) -> List.exists (Known.is d) k.c_scalars || is_struct d
   | Con (d, [ pointee ]) when Known.is d k.ptr -> c_value k pointee
   | Error -> true
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ -> false
@@ -96,7 +105,8 @@ let not_c (env : Env.t) (m : P.module_) span t ~what =
        ~label:"not a C type"
        ~notes:
          ("C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, \
-           `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)" :: instead))
+           `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, \
+           D0119)" :: instead))
 
 (* Checks one C function's parameters and result against its type, once Items has signed it.
    The type lists `self`'s too, as an [Error] Items gave it, so each parameter has one. *)
@@ -139,9 +149,90 @@ let signatures (env : Env.t) (m : P.module_) =
                 (fun (member : member) ->
                   match member.member with
                   | M_fn f -> signature env m f
-                  | M_handler _ | M_state _ | M_error -> ())
+                  | M_handler _ | M_state _ | M_type _ | M_error -> ())
                 functions
           | I_fn _ | I_type _ | I_impl _ | I_derive _ | I_extend _ | I_protocol _ | I_actor _
+          | I_test _ | I_const _ | I_error ->
+              ()))
+    m.file.top
+
+(** {1 Structs} *)
+
+(* The structs [d]'s fields hold by value, with the span of each field's type. *)
+let held (env : Env.t) (d : Def.t) =
+  match Hashtbl.find_opt env.decls d.id with
+  | Some { body = Record fields; _ } ->
+      List.filter_map
+        (fun ((f : Def.t), t) ->
+          match Ty.repr t with
+          | Con (s, []) when is_struct s -> Some (s, f)
+          | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None)
+        fields
+  | Some { body = Variants _ | Opaque _ | Built_in | Other; _ } | None -> []
+
+(* Whether the struct [start] holds itself by value, through any chain of fields, which C could
+   not lay out. *)
+let holds_itself env (start : Def.t) =
+  let rec visit seen (d : Def.t) =
+    List.exists
+      (fun ((s : Def.t), _) ->
+        s.id = start.id || ((not (List.mem s.id seen)) && visit (s.id :: seen) s))
+      (held env d)
+  in
+  visit [ start.id ] start
+
+let struct_error (env : Env.t) span message ~label ~notes =
+  Env.report env (Diagnostic.error Codes.c_type span message ~label ~notes)
+
+(* Checks that the C struct [t], declared at [d], is a record of C values that does not hold
+   itself (D0118). *)
+let c_struct (env : Env.t) (m : P.module_) (t : type_def) (d : Def.t) =
+  let k = env.known in
+  match (t.type_params, t.type_body, Hashtbl.find_opt env.decls d.id) with
+  | first :: _, Record _, _ ->
+      struct_error env first.span "a C struct takes no type parameters" ~label:"a type parameter"
+        ~notes:[ "C lays a struct out once, so its fields' types are fixed (D0118)" ]
+  | [], Record fields, Some { body = Record typed; _ } when List.length fields = List.length typed
+    ->
+      List.iter2
+        (fun (f : record_field) (_, ty) ->
+          if not (c_value k ty) then
+            Env.report env
+              (Diagnostic.error Codes.c_type f.field_type.span
+                 (Printf.sprintf "a C struct cannot hold a field of type %s"
+                    (Ty_print.quoted ~here:m.path ty))
+                 ~label:"not a C type"
+                 ~notes:
+                   [
+                     "a field takes what a C function does: the sized integers, `Float`, `Bool`, \
+                      the C integer types, `CFloat`, `Ptr[T]` and other C structs (D0118)";
+                   ]))
+        fields typed;
+      if holds_itself env d then
+        struct_error env t.type_name.span
+          (Printf.sprintf "the C struct `%s` holds itself" t.type_name.text)
+          ~label:"held by value through its fields"
+          ~notes:[ "C cannot lay out a struct that holds itself; hold a `Ptr` to it instead" ]
+  | [], Record _, (Some _ | None) -> ()
+  | _, (Variants _ | Alias _ | Built_in), _ ->
+      struct_error env t.type_name.span "a C struct is a record of C fields" ~label:"not a record"
+        ~notes:
+          [
+            "an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, \
+             a: UInt8 }` (D0118)";
+          ]
+
+(** Checks the C structs [m]'s `extern` blocks declare, which the loader made items (D0118). *)
+let structs (env : Env.t) (m : P.module_) =
+  List.iter
+    (function
+      | Top_stmt _ -> ()
+      | Top_item (i : item) -> (
+          match i.item with
+          | I_type ({ c_struct = true; _ } as t) ->
+              Option.iter (c_struct env m t) (Env.def_at env t.type_name.span)
+          | I_type { c_struct = false; _ }
+          | I_fn _ | I_extern _ | I_impl _ | I_derive _ | I_extend _ | I_protocol _ | I_actor _
           | I_test _ | I_const _ | I_error ->
               ()))
     m.file.top

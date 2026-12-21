@@ -2,9 +2,13 @@
    thunks `mori run` compiles (D0122). The interpreter and the native backend never import
    each other, so what they share lives here, beside the Core that names the C types. *)
 
+(** The C name of the struct [s] declares (D0118). *)
+let struct_type (s : Ir.c_struct) = Printf.sprintf "mori_s%d" s.struct_id
+
 (** How C writes [t] (D0054). *)
 let c_type (t : Ir.c_type) =
   match t with
+  | C_struct s -> struct_type s
   | C_sized I8 -> "int8_t"
   | C_sized I16 -> "int16_t"
   | C_sized I32 -> "int32_t"
@@ -64,3 +68,33 @@ let libraries (externs : Ir.extern_fn list) =
       | Some l when not (List.mem l seen) -> seen @ [ l ]
       | Some _ | None -> seen)
     [] externs
+
+(** {1 Structs} *)
+
+(** The structs [externs] pass, and those the structs hold, each once, every struct after those it
+    holds, so C declares each before its use. *)
+let structs (externs : Ir.extern_fn list) =
+  let seen = Hashtbl.create 8 in
+  let order = ref [] in
+  let rec visit (t : Ir.c_type) =
+    match t with
+    | C_struct s when not (Hashtbl.mem seen s.struct_id) ->
+        Hashtbl.replace seen s.struct_id ();
+        List.iter (fun (_, f) -> visit f) s.fields;
+        order := s :: !order
+    | C_struct _ | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long
+    | C_ulong | C_size | C_ptr | C_void ->
+        ()
+  in
+  List.iter (fun (x : Ir.extern_fn) -> List.iter visit (x.c_result :: x.c_params)) externs;
+  List.rev !order
+
+(** The C declaration of [s]. Its fields are numbered rather than named, since a Mori field may be
+    named as a C keyword is; C lays a struct out by its fields' types and order alone. *)
+let struct_declaration (s : Ir.c_struct) =
+  Printf.sprintf "/* `%s` (D0118). */\ntypedef struct {\n%s} %s;\n" s.struct_name
+    (String.concat ""
+       (List.mapi
+          (fun i (name, t) -> Printf.sprintf "  %s f%d; /* %s */\n" (c_type t) i name)
+          s.fields))
+    (struct_type s)

@@ -169,7 +169,7 @@ item       = { doc_comment } [ "pub" ]
 fn_item    = [ "comptime" ] "fn" fn_name [ type_params ] "(" [ params ] ")" [ "->" type ] body ;
 fn_name    = LOWER_IDENT | UPPER_IDENT "." LOWER_IDENT | "~" LOWER_IDENT ;
 const_item = "const" [ UPPER_IDENT "." ] LOWER_IDENT [ ":" type ] "=" expr ;
-extern_item = "extern" STRING [ "from" STRING ] "{" { { doc_comment } extern_fn } "}" ;
+extern_item = "extern" STRING [ "from" STRING ] "{" { { doc_comment } ( extern_fn | type_item ) } "}" ;
 extern_fn  = [ "blocking" ] "fn" LOWER_IDENT "(" [ params ] ")" [ "->" type ] [ "=" STRING ] ;
 params     = param { "," param } [ "," ] ;
 param      = [ "var" ] "self" | [ label ] LOWER_IDENT ":" type ;
@@ -220,6 +220,10 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 - `= "InitWindow"` after a function in an `extern` block names the C symbol it binds, when
   that differs from its Mori name, as a capitalized C name must (D0119). The string is a
   C identifier, or E0115.
+- A `type` in an `extern` block declares a C struct: a record type of C fields, which C
+  takes and gives by value (D0118). It is an item of the module like any type, public when
+  the block is. It is a record with no type parameters that does not hold itself, or E0112;
+  the parser takes any `type_item` there so the checker can say so.
 - A parameter list too long for one line puts each parameter on its own line, with a
   trailing comma, as bank-transfer's `transfer` does.
 - `opaque type T = R` declares a one-constructor type whose constructor is visible only in

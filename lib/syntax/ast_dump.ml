@@ -246,24 +246,6 @@ let docs (comments : Token.comment list) =
   | [] -> []
   | cs -> [ tagged "doc" (List.map (fun (c : Token.comment) -> atom (S.quote c.text)) cs) ]
 
-let member (m : member) =
-  let shape =
-    match m.member with
-    | M_fn f -> fn_def ~pub:m.pub f
-    | M_handler { handler_name; params = ps; result; body = b } ->
-        tagged "on"
-          (pub_flag m.pub
-          @ [ name handler_name; params ps ]
-          @ opt (fun t -> tagged "->" [ type_ t ]) result
-          @ opt (fun b -> tagged "body" (body b)) b)
-    | M_state { state_name; annot; init } ->
-        tagged "state" (pub_flag m.pub @ [ name state_name; type_ annot; expr init ])
-    | M_error -> error
-  in
-  docs m.docs @ [ shape ]
-
-let members ms = List.concat_map member ms
-
 let variant (v : variant) =
   match v.fields with
   | [] -> name v.variant_name
@@ -287,19 +269,41 @@ let type_body = function
   | Alias t -> tagged "alias" [ type_ t ]
   | Built_in -> atom "built-in"
 
+let type_def ~pub { opaque; type_name; type_params = tps; type_body = b; derives; c_struct } =
+  tagged "type"
+    (pub_flag pub
+    @ (if opaque then [ atom "opaque" ] else [])
+    @ (if c_struct then [ atom "c-struct" ] else [])
+    @ [ name type_name ]
+    @ type_params tps
+    @ [ type_body b ]
+    @ match derives with [] -> [] | ds -> [ tagged "derive" (names ds) ])
+
+let member (m : member) =
+  let shape =
+    match m.member with
+    | M_fn f -> fn_def ~pub:m.pub f
+    | M_handler { handler_name; params = ps; result; body = b } ->
+        tagged "on"
+          (pub_flag m.pub
+          @ [ name handler_name; params ps ]
+          @ opt (fun t -> tagged "->" [ type_ t ]) result
+          @ opt (fun b -> tagged "body" (body b)) b)
+    | M_state { state_name; annot; init } ->
+        tagged "state" (pub_flag m.pub @ [ name state_name; type_ annot; expr init ])
+    | M_type t -> type_def ~pub:m.pub t
+    | M_error -> error
+  in
+  docs m.docs @ [ shape ]
+
+let members ms = List.concat_map member ms
+
 let item (i : item) =
   let pub = pub_flag i.pub in
   let shape =
     match i.item with
     | I_fn f -> fn_def ~pub:i.pub f
-    | I_type { opaque; type_name; type_params = tps; type_body = b; derives } ->
-        tagged "type"
-          (pub
-          @ (if opaque then [ atom "opaque" ] else [])
-          @ [ name type_name ]
-          @ type_params tps
-          @ [ type_body b ]
-          @ match derives with [] -> [] | ds -> [ tagged "derive" (names ds) ])
+    | I_type t -> type_def ~pub:i.pub t
     | I_protocol { protocol_name; type_params = tps; members = ms } ->
         tagged "protocol" (pub @ [ name protocol_name ] @ type_params tps @ members ms)
     | I_impl { protocol; target; members = ms } ->

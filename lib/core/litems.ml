@@ -24,7 +24,7 @@ let fn_name (f : fn_def) =
 let member_fns (ms : member list) =
   List.filter_map
     (fun (m : member) ->
-      match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_error -> None)
+      match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_type _ | M_error -> None)
     ms
 
 (* Indexes the code of every function and constant that has a definition. *)
@@ -155,7 +155,7 @@ let state_fields (code : L.actor_code) =
     (fun (m : member) ->
       match m.member with
       | M_state { state_name; init; annot = _ } -> Some (state_name, init)
-      | M_fn _ | M_handler _ | M_error -> None)
+      | M_fn _ | M_handler _ | M_type _ | M_error -> None)
     code.members
 
 let state_type (st : L.state) (code : L.actor_code) =
@@ -275,7 +275,7 @@ let sendable (code : L.actor_code) =
     (fun (mem : member) ->
       match mem.member with
       | M_handler h when h.handler_name.text <> "upgrade" -> Some h
-      | M_handler _ | M_fn _ | M_state _ | M_error -> None)
+      | M_handler _ | M_fn _ | M_state _ | M_type _ | M_error -> None)
     code.members
 
 (* A handler's message: its name and labels, as a send names it: [set(_:to:)]. *)
@@ -489,10 +489,21 @@ let dictionary (st : L.state) (key : L.impl_key) (g : Ir.global) =
 
 (* How a C function takes or gives a value of type [t], which the checker found C has
    (Externs). The C types are the prelude's, so their names say which they are. *)
-let c_type (ctx : L.t) span t : Ir.c_type =
+let rec c_type (ctx : L.t) span t : Ir.c_type =
   let k = ctx.st.env.known in
   match Ty.repr t with
   | Tuple [] -> C_void
+  | Con (d, []) when Mori_types.Externs.is_struct d -> (
+      match Hashtbl.find_opt ctx.st.env.decls d.id with
+      | Some { body = Record fields; _ } ->
+          C_struct
+            {
+              struct_id = d.id;
+              struct_name = d.name;
+              fields = List.map (fun ((f : Def.t), t) -> (f.name, c_type ctx span t)) fields;
+            }
+      | Some { body = Variants _ | Opaque _ | Built_in | Other; _ } | None ->
+          Ice.fail "Litems.c_type: the C struct `%s` is not a record" d.name)
   | Con (d, [ _ ]) when Mori_types.Known.is d k.ptr -> C_ptr
   | Con (d, []) when List.exists (Mori_types.Known.is d) k.c_scalars -> (
       match d.name with

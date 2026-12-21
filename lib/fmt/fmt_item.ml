@@ -58,33 +58,6 @@ let fn_def ctx (f : fn_def) =
   in
   signature head params (result ^^ symbol) ^^ body
 
-(** {1 Members} *)
-
-let member ctx (m : member) =
-  let pub = match m.pub with Some _ -> text "pub " | None -> empty in
-  let doc =
-    match m.member with
-    | M_fn f -> fn_def ctx f
-    | M_handler { handler_name; params = ps; result = r; body } ->
-        let ps = params ctx ~from:handler_name.span.stop ps in
-        let r = result ctx r in
-        let body = match body with Some b -> text " " ^^ E.broken_body ctx b | None -> empty in
-        signature (text "on " ^^ Leaf.name handler_name) ps r ^^ body
-    | M_state { state_name; annot; init } ->
-        let annot = Ty.type_ ctx annot in
-        let init = E.expr ctx init in
-        text "state " ^^ Leaf.name state_name ^^ text ": " ^^ annot ^^ text " = " ^^ init
-    | M_error -> Leaf.ice "Fmt_item.member: a member with a syntax error"
-  in
-  pub ^^ doc
-
-(* The braces of a protocol, impl, derive, extension, actor or extern block, which
-   close at [stop]. *)
-let members ctx ~stop ms =
-  L.broken_braces
-    (L.sequence ctx ~stop
-       (List.map (fun (m : member) -> L.item m.span (fun () -> member ctx m)) ms))
-
 (** {1 Types} *)
 
 let variant_field ctx (f : variant_field) =
@@ -113,12 +86,13 @@ let derives ctx (names : name list) =
            ~stop:(Tr.closer_from ctx last.span.stop)
            (List.map (fun (n : name) -> L.item n.span (fun () -> Leaf.name n)) names)
 
-(* Where the `derive` after a type body starts, or where the item ends. *)
-let derive_start ctx (item : item) ~after = function
-  | [] -> item.span.stop
+(* Where the `derive` after a type body starts, or [stop], where the type ends. *)
+let derive_start ctx ~stop ~after = function
+  | [] -> stop
   | _ :: _ -> (Tr.find_from ctx after (Keyword Derive)).span.start
 
-let type_item ctx (item : item) ~opaque ~type_name ~type_params ~type_body ~derives:ds =
+(* A type that ends at [stop]: an item, or a C struct in an extern block (D0118). *)
+let type_def ctx ~stop { opaque; type_name; type_params; type_body; derives = ds; c_struct = _ } =
   let head =
     let tps = Ty.type_params ctx type_params in
     (if opaque then text "opaque " else empty) ^^ text "type " ^^ Leaf.name type_name ^^ tps
@@ -127,7 +101,7 @@ let type_item ctx (item : item) ~opaque ~type_name ~type_params ~type_body ~deri
   | Variants vs ->
       (* One variant per line, and a `derive` on a line of its own after them. *)
       let after = match List.rev vs with v :: _ -> v.span.stop | [] -> type_name.span.stop in
-      let stop = derive_start ctx item ~after ds in
+      let stop = derive_start ctx ~stop ~after ds in
       let opening, variants =
         L.sequence ctx ~stop
           (List.map (fun (v : variant) -> L.item v.span (fun () -> variant ctx v)) vs)
@@ -154,6 +128,34 @@ let type_item ctx (item : item) ~opaque ~type_name ~type_params ~type_body ~deri
       head ^^ text " = " ^^ target ^^ if is_empty ds then empty else text " " ^^ ds
   | Built_in -> head
 
+(** {1 Members} *)
+
+let member ctx (m : member) =
+  let pub = match m.pub with Some _ -> text "pub " | None -> empty in
+  let doc =
+    match m.member with
+    | M_fn f -> fn_def ctx f
+    | M_handler { handler_name; params = ps; result = r; body } ->
+        let ps = params ctx ~from:handler_name.span.stop ps in
+        let r = result ctx r in
+        let body = match body with Some b -> text " " ^^ E.broken_body ctx b | None -> empty in
+        signature (text "on " ^^ Leaf.name handler_name) ps r ^^ body
+    | M_state { state_name; annot; init } ->
+        let annot = Ty.type_ ctx annot in
+        let init = E.expr ctx init in
+        text "state " ^^ Leaf.name state_name ^^ text ": " ^^ annot ^^ text " = " ^^ init
+    | M_type t -> type_def ctx ~stop:m.span.stop t
+    | M_error -> Leaf.ice "Fmt_item.member: a member with a syntax error"
+  in
+  pub ^^ doc
+
+(* The braces of a protocol, impl, derive, extension, actor or extern block, which
+   close at [stop]. *)
+let members ctx ~stop ms =
+  L.broken_braces
+    (L.sequence ctx ~stop
+       (List.map (fun (m : member) -> L.item m.span (fun () -> member ctx m)) ms))
+
 (** {1 Items} *)
 
 let protocols ctx = function
@@ -173,8 +175,7 @@ let item ctx (item : item) =
   let doc =
     match item.item with
     | I_fn f -> fn_def ctx f
-    | I_type { opaque; type_name; type_params; type_body; derives } ->
-        type_item ctx item ~opaque ~type_name ~type_params ~type_body ~derives
+    | I_type t -> type_def ctx ~stop:item.span.stop t
     | I_protocol { protocol_name; type_params; members = ms } ->
         let tps = Ty.type_params ctx type_params in
         let ms = members ctx ~stop:closer ms in

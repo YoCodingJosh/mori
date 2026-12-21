@@ -158,6 +158,118 @@ let fn_def ?blocking p ~comptime ~body:rule : fn_def option =
       { comptime; blocking; fn_name; type_params; params; result; fn_body; c_symbol })
     (fn_name p)
 
+(** {1 Types} *)
+
+let variant_field p : variant_field =
+  let start = P.start_of p in
+  let field_label = C.label_colon p in
+  let field_type = T.type_ p in
+  { field_label; field_type; span = P.span_from p start }
+
+(* `| Name` or `| Name(fields)`. The first may lack its bar, which is reported. *)
+let variant p : variant option =
+  let start = P.start_of p in
+  ignore (P.eat p Bar);
+  Option.map
+    (fun variant_name ->
+      let fields =
+        if P.at p Lparen && P.continues p then
+          let opener = (P.advance p).span in
+          fst (C.delimited p ~opener ~close:Token.Rparen variant_field)
+        else []
+      in
+      { variant_name; fields; span = P.span_from p start })
+    (C.upper_name p ~what:"a variant name")
+
+let variants p =
+  let rec loop acc =
+    if P.at p Bar then
+      let acc = match variant p with Some v -> v :: acc | None -> acc in
+      loop acc
+    else List.rev acc
+  in
+  loop []
+
+let record_field p : record_field option =
+  let start = P.start_of p in
+  Option.map
+    (fun field_name ->
+      ignore (C.expect p Colon);
+      let field_type = T.type_ p in
+      { field_name; field_type; span = P.span_from p start })
+    (C.lower_name p ~what:"a field name")
+
+(* `type T = A | B(Int)`: a variant type whose first variant has no bar. *)
+let bare_first_variant p =
+  match ((P.peek p).kind, (P.peek_nth p 1).kind) with
+  | Upper _, Punct (Bar | Lparen) -> true
+  | _ -> false
+
+let type_body p ~opaque =
+  if P.at p Bar then Variants (variants p)
+  else if P.at p Lbrace then begin
+    let opener = (P.advance p).span in
+    Record (List.filter_map Fun.id (fst (C.delimited p ~opener ~close:Token.Rbrace record_field)))
+  end
+  else if bare_first_variant p then begin
+    let at = P.span p (P.start_of p) (P.start_of p) in
+    P.report p
+      (Diagnostic.error Codes.variant_bar (P.peek p).span "every variant starts with `|`"
+         ~notes:
+           [ "the first variant too, so that variants line up: `type Shape = | Circle | Square`" ]
+         ~fixes:[ Diagnostic.fix "insert `|`" [ Diagnostic.replace at "| " ] ]);
+    let first = Option.to_list (variant p) in
+    Variants (first @ variants p)
+  end
+  else begin
+    let target = T.type_ p in
+    if not opaque then
+      P.report p
+        (Diagnostic.error Codes.type_alias target.span "type aliases are not part of Mori yet"
+           ~notes:
+             [
+               "`opaque type T = R` makes a new type over `R`, and a variant type starts with `|`: \
+                `type T = | R`";
+             ]);
+    Alias target
+  end
+
+(* `derive(Show, Json)`, after a type. It may start a new line (grammar §4). *)
+let derives p =
+  if P.at_keyword p Derive && next_is p 1 (Punct Lparen) then begin
+    ignore (P.advance p);
+    let opener = (P.advance p).span in
+    List.filter_map Fun.id
+      (fst
+         (C.delimited p ~opener ~close:Token.Rparen (fun p ->
+              C.upper_name p ~what:"a protocol to derive")))
+  end
+  else []
+
+(* At `type`. A C struct in an extern block is parsed as any type is; the checker holds it to
+   a record of C types (D0118). *)
+let type_def p ~opaque : type_def option =
+  ignore (P.advance p);
+  match C.upper_name p ~what:"a type name" with
+  | None -> None
+  | Some type_name ->
+      let type_params = T.type_params p in
+      if (not opaque) && (not (P.at p Assign)) && line_ends p then
+        Some
+          { opaque; type_name; type_params; type_body = Built_in; derives = []; c_struct = false }
+      else begin
+        ignore (C.expect p Assign);
+        let type_body = type_body p ~opaque in
+        let derives = derives p in
+        Some { opaque; type_name; type_params; type_body; derives; c_struct = false }
+      end
+
+let type_item p ~opaque : item_kind =
+  match type_def p ~opaque with Some t -> I_type t | None -> I_error
+
+let extern_type p ~opaque : member_kind =
+  match type_def p ~opaque with Some t -> M_type t | None -> M_error
+
 (** {1 Members} *)
 
 type container = In_protocol | In_impl | In_derive | In_extend | In_actor | In_extern
@@ -252,12 +364,22 @@ let member p ~container : member =
         | None -> M_error)
     | Keyword On -> handler p ~container start
     | Keyword State -> state p ~container start
+    | Keyword Type when container = In_extern -> extern_type p ~opaque:false
+    (* An opaque struct is parsed whole, so the checker can say what a C struct is (E0112). *)
+    | Keyword Opaque when container = In_extern ->
+        ignore (P.advance p);
+        if P.at_keyword p Type then extern_type p ~opaque:true
+        else begin
+          C.expected p "keyword `type`";
+          M_error
+        end
     | _ ->
         C.expected p
           (match container with
           | In_actor -> "`fn`, `on` or `state`"
           | In_protocol -> "`fn` or `on`"
-          | In_impl | In_derive | In_extend | In_extern -> "`fn`");
+          | In_extern -> "`fn` or `type`"
+          | In_impl | In_derive | In_extend -> "`fn`");
         M_error
   in
   { member; span = P.span_from p start; id = P.fresh_id p; docs; pub }
@@ -289,109 +411,6 @@ let members p ~container =
             end
           in
           loop [])
-
-(** {1 Types} *)
-
-let variant_field p : variant_field =
-  let start = P.start_of p in
-  let field_label = C.label_colon p in
-  let field_type = T.type_ p in
-  { field_label; field_type; span = P.span_from p start }
-
-(* `| Name` or `| Name(fields)`. The first may lack its bar, which is reported. *)
-let variant p : variant option =
-  let start = P.start_of p in
-  ignore (P.eat p Bar);
-  Option.map
-    (fun variant_name ->
-      let fields =
-        if P.at p Lparen && P.continues p then
-          let opener = (P.advance p).span in
-          fst (C.delimited p ~opener ~close:Token.Rparen variant_field)
-        else []
-      in
-      { variant_name; fields; span = P.span_from p start })
-    (C.upper_name p ~what:"a variant name")
-
-let variants p =
-  let rec loop acc =
-    if P.at p Bar then
-      let acc = match variant p with Some v -> v :: acc | None -> acc in
-      loop acc
-    else List.rev acc
-  in
-  loop []
-
-let record_field p : record_field option =
-  let start = P.start_of p in
-  Option.map
-    (fun field_name ->
-      ignore (C.expect p Colon);
-      let field_type = T.type_ p in
-      { field_name; field_type; span = P.span_from p start })
-    (C.lower_name p ~what:"a field name")
-
-(* `type T = A | B(Int)`: a variant type whose first variant has no bar. *)
-let bare_first_variant p =
-  match ((P.peek p).kind, (P.peek_nth p 1).kind) with
-  | Upper _, Punct (Bar | Lparen) -> true
-  | _ -> false
-
-let type_body p ~opaque =
-  if P.at p Bar then Variants (variants p)
-  else if P.at p Lbrace then begin
-    let opener = (P.advance p).span in
-    Record (List.filter_map Fun.id (fst (C.delimited p ~opener ~close:Token.Rbrace record_field)))
-  end
-  else if bare_first_variant p then begin
-    let at = P.span p (P.start_of p) (P.start_of p) in
-    P.report p
-      (Diagnostic.error Codes.variant_bar (P.peek p).span "every variant starts with `|`"
-         ~notes:
-           [ "the first variant too, so that variants line up: `type Shape = | Circle | Square`" ]
-         ~fixes:[ Diagnostic.fix "insert `|`" [ Diagnostic.replace at "| " ] ]);
-    let first = Option.to_list (variant p) in
-    Variants (first @ variants p)
-  end
-  else begin
-    let target = T.type_ p in
-    if not opaque then
-      P.report p
-        (Diagnostic.error Codes.type_alias target.span "type aliases are not part of Mori yet"
-           ~notes:
-             [
-               "`opaque type T = R` makes a new type over `R`, and a variant type starts with `|`: \
-                `type T = | R`";
-             ]);
-    Alias target
-  end
-
-(* `derive(Show, Json)`, after a type. It may start a new line (grammar §4). *)
-let derives p =
-  if P.at_keyword p Derive && next_is p 1 (Punct Lparen) then begin
-    ignore (P.advance p);
-    let opener = (P.advance p).span in
-    List.filter_map Fun.id
-      (fst
-         (C.delimited p ~opener ~close:Token.Rparen (fun p ->
-              C.upper_name p ~what:"a protocol to derive")))
-  end
-  else []
-
-let type_item p ~opaque : item_kind =
-  ignore (P.advance p);
-  match C.upper_name p ~what:"a type name" with
-  | None -> I_error
-  | Some type_name ->
-      let type_params = T.type_params p in
-      if (not opaque) && (not (P.at p Assign)) && line_ends p then
-        I_type { opaque; type_name; type_params; type_body = Built_in; derives = [] }
-      else begin
-        ignore (C.expect p Assign);
-        let type_body = type_body p ~opaque in
-        let derives = derives p in
-        I_type { opaque; type_name; type_params; type_body; derives }
-      end
 
 (** {1 Other items} *)
 

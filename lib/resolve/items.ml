@@ -146,7 +146,8 @@ let out_of_extension (ctx : Ctx.t) (i : item) (t : Def.t) (members : member list
           (fun (m : member) ->
             match m.member with
             | M_fn { fn_name = Fn_plain n; _ } -> Some (point n.span n.span.start (t.name ^ "."))
-            | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error ->
+            | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ }
+            | M_handler _ | M_state _ | M_type _ | M_error ->
                 None)
           members
       in
@@ -253,7 +254,8 @@ let members (ctx : Ctx.t) ~method_like (ms : member list) =
       | M_state { annot; init; _ } ->
           Annot.type_expr ctx annot;
           Walk.expr ctx init
-      | M_error -> ())
+      (* The loader hoisted each C struct to a type of its own (Load). *)
+      | M_type _ | M_error -> ())
     ms
 
 (* Inside a protocol, impl or derive, `Self` is the implementing type, and inside an extend
@@ -318,11 +320,12 @@ let actor (ctx : Ctx.t) ~(name : name) ~header ~protocols (ms : member list) =
             Some
               (Ctx.bind_value inner frame ~span:state_name.span state_name.text
                  (Local { var = true }))
-        | M_fn _ | M_handler _ | M_error -> None)
+        | M_fn _ | M_handler _ | M_type _ | M_error -> None)
       ms
   in
   let state =
-    Ctx.def inner "State" (Type { fields = Some fields; opaque = false; built_in = false })
+    Ctx.def inner "State"
+      (Type { fields = Some fields; opaque = false; built_in = false; c_struct = false })
   in
   Hashtbl.replace frame.types "State" state;
   Option.iter
@@ -334,7 +337,9 @@ let actor (ctx : Ctx.t) ~(name : name) ~header ~protocols (ms : member list) =
       | M_fn ({ fn_name = Fn_plain n; _ } as f) ->
           Collect.add_to ctx.prog frame.values
             (Ctx.def inner ~site:n.span n.text (Collect.fn_kind f ~owner:None))
-      | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ } | M_handler _ | M_state _ | M_error -> ())
+      | M_fn { fn_name = Fn_in_type _ | Fn_sigil _; _ }
+      | M_handler _ | M_state _ | M_type _ | M_error ->
+          ())
     ms;
   List.iter
     (fun (m : member) ->
@@ -346,7 +351,7 @@ let actor (ctx : Ctx.t) ~(name : name) ~header ~protocols (ms : member list) =
               (Printf.sprintf "handler `%s` has no body" h.handler_name.text)
               ~fix:(Some (m.span.stop, body_hole));
           handler inner h
-      | M_state _ | M_error -> ())
+      | M_state _ | M_type _ | M_error -> ())
     ms
 
 let item (ctx : Ctx.t) (i : item) =
@@ -371,7 +376,7 @@ let item (ctx : Ctx.t) (i : item) =
         | Fn_in_type _ | Fn_plain _ | Fn_sigil _ -> ctx
       in
       fn_def ctx ~method_like f
-  | I_type { type_name; type_params; type_body; derives; opaque } ->
+  | I_type { type_name; type_params; type_body; derives; opaque; c_struct = _ } ->
       type_item ctx ~opaque ~type_name ~type_params ~type_body ~derives
   | I_protocol { type_params; members = ms; protocol_name } ->
       let self = Ctx.def ctx "Self" Type_param in
@@ -406,7 +411,7 @@ let item (ctx : Ctx.t) (i : item) =
               built_in ctx (fn_name_span f).span
                 (Printf.sprintf "function `%s` has no body" (fn_name_span f).text)
                 ~fix:(Some (m.span.stop, body_hole))
-          | M_fn { fn_body = Some _; _ } | M_handler _ | M_state _ | M_error -> ())
+          | M_fn { fn_body = Some _; _ } | M_handler _ | M_state _ | M_type _ | M_error -> ())
         ms;
       members inner ~method_like:true ms
   | I_actor { header; protocols; members = ms; actor_name } ->
