@@ -24,10 +24,24 @@ let c_function (env : Env.t) span =
 (** Whether the name at [span] is a C function. *)
 let is_one env span = Option.is_some (c_function env span)
 
-(** Reports the name at [span] when it is a C function, used here as a value rather than called. *)
+(* Whether [d] is [Ptr.read], which reads C memory as a C function does (D0118). *)
+let is_read (env : Env.t) (d : Def.t) = d.id = env.known.ptr_read.id
+
+(** Reports the name at [span] when it is a C function or [Ptr.read], used here as a value rather
+    than called. *)
 let as_value (ctx : Ctx.t) span =
   match c_function ctx.env span with
-  | None -> ()
+  | None -> (
+      match Env.def_at ctx.env span with
+      | Some d when is_read ctx.env d ->
+          Ctx.report ctx
+            (Diagnostic.error Codes.extern_value span
+               "`Ptr.read` reads C memory, so it can only be called" ~label:"used as a value"
+               ~notes:
+                 [
+                   "a function value could carry it out of `unsafe` and be called anywhere (D0118)";
+                 ])
+      | Some _ | None -> ())
   | Some f ->
       Ctx.report ctx
         (Diagnostic.error Codes.extern_value span
@@ -39,23 +53,25 @@ let as_value (ctx : Ctx.t) span =
                Printf.sprintf "pass a Mori function that calls `%s` instead" f.name;
              ])
 
+(* The fix that wraps the call at [whole] in an `unsafe` block. *)
+let wrap_in_unsafe (whole : Span.t option) =
+  match whole with
+  | Some w ->
+      [
+        Diagnostic.fix "call it inside `unsafe`"
+          [
+            Diagnostic.replace { w with stop = w.start } "unsafe { ";
+            Diagnostic.replace { w with start = w.stop } " }";
+          ];
+      ]
+  | None -> []
+
 (** Reports a call of the C function at [span] outside `unsafe`. [whole] is the call's span, which
     the fix wraps in an `unsafe` block. *)
 let called (ctx : Ctx.t) span ~(whole : Span.t option) =
   match c_function ctx.env span with
   | Some f when not ctx.unsafe ->
-      let fixes =
-        match whole with
-        | Some w ->
-            [
-              Diagnostic.fix "call it inside `unsafe`"
-                [
-                  Diagnostic.replace { w with stop = w.start } "unsafe { ";
-                  Diagnostic.replace { w with start = w.stop } " }";
-                ];
-            ]
-        | None -> []
-      in
+      let fixes = wrap_in_unsafe whole in
       Ctx.report ctx
         (Diagnostic.error Codes.extern_outside_unsafe span
            (Printf.sprintf "calling the C function `%s` needs `unsafe`" f.name)
@@ -222,6 +238,16 @@ let c_struct (env : Env.t) (m : P.module_) (t : type_def) (d : Def.t) =
              a: UInt8 }` (D0118)";
           ]
 
+(** Gives the C struct [d]'s [ptr] method, which the resolver made, its type: [(S) -> Ptr[S]]. *)
+let ptr_method (env : Env.t) (d : Def.t) =
+  let made (p : Def.t) = Option.is_none p.site in
+  match List.find_opt made (P.values_of (P.namespace env.prog d) "ptr") with
+  | Some p ->
+      let s = Ty.Con (d, []) in
+      Hashtbl.replace env.values p.id
+        { Ty.quantified = []; body = Fn ([ s ], Con (env.known.ptr, [ s ])) }
+  | None -> Ice.fail "Externs.ptr_method: the C struct `%s` has no `ptr`" d.name
+
 (** Checks the C structs [m]'s `extern` blocks declare, which the loader made items (D0118). *)
 let structs (env : Env.t) (m : P.module_) =
   List.iter
@@ -230,9 +256,42 @@ let structs (env : Env.t) (m : P.module_) =
       | Top_item (i : item) -> (
           match i.item with
           | I_type ({ c_struct = true; _ } as t) ->
-              Option.iter (c_struct env m t) (Env.def_at env t.type_name.span)
+              (* By name: an opaque type's constructor shares its name's span. *)
+              Option.iter
+                (fun d ->
+                  ptr_method env d;
+                  c_struct env m t d)
+                (Hashtbl.find_opt m.types t.type_name.text)
           | I_type { c_struct = false; _ }
           | I_fn _ | I_extern _ | I_impl _ | I_derive _ | I_extend _ | I_protocol _ | I_actor _
           | I_test _ | I_const _ | I_error ->
               ()))
     m.file.top
+
+(** {1 Pointers} *)
+
+(** [p.read()], whose method's name is [field] and whose result is [t] (D0118). C may have freed
+    what [p] points to, so the read needs `unsafe`; and only C knows how a value lies in memory, so
+    [t] must be a C value, which is known once the item is done. *)
+let read (ctx : Ctx.t) ~(field : Ast.name) ~whole t =
+  if not ctx.unsafe then
+    Ctx.report ctx
+      (Diagnostic.error Codes.read_outside_unsafe field.span
+         "reading through a pointer needs `unsafe`" ~label:"read outside `unsafe`"
+         ~notes:
+           [
+             "C may have freed what a pointer points to, or put something else there, so each read \
+              is marked (D0118)";
+           ]
+         ~fixes:(wrap_in_unsafe whole));
+  Env.later ctx.env (fun () ->
+      if not (c_value ctx.env.known t) then
+        Ctx.report ctx
+          (Diagnostic.error Codes.c_type field.span
+             (Printf.sprintf "C cannot read a value of type %s" (Ctx.quoted ctx t))
+             ~label:"what the pointer points to"
+             ~notes:
+               [
+                 "C lays out the types a C function takes and the structs an `extern` block \
+                  declares, so `read()` reads only those (D0118)";
+               ]))

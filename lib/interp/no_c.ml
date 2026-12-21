@@ -6,17 +6,27 @@
 
 open Mori_diag
 
-(** An error for each C function [program] calls, saying that [who] cannot call it. *)
+let why =
+  "only `mori run`, `mori test` and a built program call C: code that runs while compiling, or \
+   under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)"
+
+(** An error for each C function and pointer function [program] calls, saying that [who] cannot call
+    it. *)
 let calls ~who (program : Mori_core.Ir.program) =
   List.map
     (fun (x : Mori_core.Ir.extern_fn) ->
       Diagnostic.error Codes.run_c x.ext_span
         (Printf.sprintf "%s cannot call the C function `%s`" who x.c_name)
-        ~label:"a C function"
-        ~notes:
-          [
-            "only `mori run`, `mori test` and a built program call C: code that runs while \
-             compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was \
-             granted (D0122)";
-          ])
+        ~label:"a C function" ~notes:[ why ])
     program.externs
+  @ List.map
+      (fun (f : Mori_core.Ir.pointer_fn) ->
+        let message, label =
+          match f.op with
+          | Copy_struct s ->
+              ( Printf.sprintf "%s cannot copy the C struct `%s` for C" who s.struct_name,
+                "a C struct" )
+          | Read _ -> (Printf.sprintf "%s cannot read through a pointer" who, "a read")
+        in
+        Diagnostic.error Codes.run_c f.op_span message ~label ~notes:[ why ])
+      program.pointer_fns

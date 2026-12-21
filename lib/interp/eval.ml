@@ -591,12 +591,11 @@ and loop ev sc var collection body =
 (* [program]'s C functions, which call the library the `mori` command loaded (D0122). Code that
    cannot call C, as comptime code cannot, has its calls refused before it runs (No_c). *)
 and c_functions (rt : Rt.t) (program : Ir.program) =
-  match (program.externs, rt.st.c) with
-  | [], _ -> []
-  | externs, Some lib -> C_calls.functions lib externs
-  | x :: _, None ->
-      Mori_diag.Ice.fail "Eval.c_functions: `%s` reached a run that loaded no C, which No_c refuses"
-        x.c_name
+  match (program.externs, program.pointer_fns, rt.st.c) with
+  | [], [], _ -> []
+  | externs, pointer_fns, Some lib -> C_calls.functions lib externs pointer_fns
+  | _ :: _, _, None | [], _ :: _, None ->
+      Mori_diag.Ice.fail "Eval.c_functions: C reached a run that loaded none, which No_c refuses"
 
 (** Compiles [program] in [rt], making its globals ready, each computed the first time it is read,
     and gives back what compiles an expression among them, giving what runs it. `Mori.eval` runs a

@@ -120,9 +120,22 @@ let extern (x : Ir.extern_fn) =
          ]))
   ^ "\n"
 
-(** A program: its C functions and definitions, one S-expression each, then what running it does. *)
+let pointer_fn (f : pointer_fn) =
+  S.to_string
+    (tagged "pointer"
+       [
+         atom ("@" ^ f.pointer_fn.gname);
+         (match f.op with
+         | Copy_struct s -> tagged "copy" [ atom (c_type (C_struct s)) ]
+         | Read t -> tagged "read" [ atom (c_type t) ]);
+       ])
+  ^ "\n"
+
+(** A program: its C functions, pointer functions and definitions, one S-expression each, then what
+    running it does. *)
 let rec program ~here (p : program) =
   String.concat "" (List.map extern p.externs)
+  ^ String.concat "" (List.map pointer_fn p.pointer_fns)
   ^ definitions ~here p.defs
   ^ String.concat "" (List.map (actor ~here) p.actors)
   ^ S.to_string (tagged "main" [ expr ~here p.main ])

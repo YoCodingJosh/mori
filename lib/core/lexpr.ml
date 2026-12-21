@@ -70,17 +70,48 @@ let type_args (ctx : L.t) span (d : Def.t) ~(fn_type : Ty.t option) =
     in
     [ mk span (Ir.Lit (Type { ty = result; here = ctx.m.path })) ]
 
+(* The pointer function that reads a value of C type [c], made by the first read of one. *)
+let read_fn (ctx : L.t) span (c : Ir.c_type) =
+  let g, made = L.named_global ctx.st (Printf.sprintf "Ptr.read[%s]" (C_abi.c_type c)) in
+  if made then
+    ctx.st.pointer_fns <- { pointer_fn = g; op = Read c; op_span = span } :: ctx.st.pointer_fns;
+  g
+
+(* [p.read()] of a value of type [t] (D0118): a null pointer crashes here, and any other is read
+   by the pointer function for [t]'s C type, which C writes. *)
+let read (ctx : L.t) span t args =
+  let pointer =
+    match args with
+    | [ p ] -> p
+    | _ -> Ice.fail "Lexpr.read: `read()` at %s takes one pointer" (Lbasic.span_text span)
+  in
+  let g = read_fn ctx span (Lc_type.of_type ctx span t) in
+  let ptr = Ty.Con ((known ctx).ptr, [ t ]) in
+  L.share ctx span "ptr" ptr pointer (fun p ->
+      mk span
+        (Ir.If
+           {
+             cond = L.prim span "Ptr.is_null()" [ p ];
+             then_ = mk span (Ir.Panic (L.string span "read through a null pointer"));
+             else_ = L.app span (mk span (Ir.Global g)) [ p ];
+           }))
+
 (** A call of function [d] with [args], passing the dictionaries the evidence at [evidence] names.
-    [fn_type] is [d]'s type where it is used, which `Mori.eval` needs. *)
+    [fn_type] is [d]'s type where it is used, which `Mori.eval` and [Ptr.read] need. *)
 let call_fn (ctx : L.t) span ~evidence ?fn_type (d : Def.t) args =
   let dicts = Dicts.for_use ctx evidence (scheme ctx d) in
-  if L.built_in ctx.st d then
+  if Mori_types.Externs.is_read ctx.st.env d then
+    match Option.map Ty.repr fn_type with
+    | Some (Fn (_, t)) -> read ctx span t args
+    | Some (Con _ | Tuple _ | Var _ | Param _ | Error) | None ->
+        Ice.fail "Lexpr.call_fn: `read()` at %s has no function type" (Lbasic.span_text span)
+  else if L.built_in ctx.st d then
     L.prim span (L.prim_key ctx.st d) (type_args ctx span d ~fn_type @ dicts @ args)
   else L.app span (mk span (Ir.Global (L.global ctx.st d))) (dicts @ args)
 
 let fn_value (ctx : L.t) span ~evidence ?fn_type (d : Def.t) =
   let s = scheme ctx d in
-  if L.built_in ctx.st d || Dicts.bounds ctx s <> [] then
+  if L.built_in ctx.st d || L.c_only ctx.st d || Dicts.bounds ctx s <> [] then
     eta ctx span d.name (params_of s.body) (call_fn ctx span ~evidence ?fn_type d)
   else mk span (Ir.Global (L.global ctx.st d))
 
@@ -553,7 +584,8 @@ and method_on ctx span ~piped ~callee ~target ~(field : name) ~optional args tra
   in
   let invoke receiver args =
     match choice with
-    | Function d -> call_fn ctx span ~evidence:field.span d (receiver :: args)
+    | Function d ->
+        call_fn ctx span ~evidence:field.span ~fn_type:(L.expr_type ctx callee) d (receiver :: args)
     | Protocol_method (p, name) ->
         Dicts.call ctx span p (Dicts.at ctx field.span p receiver_type) name (receiver :: args)
   in

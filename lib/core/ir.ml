@@ -156,6 +156,18 @@ type extern_fn = {
 }
 (** A C function an `extern` block declares, which the program calls. *)
 
+(** What a pointer function does (D0118). Only C knows how a value lies in memory, so each is C, as
+    a C function is. *)
+type pointer_op =
+  | Copy_struct of c_struct  (** [s.ptr()]: a pointer to a C copy of the struct, which it holds *)
+  | Read of c_type  (** [p.read()] at one type: the value a pointer, never null, points to *)
+
+type pointer_fn = {
+  pointer_fn : global;  (** what the program's calls name it by *)
+  op : pointer_op;
+  op_span : Span.t;  (** the struct it copies, or the first read at its type *)
+}
+
 type program = {
   defs : (global * expr) list;  (** in the order they were made; any may refer to any other *)
   actors : (global * actor) list;  (** the actors the program spawns, in the order first spawned *)
@@ -166,6 +178,7 @@ type program = {
   tests : test_case list;  (** in file order; empty unless lowered for `mori test` *)
   externs : extern_fn list;
       (** the C functions the program calls, which no definition holds, in the order first used *)
+  pointer_fns : pointer_fn list;  (** likewise, the pointer functions it calls (D0118) *)
 }
 
 (** {1 Free variables} *)

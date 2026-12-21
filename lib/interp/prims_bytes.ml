@@ -264,6 +264,12 @@ let entries : entry list =
          program's does (D0104). It is outside OCaml's heap, so the collector never moves what C
          reads (D0122), and a zero byte follows, so a String's bytes are a C string (D0119). *)
       pure "Bytes.ptr()" (A1 (fun b -> V.Pointer (Memory (c_memory (bytes b)))));
+      pure "Ptr.is_null()"
+        (A1
+           (function
+           | V.Pointer (Address a) -> V.bool (a = 0L)
+           | V.Pointer (Memory _) -> V.bool false
+           | v -> V.wrong "a Ptr" v));
       at "Bytes.build" (fun at ->
           An
             (fun args -> build at (V.to_string args.(0)) (Array.sub args 1 (Array.length args - 1))));

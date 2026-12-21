@@ -70,7 +70,16 @@ let index (st : L.state) =
                   List.iter
                     (fun f -> add (fn_name f).span (L.Extern_src (m, library, f)))
                     (member_fns functions)
-              | I_type _ | I_impl _ | I_derive _ | I_test _ | I_error -> ()))
+              | I_type { c_struct = true; type_name; _ } -> (
+                  match Hashtbl.find_opt m.types type_name.text with
+                  | Some s ->
+                      List.iter
+                        (fun (p : Def.t) ->
+                          if Option.is_none p.site then
+                            Hashtbl.replace st.sources p.id (L.Struct_ptr_src (m, s)))
+                        (P.values_of (P.namespace st.prog s) "ptr")
+                  | None -> ())
+              | I_type { c_struct = false; _ } | I_impl _ | I_derive _ | I_test _ | I_error -> ()))
         m.file.top)
     st.prog.order
 
@@ -294,7 +303,9 @@ let actor_prims (st : L.state) (d : Def.t) =
   match Hashtbl.find_opt st.sources d.id with
   | Some (Actor_src (_, code)) when is_built_in (sendable code) ->
       actor_prim code "init" :: List.map (fun h -> actor_prim code (message_of h)) (sendable code)
-  | Some (Actor_src _ | Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _) | None -> []
+  | Some (Actor_src _ | Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _ | Struct_ptr_src _)
+  | None ->
+      []
 
 (* An actor, lowered when something spawns it: every handler a [Ref] can send to, since a
    [Ref] to a protocol reaches whichever actor it refers to. *)
@@ -322,7 +333,7 @@ let actor (st : L.state) (d : Def.t) : Ir.actor =
         takes_down = Mori_types.Actors.takes_down st.env d;
         main_thread = Mori_types.Actors.main_thread st.env d;
       }
-  | Some (Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _) | None ->
+  | Some (Fn_src _ | Const_src _ | Actor_fn_src _ | Extern_src _ | Struct_ptr_src _) | None ->
       Ice.fail "Litems.actor: `%s` is not an actor" d.name
 
 let definition (st : L.state) (d : Def.t) =
@@ -339,7 +350,8 @@ let definition (st : L.state) (d : Def.t) =
       let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
       L.prim span (L.prim_key st d) []
   | Some (Actor_src _) -> Ice.fail "Litems.definition: actor `%s` is not a value" d.name
-  | Some (Extern_src _) -> Ice.fail "Litems.definition: C function `%s` has no Mori code" d.name
+  | Some (Extern_src _ | Struct_ptr_src _) ->
+      Ice.fail "Litems.definition: C function `%s` has no Mori code" d.name
   | None -> Ice.fail "Litems.definition: `%s` has no code" d.name
 
 (* A default method takes the dictionary of the type it runs for, which its calls of the
@@ -487,46 +499,6 @@ let dictionary (st : L.state) (key : L.impl_key) (g : Ir.global) =
 
 (** {1 C functions} *)
 
-(* How a C function takes or gives a value of type [t], which the checker found C has
-   (Externs). The C types are the prelude's, so their names say which they are. *)
-let rec c_type (ctx : L.t) span t : Ir.c_type =
-  let k = ctx.st.env.known in
-  match Ty.repr t with
-  | Tuple [] -> C_void
-  | Con (d, []) when Mori_types.Externs.is_struct d -> (
-      match Hashtbl.find_opt ctx.st.env.decls d.id with
-      | Some { body = Record fields; _ } ->
-          C_struct
-            {
-              struct_id = d.id;
-              struct_name = d.name;
-              fields = List.map (fun ((f : Def.t), t) -> (f.name, c_type ctx span t)) fields;
-            }
-      | Some { body = Variants _ | Opaque _ | Built_in | Other; _ } | None ->
-          Ice.fail "Litems.c_type: the C struct `%s` is not a record" d.name)
-  | Con (d, [ _ ]) when Mori_types.Known.is d k.ptr -> C_ptr
-  | Con (d, []) when List.exists (Mori_types.Known.is d) k.c_scalars -> (
-      match d.name with
-      | "Int8" -> C_sized I8
-      | "Int16" -> C_sized I16
-      | "Int32" -> C_sized I32
-      | "Int64" -> C_int64
-      | "UInt8" -> C_sized U8
-      | "UInt16" -> C_sized U16
-      | "UInt32" -> C_sized U32
-      | "UInt64" -> C_sized U64
-      | "Float" -> C_double
-      | "Bool" -> C_bool
-      | "CInt" -> C_int
-      | "CUInt" -> C_uint
-      | "CLong" -> C_long
-      | "CULong" -> C_ulong
-      | "CSize" -> C_size
-      | "CFloat" -> C_float
-      | name -> Ice.fail "Litems.c_type: the C type `%s` has no C form" name)
-  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
-      Ice.fail "Litems.c_type: a C function's type at %d is not a C type" span.Span.start
-
 (* The C function [d], declared as [f], which the program calls by [g]. *)
 let extern_fn (ctx : L.t) (d : Def.t) g library (f : Ast.fn_def) : Ir.extern_fn =
   let span = match d.site with Some s -> s | None -> Span.point ~file:0 0 in
@@ -537,8 +509,8 @@ let extern_fn (ctx : L.t) (d : Def.t) g library (f : Ast.fn_def) : Ir.extern_fn 
         c_name = d.name;
         symbol = (match f.c_symbol with Some (s, _) -> s | None -> d.name);
         library;
-        c_params = List.map (c_type ctx span) params;
-        c_result = c_type ctx span result;
+        c_params = List.map (Lc_type.of_type ctx span) params;
+        c_result = Lc_type.of_type ctx span result;
         blocking = Option.is_some f.blocking;
         ext_span = span;
       }
@@ -555,6 +527,15 @@ let rec drain (st : L.state) =
       (match Hashtbl.find_opt st.sources d.id with
       | Some (Extern_src (m, library, f)) ->
           st.externs <- extern_fn (L.context st m) d g library f :: st.externs
+      | Some (Struct_ptr_src (m, s)) -> (
+          let span = match s.site with Some s -> s | None -> Span.point ~file:0 0 in
+          match Lc_type.of_type (L.context st m) span (Ty.Con (s, [])) with
+          | C_struct c ->
+              st.pointer_fns <-
+                { pointer_fn = g; op = Copy_struct c; op_span = span } :: st.pointer_fns
+          | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+          | C_size | C_ptr | C_void ->
+              Ice.fail "Litems.drain: the C struct `%s` is no struct" s.name)
       | Some (Fn_src _ | Const_src _ | Actor_src _ | Actor_fn_src _) | None ->
           L.define st g (definition st d));
       drain st
@@ -661,6 +642,7 @@ let comptime env (prog : P.t) (m : P.module_) (sites : Env.comptime_site list) =
       runs_main = false;
       tests = [];
       externs = List.rev st.externs;
+      pointer_fns = List.rev st.pointer_fns;
     },
     lowered )
 
@@ -690,4 +672,5 @@ let program ?(tests = false) ?(script = false) ?constants env (prog : P.t) (m : 
     runs_main;
     tests;
     externs = List.rev st.externs;
+    pointer_fns = List.rev st.pointer_fns;
   }

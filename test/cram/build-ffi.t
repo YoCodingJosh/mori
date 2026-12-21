@@ -263,3 +263,79 @@ new record, which derives as any record does. Both tiers agree.
     uint8_t f2; /* b */
     uint8_t f3; /* a */
   } mori_sN;
+
+A C struct's `s.ptr()` gives C a pointer to a copy of it, which lives as long as the pointer
+does, for a function that takes `const S *` (D0118). `p.read()` copies what a pointer points
+to into Mori, inside `unsafe`, and crashes on a null pointer, which `p.is_null()` tests for.
+Both tiers agree; `mori run` frees its copies as the collector finds them unused.
+
+  $ cat > ptrs.c <<'C'
+  > #include <stddef.h>
+  > #include <stdint.h>
+  > 
+  > typedef struct { float x, y; } Vec2;
+  > typedef struct { uint8_t r, g, b, a; } Color;
+  > typedef struct { Vec2 at; float radius; Color color; int id; } Dot;
+  > 
+  > static Dot last = {{1.5f, 2.5f}, 3.0f, {1, 2, 3, 4}, 42};
+  > static int counter = 7;
+  > 
+  > float dot_radius(const Dot *d) { return d->radius; }
+  > int dot_id(const Dot *d) { return d->id + 1; }
+  > const Dot *last_dot(void) { return &last; }
+  > const Dot *no_dot(void) { return NULL; }
+  > int *count_ptr(void) { return &counter; }
+  > C
+  $ ${CC:-cc} -c ptrs.c -o ptrs.o && ar rcs libptrs.a ptrs.o
+  $ ${CC:-cc} -shared -fPIC ptrs.c -o shared/libptrs.so
+  $ cat > ptrs.mori <<'MORI'
+  > extern "C" from "ptrs" {
+  >   type Vec2 = { x: CFloat, y: CFloat }
+  >   type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 } derive(Eq, Show)
+  >   type Dot = { at: Vec2, radius: CFloat, color: Color, id: CInt }
+  >   fn dot_radius(d: Ptr[Dot]) -> CFloat
+  >   fn dot_id(d: Ptr[Dot]) -> CInt
+  >   fn last_dot() -> Ptr[Dot]
+  >   fn no_dot() -> Ptr[Dot]
+  >   fn count_ptr() -> Ptr[CInt]
+  > }
+  > 
+  > let dot = Dot {
+  >   at: Vec2 { x: CFloat.from(0.5), y: CFloat.from(1.0) },
+  >   radius: CFloat.from(9.25),
+  >   color: Color { r: 9, g: 8, b: 7, a: 6 },
+  >   id: CInt.from(99),
+  > }
+  > let p = dot.ptr()
+  > print("#{p.is_null()} #{unsafe { dot_radius(p) }.to_float()} #{unsafe { dot_id(p) }.to_int()}")
+  > let back = unsafe { p.read() }
+  > print("#{back.color} #{back.id.to_int()} #{back.at.y.to_float()}")
+  > let last = unsafe { last_dot().read() }
+  > print("#{last.color} #{last.id.to_int()} #{last.at.x.to_float()} #{last.radius.to_float()}")
+  > print("#{unsafe { count_ptr().read() }.to_int()}")
+  > let copy = Dot.ptr
+  > print("#{unsafe { dot_id(copy(dot)) }.to_int()}")
+  > let null = unsafe { no_dot() }
+  > print("#{null.is_null()}")
+  > print("#{unsafe { null.read() }.id.to_int()}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks ptrs.mori && ./ptrs
+  false 9.25 100
+  Color { r: 9, g: 8, b: 7, a: 6 } 99 1.0
+  Color { r: 1, g: 2, b: 3, a: 4 } 42 1.5 3.0
+  7
+  100
+  true
+  crash: read through a null pointer
+    at ptrs.mori:29:19
+  [101]
+  $ CFLAGS=-Lshared mori run ptrs.mori
+  false 9.25 100
+  Color { r: 9, g: 8, b: 7, a: 6 } 99 1.0
+  Color { r: 1, g: 2, b: 3, a: 4 } 42 1.5 3.0
+  7
+  100
+  true
+  crash: read through a null pointer
+    at ptrs.mori:29:19
+  [101]

@@ -61,6 +61,7 @@ mv mori_p_bytes_to_list(mv b);
 /* A pointer to [b]'s first byte, for C (D0054), is [b] itself, so the bytes last while it
    does; a C call reads its address. */
 static inline mv mori_p_bytes_ptr(mv b) { return mori_shared(b); }
+static inline mv mori_p_ptr_is_null(mv p) { return MORI_BOOL(mori_c_pointer(p) == NULL); }
 mv mori_p_list_join(mv xs, mv sep);
 mv mori_p_script_print(mv s);
 mv mori_p_script_env(void);

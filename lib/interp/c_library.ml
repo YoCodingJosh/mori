@@ -4,7 +4,10 @@
 
 type t = {
   call : int -> Bytes.t -> Bytes.t -> unit;
-      (** calls the thunk of the program's [n]th C function with the argument slots, eight bytes
-          each in the machine's order, filling the result slots *)
+      (** calls the program's [n]th thunk, for its C functions and then its pointer functions, with
+          the argument slots, eight bytes each in the machine's order, filling the result slots *)
   address : Value.memory -> int64;  (** where memory Mori made for C is *)
+  adopt : int64 -> int -> Value.memory;
+      (** the bytes a thunk allocated at the address, which the collector frees once nothing holds
+          them *)
 }

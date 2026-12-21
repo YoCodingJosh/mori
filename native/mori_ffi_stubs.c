@@ -52,6 +52,14 @@ value mori_ffi_call(value thunk, value in, value out) {
   CAMLreturn(Val_unit);
 }
 
+/* Memory a thunk allocated with malloc, which the collector frees once nothing holds it. */
+value mori_ffi_adopt(value address, value size) {
+  CAMLparam2(address, size);
+  void *data = (void *)(intptr_t)Int64_val(address);
+  CAMLreturn(caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT | CAML_BA_MANAGED, 1, data,
+                                (intnat)Long_val(size)));
+}
+
 value mori_ffi_address(value memory) {
   CAMLparam1(memory);
   CAMLreturn(caml_copy_int64((int64_t)(intptr_t)Caml_ba_data_val(memory)));

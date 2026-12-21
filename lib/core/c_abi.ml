@@ -71,9 +71,16 @@ let libraries (externs : Ir.extern_fn list) =
 
 (** {1 Structs} *)
 
-(** The structs [externs] pass, and those the structs hold, each once, every struct after those it
+(** The C types [externs] and [pointer_fns] pass. *)
+let types (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
+  List.concat_map (fun (x : Ir.extern_fn) -> x.c_result :: x.c_params) externs
+  @ List.map
+      (fun (f : Ir.pointer_fn) -> match f.op with Copy_struct s -> Ir.C_struct s | Read t -> t)
+      pointer_fns
+
+(** The structs among [types], and those the structs hold, each once, every struct after those it
     holds, so C declares each before its use. *)
-let structs (externs : Ir.extern_fn list) =
+let structs (types : Ir.c_type list) =
   let seen = Hashtbl.create 8 in
   let order = ref [] in
   let rec visit (t : Ir.c_type) =
@@ -86,7 +93,7 @@ let structs (externs : Ir.extern_fn list) =
     | C_ulong | C_size | C_ptr | C_void ->
         ()
   in
-  List.iter (fun (x : Ir.extern_fn) -> List.iter visit (x.c_result :: x.c_params)) externs;
+  List.iter visit types;
   List.rev !order
 
 (** The C declaration of [s]. Its fields are numbered rather than named, since a Mori field may be

@@ -16,5 +16,9 @@ external call : nativeint -> Bytes.t -> Bytes.t -> unit = "mori_ffi_call"
 (** Calls the thunk at the address with the argument slots, eight bytes each in the machine's order,
     and fills the result slots. *)
 
+external adopt : int64 -> int -> memory = "mori_ffi_adopt"
+(** The [size] bytes a thunk allocated with malloc at the address, which the collector frees once
+    nothing holds them. *)
+
 external address : memory -> int64 = "mori_ffi_address"
 (** Where [memory]'s bytes are: outside OCaml's heap, so the collector never moves them. *)

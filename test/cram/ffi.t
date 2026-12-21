@@ -1,7 +1,8 @@
 C interop (D0054). An `extern` block declares C functions, which only code inside `unsafe`
 may call, and only call: a function value could carry one out of the block. Their
-parameters and results are C types. The interpreter cannot call C, so code it would run
-that calls a C function is an error there; `mori build` links the library (build-ffi.t).
+parameters and results are C types. `mori run` compiles a library to call them through
+(D0122), and `mori build` links them (build-ffi.t); code that runs while compiling cannot
+call C.
 
 The ABI must be C. The error is the parser's, and the fix names C.
 
@@ -361,6 +362,74 @@ type, and other structs.
   
   [1]
 
+A pointer's `read()` copies what it points to into Mori (D0118). C may have freed it, so the
+read needs `unsafe`, or it is E0117, whose fix wraps the call; and only C knows how a value
+lies in memory, so it reads a type C takes or a C struct, or it is E0112, which a type
+parameter is not. `Ptr.read` cannot be a value (E0111), which could carry it out of
+`unsafe`. `p.is_null()` is safe.
+
+  $ cat > read.mori <<'MORI'
+  > extern "C" {
+  >   type Pair = { a: CInt, b: CInt }
+  >   fn pair_at(i: CInt) -> Ptr[Pair]
+  > }
+  > 
+  > fn first[T](_ p: Ptr[T]) -> T {
+  >   unsafe { p.read() }
+  > }
+  > 
+  > let p = unsafe { pair_at(CInt.from(0)) }
+  > let pair = p.read()
+  > let reader = Ptr.read
+  > print("#{p.is_null()}")
+  > MORI
+  $ mori check read.mori
+  error[E0112]: C cannot read a value of type `T`
+   --> read.mori:7:14
+    |
+  7 |   unsafe { p.read() }
+    |              ^^^^ what the pointer points to
+    = note: C lays out the types a C function takes and the structs an `extern` block declares, so `read()` reads only those (D0118)
+  
+  error[E0117]: reading through a pointer needs `unsafe`
+    --> read.mori:11:14
+     |
+  11 | let pair = p.read()
+     |              ^^^^ read outside `unsafe`
+     = note: C may have freed what a pointer points to, or put something else there, so each read is marked (D0118)
+     = help: call it inside `unsafe`
+  
+  error[E0111]: `Ptr.read` reads C memory, so it can only be called
+    --> read.mori:12:18
+     |
+  12 | let reader = Ptr.read
+     |                  ^^^^ used as a value
+     = note: a function value could carry it out of `unsafe` and be called anywhere (D0118)
+  
+  [1]
+  $ mori check --json read.mori | grep -B3 '"replacement"' | grep -E 'start|replacement'
+                "start": { "offset": 195, "line": 11, "column": 12 },
+              "replacement": "unsafe { "
+                "start": { "offset": 203, "line": 11, "column": 20 },
+              "replacement": " }"
+  $ printf 'let b = "A".to_utf8()\nlet p = b.ptr()\nprint("#{unsafe { p.read() }.to_int()} #{p.is_null()}")\n' > bytes.mori
+  $ mori run bytes.mori
+  65 false
+
+A C struct's `s.ptr()` gives C a pointer to a copy of it, so the struct's module cannot define
+a `ptr` method of its own, wherever it writes it.
+
+  $ printf 'fn Color.ptr(self) -> Int {\n  1\n}\n\nextern "C" {\n  type Color = { r: UInt8 }\n}\n' > clash.mori
+  $ mori check clash.mori
+  error[E0047]: `Color.ptr()` is defined twice
+   --> clash.mori:1:10
+    |
+  1 | fn Color.ptr(self) -> Int {
+    |          ^^^
+    = note: a C struct has a `ptr()` method of its own, which copies it for C (D0118); give this one another name
+  
+  [1]
+
 `mori run` and `mori test` call C through a library they compile for the program (D0122),
 here linked to zlib. Comptime code and `Mori.eval` cannot call C: each C function such code
 would call is E0113, at its declaration, so a plugin cannot reach C whatever it was granted.
@@ -404,6 +473,21 @@ would call is E0113, at its declaration, so a plugin cannot reach C whatever it 
     |
   2 |   fn abs(n: CInt) -> CInt
     |      ^^^ a C function
+    = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)
+  
+  [1]
+  $ cat > comptime-read.mori <<'MORI'
+  > comptime fn first_byte(_ s: String) -> Int {
+  >   unsafe { s.to_utf8().ptr().read() }.to_int()
+  > }
+  > print("#{first_byte("A")}")
+  > MORI
+  $ mori check comptime-read.mori
+  error[E0113]: comptime code cannot read through a pointer
+   --> comptime-read.mori:2:12
+    |
+  2 |   unsafe { s.to_utf8().ptr().read() }.to_int()
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^ a read
     = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)
   
   [1]

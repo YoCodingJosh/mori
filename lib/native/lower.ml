@@ -926,6 +926,11 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
       Hashtbl.replace ctx.c_functions x.ext.gid
         (Prim_table.prim ("C " ^ x.c_name) (Nir.c_wrapper x)))
     p.externs;
+  List.iter
+    (fun (f : Ir.pointer_fn) ->
+      Hashtbl.replace ctx.c_functions f.pointer_fn.gid
+        (Prim_table.prim ("C " ^ f.pointer_fn.gname) (Nir.pointer_fn_name f)))
+    p.pointer_fns;
   let defs, actors = reachable ~written p in
   (* Every definition has its index before any is lowered, since any may call any other. *)
   let planned =
@@ -1030,4 +1035,5 @@ let program ?(release = false) ~position ~written (p : Ir.program) =
         reps = Nir.Ints.empty;
         next_var = ctx.next_var;
         externs = p.externs;
+        pointer_fns = p.pointer_fns;
       }

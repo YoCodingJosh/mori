@@ -34,6 +34,8 @@ type source =
       (** a function private to an actor, which runs inside it (D0077) *)
   | Extern_src of P.module_ * string option * Ast.fn_def
       (** a C function, with the library its `extern` block names (D0054) *)
+  | Struct_ptr_src of P.module_ * Def.t
+      (** the [ptr] method of a C struct, the type here, which copies it for C (D0118) *)
 
 and actor_code = { actor_def : Def.t; header : Ast.param list; members : Ast.member list }
 
@@ -66,6 +68,7 @@ type state = {
       (** globals that no definition names, to lower, such as default methods *)
   mutable actors : (Ir.global * Ir.actor) list;  (** the actors made, newest first *)
   mutable externs : Ir.extern_fn list;  (** the C functions used, newest first *)
+  mutable pointer_fns : Ir.pointer_fn list;  (** the pointer functions used, newest first *)
   actors_pending : Def.t Queue.t;  (** actors spawned and not lowered yet *)
   actor_globals : (int, Ir.global) Hashtbl.t;  (** each actor's global, by its definition's id *)
   constants : (int * int, Ir.expr) Hashtbl.t option;
@@ -113,6 +116,7 @@ let create ?constants env prog ~main =
     extra = [];
     actors = [];
     externs = [];
+    pointer_fns = [];
     actors_pending = Queue.create ();
     actor_globals = Hashtbl.create 8;
   }
@@ -342,9 +346,15 @@ let built_in st (d : Def.t) =
   | Some
       ( Fn_src (_, { fn_body = Some _; _ })
       | Const_src (_, Some _)
-      | Actor_src _ | Actor_fn_src _ | Extern_src _ )
+      | Actor_src _ | Actor_fn_src _ | Extern_src _ | Struct_ptr_src _ )
   | None ->
       false
+
+(** Whether [d] is C the program can only call, which a value of it must wrap in a function. *)
+let c_only st (d : Def.t) =
+  match Hashtbl.find_opt st.sources d.id with
+  | Some (Extern_src _ | Struct_ptr_src _) -> true
+  | Some (Fn_src _ | Const_src _ | Actor_src _ | Actor_fn_src _) | None -> false
 
 (** The field of the actor's state that local definition [d] is, by its place, inside a handler or
     private function. *)

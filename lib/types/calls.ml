@@ -36,7 +36,7 @@ let rec call (ctx : Ctx.t) ?expected ?whole ~piped callee (args : arg list) trai
         Mori_resolve.Labels.supplied ~piped:(Option.is_some piped) args
           ~trailing:(Option.is_some trailing)
       in
-      method_call ctx ?expected ~callee ~target ~field ~optional supplied labelled
+      method_call ctx ?expected ?whole ~callee ~target ~field ~optional supplied labelled
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
@@ -72,7 +72,7 @@ and callee_type (ctx : Ctx.t) ?whole (callee : expr) =
 (* [x.name(args)] passes [x] as the method's [self]; [x?.name(args)] does when [x] holds a
    value, and gives [None] when it does not. The receiver's type is unified first, so a
    block argument learns its parameters' types from it. *)
-and method_call (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional supplied labelled =
+and method_call (ctx : Ctx.t) ?expected ?whole ~callee ~target ~field ~optional supplied labelled =
   let t = Ctx.infer ctx target in
   let receiver, wrap = if optional then Options.through ctx target field t else (t, Fun.id) in
   match Messages.referent ctx receiver with
@@ -81,10 +81,11 @@ and method_call (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional supplie
         (message_call ctx ~op:None ~span:callee.span ~operand:callee.span ~callee ~field referent
            supplied labelled)
   | None ->
-      method_on ctx ?expected ~callee ~target ~field ~optional ~wrap receiver supplied labelled
+      method_on ctx ?expected ?whole ~callee ~target ~field ~optional ~wrap receiver supplied
+        labelled
 
-and method_on (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional ~wrap receiver supplied
-    labelled =
+and method_on (ctx : Ctx.t) ?expected ?whole ~callee ~target ~field ~optional ~wrap receiver
+    supplied labelled =
   match Methods.find ctx ~target ~field ~optional receiver labelled with
   | None ->
       List.iter (supply ctx Ty.Error) supplied;
@@ -94,6 +95,10 @@ and method_on (ctx : Ctx.t) ?expected ~callee ~target ~field ~optional ~wrap rec
       match Ty.repr ft with
       | Fn (self :: params, result) when List.length params = List.length supplied ->
           Errors.expect ctx target.span ~expected:self ~found:receiver;
+          (match Hashtbl.find_opt ctx.env.methods (field.span.file, field.span.start) with
+          | Some (Function d) when Externs.is_read ctx.env d ->
+              Externs.read ctx ~field ~whole result
+          | Some (Function _ | Protocol_method _) | None -> ());
           if not optional then expect_result ctx ~expected result;
           List.iter2 (supply ctx) params supplied;
           wrap result

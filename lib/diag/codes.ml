@@ -178,6 +178,7 @@ let run_c = { id = "E0113"; title = "C called from comptime code or `Mori.eval`"
 let misplaced_blocking = { id = "E0114"; title = "`blocking` on a function C does not supply" }
 let c_symbol = { id = "E0115"; title = "a C symbol that is not a C identifier" }
 let run_c_build = { id = "E0116"; title = "C functions `mori run` could not compile or load" }
+let read_outside_unsafe = { id = "E0117"; title = "a read through a pointer outside `unsafe`" }
 
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
@@ -308,6 +309,7 @@ let all =
     misplaced_blocking;
     c_symbol;
     run_c_build;
+    read_outside_unsafe;
     plain_string_braces;
     unreachable_arm;
     catch_all;

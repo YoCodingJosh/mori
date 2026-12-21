@@ -5,8 +5,8 @@
 
 open Mori_diag
 
-let failed ~command (x : Mori_core.Ir.extern_fn) why =
-  Diagnostic.error Codes.run_c_build x.ext_span
+let failed ~command span why =
+  Diagnostic.error Codes.run_c_build span
     (Printf.sprintf "`mori %s` could not make the C functions this program calls" command)
     ~label:"the first of them"
     ~notes:
@@ -17,11 +17,12 @@ let failed ~command (x : Mori_core.Ir.extern_fn) why =
       ]
 
 (* Compiles the thunks into a library in [dir] and loads it. *)
-let compile ~command ~dir (externs : Mori_core.Ir.extern_fn list) first =
+let compile ~command ~dir (program : Mori_core.Ir.program) first =
+  let externs = program.externs in
   let source = Filename.concat dir "thunks.c" in
   let library = Filename.concat dir "thunks.so" in
   let log = Filename.concat dir "cc.log" in
-  C_compiler.write source (Mori_interp.C_calls.source externs);
+  C_compiler.write source (Mori_interp.C_calls.source externs program.pointer_fns);
   let cc = C_compiler.cc () in
   let line =
     Filename.quote_command (List.hd cc) ~stdout:log ~stderr:log
@@ -40,13 +41,14 @@ let compile ~command ~dir (externs : Mori_core.Ir.extern_fn list) first =
             | 0n -> Ice.fail "Run_c.compile: the library has no thunk %d" n
             | address -> address
           in
-          let thunks = Array.of_list (List.mapi (fun n _ -> thunk n) externs) in
+          let thunks = Array.init (List.length externs + List.length program.pointer_fns) thunk in
           Ok
             (Some
                {
                  Mori_interp.C_library.call =
                    (fun n input output -> Mori_ffi.call thunks.(n) input output);
                  address = Mori_ffi.address;
+                 adopt = Mori_ffi.adopt;
                }))
   | status ->
       (* The compiler's own messages say what went wrong, as `mori build` shows them. *)
@@ -60,7 +62,12 @@ let compile ~command ~dir (externs : Mori_core.Ir.extern_fn list) first =
 (** The C functions [program] calls, loaded, or [None] when it calls none. A library stays mapped
     after its file is removed, so the directory goes once it is loaded. *)
 let load ~command (program : Mori_core.Ir.program) =
-  match program.externs with
-  | [] -> Ok None
-  | first :: _ as externs ->
-      C_compiler.with_temp_dir (fun dir -> compile ~command ~dir externs first)
+  let first =
+    match (program.externs, program.pointer_fns) with
+    | x :: _, _ -> Some x.ext_span
+    | [], f :: _ -> Some f.op_span
+    | [], [] -> None
+  in
+  match first with
+  | None -> Ok None
+  | Some first -> C_compiler.with_temp_dir (fun dir -> compile ~command ~dir program first)

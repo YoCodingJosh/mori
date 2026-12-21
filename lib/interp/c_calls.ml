@@ -87,6 +87,7 @@ let prelude =
    #include <stdbool.h>\n\
    #include <stddef.h>\n\
    #include <stdint.h>\n\
+   #include <stdlib.h>\n\
    #include <string.h>\n\n" ^ C_abi.symbol_macros
   ^ "#define MORI_THUNK __attribute__((visibility(\"default\"))) void\n\n\
      static double mori_i_double(int64_t bits) {\n\
@@ -100,8 +101,40 @@ let prelude =
     \  return bits;\n\
      }\n"
 
-(** The C of the thunks of [externs], the program's C functions in order. *)
-let source (externs : Ir.extern_fn list) =
+(* The thunk of pointer function [f], the [n]th thunk (D0118). A struct's copy is memory the
+   thunk allocates, which the interpreter frees once the pointer is gone; its address and size
+   come back. A read takes the pointer, never null, and copies the bytes, which may lie
+   anywhere. *)
+let pointer_thunk b n (f : Ir.pointer_fn) =
+  match f.op with
+  | Copy_struct s ->
+      let t = C_abi.struct_type s in
+      Printf.bprintf b
+        "\n\
+         /* `%s.ptr()` */\n\
+         MORI_THUNK %s(const int64_t *in, int64_t *out) {\n\
+        \  %s s = %s_in(in);\n\
+        \  void *copy = malloc(sizeof s);\n\
+        \  if (!copy) abort();\n\
+        \  memcpy(copy, &s, sizeof s);\n\
+        \  out[0] = (int64_t)(intptr_t)copy;\n\
+        \  out[1] = (int64_t)sizeof s;\n\
+         }\n"
+        s.struct_name (thunk n) t t
+  | Read t ->
+      Printf.bprintf b
+        "\n\
+         /* `p.read()` of a `%s` */\n\
+         MORI_THUNK %s(const int64_t *in, int64_t *out) {\n\
+        \  %s x;\n\
+        \  memcpy(&x, (const void *)(intptr_t)in[0], sizeof x);\n\
+        \  %s\n\
+         }\n"
+        (C_abi.c_type t) (thunk n) (C_abi.c_type t) (value_out t "x" "out")
+
+(** The C of the thunks of [externs], the program's C functions in order, and then of its
+    [pointer_fns]. *)
+let source (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
   let b = Buffer.create 4096 in
   Buffer.add_string b prelude;
   List.iter
@@ -109,7 +142,7 @@ let source (externs : Ir.extern_fn list) =
       Buffer.add_char b '\n';
       Buffer.add_string b (C_abi.struct_declaration s);
       struct_slots b s)
-    (C_abi.structs externs);
+    (C_abi.structs (C_abi.types externs pointer_fns));
   List.iteri
     (fun n (x : Ir.extern_fn) ->
       let symbol = thunk n ^ "_symbol" in
@@ -132,6 +165,7 @@ let source (externs : Ir.extern_fn list) =
         (C_abi.declaration ~name:symbol x)
         (thunk n) (value_out x.c_result call "out"))
     externs;
+  List.iteri (fun i f -> pointer_thunk b (List.length externs + i) f) pointer_fns;
   Buffer.contents b
 
 (** {1 Calls} *)
@@ -202,21 +236,42 @@ let rec read (t : Ir.c_type) slots at =
   | C_ptr ->
       (scalar t (Bytes.get_int64_ne slots (8 * at)), at + 1)
 
-(** Each of [externs] as a function the program calls, which calls its thunk in [lib]. *)
-let functions (lib : C_library.t) (externs : Ir.extern_fn list) =
+(* The function that calls thunk [n] with arguments of C types [params], giving a value of
+   type [result]. *)
+let caller (lib : C_library.t) n params result args =
+  let input = Bytes.create (8 * List.fold_left (fun w t -> w + width t) 0 params) in
+  ignore (List.fold_left (fun (at, i) t -> (write lib t args.(i) input at, i + 1)) (0, 0) params);
+  let output = Bytes.make (8 * Int.max 1 (width result)) '\000' in
+  lib.call n input output;
+  fst (read result output 0)
+
+(* Pointer function [f] as a function the program calls, which calls thunk [n] (D0118). *)
+let pointer (lib : C_library.t) n (f : Ir.pointer_fn) =
+  let fn =
+    match f.op with
+    | Copy_struct s ->
+        fun args ->
+          let input = Bytes.create (8 * width (C_struct s)) in
+          ignore (write lib (C_struct s) args.(0) input 0);
+          let output = Bytes.create 16 in
+          lib.call n input output;
+          let size = Int64.to_int (Bytes.get_int64_ne output 8) in
+          V.Pointer (Memory (lib.adopt (Bytes.get_int64_ne output 0) size))
+    | Read t -> caller lib n [ C_ptr ] t
+  in
+  (f.pointer_fn, V.Native { name = f.pointer_fn.gname; arity = 1; fn })
+
+(** Each of [externs] and [pointer_fns] as a function the program calls, which calls its thunk in
+    [lib]. *)
+let functions (lib : C_library.t) (externs : Ir.extern_fn list) (pointer_fns : Ir.pointer_fn list) =
   List.mapi
     (fun n (x : Ir.extern_fn) ->
-      let arity = List.length x.c_params in
-      let inputs = List.fold_left (fun w t -> w + width t) 0 x.c_params in
-      let fn args =
-        let input = Bytes.create (8 * inputs) in
-        ignore
-          (List.fold_left
-             (fun (at, i) t -> (write lib t args.(i) input at, i + 1))
-             (0, 0) x.c_params);
-        let output = Bytes.make (8 * Int.max 1 (width x.c_result)) '\000' in
-        lib.call n input output;
-        fst (read x.c_result output 0)
-      in
-      (x.ext, V.Native { name = x.c_name; arity; fn }))
+      ( x.ext,
+        V.Native
+          {
+            name = x.c_name;
+            arity = List.length x.c_params;
+            fn = caller lib n x.c_params x.c_result;
+          } ))
     externs
+  @ List.mapi (fun i f -> pointer lib (List.length externs + i) f) pointer_fns

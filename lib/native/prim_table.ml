@@ -163,6 +163,7 @@ let entries =
       prim "String.to_utf8()" "mori_p_string_to_utf8";
       prim "Bytes.to_list()" "mori_p_bytes_to_list";
       prim "Bytes.ptr()" "mori_p_bytes_ptr";
+      prim "Ptr.is_null()" "mori_p_ptr_is_null";
       prim "List[String].join(_:)" "mori_p_list_join";
       prim "String.trim()" "mori_p_string_trim";
       prim "String.trim_end()" "mori_p_string_trim_end";

@@ -22,9 +22,11 @@ let missing () =
   let st = L.create c.env r.program ~main:r.main.path in
   Mori_core.Litems.index st;
   let keys = ref [] in
+  (* `Ptr.read` is C that Core writes for each type it reads (D0118), not a primitive. *)
   let consider (span : Mori_diag.Span.t) =
     match Mori_types.Env.def_at c.env span with
-    | Some d when L.built_in st d -> keys := L.prim_key st d :: !keys
+    | Some d when L.built_in st d && not (Mori_types.Externs.is_read c.env d) ->
+        keys := L.prim_key st d :: !keys
     | Some _ | None -> ()
   in
   List.iter

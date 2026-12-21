@@ -23,12 +23,16 @@ let duplicate prog (first : Def.t) (again : Def.t) =
                 (Option.map (fun s -> Diagnostic.label s "first defined here") first.site))
            ~notes:
              [
-               (match again.kind with
-               | Constructor _ ->
+               (match (first.site, again.kind) with
+               | None, _ ->
+                   "a C struct has a `ptr()` method of its own, which copies it for C (D0118); \
+                    give this one another name"
+               | Some _, Constructor _ ->
                    "two types in one module cannot share a constructor name (D0014); give one of \
                     them another name"
-               | Module _ | Type _ | Protocol | Actor _ | Type_param | Fn _ | Const | Sigil
-               | Local _ | Field ->
+               | ( Some _,
+                   ( Module _ | Type _ | Protocol | Actor _ | Type_param | Fn _ | Const | Sigil
+                   | Local _ | Field ) ) ->
                    "give one of them another name");
              ])
 
@@ -186,7 +190,25 @@ let item prog (m : P.module_) (i : item) : pending list =
             (def ~site:type_name.span type_name.text
                (Constructor { type_name = type_name.text; labels = [ None ]; opaque = true }))
       | Alias _ | Record _ | Built_in -> ());
-      []
+      if c_struct then
+        (* [s.ptr()] (D0118): Core makes it C. It has no site, which names the type. *)
+        [
+          {
+            owner = type_name;
+            member =
+              def "ptr"
+                (Fn
+                   {
+                     labels = [];
+                     owner = Some type_name.text;
+                     method_ = true;
+                     generic = false;
+                     comptime = false;
+                     extern = false;
+                   });
+          };
+        ]
+      else []
   | I_protocol { protocol_name; _ } ->
       add_type prog m (def ~site:protocol_name.span protocol_name.text Protocol);
       []
@@ -226,6 +248,10 @@ let module_ prog (m : P.module_) =
   let pending =
     List.concat_map (function Top_item i -> item prog m i | Top_stmt _ -> []) m.file.top
   in
+  (* What the compiler makes, as a C struct's [ptr], goes first, so the code's own clashing
+     definition is the one reported, wherever it is. *)
+  let made { member; _ } = Option.is_none member.site in
+  let pending = List.filter made pending @ List.filter (fun p -> not (made p)) pending in
   List.iter
     (fun { owner; member } ->
       match Hashtbl.find_opt m.types owner.text with

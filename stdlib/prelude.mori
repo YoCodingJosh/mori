@@ -605,7 +605,8 @@ pub fn Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result
 // (D0119): `from` rounds to the nearest one, and a number past its range becomes an
 // infinity.
 
-/// A raw C pointer, which may be null. Only C reads through it.
+/// A raw C pointer, which may be null. `bytes.ptr()` and a C struct's `s.ptr()` make one,
+/// and `read()` copies what it points to into Mori (D0118).
 pub type Ptr[T]
 pub type CInt
 pub type CUInt
@@ -627,3 +628,11 @@ pub fn CLong.to_int(self) -> Int
 pub fn CULong.to_int(self) -> Int
 pub fn CSize.to_int(self) -> Int
 pub fn CFloat.to_float(self) -> Float
+
+/// Whether the pointer is null, which `read()` crashes on.
+pub fn Ptr.is_null(self) -> Bool
+
+/// Copies the C value the pointer points to into Mori: a C struct, or a type C takes. C may
+/// have freed what it points to, or written something else there, so reading needs `unsafe`
+/// (D0118). A null pointer crashes.
+pub fn Ptr.read(self) -> T

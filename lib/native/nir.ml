@@ -111,11 +111,19 @@ type program = {
   next_var : int;  (** more than any variable's id, so a pass can make new ones *)
   externs : Mori_core.Ir.extern_fn list;
       (** the C functions the program calls, each through a wrapper Emit writes (D0054) *)
+  pointer_fns : Mori_core.Ir.pointer_fn list;
+      (** the pointer functions the program calls, each a C function Emit writes (D0118) *)
 }
 
 (** The C function that calls C function [x] on Mori values: it converts each argument to its C type
     and the result back. The program calls it as a primitive. *)
 let c_wrapper (x : Mori_core.Ir.extern_fn) = Printf.sprintf "mori_c%d_%s" x.ext.gid x.c_name
+
+(** The C function that is pointer function [f], which the program calls as a primitive. A global no
+    definition names has a negative id. *)
+let pointer_fn_name (f : Mori_core.Ir.pointer_fn) =
+  let gid = f.pointer_fn.gid in
+  if gid < 0 then Printf.sprintf "mori_ptr_n%d" (-gid) else Printf.sprintf "mori_ptr%d" gid
 
 let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
 

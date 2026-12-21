@@ -35,6 +35,7 @@ type t = {
       (** the types a C function takes and gives besides [Ptr]: the sized integers, [Float], [Bool]
           and the C integer types such as [CUInt] (D0054) *)
   ptr : Def.t;  (** a raw C pointer, [Ptr[T]] *)
+  ptr_read : Def.t;  (** [p.read()], which reads through a pointer and so needs `unsafe` (D0118) *)
   eq : Def.t;
   ord : Def.t;
   show : Def.t;
@@ -56,12 +57,19 @@ let find (prelude : P.module_) name =
   | Some d -> d
   | None -> Ice.fail "the prelude declares no type `%s`" name
 
+(* The function [name] in type [t]'s namespace, which the prelude declares once. *)
+let in_namespace (prog : P.t) (t : Def.t) name =
+  match P.values_of (P.namespace prog t) name with
+  | [ d ] -> d
+  | [] | _ :: _ :: _ -> Ice.fail "the prelude declares no one `%s.%s`" t.name name
+
 let make (prog : P.t) =
   let std path =
     match P.find_module prog path with Some m -> m | None -> Ice.fail "%s was not loaded" path
   in
   let fs = find (std "std/fs") in
   let find = find (std "std/prelude") in
+  let ptr = find "Ptr" in
   {
     int = find "Int";
     float = find "Float";
@@ -110,7 +118,8 @@ let make (prog : P.t) =
           "CSize";
           "CFloat";
         ];
-    ptr = find "Ptr";
+    ptr;
+    ptr_read = in_namespace prog ptr "read";
     eq = find "Eq";
     ord = find "Ord";
     show = find "Show";
