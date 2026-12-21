@@ -511,6 +511,7 @@ let c_type (ctx : L.t) span t : Ir.c_type =
       | "CLong" -> C_long
       | "CULong" -> C_ulong
       | "CSize" -> C_size
+      | "CFloat" -> C_float
       | name -> Ice.fail "Litems.c_type: the C type `%s` has no C form" name)
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
       Ice.fail "Litems.c_type: a C function's type at %d is not a C type" span.Span.start

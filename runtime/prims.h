@@ -16,6 +16,8 @@ mv mori_p_cuint_from(mv n, const char *site);
 mv mori_p_clong_from(mv n, const char *site);
 mv mori_p_culong_from(mv n, const char *site);
 mv mori_p_csize_from(mv n, const char *site);
+mv mori_p_cfloat_from(mv x);
+mv mori_p_cfloat_to_float(mv x);
 mv mori_p_float_sqrt(mv f);
 mv mori_p_float_to_fixed(mv f, mv places, const char *site);
 mv mori_p_int_to_float(mv n);

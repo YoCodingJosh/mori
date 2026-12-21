@@ -108,6 +108,7 @@ let make (prog : P.t) =
           "CLong";
           "CULong";
           "CSize";
+          "CFloat";
         ];
     ptr = find "Ptr";
     eq = find "Eq";

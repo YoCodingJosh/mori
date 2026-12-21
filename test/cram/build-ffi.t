@@ -60,6 +60,7 @@ returns can be passed back to C, and a C result past `Int`'s largest crashes at
   > }
   > const char *greeting(void) { return "hello"; }
   > unsigned long largest(void) { return (unsigned long)-1; }
+  > float scale(float x, float by) { return x * by; }
   > C
   $ ${CC:-cc} -c demo.c -o demo.o && ar rcs libdemo.a demo.o
   $ cat > ffi.mori <<'MORI'
@@ -167,3 +168,22 @@ a library's capitalized names, as raylib's are, can be called.
   $ mori build --emit-c symbols.mori | grep '__asm__' | sed 's/mori_c[0-9][0-9]*_/mori_cN_/g'
   int mori_cN_absolute_symbol(int) __asm__(MORI_C_SYMBOL("abs"));
   double mori_cN_halve_symbol(double) __asm__(MORI_C_SYMBOL("half"));
+
+`CFloat` is C's `float` (D0119). `from` rounds to the nearest one, and a number past its
+range becomes an infinity of the same sign, in both tiers. A C function takes and gives
+one as a `float`.
+
+  $ cat > cfloat.mori <<'MORI'
+  > extern "C" from "demo" {
+  >   fn scale(x: CFloat, by: CFloat) -> CFloat
+  > }
+  > 
+  > let tenth = CFloat.from(0.1).to_float()
+  > let big = CFloat.from(1.0e39).to_float()
+  > let largest = CFloat.from(3.4028235e38).to_float()
+  > print("#{tenth} #{big} #{CFloat.from(-1.0e39).to_float()} #{largest}")
+  > print("#{unsafe { scale(CFloat.from(1.5), by: CFloat.from(0.1)) }.to_float()}")
+  > MORI
+  $ CFLAGS="-L. $CFLAGS" mori build --check-leaks cfloat.mori && ./cfloat
+  0.10000000149011612 Infinity -Infinity 3.4028234663852886e+38
+  0.15000000596046448

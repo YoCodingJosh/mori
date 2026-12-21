@@ -49,6 +49,9 @@ let c_integers =
         prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int";
       ])
     [ "CInt"; "CUInt"; "CLong"; "CULong"; "CSize" ]
+  @ [
+      prim "CFloat.from(_:)" "mori_p_cfloat_from"; prim "CFloat.to_float()" "mori_p_cfloat_to_float";
+    ]
 
 (* The prelude's sigils have a checked literal, a parser, and Show and Json dictionaries. *)
 let sigils =

@@ -126,6 +126,7 @@ type c_type =
   | C_sized of sized  (** an [Int8] to a [UInt64], as C's [int8_t] to [uint64_t] *)
   | C_int64  (** an [Int64], which is an [Int] at run time *)
   | C_double  (** a [Float] *)
+  | C_float  (** a [CFloat], C's [float] (D0119) *)
   | C_bool
   | C_int
   | C_uint

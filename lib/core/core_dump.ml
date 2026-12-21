@@ -94,6 +94,7 @@ let c_type (t : Ir.c_type) =
   | C_sized U64 -> "uint64_t"
   | C_int64 -> "int64_t"
   | C_double -> "double"
+  | C_float -> "float"
   | C_bool -> "bool"
   | C_int -> "int"
   | C_uint -> "unsigned"

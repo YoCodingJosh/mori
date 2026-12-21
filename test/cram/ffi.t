@@ -38,7 +38,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   2 |   fn strlen(s: String) -> Int
     |                ^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
     = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
   
   error[E0112]: a C function cannot take a result of type `Int`
@@ -46,7 +46,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   2 |   fn strlen(s: String) -> Int
     |                           ^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
     = note: an `Int` becomes a C integer with `CLong.from(n)` or a sibling such as `CUInt.from(n)`
   
   error[E0112]: a C function cannot take a parameter of type `Bytes`
@@ -54,7 +54,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                     ^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
     = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
   
   error[E0112]: a C function cannot take a result of type `List[Int]`
@@ -62,7 +62,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                               ^^^^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize` and `Ptr[T]` (D0054)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)
   
   error[E0112]: a C function takes no `self`
    --> types.mori:5:11
@@ -230,6 +230,12 @@ elsewhere, as `from` does, and `mori fmt` keeps it.
     = help: remove `blocking`
   
   [1]
+
+`CFloat` is C's `float` (D0119). `from` rounds to the nearest one, as a built program's does.
+
+  $ printf 'print("#{CFloat.from(0.1).to_float()} #{CFloat.from(-1.0e39).to_float()}")\n' > cfloat.mori
+  $ mori run cfloat.mori
+  0.10000000149011612 -Infinity
 
 A C function whose symbol is not a Mori function name, as raylib's capitalized ones are,
 names it after `=` (D0119). Mori code calls it by its Mori name. `mori fmt` keeps the

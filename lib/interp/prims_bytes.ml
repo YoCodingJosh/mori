@@ -238,6 +238,16 @@ let c_methods =
                 | _, n -> V.int64 n));
       ])
     c_integers
+  @ [
+      (* A CFloat is a Float that a C `float` holds exactly (D0119). OCaml's conversion to single
+         precision rounds to nearest, and past the range gives an infinity, as C's does. *)
+      pure "CFloat.from(_:)"
+        (A1
+           (function
+           | V.Float f -> V.Float (Int32.float_of_bits (Int32.bits_of_float f))
+           | v -> V.wrong "a Float" v));
+      pure "CFloat.to_float()" (A1 (fun v -> v));
+    ]
 
 let entries : entry list =
   sized_methods @ c_methods

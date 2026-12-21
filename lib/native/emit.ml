@@ -860,6 +860,7 @@ let c_type (t : Mori_core.Ir.c_type) =
   | C_sized U64 -> "uint64_t"
   | C_int64 -> "int64_t"
   | C_double -> "double"
+  | C_float -> "float"
   | C_bool -> "bool"
   | C_int -> "int"
   | C_uint -> "unsigned int"
@@ -875,6 +876,7 @@ let to_c (t : Mori_core.Ir.c_type) v =
   | C_sized _ | C_int64 | C_int | C_uint | C_long | C_ulong | C_size ->
       Printf.sprintf "(%s)mori_c_integer(%s)" (c_type t) v
   | C_double -> Printf.sprintf "mori_float_value(%s)" v
+  | C_float -> Printf.sprintf "(float)mori_float_value(%s)" v
   | C_bool -> Printf.sprintf "(%s == MORI_TRUE)" v
   | C_ptr -> Printf.sprintf "mori_c_pointer(%s)" v
   | C_void -> Ice.fail "Emit.to_c: a C function parameter of type void"
@@ -890,6 +892,7 @@ let of_c (t : Mori_core.Ir.c_type) r =
   | C_ulong -> Printf.sprintf "mori_c_ulong(%s)" r
   | C_size -> Printf.sprintf "mori_c_size(%s)" r
   | C_double -> Printf.sprintf "mori_float_new(%s)" r
+  | C_float -> Printf.sprintf "mori_float_new((double)%s)" r
   | C_bool -> Printf.sprintf "MORI_BOOL(%s)" r
   | C_ptr -> Printf.sprintf "mori_c_address(%s)" r
   | C_void -> Ice.fail "Emit.of_c: a void result has no value"
@@ -903,8 +906,8 @@ let blocking_wrapper b (x : Mori_core.Ir.extern_fn) ~wrapper ~symbol params =
   let result =
     match x.c_result with
     | C_void -> []
-    | (C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr)
-      as t ->
+    | ( C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong
+      | C_size | C_ptr ) as t ->
         [ ("result", t) ]
   in
   let fields = params @ result in
@@ -927,7 +930,8 @@ let blocking_wrapper b (x : Mori_core.Ir.extern_fn) ~wrapper ~symbol params =
   Printf.bprintf b "  mori_c_blocking(%s_run, c);\n" wrapper;
   (match x.c_result with
   | C_void -> Printf.bprintf b "  mori_c_call_free(c);\n  return MORI_UNIT;\n"
-  | C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr ->
+  | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
+  | C_ptr ->
       Printf.bprintf b "  mv r = %s;\n  mori_c_call_free(c);\n  return r;\n"
         (of_c x.c_result "c->result"));
   Buffer.add_string b "}\n"
@@ -954,8 +958,8 @@ let c_function b (x : Mori_core.Ir.extern_fn) =
     Printf.bprintf b "static mv %s(%s) {\n" wrapper (list (fun (a, _) -> "mv " ^ a));
     (match x.c_result with
     | C_void -> Printf.bprintf b "  %s;\n  return MORI_UNIT;\n" call
-    | C_sized _ | C_int64 | C_double | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr
-      ->
+    | C_sized _ | C_int64 | C_double | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size
+    | C_ptr ->
         Printf.bprintf b "  return %s;\n" (of_c x.c_result call));
     Buffer.add_string b "}\n"
   end

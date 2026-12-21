@@ -96,7 +96,7 @@ let not_c (env : Env.t) (m : P.module_) span t ~what =
        ~label:"not a C type"
        ~notes:
          ("C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, \
-           `CSize` and `Ptr[T]` (D0054)" :: instead))
+           `CSize`, `CFloat` and `Ptr[T]` (D0054, D0119)" :: instead))
 
 (* Checks one C function's parameters and result against its type, once Items has signed it.
    The type lists `self`'s too, as an [Error] Items gave it, so each parameter has one. *)

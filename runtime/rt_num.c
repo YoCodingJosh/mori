@@ -501,6 +501,16 @@ mv mori_p_csize_from(mv n, const char *site) {
   return c_integer(n, sizeof(size_t) == 8 ? MS_U64 : MS_U32, site);
 }
 
+/* A CFloat is a Float that a C `float` holds exactly (D0119). Rounding to one goes to the
+   nearest, and a number at or past the midpoint between `float`'s largest and the next power
+   of two becomes an infinity, as IEEE's conversion does; the test keeps C's cast in range. */
+mv mori_p_cfloat_from(mv x) {
+  double d = mori_float_value(x);
+  if (fabs(d) >= 0x1.ffffffp127) return mori_float_new(copysign(INFINITY, d));
+  return mori_float_new((double)(float)d);
+}
+mv mori_p_cfloat_to_float(mv x) { return mori_shared(x); }
+
 mv mori_p_float_sqrt(mv f) { return mori_float_new(sqrt(mori_float_value(f))); }
 mv mori_p_int_to_float(mv n) { return mori_float_new((double)mori_int_value(n)); }
 
