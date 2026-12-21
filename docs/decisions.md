@@ -396,7 +396,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0029 · Methods that change a `var` (Swift's `mutating`)
 
-- **Status:** accepted; D0075 orders the steps of an assignment and a `var self` call
+- **Status:** accepted; D0075 orders the steps of an assignment and a `var self` call, and
+  D0120 lets a C function take `var` parameters.
 - **Context:** csv-to-json collected its rows with `books = books.append(book)`, and the
   design promises that appends to a list with one owner happen in place. Josh chose Swift's
   mutating methods over rebinding and over `+=` on lists.
@@ -961,7 +962,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0054 · `extern "C"` and `unsafe`
 
 - **Status:** accepted. D0104 settles what it left open, and replaces its `requires: phase3`
-  marker: a program that calls C runs only built.
+  marker: a program that calls C runs only built. D0118, D0120 and D0121 settle structs,
+  writable buffers and callbacks.
 - **Context:** The design says `extern "C"` declares C functions, `mori bindgen header.h`
   writes the declarations, and undefined behavior is possible only inside `unsafe` blocks.
   Josh asked for a 26th corpus program to show them, and zlib-crc calls zlib's `crc32`.
@@ -2433,6 +2435,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0104 · C functions are only called, and the interpreter refuses them
 
 - **Status:** accepted; Josh approved it at the M16 gate. It settles what D0054 leaves open for M16.
+  D0122 lets `mori run` and `mori test` call C.
 - **Context:** D0054 says that calling an extern function needs `unsafe`, and names the C
   types and `Ptr[T]`. It does not say whether a C function can be a value, what the
   interpreter does with a program that calls one, how wide the C integer types are at run
@@ -2504,7 +2507,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0106 · `mori bindgen` writes what Mori can pass and lists the rest
 
 - **Status:** accepted; Josh approved it at the M16 gate. It settles M16's `mori bindgen
-  header.h`. D0109 settles the `pub extern` question it left open.
+  header.h`. D0109 settles the `pub extern` question it left open, and D0118 to D0121
+  widen what it writes.
 - **Context:** The design says `mori bindgen header.h` writes the declarations, and PLAN.md
   that it writes the functions whose types it can map and lists those it skipped. Neither
   says how the header is read, which of its functions count, or what each C type becomes.
@@ -2940,3 +2944,196 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   program with a socket waiting takes the lock at every wait, so a server gains only on
   its casts. build-stress.t now crashes supervised relays while tokens pass, on one
   thread and on eight, and CI runs it under ThreadSanitizer.
+
+## D0118 · C structs are records an `extern` block declares
+
+- **Status:** accepted; Josh approved it at the start of M19. It settles M19's "C structs",
+  which D0054 left for a program that needs them.
+- **Context:** raylib passes its structs by value, as `ClearBackground(Color color)`,
+  `DrawCircleV(Vector2 center, float radius, Color color)` and `Color GetImageColor(Image
+  image, int x, int y)` do. Other libraries take a struct through a pointer to const, as
+  SDL's `SDL_RenderFillRect(renderer, const SDL_Rect *rect)` does, or return one through a
+  pointer, as `localtime` does. D0104 lets a C function take only scalars and pointers, and
+  D0106's bindgen skips every function that uses a struct.
+- **Decision:**
+  - An `extern` block may declare a C struct as a record type: `type Color = { r: UInt8, g:
+    UInt8, b: UInt8, a: UInt8 }`. Its fields are in C's order, and each has a type C can
+    take (D0104), `CFloat` (D0119), or another struct an `extern` block declares, held by
+    value; anything else is E0112. The name is the program's own: C's tag or typedef does
+    not matter, since only the layout does. Such a type takes no type parameters, may
+    `derive` what its fields allow, and is public in a `pub extern` block (D0109).
+  - It is an ordinary nominal record: `Color { r: 230, g: 41, b: 55, a: 255 }` makes one,
+    `c.r` reads a field, `{ ..c, a: 128 }` copies one with a change, and its module may give
+    it methods with `fn Color.name`.
+  - A C function's parameter or result may be such a struct, passed by value. The
+    generated C declares a matching `struct`, so the C compiler lays it out and passes it
+    as the platform's ABI says. The wrapper converts it field by field, as it converts a
+    scalar.
+  - `s.ptr()` gives a `Ptr[S]` to a C copy of the struct, for a function that takes `const
+    S *`. As with `bytes.ptr()`, the pointer holds the copy, so the copy lives as long as
+    the pointer does, and C must only read through it.
+  - `p.read()` copies the value a `Ptr[T]` points to into Mori, where `T` is a C type or
+    such a struct, for a function that returns `const S *`. Reading through a pointer can
+    break any rule, so it needs `unsafe`, as D0054 foresaw; outside `unsafe` it is E0115.
+    A null pointer crashes with "read through a null pointer", and `p.is_null()`, which
+    is safe, tests for one first.
+  - Arrays inside a struct, unions, bitfields and packed structs have no declaration yet.
+  - `mori bindgen` writes each struct that a function it writes uses, by value or through
+    a pointer to const, and the structs those hold, before the functions, each with a doc
+    comment giving its C declaration. A struct holding an array, a union, a bitfield or a
+    function pointer is not written, nor is a function that uses one, and the list of
+    skipped functions says why. Field names are made as parameter names are (D0106).
+- **Consequences:** raylib's `Color`, `Vector2`, `Rectangle`, `Image` and `Texture2D` can be
+  declared, and so can the functions that pass them. A struct is copied at every call, a
+  store or two per field, which raylib's small structs can afford. `Ptr` gains its first
+  operations, and its documentation drops "only C reads through it".
+
+## D0119 · C symbols, `float` and strings, for raylib
+
+- **Status:** accepted; Josh chose `= "Symbol"` over a trailing `as "Symbol"`, and `CFloat`
+  over a `Float32` number type, at the start of M19, and approved the rest.
+- **Context:** Every raylib function has a capitalized name, as `InitWindow` and `DrawText`
+  do, and Mori parses a capitalized name as a type or a constructor, so D0106's bindgen
+  skips them all. raylib passes C's `float`, as in `Vector2 { float x; float y; }` and
+  `GetFrameTime()`, which D0104 gives no type, since `Float` is a `double`. And it reads
+  text as C strings, which end at a zero byte, as `InitWindow`'s title does.
+- **Decision:**
+  - A function in an `extern` block may end with `=` and a string naming its C symbol:
+    `fn init_window(width: CInt, height: CInt, title: Ptr[UInt8]) = "InitWindow"`. Mori
+    code calls it by its Mori name, and the program links the symbol. Without `=`, the
+    symbol is the Mori name, as before. A string that is not a C identifier is E0116.
+  - `CFloat` is C's `float`. `CFloat.from(_ x: Float)` rounds to the nearest `float`, a
+    number past its range becoming an infinity of the same sign, and `to_float()` gives
+    the `Float` back exactly. Like the C integer types, it has no arithmetic and no
+    literals, so a program converts at the boundary.
+  - The bytes `bytes.ptr()` points to are followed by a zero byte, in both tiers, so
+    `title.to_utf8().ptr()` is a C string. A `String` holding a zero byte reads to C as
+    one that ends there.
+  - `mori bindgen` writes a C name that is not a Mori function name in snake case, with
+    its symbol: `InitWindow` becomes `fn init_window(...) = "InitWindow"`, `DrawFPS`
+    `draw_fps`, and a keyword gets `_` after it. When two C names give the same Mori name,
+    the second is listed as not written. `float` becomes `CFloat`.
+- **Consequences:** bindgen on raylib.h writes the functions whose types Mori can pass. The
+  built runtime already ends every `String` and `Bytes` with a zero byte; this makes it a
+  promise, which M19 checks in each path that makes one.
+
+## D0120 · A C function's `var` parameter is memory C writes
+
+- **Status:** accepted; Josh chose `var` parameters, over results that return what C wrote
+  and a scoped block giving writable memory, at the start of M19, and approved the rest.
+  It settles M19's "buffers C writes into", which D0054 left for a program that needs
+  them, and revises D0029's rule that only `self` can be `var`, for C functions only.
+- **Context:** Many C functions write into memory the caller gives them: an out-parameter,
+  as in `SDL_GetWindowSize(window, &w, &h)`; a struct C updates, as in raylib's
+  `UpdateCamera(Camera *camera, int mode)`; a buffer, as in `read(fd, buf, count)`; or a
+  pointer C sets, as in `sqlite3_open(name, &db)`. Mori values never change, so D0054 let C
+  only read, and D0106's bindgen skips every pointer to non-const data.
+- **Decision:**
+  - In an `extern` block a parameter may be `var`, as in `fn update_camera(var camera:
+    Camera, mode: CInt) = "UpdateCamera"`. Its type is a C type, a struct (D0118) or
+    `Bytes`. C takes a pointer to memory holding the argument's value: one C value, or for
+    `Bytes`, its bytes.
+  - The argument must be a place, as a `var self` method's receiver must (D0029): a `var`
+    binding or an actor's `state` field, with any fields and indexes after it. Anything
+    else is E0085, whose title becomes "a `var` argument that is not a place". When C
+    returns, the place takes the value the memory holds, as a `var self` call stores
+    `self` back. The arguments are evaluated left to right (D0075), C runs, and then the
+    places take their values, left to right.
+  - Two `var` arguments of one call may not name the same place, or one place inside the
+    other, since which of C's writes survived would depend on the order of the stores
+    (E0117).
+  - C writes into memory made for the call, valid only until C returns, so C must not keep
+    the pointer. A built program lets C write a `Bytes` in place when its place holds the
+    only reference, as reuse does (D0096), and copies it otherwise.
+  - C must write no further than the value's size. A `Bytes` buffer is as long as its
+    value, so the caller passes C that length, and C's result says how much it wrote.
+    `Bytes.zeroed(_ count: Int)`, new in the prelude, gives `count` zero bytes to fill.
+  - A Mori function still takes no `var` parameter other than `self` (E0118).
+  - A `blocking fn` may take `var` parameters: the record its call puts on the heap holds
+    the memory (D0114).
+  - bindgen still skips a pointer to non-const data, since a header does not say whether
+    C writes one value there, several, or none. Its reason now says to declare the
+    parameter `var` by hand when C writes one value.
+- **Consequences:** An event loop reads `var event = Event { ... }`, then `while unsafe {
+  poll_event(event) } != 0 { ... }`. A read is `var buf = Bytes.zeroed(4096)`, a call that
+  passes `buf` and its length, and `buf.take(n)` with the count C returned. A C function
+  that writes an array of values other than bytes waits for a program that needs one.
+
+## D0121 · C calls a Mori function only during the call that passes it
+
+- **Status:** accepted; Josh chose callbacks that last for the call, over ones C keeps for
+  later calls, at the start of M19, and approved the rest. It settles M19's "callbacks",
+  which D0054 left for a program that needs them.
+- **Context:** C libraries call back: `qsort` calls its comparator, a parser calls a visitor
+  for each item, an event loop calls a handler. Some keep the function and call it during
+  later calls, as GLFW's key callbacks are, and some call it from a thread of their own,
+  as audio libraries do. raylib needs none of these. A Mori function is a closure, which a
+  C function pointer cannot carry. While C runs, its frames sit on the process's stack
+  (D0107), so a callback that waited could resume on another thread with C midway through
+  a call.
+- **Decision:**
+  - A C function's parameter may have a function type whose parameters and result C can
+    take, as in `fn visit(count: CInt, each: (CInt) -> CInt) -> CInt`. The argument is any
+    Mori function of that type, closures included.
+  - C gets a function pointer that calls the argument. C may call it as often as it
+    likes, from inside other C calls too, but only before the call that passed it returns
+    and only on the thread that made that call.
+  - While a C call runs, its callbacks included, its process does not yield. A crash that
+    would end its life from another process waits until the call returns, as it waits for
+    any C call (D0111).
+  - A callback cannot wait: receiving, calling an actor, sleeping or any other wait
+    crashes the process with "a callback from C cannot wait". After any crash in a
+    callback, C gets a zeroed result, and from then until the C call returns, each call of
+    a callback gives one without running Mori. The process crashes when the C call
+    returns, so C always runs to its end and leaves its own state whole.
+  - C calling the pointer after that call returned, or from a thread the runtime did not
+    start, stops the program with a message, since no process is there to run Mori code.
+  - A `blocking fn` cannot take a function, since the pool thread that runs it has no
+    process to run Mori code on (E0119). A C function is still never a value (E0111).
+  - bindgen skips a function-pointer parameter, since a header does not say whether C
+    keeps the function. Its reason says to declare it with a function type by hand when C
+    calls it only during the call.
+- **Consequences:** A comparator, a visitor or a handler that C calls during the call works
+  in both tiers. Callbacks C keeps for later calls, and calls from C's own threads, wait
+  for a program that needs them, and will need a handle that keeps the function alive.
+
+## D0122 · `mori run` and `mori test` call C through a library they compile
+
+- **Status:** accepted; Josh approved it at the start of M19. It settles M19's "`mori run`
+  and `mori test` call C", revising D0104's rule that the interpreter refuses C. It is the
+  record CLAUDE.md asks for before C goes in `native/`.
+- **Context:** Under D0104 a program that calls C runs only built, so zlib-crc has no
+  interpreted run, and a game gets neither `mori run`'s quick loop nor `mori test`. The
+  interpreter is OCaml. Calling a C function whose signature it learns at run time needs
+  either libffi or a C compiler, and `mori build` already needs a C compiler.
+- **Decision:**
+  - Before the program starts, `mori run` and `mori test` write C for each C function it
+    calls: a thunk that takes the arguments as 64-bit slots, a struct as its fields in
+    order and a `Float` as its bits, calls the function, and writes the result and each
+    `var` argument's new value back to slots. The struct declarations and callback
+    trampolines go with them. `$CC` builds it with `$CFLAGS`, `-shared -fPIC` and `-l` for
+    each library a `from` names, in a temporary directory. The C compiler lays out each
+    struct and follows each calling convention, so the compiler needs no libffi.
+  - A stub in `native/`, a few C functions OCaml calls, loads that library with `dlopen`,
+    finds each thunk, calls it with the slots, and calls back into the interpreter for a
+    callback. It is the compiler's only C. The `mori` command links it and hands the
+    interpreter a way to call C, so `lib/interp` holds no C, and the playground's build,
+    which leaves the stub out, refuses C as before (E0113).
+  - Comptime code and `Mori.eval` still refuse C (E0113), so a plugin cannot reach C
+    whatever it was granted.
+  - A library must be shared, as `libz.so` or `libz.dylib`, since a static one cannot be
+    loaded. When the C does not compile or link, `mori run` reports the compiler's output
+    (E0120), and the program does not start.
+  - A `Ptr` from `bytes.ptr()` or `s.ptr()` holds a C copy of the bytes or struct, outside
+    OCaml's heap so that the collector never moves it, which lives as long as the pointer,
+    as a built program's does. A `var` argument's memory lives for the call.
+  - A `blocking fn` runs on the interpreter's one thread, so the other processes wait for
+    it, where a built program runs it on the pool (D0114). An actor that declares
+    `MainThread` already runs on that thread.
+  - The C pieces both tiers write, C type names and struct and symbol declarations, move
+    into `lib/core`, since `interp` and `native` never import each other.
+- **Consequences:** zlib-crc runs in both tiers, and the corpus checks both. A program that
+  calls C compiles its thunks at every run; caching the library is left for later. A
+  program whose output depends on a `blocking fn` letting other processes run is not
+  promised the same output in both tiers. macOS's `dylib` and Windows are untested, since
+  CI runs only on Ubuntu.
