@@ -8,6 +8,7 @@ both Mori modes, Ruby, Python, Go and C on the same inputs. A
 Six more benchmarks measure [the runtime's own work](#the-runtimes-own-work).
 The [macOS results](#macos-on-apple-silicon) cover both groups. Three
 [`Float` benchmarks](#floats-text-and-build-times) came later.
+Thirteen [rows from Blood's suite](#rows-from-bloods-suite) set Mori beside Rust.
 [Scans and parallel work](native-performance.md) covers `bulk`, `extrema`, `timers`
 and `parallel`, including how to compare actor counts, threads and SIMD targets.
 
@@ -300,6 +301,54 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
 - **`mori build` compiles the runtime's files side by side**, up to eight at once: hello
   builds in 0.6 s rather than 3.2. It then keeps them (D0125), and the next build takes
   0.07 s.
+
+## Rows from Blood's suite
+
+`rows.mori [ROW...]` is thirteen rows of the `bvr` suite in
+[Blood](https://github.com/anomalyco/blood), a systems language that compiles through LLVM.
+They are written as Mori from its [MIT-licensed](LICENSE-blood) sources, and [`rust/rows.rs`](rust/rows.rs) has
+them in Rust. Each prints the checksum that Blood's `bench/bvr/sums.tsv` lists, so all three do
+the same work.
+
+```sh
+./_build/default/bin/main.exe build --release bench/rows.mori && ./rows
+rustc -C opt-level=3 bench/rust/rows.rs -o rows-rust && ./rows-rust
+```
+
+Milliseconds, the least of four runs' middle times, on a four-CPU 2.1 GHz Xeon in a cloud
+container, with Rust 1.97. **Before** is `78d88d4`, the first commit that ran them, since they
+need the integer methods of D0129.
+
+| Row               | Before | Now   | Rust  | To Rust |
+| ----------------- | -----: | ----: | ----: | ------: |
+| vec_sum_i64       |   14.1 |   2.4 |   2.5 |    1.0× |
+| vec_push          |    7.4 |  18.0 |  12.9 |    1.4× |
+| vec_index_write   |    3.1 |   2.7 |   0.9 |    2.9× |
+| vec_sort_u64      |   40.7 |  15.6 |   3.8 |    4.1× |
+| heapsort          |  235.5 | 208.8 | 132.2 |    1.6× |
+| particles         |        | 611.4 | 120.8 |    5.1× |
+| hashmap           |   81.9 |  15.8 |  13.6 |    1.2× |
+| closure_hof_chain |   23.2 |   2.6 |   1.1 |    2.4× |
+| fails_propagate   |   46.1 |  29.2 |   3.5 |    8.4× |
+| service_dispatch  |    7.4 |   6.3 |   6.3 |    1.0× |
+| map_insert_u64    |   62.1 |  53.9 | 137.9 |    0.4× |
+| map_count_words   |   94.3 |  59.6 |  28.9 |    2.1× |
+| str_join          |  214.7 |  23.1 |  16.3 |    1.4× |
+
+The geometric mean is 1.9 times Rust's. `vec_push` varies from 7 to 25 ms between runs, most of
+it the system handing over fresh memory. Rust's `HashMap` hashes with SipHash, which is slower
+than what Mori uses. Blood was not run here: its own receipts put the whole suite of 41 rows, on
+another machine, at 0.41 times Rust's standard library.
+
+- **A sized integer is held as its bits** in a variable (D0130) and in a list (D0131).
+- **`map`, `filter` and `fold` given a block are loops** (D0132), which also makes the chain
+  of `map` and `filter` that D0126 slowed faster than it was.
+- **A thread keeps the small blocks it frees** (D0133), and **a block built to replace a list's
+  element takes its memory** (D0134), as each of `particles`' does.
+- **What is left** is mostly blocks. `fails_propagate` returns a `Result` from each of eight
+  nested calls, each a block, where Rust returns it in registers, and each particle is a block
+  of its own, where Rust's lie side by side.
+- `nbody` takes 3 to 10% longer than before D0132, whose loops make its one function larger.
 
 ## The runtime's own work
 

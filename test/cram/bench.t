@@ -75,3 +75,12 @@ words, duplicate words, and a grid and JSON batch that do not divide evenly.
   $ doc='{"id":2,"name":"Mori","active":true,"note":"森"}'
   $ mori run parallel.mori 3 json 7 "$doc"
   14
+
+`rows` gives the checksums that the same rows give in Blood and Rust.
+
+  $ mori build --release rows.mori
+  $ ./rows vec_index_write closure_hof_chain service_dispatch str_join | cut -f 1,2
+  vec_index_write	585
+  closure_hof_chain	512388086628231246
+  service_dispatch	1238993384745835304
+  str_join	1578049624353074157

@@ -1,0 +1,318 @@
+// Thirteen rows of the `bvr` suite in Blood (https://github.com/anomalyco/blood), written as Mori
+// from bench/bvr/suite.blood and suite_ext.blood, which are Copyright (c) 2026 Anomaly under the
+// MIT License. Each does what the row of that name does and gives its checksum, so a time can
+// be set beside the same row in another language, as bench/rust/rows.rs has them.
+//
+// `rows.mori [ROW...]` runs the rows named, or all, five times each, and prints each one's name,
+// checksum and middle time.
+
+const prime: UInt64 = 0x100000001b3
+const basis: UInt64 = 0xcbf29ce484222325
+
+fn mix(_ n: UInt64) -> UInt64 {
+  let a = n.bit_xor(n.shr(30)).wrapping_mul(0xbf58476d1ce4e5b9)
+  let b = a.bit_xor(a.shr(27)).wrapping_mul(0x94d049bb133111eb)
+  b.bit_xor(b.shr(31))
+}
+fn fold(_ acc: UInt64, _ x: UInt64) -> UInt64 {
+  acc.bit_xor(x).wrapping_mul(prime)
+}
+fn lcg(_ s: UInt64) -> UInt64 {
+  s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+}
+
+fn vec_sum(_ xs: List[UInt64]) -> UInt64 {
+  var total: UInt64 = 0
+  for x in xs {
+    total = total.wrapping_add(x)
+  }
+  total
+}
+fn vec_push(_ n: Int) -> UInt64 {
+  var v: List[Int] = []
+  for i in 0..<n {
+    v.append(i)
+  }
+  UInt64.from(v.length().bit_xor(v[v.length() - 1]))
+}
+fn vec_index_write(_ n: Int) -> UInt64 {
+  var v = (0..<4096).map { _ -> 0 }
+  for i in 0..<n {
+    v[(i * 7).bit_and(4095)] = i
+  }
+  UInt64.from(v[0].bit_xor(v[4095]))
+}
+fn sort_u64(_ n: Int) -> UInt64 {
+  var total: UInt64 = 0
+  for p in 0..<n / 4096 {
+    let v = (0..<4096).map { i -> mix(UInt64.from(p.shl(12).bit_or(i))) }.sorted_by { x -> x }
+    var w: UInt64 = 0
+    for i in 0..<4095 {
+      w = w.wrapping_mul(31).wrapping_add(v[i])
+      if v[i] > v[i + 1] { w = w.wrapping_add(UInt64.from(i + 1)) }
+    }
+    total = total.wrapping_add(w.wrapping_mul(31).wrapping_add(v[4095]))
+  }
+  total
+}
+
+fn sift(_ start: List[Int], from: Int, end: Int) -> List[Int] {
+  var a = start
+  var root = from
+  for step in 0..<64 {
+    let left = 2 * root + 1
+    if left >= end { break }
+    let child = if left + 1 < end && a[left] < a[left + 1] { left + 1 } else { left }
+    let above = a[root]
+    let below = a[child]
+    if above >= below { break }
+    a[root] = below
+    a[child] = above
+    root = child
+  }
+  a
+}
+fn heapsort(_ n: Int) -> UInt64 {
+  var rng: UInt64 = 2
+  var a: List[Int] = []
+  for i in 0..<n {
+    rng = lcg(rng)
+    a.append(rng.shr(33).to_int() - 1073741824)
+  }
+  for i in 0..<n / 2 {
+    a = sift(a, from: n / 2 - 1 - i, end: n)
+  }
+  for i in 1..<n {
+    let end = n - i
+    let top = a[0]
+    a[0] = a[end]
+    a[end] = top
+    a = sift(a, from: 0, end: end)
+  }
+  var h = 0
+  for i in 0..<n {
+    h = h.wrapping_add(a[i].wrapping_mul(i + 1))
+  }
+  bits(h)
+}
+// An Int's 64 bits as a UInt64.
+fn bits(_ n: Int) -> UInt64 {
+  if n >= 0 {
+    UInt64.from(n)
+  } else {
+    UInt64.from(n.bit_and(9223372036854775807)).bit_or(9223372036854775808)
+  }
+}
+
+type P = { x: Int, y: Int, vx: Int, vy: Int }
+const width: Int = 1048576
+
+fn particles(_ n: Int, steps: Int) -> UInt64 {
+  var rng: UInt64 = 1
+  var ps: List[P] = []
+  for i in 0..<n {
+    let r1 = lcg(rng)
+    let r2 = lcg(r1)
+    let r3 = lcg(r2)
+    rng = lcg(r3)
+    ps.append(P {
+      x: r1.shr(33).to_int() % width,
+      y: r2.shr(33).to_int() % width,
+      vx: r3.shr(33).to_int() % 2001 - 1000,
+      vy: rng.shr(33).to_int() % 2001 - 1000,
+    })
+  }
+  for step in 0..<steps {
+    for i in 0..<n {
+      let p = ps[i]
+      var vx = p.vx
+      var vy = p.vy + 1
+      var x = p.x + vx
+      var y = p.y + vy
+      if x < 0 {
+        x = -x
+        vx = -vx
+      }
+      if x >= width {
+        x = 2 * (width - 1) - x
+        vx = -vx
+      }
+      if y < 0 {
+        y = -y
+        vy = -vy
+      }
+      if y >= width {
+        y = 2 * (width - 1) - y
+        vy = -vy
+      }
+      ps[i] = P { x, y, vx, vy }
+    }
+  }
+  var h = 0
+  for p in ps {
+    for v in [p.x, p.y, p.vx, p.vy] {
+      h = h.wrapping_mul(1000003).wrapping_add(v)
+    }
+  }
+  bits(h)
+}
+
+fn slot(_ key: UInt64) -> Int {
+  key.wrapping_mul(11400714819323198485).shr(44).to_int()
+}
+
+fn hashmap(_ n: Int) -> UInt64 {
+  var rng: UInt64 = 3
+  var inputs: List[UInt64] = []
+  for i in 0..<n {
+    rng = lcg(rng)
+    inputs.append(rng.bit_or(1))
+  }
+  let zero: UInt64 = 0
+  var keys = (0..<1048576).map { _ -> zero }
+  var vals = (0..<1048576).map { _ -> 0 }
+  for v in 0..<n {
+    let key = inputs[v]
+    var i = slot(key)
+    for probe in 0..<1048576 {
+      if keys[i] == 0 || keys[i] == key { break }
+      i = (i + 1).bit_and(1048575)
+    }
+    keys[i] = key
+    vals[i] = v
+  }
+  var h: UInt64 = 14695981039346656037
+  for j in 0..<2 * n {
+    let odd: UInt64 = if j % 2 == 1 { 2 } else { 0 }
+    let key = inputs[(j * 7) % n].bit_xor(odd)
+    var i = slot(key)
+    for probe in 0..<1048576 {
+      if keys[i] == 0 || keys[i] == key { break }
+      i = (i + 1).bit_and(1048575)
+    }
+    let found = if keys[i] == 0 { 0 } else { vals[i] + 1 }
+    h = fold(h, UInt64.from(found))
+  }
+  h
+}
+
+type Failure =
+  | Div(Int)
+  | Over(Int)
+  | Range(UInt64)
+
+fn step(_ depth: Int, _ x: UInt64, trigger: Bool, tag: Int) -> Result[UInt64, Failure] {
+  if depth == 0 {
+    if trigger {
+      return Err(
+        match tag % 3 {
+          0 -> Div(tag)
+          1 -> Over(tag + 1)
+          _ -> Range(x)
+        },
+      )
+    }
+    return Ok(x.bit_xor(0x9e3779b97f4a7c15).wrapping_mul(0xbf58476d1ce4e5b9))
+  }
+  let d = UInt64.from(depth)
+  let pre = x.wrapping_add(d.wrapping_mul(0x517cc1b7)).bit_xor(x.shr(13))
+  let inner = step(depth - 1, pre, trigger: trigger, tag: tag)?
+  Ok(inner.bit_xor(pre).wrapping_add(d.wrapping_mul(prime)))
+}
+fn fails(_ n: Int) -> UInt64 {
+  var acc = basis
+  for i in 0..<n {
+    let seed = UInt64.from(i).wrapping_mul(0x9e3779b97f4a7c15).wrapping_add(17)
+    let v = match step(8, seed, trigger: i % 50 == 0, tag: i) {
+      Ok(v)         -> v
+      Err(Div(a))   -> UInt64.from(a).bit_xor(0x1111)
+      Err(Over(c))  -> UInt64.from(c).bit_xor(0x2222)
+      Err(Range(v)) -> v.bit_xor(0x3333)
+    }
+    acc = fold(acc, v)
+  }
+  acc
+}
+
+fn service(_ n: Int) -> UInt64 {
+  var acc = basis
+  for i in 0..<n {
+    let x = UInt64.from(i).wrapping_add(acc.shr(33))
+    let t = acc.bit_xor(x.wrapping_mul(0x9e3779b97f4a7c15)).wrapping_add(0x517cc1b727220a95)
+    acc = t.bit_xor(t.shr(27)).wrapping_mul(0x94d049bb133111eb)
+  }
+  acc
+}
+
+fn hof(_ xs: List[UInt64]) -> UInt64 {
+  xs.filter { x -> x.bit_and(0xffff) >= 16384 }.map { x ->
+    x.wrapping_mul(0x9e3779b97f4a7c15).bit_xor(0xbf58476d1ce4e5b9)
+  }.fold(basis) { acc, x -> fold(acc, x) }
+}
+
+fn map_insert(_ n: Int) -> UInt64 {
+  var total = 0
+  for p in 0..<n / 4096 {
+    var m: Map[Int, Int] = %{}
+    for i in 0..<4096 {
+      m[(i + p) * 2654435761] = i
+    }
+    total = total + m.length() + (m.get((p + 5) * 2654435761) ?? 0)
+  }
+  UInt64.from(total)
+}
+
+fn count_words(_ n: Int) -> UInt64 {
+  let words = (0..<256).map { i -> "word#{i + 100}" }
+  var m: Map[String, Int] = %{}
+  for i in 0..<n {
+    let w = words[(i * 7).bit_and(255)]
+    m[w] = (m.get(w) ?? 0) + 1
+  }
+  UInt64.from(m.length().bit_xor(m[words[3]]))
+}
+
+fn str_join(_ n: Int) -> UInt64 {
+  let parts = (0..<8).map { i -> "part#{i}" }
+  let seps = (0..<64).map { k -> ",#{k}" }
+  var h = basis
+  for i in 0..<n {
+    let joined = parts.join(seps[i.bit_and(63)]).to_utf8()
+    h = fold(h, UInt64.from(joined.length().bit_xor(i)))
+    for b in joined.to_list() {
+      h = fold(h, UInt64.from(b.to_int()))
+    }
+  }
+  h
+}
+
+fn row(_ env: Env, _ name: String, _ run: () -> UInt64) {
+  if env.args.length() > 0 && !env.args.contains(name) { return }
+  var times: List[Duration] = []
+  var sum: UInt64 = 0
+  for i in 0..<5 {
+    let start = env.clock.now()
+    sum = run()
+    times.append(env.clock.now() - start)
+  }
+  env.stdio.print("#{name}\t#{sum}\t#{times.sorted_by({ x -> x })[2]}")
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let words = (0..<4000000).map { i -> mix(UInt64.from(i)) }
+  let few = (0..<500000).map { i -> mix(UInt64.from(i + 0x517cc1b7)) }
+  row(env, "vec_sum_i64", { vec_sum(words) })
+  row(env, "vec_push", { vec_push(4000000) })
+  row(env, "vec_index_write", { vec_index_write(4000000) })
+  row(env, "vec_sort_u64", { sort_u64(262144) })
+  row(env, "heapsort", { heapsort(1048576) })
+  row(env, "particles", { particles(4096, steps: 20000) })
+  row(env, "hashmap", { hashmap(262144) })
+  row(env, "closure_hof_chain", { hof(few) })
+  row(env, "fails_propagate", { fails(200000) })
+  row(env, "service_dispatch", { service(2000000) })
+  row(env, "map_insert_u64", { map_insert(4194304) })
+  row(env, "map_count_words", { count_words(2000000) })
+  row(env, "str_join", { str_join(200000) })
+  Ok(())
+}
