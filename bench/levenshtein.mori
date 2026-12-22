@@ -3,7 +3,7 @@
 
 module Levenshtein
 
-fn distance(_ a: List[String], _ b: List[String]) -> Int {
+pub fn distance(_ a: List[String], _ b: List[String]) -> Int {
   return distance(b, a) if b.length() < a.length()
   let m = a.length()
   let n = b.length()

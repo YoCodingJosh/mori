@@ -183,6 +183,7 @@ type t = {
   procs : (int, process) Hashtbl.t;
   ready : task Queue.t;  (** the processes ready to run, in the order they became ready *)
   mutable timers : timer list;  (** soonest first *)
+  mutable stale_timers : bool;  (** a process has changed generation since the last sweep *)
   mutable sleepers : sleeper list;
       (** processes asleep on a manual clock, in the order they slept *)
   monitors : (int, monitor) Hashtbl.t;  (** the monitors not yet fired or cancelled, by number *)
@@ -208,6 +209,7 @@ let create ~run ?outer mode =
     procs = Hashtbl.create 16;
     ready = Queue.create ();
     timers = [];
+    stale_timers = false;
     sleepers = [];
     monitors = Hashtbl.create 8;
     next_monitor = 1;
@@ -279,11 +281,20 @@ let now (s : t) =
 (* Whether [t]'s process still waits for it, in the life that set it. *)
 let live_timer (t : timer) = t.owner.gen = t.owner_gen
 
+(* Only a life ending can leave a stale timer. A plugin stopped inside a nested run may
+   have members still waiting in an outer run, whose clock will resume when this one ends. *)
+let rec timers_ended (s : t) (p : process) =
+  if s.run = p.self.run then s.stale_timers <- true
+  else Option.iter (fun outer -> timers_ended outer p) s.outer
+
 (* Fires each timer whose time has come, soonest first, after dropping those whose process has
    gone on to another life. *)
 let expire (s : t) =
   if s.timers <> [] then begin
-    s.timers <- List.filter live_timer s.timers;
+    if s.stale_timers then begin
+      s.timers <- List.filter live_timer s.timers;
+      s.stale_timers <- false
+    end;
     let now = now s in
     let rec go () =
       match s.timers with

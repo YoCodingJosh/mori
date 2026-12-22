@@ -133,6 +133,15 @@ let match_ s spec =
 
 let bytes = function V.Bytes s -> s | v -> V.wrong "Bytes" v
 
+(* Eight clear high bits mean eight ASCII bytes, in either byte order. Check the last
+   eight first, overlapping the previous word when needed, so there is no scalar tail.
+   Leave all other inputs to the standard UTF-8 validator. *)
+let valid_utf8 s =
+  let last = String.length s - 8 in
+  let ascii i = Int64.logand (String.get_int64_ne s i) 0x8080_8080_8080_8080L = 0L in
+  let rec loop i = i >= last || (ascii i && loop (i + 8)) in
+  (last >= 0 && ascii last && loop 0) || String.is_valid_utf_8 s
+
 let hex_digit c =
   match c with
   | '0' .. '9' -> Some (Char.code c - 48)
@@ -161,9 +170,15 @@ let from_hex text =
   go 0
 
 let to_hex s =
-  let b = Buffer.create (2 * String.length s) in
-  String.iter (fun c -> Printf.bprintf b "%02x" (Char.code c)) s;
-  Buffer.contents b
+  let digits = "0123456789abcdef" in
+  let out = Bytes.create (2 * String.length s) in
+  String.iteri
+    (fun i c ->
+      let byte = Char.code c in
+      Bytes.set out (2 * i) digits.[byte lsr 4];
+      Bytes.set out ((2 * i) + 1) digits.[byte land 15])
+    s;
+  Bytes.unsafe_to_string out
 
 (* Each sized integer type's conversions. An [Int64] is an [Int] at run time; a [UInt64]
    past [Int.max] cannot become an [Int], and converting one crashes, as overflow does. *)
@@ -309,5 +324,5 @@ let entries : entry list =
         (A1
            (fun b ->
              let s = bytes b in
-             if String.is_valid_utf_8 s then V.some (V.Str s) else V.none));
+             if valid_utf8 s then V.some (V.Str s) else V.none));
     ]

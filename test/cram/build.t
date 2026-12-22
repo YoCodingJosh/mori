@@ -716,7 +716,8 @@ of flags. A build with a kept runtime compiles only the program, which `$CC` her
   $ ls cache | wc -l | tr -d ' '
   2
 
-A damaged entry is made again, and one long unused goes when another is made.
+A damaged entry is made again, and one long unused goes when another is made. Change
+a compiler flag explicitly, since on Darwin --release changes only the linker flags.
 
   $ for f in cache/runtime-*/rt_core.c.o; do echo damaged > "$f"; done
   $ counted 2>&1
@@ -726,7 +727,7 @@ A damaged entry is made again, and one long unused goes when another is made.
   2 a!
   the program
   $ touch -t 202001010000 cache/runtime-*
-  $ counted --release
+  $ CFLAGS="$CFLAGS -DMORI_CACHE_TEST" counted --release
   2 a!
   everything
   $ ls cache | wc -l | tr -d ' '

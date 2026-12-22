@@ -110,3 +110,29 @@ digit for exact numbers and checks integer map keys for collisions (D0076, D0090
   Ok(1.0)
   Err([1].[1]: expected an integer, found a boolean)
   $ diff run.txt built.txt
+
+A quote, backslash or control byte at every position in a scanning block, in both keys
+and values. Include escaped and literal non-ASCII, a short tail, and a malformed escape
+after a long unescaped span. The encoder must leave DEL and all multibyte scalars intact.
+
+  $ cat > spans.mori <<'MORI'
+  > import std/json
+  > type Row = { name: String, weight: Float, points: List[Float] } derive(Json, Eq)
+  > for n in 0..=65 {
+  >   let prefix = "a".repeat(n)
+  >   for suffix in ["", "\"", "\\", "\n", "\u{0}", "\u{1f}", "\u{7f}", "森", "😀", "\\\""] {
+  >     let s = "#{prefix}#{suffix}#{prefix}"
+  >     let rows = [Row { name: s, weight: 1.25, points: [1.0, -0.5] }]
+  >     let data = %{ s => rows }
+  >     let text = json.encode(data)
+  >     if json.decode[Map[String, List[Row]]](text) != Ok(data) { panic("round trip at #{n}") }
+  >     print(text)
+  >   }
+  >   print("#{json.parse("\"#{prefix}\\u00e9\\ud834\\udd1e\"")}")
+  >   print("#{json.parse("\"#{prefix}\\q\"")}")
+  >   print("#{json.parse("\"#{prefix}")}")
+  > }
+  > MORI
+  $ mori run spans.mori > run.txt
+  $ mori build --check-leaks spans.mori && ./spans > built.txt
+  $ diff run.txt built.txt

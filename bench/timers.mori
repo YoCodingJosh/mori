@@ -1,0 +1,36 @@
+// Time repeated calls while other actors have timers on the scheduler's list. With
+// MORI_THREADS=1 the first ping runs after every park. Set arm to 0 for idle actors
+// instead, or calls to 0 to measure startup and that first ping alone.
+
+module Timers
+
+actor Background {
+  on park(_ clock: Clock, _ arm: Bool) {
+    if arm { clock.sleep(for: 60s) }
+  }
+}
+
+actor Echo {
+  on ping(_ n: Int) -> Int {
+    n + 1
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let usage = "give the number of actors, arm (0 or 1) and calls"
+  let Some(actors) = env.args.get(0)?.to_int() else { return Err(usage) }
+  let Some(arm) = env.args.get(1)?.to_int() else { return Err(usage) }
+  let Some(calls) = env.args.get(2)?.to_int() else { return Err(usage) }
+  return Err(usage) if actors < 0 || arm < 0 || arm > 1 || calls < 0
+  for _ in 0..<actors {
+    let worker = spawn Background()
+    worker.park(env.clock, arm == 1)
+  }
+  let echo = spawn Echo()
+  var sum = echo.ping(0)
+  for _ in 0..<calls {
+    sum = echo.ping(sum)
+  }
+  env.stdio.print("#{sum}")
+  Ok(())
+}

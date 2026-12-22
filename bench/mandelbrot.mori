@@ -5,7 +5,7 @@
 module Mandelbrot
 
 /// How many steps the point takes to leave the circle of radius 2, up to `limit`.
-fn steps(cr: Float, ci: Float, limit: Int) -> Int {
+pub fn steps(cr: Float, ci: Float, limit: Int) -> Int {
   var x = 0.0
   var y = 0.0
   for i in 0..<limit {

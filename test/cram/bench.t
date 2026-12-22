@@ -23,6 +23,8 @@ one relay's mailbox.
   3 tokens made 60 hops around 10 actors
   $ mori run ring.mori 3 10 20
   10 tokens made 200 hops around 3 actors
+  $ mori run ring.mori 4 2 10 listen
+  2 tokens made 20 hops around 4 actors
   $ mori run ring.mori 3 1
   error: give the number of actors, tokens and hops
   [1]
@@ -41,3 +43,35 @@ The runtime's own benchmarks print what they did, never how long it took.
   cancelled: 50
   $ mori run retention.mori 2
   results: 2, bytes: 2000000
+  $ mori run timers.mori 32 1 50
+  51
+  $ mori run timers.mori 32 0 50
+  51
+  $ mori run extrema.mori 3 2
+  31676
+  $ for op in split lines replace hex utf8 mixed encode; do mori run bulk.mori $op 17 3 2; done
+  8
+  6
+  102
+  204
+  2
+  2
+  112
+
+Partition the same work across actors. Check an empty input, more workers than
+words, duplicate words, and a grid and JSON batch that do not divide evenly.
+
+  $ mori run parallel.mori 8 pairs
+  times: 0
+  min_distance: -1
+  $ mori run parallel.mori 3 pairs kitten sitting saturday sunday
+  times: 12
+  min_distance: 3
+  $ mori run parallel.mori 8 pairs 森 林 森
+  times: 6
+  min_distance: 0
+  $ mori run parallel.mori 3 grid 20
+  33118
+  $ doc='{"id":2,"name":"Mori","active":true,"note":"森"}'
+  $ mori run parallel.mori 3 json 7 "$doc"
+  14

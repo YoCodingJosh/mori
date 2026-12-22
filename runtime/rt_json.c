@@ -3,6 +3,7 @@
    name. Conversions back give a Result whose error records the path to the bad field. */
 
 #include "rt_json.h"
+#include "rt_simd.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -87,7 +88,12 @@ mv mori_p_json_decode(mv dict, mv text) {
 static void quote(mori_buffer *buf, mv s) {
   mori_buffer_add(buf, "\"", 1);
   const char *data = mori_text(s);
-  for (size_t i = 0; i < mori_text_len(s); i++) {
+  size_t len = mori_text_len(s);
+  for (size_t i = 0; i < len; i++) {
+    size_t n = mori_json_span(data + i, len - i, true);
+    mori_buffer_add(buf, data + i, n);
+    i += n;
+    if (i == len) break;
     unsigned char c = (unsigned char)data[i];
     switch (c) {
     case '"': mori_buffer_add(buf, "\\\"", 2); break;
@@ -97,12 +103,12 @@ static void quote(mori_buffer *buf, mv s) {
     case '\r': mori_buffer_add(buf, "\\r", 2); break;
     case '\b': mori_buffer_add(buf, "\\b", 2); break;
     case '\f': mori_buffer_add(buf, "\\f", 2); break;
-    default:
-      if (c < 0x20) {
-        char escape[7];
-        snprintf(escape, sizeof escape, "\\u%04x", c);
-        mori_buffer_add(buf, escape, 6);
-      } else mori_buffer_add(buf, data + i, 1);
+    default: {
+      char escape[7];
+      snprintf(escape, sizeof escape, "\\u%04x", c);
+      mori_buffer_add(buf, escape, 6);
+      break;
+    }
     }
   }
   mori_buffer_add(buf, "\"", 1);

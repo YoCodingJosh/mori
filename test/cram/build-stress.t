@@ -153,3 +153,44 @@ token arrives. CI runs this under ThreadSanitizer too.
   60 of 60 tokens arrived, 33000 calls on the way
   $ grep -c "^crash in Relay" crashes
   60
+
+The first worker asks its sibling to crash, then sleeps. On one thread the long timer
+is always set before the crash. OneForAll ends that life while the timer is pending.
+The next life sleeps on its own, shorter timer and replies. On eight threads a crash
+can also race the start of the sleep.
+
+  $ cat > restart.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForAll}
+  > actor Worker(clock: Clock) {
+  >   on crash() {
+  >     panic("restart")
+  >   }
+  >   on wait(_ other: Ref[Worker]) -> Bool {
+  >     other.crash()
+  >     clock.sleep(for: 60s)
+  >     true
+  >   }
+  >   on ping() -> Int {
+  >     clock.sleep(for: 1ms)
+  >     1
+  >   }
+  > }
+  > var replies = 0
+  > for _ in 0..<16 {
+  >   let a = spawn Worker(clock: env.clock)
+  >   let b = spawn Worker(clock: env.clock)
+  >   let _ = Supervisor.start(strategy: OneForAll, children: [a, b])
+  >   let Err(Ended(Stopped)) = try a.wait(b) else { panic("missed restart") }
+  >   replies += a.ping()
+  > }
+  > print("#{replies} replies")
+  > MORI
+  $ mori build --check-leaks restart.mori
+  $ MORI_THREADS=1 ./restart 2>crashes
+  16 replies
+  $ grep -c "^crash in Worker" crashes
+  16
+  $ MORI_THREADS=8 ./restart 2>crashes
+  16 replies
+  $ grep -c "^crash in Worker" crashes
+  16

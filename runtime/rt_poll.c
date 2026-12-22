@@ -48,6 +48,28 @@ static int wake_write = -1;
 static bool wake_sent, blocked;
 static mori_socket *freed; /* while a thread is blocked in the poller */
 
+#ifndef MORI_EPOLL
+/* On Darwin a zero timespec can still put the thread to sleep. kevent64 has
+   an explicit immediate mode. Use the same event format for the whole queue,
+   including changes to its watches and the wake pipe. */
+#ifdef __APPLE__
+typedef struct kevent64_s poll_event;
+#else
+typedef struct kevent poll_event;
+#endif
+
+static int watch(int fd, int filter, int flags, mori_socket *s) {
+  poll_event ev;
+#ifdef __APPLE__
+  EV_SET64(&ev, fd, filter, flags, 0, 0, (uintptr_t)s, 0, 0);
+  return kevent64(poller, &ev, 1, NULL, 0, 0, NULL);
+#else
+  EV_SET(&ev, fd, filter, flags, 0, 0, s);
+  return kevent(poller, &ev, 1, NULL, 0, NULL);
+#endif
+}
+#endif
+
 static void open_poller(void) {
   if (poller >= 0) return;
 #ifdef MORI_EPOLL
@@ -69,9 +91,7 @@ static void open_poller(void) {
     }
     wake_fd = ends[0];
     wake_write = ends[1];
-    struct kevent ev;
-    EV_SET(&ev, wake_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
-    if (kevent(poller, &ev, 1, NULL, 0, NULL) != 0) poller = -1;
+    if (watch(wake_fd, EVFILT_READ, EV_ADD, NULL) != 0) poller = -1;
   } else poller = -1;
 #endif
   if (poller < 0) mori_crash(NULL, "the system has no poller for sockets");
@@ -200,9 +220,8 @@ static bool arm(mori_socket *s, bool writing) {
   if (epoll_ctl(poller, op, s->fd, &ev) != 0) return false;
   s->added = true;
 #else
-  struct kevent ev;
-  EV_SET(&ev, s->fd, writing ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_ONESHOT, 0, 0, s);
-  if (kevent(poller, &ev, 1, NULL, 0, NULL) != 0) return false;
+  if (watch(s->fd, writing ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_ONESHOT, s) != 0)
+    return false;
 #endif
   return true;
 }
@@ -214,9 +233,7 @@ static void disarm(mori_socket *s, bool writing) {
   struct epoll_event ev = {.events = 0, .data.ptr = s};
   epoll_ctl(poller, EPOLL_CTL_MOD, s->fd, &ev);
 #else
-  struct kevent ev;
-  EV_SET(&ev, s->fd, writing ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0, s);
-  kevent(poller, &ev, 1, NULL, 0, NULL);
+  watch(s->fd, writing ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, s);
 #endif
 }
 
@@ -272,15 +289,22 @@ void mori_poll(int64_t timeout) {
       if (blocks) woken();
     } else unwait(events[i].data.ptr, true);
 #else
-  struct kevent events[BATCH];
+  poll_event events[BATCH];
   struct timespec span = {.tv_sec = timeout / 1000000000, .tv_nsec = timeout % 1000000000};
+#ifdef __APPLE__
+  int n = kevent64(poller, NULL, 0, events, BATCH, blocks ? 0 : KEVENT_FLAG_IMMEDIATE,
+                   timeout > 0 ? &span : NULL);
+#else
   int n = kevent(poller, NULL, 0, events, BATCH, timeout < 0 ? NULL : &span);
+#endif
   int error = errno;
   if (blocks) mori_lock();
-  for (int i = 0; i < n; i++)
-    if (events[i].udata == NULL) {
+  for (int i = 0; i < n; i++) {
+    mori_socket *s = (mori_socket *)(uintptr_t)events[i].udata;
+    if (s == NULL) {
       if (blocks) woken();
-    } else unwait(events[i].udata, true);
+    } else unwait(s, true);
+  }
 #endif
   if (blocks) {
     blocked = false;

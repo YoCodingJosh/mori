@@ -452,6 +452,16 @@ static mv extreme(mv xs, int sign) {
     return mori_some(mori_float_new(best));
   }
   mv best = MORI_FIELDS(xs)[0];
+  /* A flat list whose first element is an Int holds only tagged Ints. Their signed
+     words keep the same order, so the compiler can vectorize the reduction. */
+  if (MORI_BLOCK(xs)->aux == MORI_FLAT && mori_is_small(best)) {
+    int64_t value = (int64_t)best;
+    for (uint32_t i = 1; i < n; i++) {
+      int64_t x = (int64_t)MORI_FIELDS(xs)[i];
+      if (sign > 0 ? x > value : x < value) value = x;
+    }
+    return mori_some((mv)value);
+  }
   for (uint32_t i = 1; i < n; i++)
     if (mori_compare(MORI_FIELDS(xs)[i], best) * sign > 0) best = MORI_FIELDS(xs)[i];
   return mori_some(mori_shared(best));

@@ -1,0 +1,107 @@
+// Run independent batches on a bounded set of actors. Compare the same input with
+// different MORI_THREADS values and with the matching serial benchmarks.
+
+module Parallel
+
+import levenshtein.{distance}
+import mandelbrot.{steps}
+import std/json
+
+type Item = { id: Int, name: String, active: Bool, note: String } derive(Json)
+
+actor Worker {
+  on pairs(_ args: List[String], lane: Int, stride: Int) -> (Int, Int) {
+    let words = args.map { word -> word.chars() }
+    var least = -1
+    var times = 0
+    for (i, a) in words.enumerate() {
+      if i % stride != lane { continue }
+      for (j, b) in words.enumerate() {
+        if i != j {
+          let d = distance(a, b)
+          if least == -1 || d < least { least = d }
+          times += 1
+        }
+      }
+    }
+    (times, least)
+  }
+
+  on grid(_ size: Int, lane: Int, stride: Int) -> Int {
+    let scale = 2.0 / size.to_float()
+    var total = 0
+    // Scatter expensive points near the centre across the actors.
+    for i in 0..<size {
+      if i % stride != lane { continue }
+      for j in 0..<size {
+        total += steps(i.to_float() * scale - 1.5, ci: j.to_float() * scale - 1.0, limit: 200)
+      }
+    }
+    total
+  }
+
+  on decode(_ text: String, reps: Int) -> Result[Int, String] {
+    var sum = 0
+    for _ in 0..<reps {
+      let item = json.decode[Item](text).map_err { e -> "#{e}" }?
+      sum += item.id
+    }
+    Ok(sum)
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let usage = "give a worker count followed by pairs WORD..., grid SIZE or json REPS TEXT"
+  let Some(count) = env.args.get(0)?.to_int() else { return Err(usage) }
+  return Err(usage) if count < 1
+  match env.args.get(1) {
+    Some("pairs") -> {
+      let words = env.args.drop(2)
+      let stride = min(count, words.length())
+      let tasks = (0..<stride).map { lane ->
+        let worker = spawn Worker()
+        async worker.pairs(words, lane: lane, stride: stride)
+      }
+      var times = 0
+      var least = -1
+      for (n, d) in Task.await_all(tasks) {
+        times += n
+        if d >= 0 && (least == -1 || d < least) { least = d }
+      }
+      env.stdio.print("times: #{times}")
+      env.stdio.print("min_distance: #{least}")
+    }
+    Some("grid") -> {
+      let Some(size) = env.args.get(2)?.to_int() else { return Err(usage) }
+      return Err(usage) if size < 1
+      let stride = min(count, size)
+      let tasks = (0..<stride).map { lane ->
+        let worker = spawn Worker()
+        async worker.grid(size, lane: lane, stride: stride)
+      }
+      var total = 0
+      for n in Task.await_all(tasks) {
+        total += n
+      }
+      env.stdio.print("#{total}")
+    }
+    Some("json") -> {
+      let Some(reps) = env.args.get(2)?.to_int() else { return Err(usage) }
+      let Some(text) = env.args.get(3) else { return Err(usage) }
+      return Err(usage) if reps < 1
+      let stride = min(count, reps)
+      let tasks = (0..<stride).map { lane ->
+        let worker = spawn Worker()
+        let extra = if lane < reps % stride { 1 } else { 0 }
+        async worker.decode(text, reps: reps / stride + extra)
+      }
+      var sum = 0
+      for result in Task.await_all(tasks) {
+        sum += result?
+      }
+      env.stdio.print("#{sum}")
+    }
+    _ -> { return Err(usage) }
+  }
+  Ok(())
+}

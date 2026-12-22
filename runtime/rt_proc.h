@@ -60,6 +60,7 @@ struct mori_proc {
   mori_block ref; /* its Ref, a static block, so the process outlives every Ref to it */
   uint32_t pid;
   uint32_t gen; /* which life it is in */
+  uint32_t timers; /* timers still on the scheduler's list, under the runtime's lock */
   int kind;
   const char *name;    /* its actor's, its job's, or "main" */
   mv behavior;         /* an actor's tuple (Lower.behavior), or 0 */
@@ -178,6 +179,8 @@ void mori_drop_stack(mori_proc *p);
 uint64_t mori_timer_task(int64_t at, mv task);
 uint64_t mori_timer_wake(int64_t at);
 void mori_timer_cancel(uint64_t id);
+/* The process changed generation, so its outstanding timers have gone stale. */
+void mori_timers_end(mori_proc *p);
 /* Frees every timer, as the run ends with leak checks on. */
 void mori_timers_free(void);
 /* The part of `p`'s stack its frames hold, from where it stopped, when it has a stack and no

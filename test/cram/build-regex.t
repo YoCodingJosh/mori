@@ -163,6 +163,46 @@ case. No match starts or ends inside a scalar value, not even an empty one.
   [0, 2, 6]
   2 é|a|
 
+A single starting byte can be NUL or the leading byte of a multibyte scalar. Skipping
+impossible starts must never skip the rest of a match in progress or lose a waiting match.
+
+  $ cat > candidates.mori <<'MORI'
+  > let gap = "森".repeat(1000)
+  > let text = "#{gap}\u{0}é😀#{gap}\u{0}"
+  > print("#{/\u{0}/.find_all(text).map { it.start() }}")
+  > print("#{/é/.find_all(text).map { it.start() }} #{/😀/.find_all(text).map { it.start() }}")
+  > print("#{/é|😀/.find_all(text).map { it.start() }}")
+  > for n in [0, 1, 14, 15, 16, 17, 31, 32, 33] {
+  >   let line = "#{".".repeat(n)}FATAL#{".".repeat(33 - n)}ERROR"
+  >   print("#{/ERROR|FATAL/.find_all(line).map { it.start() }}")
+  > }
+  > print("#{gap =~ /Z/} #{gap.scan(/ERROR|FATAL/)} #{gap.replace(matches: /z/i, with: { _ -> "!" }) == gap}")
+  > for s in ["aab", "aabz", "aaz", "ab", "aa"] {
+  >   print("#{s.scan(/a.*z|ab/)} #{s.scan(/aab|ab/)}")
+  > }
+  > MORI
+  $ mori run candidates.mori > run.txt
+  $ mori build --check-leaks candidates.mori && ./candidates > built.txt && cat built.txt
+  [3000, 6007]
+  [3001] [3003]
+  [3001, 3003]
+  [0, 38]
+  [1, 38]
+  [14, 38]
+  [15, 38]
+  [16, 38]
+  [17, 38]
+  [31, 38]
+  [32, 38]
+  [33, 38]
+  false [] true
+  ["ab"] ["aab"]
+  ["aabz"] ["aab"]
+  ["aaz"] []
+  ["ab"] ["ab"]
+  [] []
+  $ diff run.txt built.txt
+
 Matching takes time linear in the text, with no backtracking to blow up.
 
   $ cat > linear.mori <<'MORI'

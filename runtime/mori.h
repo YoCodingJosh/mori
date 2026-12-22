@@ -131,6 +131,9 @@ typedef struct {
   const char *source;        /* as written: /pattern/flags */
   size_t source_len;
   uint32_t ninst, ngroups, nloops;
+  /* The possible first bytes. With no filter a match may be empty. */
+  int16_t first_a, first_b; /* one or two candidates, -1 for an unused slot */
+  const char *first_set; /* larger sets, indexed by byte, or NULL */
 } mori_regex;
 
 /* A binary layout (D0030). A segment is an integer of 'width' bytes, all the

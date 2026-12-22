@@ -1,0 +1,18 @@
+// Separate the cost of building a list from the scans by varying the repeat count.
+
+module Extrema
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(n) = env.args.get(0)?.to_int() else { return Err("give a length") }
+  let Some(k) = env.args.get(1)?.to_int() else { return Err("give a repeat count") }
+  return Err("expected nonnegative counts") if n < 0 || k < 0
+  let xs = (0..<n).map { i -> (i * 7919) % 32003 - 16000 }
+  var sum = 0
+  for _ in 0..<k {
+    let lo = xs.min() ?? 0
+    let hi = xs.max() ?? 0
+    sum += hi - lo
+  }
+  env.stdio.print("#{sum}")
+  Ok(())
+}

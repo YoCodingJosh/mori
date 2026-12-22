@@ -34,6 +34,11 @@ jobs:
       # The M5 gate: every corpus program resolves cleanly.
       - run: opam exec -- dune exec mori -- check examples/*.mori examples/lib/*.mori
 
+      # Check the portable implementations even on builders with native SIMD.
+      - run: opam exec -- dune build @test/cram/build-json @test/cram/build-text @test/cram/build-regex @test/cram/build-binary
+        env:
+          CFLAGS: -DMORI_NO_SIMD
+
       # The M13 and M15 gates: built programs free every block, and AddressSanitizer and UBSan report
       # nothing. The build tests depend on CFLAGS, so this runs them again with them (D0094).
       - run: opam exec -- dune build @test/cram/native

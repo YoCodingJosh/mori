@@ -201,6 +201,13 @@ let regex_block block pattern flags =
     ^ String.concat ", " (List.init 32 (fun i -> string_of_int (Char.code (Bytes.get s i))))
     ^ "}"
   in
+  let a, b, first_set =
+    match p.first with
+    | Anywhere -> (-1, -1, "NULL")
+    | First_byte c -> (Char.code c, -1, "NULL")
+    | First_pair (a, b) -> (Char.code a, Char.code b, "NULL")
+    | First_set s -> (-1, -1, c_string s)
+  in
   (* C has no empty arrays: an unused element stands in. *)
   let array = function [] -> "{0}" | xs -> "{" ^ String.concat ", " xs ^ "}" in
   block (fun name ->
@@ -209,7 +216,7 @@ let regex_block block pattern flags =
          static const uint8_t %s_sets[][32] = %s;\n\
          static const char *const %s_names[] = %s;\n\
          static mori_regex %s = {{0, MK_REGEX, 0, 0, 0, 0}, %s_code, %s_sets, %s_names, %s, %d, \
-         %d, %d, %d};"
+         %d, %d, %d, %d, %d, %s};"
         name
         (array (Array.to_list (Array.map inst p.code)))
         name
@@ -217,7 +224,7 @@ let regex_block block pattern flags =
         name
         (array (List.map c_string p.names))
         name name name name (c_string p.source) (String.length p.source) (Array.length p.code)
-        p.groups p.loops)
+        p.groups p.loops a b first_set)
 
 (* A Float as a C constant. *)
 let double f =

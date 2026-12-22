@@ -226,6 +226,7 @@ static struct {
   int executing; /* how many threads run a process's own code: atomic */
   mori_proc *main;
   timer *timers; /* soonest first */
+  bool stale_timers;
   uint64_t next_timer;
   mori_worker *sleepers; /* threads with nothing to run, waiting for work */
   uint32_t resting; /* threads at home with nothing to run, the timekeeper included: atomic */
@@ -784,6 +785,7 @@ static bool any_spare(mori_worker *w) {
 /* {1 Timers} */
 
 static void free_timer(timer *t) {
+  t->owner->timers--;
   if (t->task != 0) mori_drop(t->task);
   free(t);
 }
@@ -800,10 +802,13 @@ static void fire(timer *t) {
   else mori_ready(t->owner, t->gen);
 }
 
-/* Fires each timer whose time has come, soonest first, after dropping those whose process has
-   gone on to another life (Sched.expire). */
-static void expire(void) {
-  if (sched.timers == NULL) return;
+/* Only a change of generation can invalidate a timer. A short job that finishes with no
+   timers must not make the next scheduling choice visit every sleeping process. */
+void mori_timers_end(mori_proc *p) {
+  if (p->timers != 0) sched.stale_timers = true;
+}
+
+static void drop_stale_timers(void) {
   for (timer **t = &sched.timers; *t != NULL;) {
     timer *x = *t;
     if (x->gen != gen_of(x->owner)) {
@@ -811,6 +816,14 @@ static void expire(void) {
       free_timer(x);
     } else t = &x->next;
   }
+  sched.stale_timers = false;
+}
+
+/* Drop obsolete timers before touching their waits, which may have lived on a stack the
+   process has given up. Then fire each due timer, soonest first (Proc.expire). */
+static void expire(void) {
+  if (sched.timers == NULL) return;
+  if (sched.stale_timers) drop_stale_timers();
   int64_t now = mori_run_clock();
   while (sched.timers != NULL && sched.timers->at <= now) {
     timer *x = sched.timers;
@@ -834,6 +847,7 @@ static timer *new_timer(int64_t at) {
   while (*place != NULL && (*place)->at <= at) place = &(*place)->next;
   t->next = *place;
   *place = t;
+  p->timers++;
   note_soonest();
   if (sched.keeper != NULL) {
     if (at < sched.keeper_until) mori_poll_wake();

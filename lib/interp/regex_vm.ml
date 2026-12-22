@@ -216,15 +216,26 @@ let reads m (inst : P.inst) c =
 (* Whether a scalar value starts at [at], or the text ends there. *)
 let boundary s at = at >= String.length s || Char.code s.[at] land 0xc0 <> 0x80
 
-(* The first place at or after [at] where a match can start: there when a match can take
-   no text, and otherwise the end of the text or the next byte a match can start with. *)
-let next_start m at =
-  match m.program.first with
-  | None -> at
-  | Some first ->
-      let len = String.length m.text in
+(* Only a nullable pattern can start at EOF. Even while there are live threads, the
+   current byte can rule out starting another one here. *)
+let[@inline] starts (first : P.first) text at =
+  match first with
+  | Anywhere -> true
+  | First_byte c -> at < String.length text && text.[at] = c
+  | First_pair (a, b) -> at < String.length text && (text.[at] = a || text.[at] = b)
+  | First_set s -> at < String.length text && s.[Char.code text.[at]] <> '\000'
+
+(* One past EOF means no possible start. *)
+let next_start (first : P.first) text at =
+  let len = String.length text in
+  match first with
+  | Anywhere -> at
+  | First_byte c -> (
+      if at < len && text.[at] = c then at
+      else match String.index_from_opt text at c with Some i -> i | None -> len + 1)
+  | First_pair _ | First_set _ ->
       let rec go at =
-        if at >= len || P.mem first (Char.code m.text.[at]) then at else go (at + 1)
+        if at = len then len + 1 else if starts first text at then at else go (at + 1)
       in
       go at
 
@@ -236,8 +247,10 @@ let search m from =
   clear m.now;
   let found = ref None in
   let rec step at =
-    let at = if m.now.n = 0 && Option.is_none !found then next_start m at else at in
-    if Option.is_none !found && boundary m.text at then begin
+    let at =
+      if m.now.n = 0 && Option.is_none !found then next_start m.program.first m.text at else at
+    in
+    if Option.is_none !found && starts m.program.first m.text at && boundary m.text at then begin
       Array.fill m.caps 0 size (-1);
       add m m.now 0 at
     end;
@@ -270,10 +283,12 @@ let search m from =
 
 (** {1 Searching} *)
 
-let matches program text = Option.is_some (search (make program text) 0)
+(** The first match's slots. Avoid allocating the VM if no byte can start a match. *)
+let find (program : P.program) text =
+  let start = next_start program.first text 0 in
+  if start > String.length text then None else search (make program text) start
 
-(** The first match's slots. *)
-let find program text = search (make program text) 0
+let matches program text = Option.is_some (find program text)
 
 (* Where the scalar value after the one at [at] starts. *)
 let next_scalar s at =
@@ -283,22 +298,25 @@ let next_scalar s at =
 (** Every match's slots, in order, as `find_all`, `scan` and `replace` take them: the next search
     starts where a match ended, one scalar value further after an empty one, and an empty match
     right where the last one ended does not count. *)
-let all program text =
-  let m = make program text and len = String.length text in
-  let rec from pos ~after_match acc =
-    if pos > len then List.rev acc
-    else
-      match search m pos with
-      | None -> List.rev acc
-      | Some slots ->
-          let p1 = slots.(0) and p2 = slots.(1) in
-          if after_match && p1 = pos && p1 = p2 then
-            from (next_scalar text pos) ~after_match:false acc
-          else
-            let pos = if p1 = p2 then next_scalar text p2 else p2 in
-            from pos ~after_match:(p1 <> p2) (slots :: acc)
-  in
-  from 0 ~after_match:false []
+let all (program : P.program) text =
+  let start = next_start program.first text 0 and len = String.length text in
+  if start > len then []
+  else
+    let m = make program text in
+    let rec from pos ~after_match acc =
+      if pos > len then List.rev acc
+      else
+        match search m pos with
+        | None -> List.rev acc
+        | Some slots ->
+            let p1 = slots.(0) and p2 = slots.(1) in
+            if after_match && p1 = pos && p1 = p2 then
+              from (next_scalar text pos) ~after_match:false acc
+            else
+              let pos = if p1 = p2 then next_scalar text p2 else p2 in
+              from pos ~after_match:(p1 <> p2) (slots :: acc)
+    in
+    from start ~after_match:false []
 
 (** The group a capture's name gives, from 1. The checker has seen that the regex has it. *)
 let group (program : P.program) name =

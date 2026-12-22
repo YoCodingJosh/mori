@@ -199,3 +199,28 @@ thread, and nothing would tick until it ended.
   $ MORI_THREADS=1 ./held
   ticked 0 times while the nap ran
   the nap ran on the main thread: true
+
+Independent batches give the same answers as the serial kernels (bench.t) with one
+or several threads. Keep a loopback socket waiting while a ring passes messages too.
+
+  $ cp ../../bench/*.mori .
+  $ doc='{"id":2,"name":"Mori","active":true,"note":"森"}'
+  $ mori build --check-leaks parallel.mori
+  $ for t in 1 4; do
+  >   MORI_THREADS=$t ./parallel 8 pairs 森 林 森
+  >   MORI_THREADS=$t ./parallel 3 grid 20
+  >   MORI_THREADS=$t ./parallel 3 json 7 "$doc"
+  > done
+  times: 6
+  min_distance: 0
+  33118
+  14
+  times: 6
+  min_distance: 0
+  33118
+  14
+  $ mori build --check-leaks ring.mori
+  $ MORI_THREADS=1 ./ring 4 2 10 listen
+  2 tokens made 20 hops around 4 actors
+  $ MORI_THREADS=4 ./ring 4 2 10 listen
+  2 tokens made 20 hops around 4 actors

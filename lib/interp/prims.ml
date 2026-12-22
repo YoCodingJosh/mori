@@ -101,10 +101,36 @@ let trim_end s =
   done;
   String.sub s 0 !n
 
-let split s sep = if sep = "" then chars s else V.of_list (List.map str (String.split_all ~sep s))
+let split s sep =
+  match String.length sep with
+  | 0 -> chars s
+  | 1 -> V.of_list (List.map str (String.split_on_char sep.[0] s))
+  | _ -> V.of_list (List.map str (String.split_all ~sep s))
 
+(* Copy spans from the input, without building a list of substrings for [String.concat]. *)
 let replace_all s target replacement =
-  if target = "" then s else String.replace_all ~sub:target ~by:replacement s
+  if target = "" then s
+  else
+    let find =
+      if String.length target = 1 then fun start -> String.index_from_opt s start target.[0]
+      else
+        let search = String.find_first ~sub:target in
+        fun start -> search ~start s
+    in
+    match find 0 with
+    | None -> s
+    | Some first ->
+        let out = Buffer.create (String.length s) in
+        let rec copy start at =
+          Buffer.add_substring out s start (at - start);
+          Buffer.add_string out replacement;
+          let start = at + String.length target in
+          match find start with
+          | Some at -> copy start at
+          | None -> Buffer.add_substring out s start (String.length s - start)
+        in
+        copy 0 first;
+        Buffer.contents out
 
 (* The number a string reads as: optional sign, digits, no spaces. *)
 let parse_int s =
@@ -354,6 +380,21 @@ let list_set at xs i v =
 let list_get xs i =
   let k = position xs i in
   if k >= 0 then V.some (Pvec.get xs k) else V.none
+
+(* Keep the first winner itself, allocating Some only for the final result. *)
+let extreme ~largest xs =
+  let xs = V.to_vec xs in
+  if Pvec.is_empty xs then V.none
+  else
+    let best = ref (Pvec.get xs 0) in
+    Pvec.iter
+      (fun x ->
+        if x != !best then
+          let c = Compare.compare x !best in
+          let better = if largest then c > 0 else c < 0 in
+          if better then best := x)
+      xs;
+    V.some !best
 
 let map_find = Vmap.find
 let map_set = Vmap.set
@@ -679,26 +720,8 @@ let entries : entry list =
            (fun _ xs x ->
              V.of_option
                (Option.map int (Pvec.find_index (fun y -> Compare.equal y x) (V.to_vec xs)))));
-      pure "List.max()"
-        (A2
-           (fun _ xs ->
-             V.of_option
-               (Pvec.fold_left
-                  (fun best x ->
-                    match best with
-                    | Some b when Compare.compare x b <= 0 -> best
-                    | Some _ | None -> Some x)
-                  None (V.to_vec xs))));
-      pure "List.min()"
-        (A2
-           (fun _ xs ->
-             V.of_option
-               (Pvec.fold_left
-                  (fun best x ->
-                    match best with
-                    | Some b when Compare.compare x b >= 0 -> best
-                    | Some _ | None -> Some x)
-                  None (V.to_vec xs))));
+      pure "List.max()" (A2 (fun _ xs -> extreme ~largest:true xs));
+      pure "List.min()" (A2 (fun _ xs -> extreme ~largest:false xs));
       pure "List[List[T]].flatten()"
         (A1 (fun xss -> V.list (Array.concat (List.map V.to_list (Array.to_list (V.to_list xss))))));
       pure "List[String].join(_:)"

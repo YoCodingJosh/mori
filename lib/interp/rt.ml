@@ -326,13 +326,12 @@ let input rt =
 
 (** The lines of [text], without a final empty one (coverage.md). *)
 let lines text =
-  match String.split_on_char '\n' text with
-  | [] -> []
-  | parts -> (
-      let parts =
-        List.map
-          (fun l ->
-            if String.ends_with ~suffix:"\r" l then String.sub l 0 (String.length l - 1) else l)
-          parts
-      in
-      match List.rev parts with "" :: rest -> List.rev rest | _ -> parts)
+  (* Drop a final empty line as we strip CRs, without reversing the whole list twice. *)
+  let[@tail_mod_cons] rec strip = function
+    | [] | [ "" ] | [ "\r" ] -> []
+    | line :: rest ->
+        let len = String.length line in
+        let line = if len > 0 && line.[len - 1] = '\r' then String.sub line 0 (len - 1) else line in
+        line :: strip rest
+  in
+  strip (String.split_on_char '\n' text)

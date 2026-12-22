@@ -568,6 +568,7 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   envelope *mail = keep ? NULL : p->mail;
   if (!keep) p->mail = p->mail_last = NULL;
   mori_spin_unlock(&p->mail_lock);
+  mori_timers_end(p);
   p->links = NULL;
   p->watched_by = NULL;
   p->watchers = p->watch_room = 0;

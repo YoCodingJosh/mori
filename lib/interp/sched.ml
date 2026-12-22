@@ -89,7 +89,7 @@ let running (s : Proc.t) =
 let add_timer (s : Proc.t) at fire =
   let owner = running s in
   let timer : Proc.timer = { at; fire; owner; owner_gen = owner.gen } in
-  let rec insert = function
+  let[@tail_mod_cons] rec insert = function
     | [] -> [ timer ]
     | (t : Proc.timer) :: rest when t.at <= at -> t :: insert rest
     | later -> timer :: later
@@ -97,7 +97,16 @@ let add_timer (s : Proc.t) at fire =
   s.timers <- insert s.timers;
   timer
 
-let cancel (s : Proc.t) timer = s.timers <- List.filter (fun t -> t != timer) s.timers
+(* A timer that has already fired is absent. Stop at its deadline either way, leaving
+   later sleepers alone. *)
+let cancel (s : Proc.t) (timer : Proc.timer) =
+  let[@tail_mod_cons] rec remove = function
+    | [] -> []
+    | t :: rest when t == timer -> rest
+    | t :: rest when t.at <= timer.at -> t :: remove rest
+    | later -> later
+  in
+  s.timers <- remove s.timers
 
 (** {1 Sockets} *)
 

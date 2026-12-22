@@ -18,7 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#if defined(__APPLE__)
+/* Darwin's <ucontext.h> also enables the deprecated context-switch API. We
+   need just the type passed to a signal handler. */
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 
 /* {1 Allocating} */

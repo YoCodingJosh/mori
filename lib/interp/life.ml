@@ -133,6 +133,7 @@ and close rt (p : Proc.process) reason ~keep =
     evaluating;
   p.life <- Ended reason;
   p.gen <- gen + 1;
+  Proc.timers_ended rt.st.sched p;
   p.links <- [];
   p.watched_by <- [];
   p.supervisor <- None;

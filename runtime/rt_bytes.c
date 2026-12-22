@@ -3,6 +3,7 @@
 
 #include "mori.h"
 #include "rt_internal.h"
+#include "rt_simd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,14 +31,44 @@ mv mori_p_bytes_take(mv b, mv count) {
   return mori_bytes_new(mori_text(b), k < 0 ? 0 : (size_t)k);
 }
 
+#if MORI_SSE2
+/* Nibbles past nine skip the gap between '9' and 'a'. */
+static __m128i hex_digits(__m128i n) {
+  __m128i letters = _mm_cmpgt_epi8(n, _mm_set1_epi8(9));
+  __m128i gap = _mm_and_si128(letters, _mm_set1_epi8('a' - '0' - 10));
+  return _mm_add_epi8(_mm_add_epi8(n, _mm_set1_epi8('0')), gap);
+}
+#endif
+
 mv mori_p_bytes_to_hex(mv b) {
   static const char digits[] = "0123456789abcdef";
-  size_t n = mori_text_len(b);
+  size_t n = mori_text_len(b), i = 0;
   mv s = mori_string_alloc(2 * n);
-  for (size_t i = 0; i < n; i++) {
-    unsigned char c = (unsigned char)mori_text(b)[i];
-    MORI_STRING(s)->data[2 * i] = digits[c >> 4];
-    MORI_STRING(s)->data[2 * i + 1] = digits[c & 15];
+  const uint8_t *bytes = (const uint8_t *)mori_text(b);
+  char *out = MORI_STRING(s)->data;
+  /* Translate high and low nibbles separately, then interleave their digits. */
+#if MORI_NEON
+  uint8x16_t table = vld1q_u8((const uint8_t *)digits);
+  for (; n - i >= 16; i += 16) {
+    uint8x16_t v = vld1q_u8(bytes + i);
+    uint8x16x2_t pair;
+    pair.val[0] = vqtbl1q_u8(table, vshrq_n_u8(v, 4));
+    pair.val[1] = vqtbl1q_u8(table, vandq_u8(v, vdupq_n_u8(15)));
+    vst2q_u8((uint8_t *)out + 2 * i, pair);
+  }
+#elif MORI_SSE2
+  __m128i mask = _mm_set1_epi8(15);
+  for (; n - i >= 16; i += 16) {
+    __m128i v = _mm_loadu_si128((const __m128i *)(bytes + i));
+    __m128i hi = hex_digits(_mm_and_si128(_mm_srli_epi16(v, 4), mask));
+    __m128i lo = hex_digits(_mm_and_si128(v, mask));
+    _mm_storeu_si128((__m128i *)(out + 2 * i), _mm_unpacklo_epi8(hi, lo));
+    _mm_storeu_si128((__m128i *)(out + 2 * i + 16), _mm_unpackhi_epi8(hi, lo));
+  }
+#endif
+  for (; i < n; i++) {
+    out[2 * i] = digits[bytes[i] >> 4];
+    out[2 * i + 1] = digits[bytes[i] & 15];
   }
   return s;
 }

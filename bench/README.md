@@ -6,8 +6,10 @@ arguments and prints its result. The [language comparison](#comparing-languages)
 both Mori modes, Ruby, Python, Go and C on the same inputs. A
 [messaging benchmark](#messaging) passes tokens around a ring of actors, in Mori and in Go.
 Six more benchmarks measure [the runtime's own work](#the-runtimes-own-work).
-The [macOS results](#macos-on-apple-silicon) cover both groups. Two
+The [macOS results](#macos-on-apple-silicon) cover both groups. Three
 [`Float` benchmarks](#floats-text-and-build-times) came later.
+[Scans and parallel work](native-performance.md) covers `bulk`, `extrema`, `timers`
+and `parallel`, including how to compare actor counts, threads and SIMD targets.
 
 - `fibonacci.mori N`: the sum of `fibonacci(i)` for `1 <= i < N`, by naive recursion.
 - `loops.mori U [OUTER] [INNER]`: `OUTER` times (10,000 by default), `INNER` updates
@@ -97,14 +99,15 @@ the row takes 16.1 ms again, 2.5× C at the best of thirty and 2.6× in the tabl
 
 ## Messaging
 
-`ring.mori ACTORS TOKENS HOPS` spawns a ring of relays and spreads the tokens evenly around
+`ring.mori ACTORS TOKENS HOPS [listen]` spawns a ring of relays and spreads the tokens evenly around
 it. Each relay casts a token to the next until the token has made its hops, then to a sink,
 which the script asks every millisecond how many have arrived, since a script cannot wait
 for a cast. The [Go version](go/ring/main.go) runs a goroutine for each relay, reading its
 own channel, and `main` receives the tokens back. Its channels are unbuffered while there
 are fewer tokens than goroutines, as Go's ring benchmarks are, where Mori's mailboxes have
 no bound. One token measures how fast one message follows another; with many, every
-thread has work.
+thread has work. The optional `listen` argument keeps a loopback HTTP listener open
+on a system-assigned port, so each scheduling choice also checks for socket events.
 
 `compare.py` runs the built programs on one scheduler thread (`MORI_THREADS=1`, Go's
 `GOMAXPROCS=1`) and on all 32. Wall-clock seconds, the best of three, on the machine and

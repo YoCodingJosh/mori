@@ -75,3 +75,37 @@ let ping = spawn Ping()
 print("#{try ping.ask(spawn Pong(), back: ping)}")
 |};
   [%expect {| Err(timed out) |}]
+
+let%expect_test "ending a life in a nested run removes its outer timer and preserves ties" =
+  let rt = Rt.create ~args:[] () in
+  let mode () = Proc.Simulated { choices = Splitmix.make 42L; now = 0L } in
+  let outer = Proc.create ~run:1 (mode ()) in
+  let arm pid at =
+    let p = Proc.process ~run:1 ~pid ~name:"worker" ~sites:[||] ~callees:[||] ~depth:0 () in
+    outer.running <- Some p;
+    let timer = Sched.add_timer outer at (fun () -> Printf.printf "wake %d\n" pid) in
+    outer.running <- None;
+    (p, timer)
+  in
+  let _, first = arm 1 10L in
+  let _, cancelled = arm 2 10L in
+  let ended, _ = arm 3 20L in
+  let _ = arm 4 10L in
+  let _ = arm 5 30L in
+  Sched.cancel outer cancelled;
+  rt.st.sched <- Proc.create ~outer ~run:2 (mode ());
+  Life.close rt ended Value.Stopped ~keep:false;
+  rt.st.sched <- outer;
+  Proc.expire outer;
+  Printf.printf "%d pending\n" (List.length outer.timers);
+  Sched.wait_until outer 10L;
+  Proc.expire outer;
+  Sched.cancel outer first;
+  Sched.wait_until outer 30L;
+  Proc.expire outer;
+  [%expect {|
+    3 pending
+    wake 1
+    wake 4
+    wake 5
+    |}]

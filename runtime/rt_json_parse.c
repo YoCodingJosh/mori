@@ -4,6 +4,7 @@
    A failed read returns 0 and leaves an owned Err in the reader. */
 
 #include "rt_json.h"
+#include "rt_simd.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -165,13 +166,19 @@ static mv read_string(reader *r) {
   mori_buffer buf = {0};
   for (;;) {
     size_t start = r->pos;
-    while (r->pos < r->len && r->s[r->pos] != '"' && r->s[r->pos] != '\\') r->pos++;
-    mori_buffer_add(&buf, r->s + start, r->pos - start);
-    if (take(r, '"')) return mori_buffer_string(&buf);
+    size_t n = mori_json_span(r->s + start, r->len - start, false);
+    r->pos += n;
+    /* Most keys and values need no unescaping or temporary buffer. */
+    if (take(r, '"')) {
+      if (!buf.data) return mori_string_new(r->s + start, n);
+      mori_buffer_add(&buf, r->s + start, n);
+      return mori_buffer_string(&buf);
+    }
     if (!take(r, '\\')) {
       free(buf.data);
       return bad(r, "Unexpected end of input", 1);
     }
+    mori_buffer_add(&buf, r->s + start, n);
     if (!escape(r, &buf)) {
       free(buf.data);
       return 0;

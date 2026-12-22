@@ -15,6 +15,7 @@
 
 #include "prims.h"
 #include "rt_internal.h"
+#include "rt_simd.h"
 
 #define REGEX(v) ((const mori_regex *)(uintptr_t)(v))
 
@@ -85,7 +86,7 @@ typedef struct { int32_t kind, a; int64_t old; } frame;
 typedef struct {
   const mori_regex *re;
   const char *s;
-  size_t len;
+  size_t len, start;
   uint32_t nslots;
   threads now, next;
   int64_t *caps;  /* the slots of the thread being added */
@@ -98,9 +99,6 @@ typedef struct {
      the first such iteration; and the slots it was entered with. */
   bool *active, *has_empty;
   int64_t *empty, *saved;
-  /* Whether every match reads a byte first, and then which bytes it may be (find_first). */
-  bool has_first;
-  bool first[256];
 } vm;
 
 /* Scratch memory comes from mori_grow, which the leak count does not track: it is freed
@@ -119,56 +117,39 @@ static void threads_init(threads *t, uint32_t ninst, uint32_t nslots) {
   t->mark = scratch(ninst, sizeof *t->mark);
 }
 
-/* Finds which bytes a match can start with, so the search starts no thread at any other. It
-   goes every way from the program's start to the instructions that read a byte, taking each
-   assertion to hold and each loop's body to be skipped as well as tried, so the set may
-   hold a byte no match starts with but never lacks one. When a way reaches the end, a match
-   may be empty and start anywhere. */
-static void find_first(vm *m) {
-  const mori_rinst *code = m->re->code;
-  bool *seen = scratch(m->re->ninst, sizeof *seen);
-  int32_t *todo = scratch((size_t)2 * m->re->ninst + 1, sizeof *todo);
-  uint32_t n = 0;
-  memset(m->first, 0, sizeof m->first);
-  m->has_first = true;
-  todo[n++] = 0;
-  while (n > 0 && m->has_first) {
-    int32_t pc = todo[--n];
-    if (seen[pc]) continue;
-    seen[pc] = true;
-    const mori_rinst *in = &code[pc];
-    switch ((enum mori_rop)in->op) {
-    case R_BYTE: m->first[in->x] = true; break;
-    case R_SET: {
-      const uint8_t *set = m->re->sets[in->x];
-      for (int c = 0; c < 256; c++) m->first[c] |= (set[c >> 3] >> (c & 7)) & 1;
-      break;
-    }
-    case R_MATCH: m->has_first = false; break;
-    case R_JUMP: todo[n++] = in->x; break;
-    case R_SPLIT:
-      todo[n++] = in->x;
-      todo[n++] = in->y;
-      break;
-    case R_SAVE:
-    case R_CHECK: todo[n++] = pc + 1; break;
-    case R_LOOP:
-    case R_LOOP_LAZY:
-      todo[n++] = pc + 1;
-      todo[n++] = in->y;
-      break;
-    /* An iteration that read nothing: its loop's start has led to every way on. */
-    case R_LOOP_END: todo[n++] = in->y; break;
-    }
-  }
-  free(seen);
-  free(todo);
+/* Regex_prog computed the starting bytes once, including every alternative reachable
+   through assertions and empty repetitions. A nullable pattern also starts at EOF. */
+static bool starts(const vm *m, size_t at) {
+  const mori_regex *re = m->re;
+  if (re->first_a < 0 && !re->first_set) return true;
+  if (at == m->len) return false;
+  uint8_t c = (uint8_t)m->s[at];
+  return re->first_set ? re->first_set[c] : c == re->first_a || c == re->first_b;
 }
 
-static void vm_init(vm *m, mv r, mv text) {
+/* Skip only when no thread is waiting. One past EOF means no possible start. */
+static size_t next_start(const vm *m, size_t at) {
+  const mori_regex *re = m->re;
+  if (starts(m, at)) return at;
+  if (re->first_set) {
+    while (at < m->len && !re->first_set[(uint8_t)m->s[at]]) at++;
+  } else if (re->first_b >= 0) {
+    at += mori_scan_until(m->s + at, m->len - at, re->first_a, re->first_b, false);
+  } else {
+    const char *p = memchr(m->s + at, re->first_a, m->len - at);
+    if (p) return (size_t)(p - m->s);
+    return m->len + 1;
+  }
+  return at < m->len ? at : m->len + 1;
+}
+
+/* When no byte can start a match, we need no scratch space at all. */
+static bool vm_init(vm *m, mv r, mv text) {
   m->re = REGEX(r);
   m->s = mori_text(text);
   m->len = mori_text_len(text);
+  m->start = next_start(m, 0);
+  if (m->start > m->len) return false;
   m->nslots = 2 * (m->re->ngroups + 1);
   uint32_t ninst = m->re->ninst, nloops = m->re->nloops;
   threads_init(&m->now, ninst, m->nslots);
@@ -183,7 +164,7 @@ static void vm_init(vm *m, mv r, mv text) {
   m->has_empty = scratch(nloops, sizeof *m->has_empty);
   m->empty = scratch((size_t)nloops * m->nslots, sizeof *m->empty);
   m->saved = scratch((size_t)nloops * m->nslots, sizeof *m->saved);
-  find_first(m);
+  return true;
 }
 
 static void vm_free(vm *m) {
@@ -325,11 +306,11 @@ static bool search(vm *m, size_t from, int64_t *out) {
   clear(now);
   bool found = false;
   for (size_t at = from;; at++) {
-    /* With no thread waiting, nothing happens until a byte that can start a match. */
-    if (m->has_first && !found && now->n == 0)
-      while (at < m->len && !m->first[(uint8_t)m->s[at]]) at++;
-    bool starts = !m->has_first || (at < m->len && m->first[(uint8_t)m->s[at]]);
-    if (!found && starts && boundary(m->s, m->len, at)) {
+    if (!found && now->n == 0) {
+      at = next_start(m, at);
+      if (at > m->len) break;
+    }
+    if (!found && starts(m, at) && boundary(m->s, m->len, at)) {
       for (uint32_t i = 0; i < m->nslots; i++) m->caps[i] = -1;
       add(m, now, 0, at);
     }
@@ -408,17 +389,17 @@ mv mori_p_regex_show(mv r) {
 
 mv mori_p_regex_matches(mv text, mv r) {
   vm m;
-  vm_init(&m, r, text);
-  bool found = search(&m, 0, m.slots);
+  if (!vm_init(&m, r, text)) return MORI_FALSE;
+  bool found = search(&m, m.start, m.slots);
   vm_free(&m);
   return MORI_BOOL(found);
 }
 
 mv mori_p_regex_find(mv r, mv text) {
   vm m;
-  vm_init(&m, r, text);
+  if (!vm_init(&m, r, text)) return mori_none();
   int64_t *slots = m.slots;
-  mv result = search(&m, 0, slots) ? mori_some(make_match(&m, r, text, slots)) : mori_none();
+  mv result = search(&m, m.start, slots) ? mori_some(make_match(&m, r, text, slots)) : mori_none();
   vm_free(&m);
   return result;
 }
@@ -428,9 +409,9 @@ mv mori_p_regex_find(mv r, mv text) {
    count. `each` takes the slots, and the text between matches is left to it. */
 static void each_match(mv r, mv text, void (*each)(vm *m, const int64_t *slots, void *env), void *env) {
   vm m;
-  vm_init(&m, r, text);
+  if (!vm_init(&m, r, text)) return;
   int64_t *slots = m.slots;
-  size_t pos = 0;
+  size_t pos = m.start;
   bool after_match = false;
   while (pos <= m.len && search(&m, pos, slots)) {
     size_t p1 = (size_t)slots[0], p2 = (size_t)slots[1];
@@ -490,9 +471,9 @@ mv mori_p_string_replace_matches(mv text, mv r, mv f) {
    `optional` has a '1' and the text or "" where it has a '0', or None. */
 mv mori_p_regex_match_pattern(mv r, mv text, mv optional) {
   vm m;
-  vm_init(&m, r, text);
+  if (!vm_init(&m, r, text)) return mori_none();
   int64_t *slots = m.slots;
-  if (!search(&m, 0, slots)) {
+  if (!search(&m, m.start, slots)) {
     vm_free(&m);
     return mori_none();
   }

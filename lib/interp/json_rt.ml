@@ -36,6 +36,11 @@ let within name = function
       V.Con { tag = 0; name = "json.Error"; args = [| V.Str path; message |] }
   | v -> V.wrong "a json.Error" v
 
+(* Insert fields in source order, replacing a repeated key in its original place. *)
+let object_of convert fields =
+  let add map (k, v) = Vmap.set map (V.Str k) (convert v) in
+  con 6 "Object" (V.Map (List.fold_left add Vmap.empty fields))
+
 let rec of_yojson (j : Yojson.Safe.t) : V.t =
   match j with
   | `Null -> null
@@ -48,8 +53,7 @@ let rec of_yojson (j : Yojson.Safe.t) : V.t =
   | `Float f -> con 3 "Float" (V.Float f)
   | `String s -> con 4 "String" (V.Str s)
   | `List items -> con 5 "Array" (V.of_list (List.map of_yojson items))
-  | `Assoc fields ->
-      con 6 "Object" (V.Map (Vmap.of_list (List.map (fun (k, v) -> (V.Str k, of_yojson v)) fields)))
+  | `Assoc fields -> object_of of_yojson fields
 
 (** [text] as a `json.Value`, or the error. *)
 let parse text =
@@ -77,8 +81,7 @@ let rec of_raw (j : Yojson.Raw.t) : V.t =
   | `Floatlit s -> raw_number s
   | `Stringlit s -> con 4 "String" (V.Str (unquote s))
   | `List items -> con 5 "Array" (V.of_list (List.map of_raw items))
-  | `Assoc fields ->
-      con 6 "Object" (V.Map (Vmap.of_list (List.map (fun (k, v) -> (V.Str k, of_raw v)) fields)))
+  | `Assoc fields -> object_of of_raw fields
 
 (** [text] parsed for conversion to a type, keeping each number's digits, or the error. A document
     the raw parser rejects gets the message [parse] gives, which names a bad escape where the raw
@@ -90,11 +93,14 @@ let parse_exact text =
       match parse text with V.Con { tag = 1; _ } as failed -> failed | _ -> V.err (error message))
 
 (** A string as JSON writes it, as UTF-8 with the escapes JSON needs. *)
-let quote s =
-  let b = Buffer.create (String.length s + 2) in
+let quote b s =
   Buffer.add_char b '"';
-  String.iter
-    (fun c ->
+  let start = ref 0 in
+  for i = 0 to String.length s - 1 do
+    let c = s.[i] in
+    if c = '"' || c = '\\' || Char.code c < 0x20 then begin
+      Buffer.add_substring b s !start (i - !start);
+      start := i + 1;
       match c with
       | '"' -> Buffer.add_string b "\\\""
       | '\\' -> Buffer.add_string b "\\\\"
@@ -103,11 +109,11 @@ let quote s =
       | '\r' -> Buffer.add_string b "\\r"
       | '\b' -> Buffer.add_string b "\\b"
       | '\012' -> Buffer.add_string b "\\f"
-      | c when Char.code c < 0x20 -> Printf.bprintf b "\\u%04x" (Char.code c)
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.add_char b '"';
-  Buffer.contents b
+      | c -> Printf.bprintf b "\\u%04x" (Char.code c)
+    end
+  done;
+  Buffer.add_substring b s !start (String.length s - !start);
+  Buffer.add_char b '"'
 
 (** Compact JSON for a `json.Value`. A [Decimal] arrives as a [Raw] number with its places as
     written, which only conversions make. *)
@@ -119,24 +125,26 @@ let rec encode (b : Buffer.t) (v : V.t) =
   | Con { tag = 2; args = [| Wide n |]; _ } -> Buffer.add_string b (Int64.to_string n)
   | Con { tag = 3; args = [| Float f |]; _ } -> Buffer.add_string b (Num.float_text f)
   | Con { tag = 3; args = [| Str raw |]; _ } -> Buffer.add_string b raw
-  | Con { tag = 4; args = [| Str s |]; _ } -> Buffer.add_string b (quote s)
+  | Con { tag = 4; args = [| Str s |]; _ } -> quote b s
   | Con { tag = 5; args = [| List items |]; _ } ->
       Buffer.add_char b '[';
-      Array.iteri
-        (fun i item ->
-          if i > 0 then Buffer.add_char b ',';
+      let first = ref true in
+      Pvec.iter
+        (fun item ->
+          if !first then first := false else Buffer.add_char b ',';
           encode b item)
-        (Pvec.to_array items);
+        items;
       Buffer.add_char b ']'
   | Con { tag = 6; args = [| Map m |]; _ } ->
       Buffer.add_char b '{';
-      List.iteri
-        (fun i (k, v) ->
-          if i > 0 then Buffer.add_char b ',';
-          Buffer.add_string b (quote (V.to_string k));
+      let first = ref true in
+      Vmap.iter
+        (fun k v ->
+          if !first then first := false else Buffer.add_char b ',';
+          quote b (V.to_string k);
           Buffer.add_char b ':';
           encode b v)
-        (Vmap.to_list m);
+        m;
       Buffer.add_char b '}'
   | v -> V.wrong "a json.Value" v
 

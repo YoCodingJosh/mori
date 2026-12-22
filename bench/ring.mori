@@ -2,8 +2,11 @@
 // tokens start spread evenly around a ring of relays, and each relay casts a token on to the
 // next until it has made its hops. One token measures how fast a message passes from one
 // actor to the next; many keep every thread busy.
+// Pass "listen" as the fourth argument to keep one socket waiting during the run.
 
 module Ring
+
+import std/http.{Response, Server}
 
 actor Sink {
   state arrived: Int = 0
@@ -45,6 +48,13 @@ pub fn main(env: Env) -> Result[(), String] {
   let Some(tokens) = env.args.get(1)?.to_int() else { return Err(usage) }
   let Some(hops) = env.args.get(2)?.to_int() else { return Err(usage) }
   return Err(usage) if actors < 1 || tokens < 1 || hops < 0
+  let listener = if env.args.get(3) == Some("listen") {
+    let started = Server.start(env.net, port: 0) { _ -> Response.text("ok") }
+    let Ok(server) = started else { return Err("could not start the listener") }
+    Some(server)
+  } else {
+    None
+  }
   let sink = spawn Sink()
   var relays: List[Ref[Relay]] = []
   for _ in 0..<actors {
@@ -63,6 +73,7 @@ pub fn main(env: Env) -> Result[(), String] {
     break if sink.arrived() == tokens
     env.clock.sleep(for: 1ms)
   }
+  if let Some(server) = listener { server.stop() }
   env.stdio.print("#{sink.arrived()} tokens made #{sink.hops()} hops around #{actors} actors")
   Ok(())
 }

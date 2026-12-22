@@ -245,32 +245,30 @@ let entries : entry list =
                                 (Array.length converters) (Pvec.length parts)))
                     | body -> inside name (J.expected "an array of fields" body)))
             | v -> J.expected "a string or an object with one key" v));
-    (* Decodes a record: [fields] holds each field's name and [from_json], in declaration
-       order, and [make] builds the record from their values. *)
+    (* Walk the triples (name, native double flag, converter) in declaration order,
+       filling the constructor arguments directly. Only native code needs the flag. *)
     with_rt "json.record" (fun rt ->
         A3
           (fun v fields make ->
             match v with
             | V.Con { tag = 6; args = [| Map m |]; _ } ->
-                let fields =
-                  match fields with
-                  | V.Tuple fs ->
-                      List.init
-                        (Array.length fs / 3)
-                        (fun i -> (V.to_string fs.(3 * i), fs.((3 * i) + 2)))
-                  | v -> V.wrong "a tuple of fields" v
+                let fields = tuple fields in
+                let args = Array.make (Array.length fields / 3) V.Unit in
+                let rec go i =
+                  if i = Array.length args then V.ok (Rt.call rt make args)
+                  else
+                    let name = fields.(3 * i) and convert = fields.((3 * i) + 2) in
+                    match Vmap.find m name with
+                    | None -> V.err (J.error ~path:(V.to_string name) "missing")
+                    | Some field -> (
+                        match Rt.call rt convert [| field |] with
+                        | V.Con { tag = 0; args = [| x |]; _ } ->
+                            args.(i) <- x;
+                            go (i + 1)
+                        | V.Con { tag = 1; args = [| e |]; _ } ->
+                            V.err (J.within (V.to_string name) e)
+                        | v -> V.wrong "a Result" v)
                 in
-                let rec go acc = function
-                  | [] -> V.ok (Rt.call rt make (Array.of_list (List.rev acc)))
-                  | (name, convert) :: rest -> (
-                      match Compare.find m (V.Str name) with
-                      | None -> V.err (J.error ~path:name "missing")
-                      | Some field -> (
-                          match Rt.call rt convert [| field |] with
-                          | V.Con { tag = 0; args = [| x |]; _ } -> go (x :: acc) rest
-                          | V.Con { tag = 1; args = [| e |]; _ } -> V.err (J.within name e)
-                          | v -> V.wrong "a Result" v))
-                in
-                go [] fields
+                go 0
             | v -> J.expected "an object" v));
   ]

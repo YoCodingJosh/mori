@@ -4,6 +4,7 @@
 
 #include "mori.h"
 #include "rt_internal.h"
+#include "rt_simd.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -279,33 +280,47 @@ mv mori_p_string_repeat(mv s, mv count, const char *site) {
   return out;
 }
 
-/* The pieces of [s] between the places [sep], which is not empty, occurs, left to right
-   without overlapping, as Prims.split. */
-static mv split_on(mv s, mv sep) {
-  size_t len = mori_text_len(s), n = mori_text_len(sep), start = 0, i = 0;
-  mv parts = mori_list_new(0);
-  while (i + n <= len) {
-    if (has_at(s, i, sep)) {
-      parts = mori_list_push(parts, mori_string_new(mori_text(s) + start, i - start));
-      i += n;
-      start = i;
-    } else
-      i++;
+/* Find a nonempty separator, or return the length. Only search where the rest of the
+   separator fits. Both the separator and the text can contain NUL. */
+static size_t next_separator(mv s, mv sep, size_t from) {
+  const char *text = mori_text(s), *part = mori_text(sep);
+  size_t len = mori_text_len(s), n = mori_text_len(sep);
+  while (n <= len - from) {
+    const char *hit = memchr(text + from, part[0], len - from - n + 1);
+    if (!hit) break;
+    size_t at = (size_t)(hit - text);
+    if (n == 1 || memcmp(hit + 1, part + 1, n - 1) == 0) return at;
+    from = at + 1;
   }
-  return mori_list_push(parts, mori_string_new(mori_text(s) + start, len - start));
+  return len;
 }
 
 mv mori_p_string_split(mv s, mv sep) {
   if (mori_text_len(sep) == 0) return mori_p_string_chars(s);
-  return split_on(s, sep);
+  mv parts = mori_list_new(0);
+  size_t start = 0;
+  for (;;) {
+    size_t at = next_separator(s, sep, start);
+    parts = mori_list_push(parts, substring(s, start, at));
+    if (at == mori_text_len(s)) return parts;
+    start = at + mori_text_len(sep);
+  }
 }
 
+/* Write the spans directly, so a match costs no temporary string or list entry. */
 mv mori_p_string_replace(mv s, mv target, mv replacement) {
-  if (mori_text_len(target) == 0) return substring(s, 0, mori_text_len(s));
-  mv parts = split_on(s, target);
-  mv r = mori_p_list_join(parts, replacement);
-  mori_drop(parts);
-  return r;
+  if (mori_text_len(target) == 0) return mori_shared(s);
+  size_t len = mori_text_len(s), start = 0, at = next_separator(s, target, 0);
+  if (at == len) return mori_shared(s);
+  mori_buffer out = {0};
+  do {
+    mori_buffer_add(&out, mori_text(s) + start, at - start);
+    mori_buffer_text(&out, replacement);
+    start = at + mori_text_len(target);
+    at = next_separator(s, target, start);
+  } while (at != len);
+  mori_buffer_add(&out, mori_text(s) + start, len - start);
+  return mori_buffer_string(&out);
 }
 
 /* The lines of [t], without their line ends, as Rt.lines: "\r\n" ends a line as "\n"
@@ -314,8 +329,8 @@ static mv lines_of(const char *text, size_t len) {
   mv lines = mori_list_new(0);
   size_t start = 0;
   while (start < len) {
-    size_t stop = start;
-    while (stop < len && text[stop] != '\n') stop++;
+    const char *lf = memchr(text + start, '\n', len - start);
+    size_t stop = lf ? (size_t)(lf - text) : len;
     size_t end = stop;
     if (end > start && text[end - 1] == '\r') end--;
     /* A last line that was only "\r" is the empty line after the last newline. */
@@ -348,6 +363,13 @@ mv mori_p_string_to_float(mv s) {
 /* Whether [t] is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF. */
 static bool valid_utf8(const unsigned char *t, size_t len) {
   size_t i = 0;
+  /* Skip only an ASCII prefix. Repeating the check at every scalar slows down text
+     with few ASCII bytes. The first mixed block goes through the full checks below. */
+#if MORI_NEON
+  while (len - i >= 16 && vmaxvq_u8(vld1q_u8(t + i)) < 0x80) i += 16;
+#elif MORI_SSE2
+  while (len - i >= 16 && !_mm_movemask_epi8(_mm_loadu_si128((const __m128i *)(t + i)))) i += 16;
+#endif
   while (i < len) {
     unsigned char c = t[i];
     size_t n;

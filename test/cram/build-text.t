@@ -50,6 +50,52 @@ standard error.
   42
   $ diff run.txt built.txt
 
+Search past NULs, skip overlapping separators and keep empty fields. A replacement with
+no match can share the input until one of them grows. Try every alignment of a UTF-8
+sequence after an ASCII prefix and every tail length of a 16-byte hex conversion.
+
+  $ cat > scans.mori <<'MORI'
+  > let s = "a\u{0}b\u{0}\u{0}森\u{0}"
+  > print("#{s.split("\u{0}")} #{s.replace("\u{0}", with: "→")}")
+  > let pair = "aababaaba"
+  > print("#{pair.split("aba")} #{pair.replace("aba", with: "x")}")
+  > print("#{"森森森".split("森森")} #{"zzzz".replace("zz", with: "") == ""}")
+  > var copy = s.replace("missing", with: "!")
+  > copy = "#{copy}!"
+  > print("#{s.split("longer than input")} #{copy.length()}")
+  > print("#{stdin.lines()} #{stdin.read_all().lines()}")
+  > for n in 0..=65 {
+  >   let prefix = "a".repeat(n)
+  >   let bytes = prefix.to_utf8()
+  >   let mixed = "#{prefix}é森😀"
+  >   if String.from_utf8(bytes) != Some(prefix) || String.from_utf8(mixed.to_utf8()) != Some(mixed) {
+  >     print("valid UTF-8 rejected at #{n}")
+  >   }
+  >   for bad in [<<0x80>>, <<0xC0, 0x80>>, <<0xC2, 0>>, <<0xE0, 0x80, 0x80>>,
+  >               <<0xED, 0xA0, 0x80>>, <<0xF4, 0x90, 0x80, 0x80>>, <<0xF0, 0x90, 0x80>>] {
+  >     if String.from_utf8(<<bytes: bytes, bad: bytes>>) != None { print("accepted #{bad} at #{n}") }
+  >     if String.from_utf8(<<bytes: bytes, bad: bytes, bytes: bytes>>) != None {
+  >       print("accepted embedded #{bad} at #{n}")
+  >     }
+  >   }
+  >   let raw = <<bytes: bytes, 0x00, 0x9A, 0xBC, 0xDE, 0xFF>>
+  >   if raw.to_hex() != "#{"61".repeat(n)}009abcdeff" { print("wrong hex at #{n}") }
+  > }
+  > let all = (0..<256).fold(<<>>) { acc, i -> <<acc: bytes, i>> }
+  > print("#{Bytes.from_hex(all.to_hex()) == Some(all)}")
+  > MORI
+  $ printf 'one\r\n\nx\000y\n\r' > input
+  $ mori run scans.mori < input > run.txt
+  $ mori build --check-leaks scans.mori && ./scans < input > built.txt
+  $ diff run.txt built.txt
+  $ cat built.txt
+  ["a", "b", "", "森", ""] a→b→→森→
+  ["a", "ba", ""] axbax
+  ["", "森"] true
+  ["a\u{0}b\u{0}\u{0}森\u{0}"] 8
+  ["one", "", "x\u{0}y"] ["one", "", "x\u{0}y"]
+  true
+
 A list's methods give lists of their own, and `remove(at:)` changes a list nothing else holds
 in place. Sorting is stable, and `max` and `min` keep the first of equal elements. An index
 outside the list crashes where `mori run` crashes.
@@ -91,6 +137,32 @@ outside the list crashes where `mori run` crashes.
   [(1, "z"), (1, "y"), (2, "b"), (2, "a")]
   crash: index 5 is out of bounds for a list of length 2
     at lists.mori:18:10
+  $ diff run.txt built.txt
+
+The smallest and largest tagged Ints order by their signed words, even through generic
+code. Writing a wider Int invalidates that shortcut. Floats keep their total order and
+equal Decimals keep the first spelling.
+
+  $ cat > limits.mori <<'MORI'
+  > fn limits[T: Ord](xs: List[T]) -> (T?, T?) { (xs.min(), xs.max()) }
+  > let empty: List[Int] = []
+  > print("#{limits(empty)} #{limits([42])} #{limits([2, -3, -3, 2])}")
+  > var xs = (0..<33).map { it - 16 }
+  > xs[2] = -4611686018427387904
+  > xs[32] = 4611686018427387903
+  > print("#{limits(xs)}")
+  > let saved = xs
+  > xs[3] = -9223372036854775808
+  > xs[10] = 9223372036854775807
+  > print("#{limits(xs)} #{limits(saved)}")
+  > print("#{limits([0.0, -0.0])} #{limits([3d, 3.00d])} #{limits([true, false])}")
+  > MORI
+  $ mori run limits.mori > run.txt
+  $ mori build --check-leaks limits.mori && ./limits > built.txt && cat built.txt
+  (None, None) (Some(42), Some(42)) (Some(-3), Some(2))
+  (Some(-4611686018427387904), Some(4611686018427387903))
+  (Some(-9223372036854775808), Some(9223372036854775807)) (Some(-4611686018427387904), Some(4611686018427387903))
+  (Some(-0.0), Some(0.0)) (Some(3), Some(3)) (Some(false), Some(true))
   $ diff run.txt built.txt
 
 Joining to a string that nothing else holds grows it in place (D0124). A copy taken before

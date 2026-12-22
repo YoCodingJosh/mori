@@ -161,6 +161,10 @@ type inst =
   | Loop_end of { id : int; start : int }  (** the end of loop [id]'s body *)
   | Match
 
+(* A match that can take no text may start anywhere. Search directly for one or
+   two possible bytes, and use one lookup per byte for larger sets. *)
+type first = Anywhere | First_byte of char | First_pair of char * char | First_set of string
+
 type program = {
   code : inst array;
   sets : set array;
@@ -168,10 +172,13 @@ type program = {
   loops : int;
   names : string list;  (** each group's name, in order *)
   source : string;  (** as written, flags included: [/a+/i] *)
-  first : set option;
-      (** the bytes a match can start with, or [None] when a match can take no text; a search may
-          skip the text no match starts in *)
+  first : first;
 }
+
+let singleton s =
+  let rec next c = if c = 256 || mem s c then c else next (c + 1) in
+  let c = next 0 in
+  if c < 256 && next (c + 1) = 256 then Some c else None
 
 (* The bytes the instructions reachable from the start without reading can read. Taking
    every assertion to hold can only add bytes. A loop's end met without reading text goes
@@ -199,7 +206,12 @@ let first_bytes code sets =
       | Loop_end _ -> true
     end
   in
-  if go 0 then Some bytes else None
+  if not (go 0) then Anywhere
+  else
+    match List.filter (mem bytes) (List.init 256 Fun.id) with
+    | [ c ] -> First_byte (Char.chr c)
+    | [ a; b ] -> First_pair (Char.chr a, Char.chr b)
+    | _ -> First_set (String.init 256 (fun c -> if mem bytes c then '\001' else '\000'))
 
 let compile pattern flags =
   let parsed = R.parse ~file:0 ~offset:0 pattern in
@@ -232,10 +244,9 @@ let compile pattern flags =
   let rec go = function
     | Set t -> (
         let s = resolve ~fold t in
-        let members = List.filter (mem s) (List.init 256 Fun.id) in
-        match members with
-        | [ c ] -> ignore (emit (Byte c))
-        | _ -> ignore (emit (Set_at (set_index s))))
+        match singleton s with
+        | Some c -> ignore (emit (Byte c))
+        | None -> ignore (emit (Set_at (set_index s))))
     | Seq rs -> List.iter go rs
     | Alt rs -> alternatives (merge_sequences ~fold rs)
     | Group (g, r) ->
