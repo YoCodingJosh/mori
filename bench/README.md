@@ -172,11 +172,14 @@ again.
 |   8,000 |  1,000 |     1,000 |       4 |  0.222 | 0.035 | 0.109 |
 | 100,000 |  1,000 |     1,000 |       1 |  0.832 | 0.284 | 0.663 |
 | 100,000 |  1,000 |     1,000 |       4 |  1.616 | 0.302 | 0.400 |
+| 100,000 |      1 |         1 |       1 |  0.167 | 0.044 | 0.212 |
+| 100,000 |      1 |         1 |       4 |  0.789 | 0.233 | 0.195 |
 
 With 100,000 actors the program's peak memory falls from 77 MiB to 43, where Go's is 279. Four
-threads do not yet beat one there: they pass the tokens six or seven times as fast, but most of their
-time goes on spawning the relays and linking them, work so short that passing it between
-threads costs more than doing it.
+threads do not yet beat one there: they pass the tokens six or seven times as fast, but most of
+their time goes on spawning the relays and linking them, work so short that passing it between
+threads costs more than doing it. The last two rows are nearly all spawning, and on four
+threads Go is still faster at that.
 
 ## Interpreter results at M7 and after tuning
 
