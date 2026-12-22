@@ -3250,5 +3250,28 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     doubles are the same fields, and the interpreter's records carry it, so a compile-time
     result written back as Core has it.
   - A `--check-leaks` build crashes when a field read as a double was not made as one.
-- **Consequences:** `nbody` runs in about half the time. A
+- **Consequences:** `nbody` runs in about half the time, and in D0128's a fifteenth. A
   variant's `Float`s and a tuple's are still blocks.
+
+## D0128 · An element changed where it is stored is changed in place
+
+- **Status:** proposed (awaiting Josh); made with D0127
+- **Context:** `bodies[i] = { ..bodies[i], x: 1.0 }` copied the record, and
+  `grid[r][c] = v` the whole row. The list still held the element while it was changed, so
+  the element was never the program's alone, though the list was about to lose it.
+- **Decision:**
+  - When an element of a list or a field of a record is read, changed and stored back to
+    the same place in one straight run of code, the container gives its reference up right
+    before the change (Vacate). At run time it does so only when nothing else holds the
+    container, the place still holds that element, and nothing but the two holds it.
+    Otherwise the change copies, as before. So a program prints what it did.
+  - Nothing between the two may mention the container. A crash there ends the process
+    that holds it, so the empty place is never seen.
+  - The values of `{ ..a, x: v, y: w }` are all computed before a copy is changed, in the
+    order written, so reading `a` in the last does not make the first one copy. No program
+    can tell.
+  - A field read out of a tuple or record that the same function just made is the value
+    that went into it (Forward), so `let (a, b) = (x, y)` makes no tuple.
+- **Consequences:** Writing one element of a nested list no longer takes time in proportion
+  to its row. `nbody` runs in 1.5 times the C's time and 1.1 times Go's, from 21 and 16.
+  An element changed across a branch or a loop, or in a map, is still copied.

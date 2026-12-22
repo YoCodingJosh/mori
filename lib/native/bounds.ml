@@ -51,7 +51,7 @@ let prim_of (e : Nir.expr) =
   match e with
   | Prim { prim; args; site = _ } -> Some (prim.name, args)
   | Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _
-  | Captured _ | Reset _ | Reuse _ ->
+  | Captured _ | Vacate _ | Reset _ | Reuse _ ->
       None
 
 let reads = [ "List.index"; "List.index (borrowed)" ]

@@ -738,3 +738,107 @@ With an empty `$MORI_CACHE_DIR`, or one that cannot be made, nothing is kept.
   2 a!
   $ MORI_CACHE_DIR=rc.mori/cache mori build rc.mori && ./rc
   2 a!
+
+An element changed and stored back where it was is changed in place (Vacate, D0128): its
+list gives it up first, when nothing else holds either.
+
+  $ cat > nested.mori <<'MORI'
+  > type P = { n: Int, tags: List[Int] }
+  > fn mark(_ grid: List[List[Int]], _ r: Int, _ c: Int) -> List[List[Int]] {
+  >   var out = grid
+  >   out[r][c] = 7
+  >   out
+  > }
+  > fn tag(_ p: P) -> P {
+  >   var out = p
+  >   out.tags[0] = 7
+  >   out
+  > }
+  > print("#{mark([[1], [2]], 1, 0)} #{tag(P { n: 1, tags: [1] }).tags}")
+  > MORI
+  $ mori dump native nested.mori | grep vacate
+    let grid/62 = (vacate grid/0 r/1 p/3)
+    let p/63 = (vacate p/8.1 field/9)
+  $ mori build nested.mori && ./nested
+  [[1], [7]] [7]
+
+Whatever does hold it still sees what it had: two variables for one element, one element in
+several places, and a list or record kept from before the change.
+
+  $ cat > places.mori <<'MORI'
+  > type P = { x: Float, n: Int, tags: List[String] } derive(Eq, Show)
+  > type Q = { p: P, rows: List[List[Int]], name: String } derive(Eq, Show)
+  > 
+  > fn trade(_ ps: List[P], _ i: Int, _ j: Int) -> List[P] {
+  >   var out = ps
+  >   let a = out[i]
+  >   let b = out[j]
+  >   out[i] = { ..a, x: a.x + b.x, n: b.n }
+  >   out[j] = { ..b, x: b.x * 2.0, n: a.n }
+  >   out
+  > }
+  > fn bump(_ q: Q) -> Q {
+  >   var r = q
+  >   r.p.x += 1.0
+  >   r.p.tags[0] = "t#{r.p.n}"
+  >   r.rows[1][0] += 5
+  >   r.rows[0] = r.rows[1]
+  >   r.rows[1][1] = 99
+  >   r.p.tags.append(r.name)
+  >   r
+  > }
+  > let ps = (0..<4).map { i -> P { x: i.to_float() + 0.5, n: i, tags: ["a", "b"] } }
+  > print("#{trade(ps, 0, 1)}")
+  > print("#{trade(ps, 2, 2)}")
+  > print("#{ps}")
+  > let same = ps[3]
+  > var all = [same, same, same]
+  > all[1].x = 50.0
+  > all[1].tags[0] = "z"
+  > let held = all[1]
+  > all[1].x = 60.0
+  > all[1] = { ..all[1], n: 7, x: all[1].x + held.x }
+  > print("#{all} #{same} #{held}")
+  > let q = Q { p: ps[0], rows: [[1, 2], [3, 4]], name: "q" }
+  > let q1 = bump(q)
+  > let q2 = bump(q1)
+  > print("#{q}")
+  > print("#{q1}")
+  > print("#{q2} #{q2 == q1}")
+  > var grid = (0..<3).map { r -> (0..<3).map { c -> (r * c).to_float() } }
+  > let before = grid
+  > for r in 0..<3 { for c in 0..<3 { grid[r][c] = grid[r][c] + grid[c][r] + 0.5 } }
+  > grid[0] = grid[2]
+  > grid[0][0] = -1.0
+  > print("#{grid} #{before}")
+  > let (lo, hi) = (1.5 + ps[1].x, 2)
+  > let ((s, t), u) = (("s", lo), hi)
+  > print("#{lo} #{hi} #{s} #{t} #{u}")
+  > 
+  > actor Board {
+  >   state cells: List[P] = []
+  >   state kept: List[List[P]] = []
+  > 
+  >   on add(_ p: P) { cells.append(p) }
+  >   on touch(_ i: Int) -> P {
+  >     cells[i].x += 1.0
+  >     cells[i].tags[1] = "touched"
+  >     kept.append(cells)
+  >     cells[i].n = 100
+  >     cells[i]
+  >   }
+  >   on all() -> (List[P], List[List[P]]) { (cells, kept) }
+  > }
+  > let board = spawn Board()
+  > for p in ps { board.add(p) }
+  > print("#{board.touch(1)} #{board.touch(1)}")
+  > print("#{board.all()} #{ps}")
+  > MORI
+  $ mori run places.mori > run.txt
+  $ mori build --check-leaks places.mori
+  $ ./places > built.txt
+  $ diff run.txt built.txt
+  $ head -3 built.txt
+  [P { x: 2.0, n: 1, tags: ["a", "b"] }, P { x: 3.0, n: 0, tags: ["a", "b"] }, P { x: 2.5, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]
+  [P { x: 0.5, n: 0, tags: ["a", "b"] }, P { x: 1.5, n: 1, tags: ["a", "b"] }, P { x: 5.0, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]
+  [P { x: 0.5, n: 0, tags: ["a", "b"] }, P { x: 1.5, n: 1, tags: ["a", "b"] }, P { x: 2.5, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]

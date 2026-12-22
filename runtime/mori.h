@@ -362,6 +362,18 @@ mv mori_none(void);
 /* A record, tuple or constructor with one field changed. Consumes `target` and `value`. */
 mv mori_update(mv target, uint32_t index, mv value);
 
+/* `container` without its reference to `held`, which was read from its place [k], when the
+   container is the caller's alone and nothing but the two holds `held` (lib/native/vacate.ml,
+   D0128). The caller stores to that place before anything looks at it. */
+static inline mv mori_vacate(mv container, uint64_t k, mv held) {
+  if (mori_unique(container) && k < MORI_BLOCK(container)->n &&
+      MORI_FIELDS(container)[k] == held && mori_is_ptr(held) && MORI_RC(MORI_BLOCK(held)) == 2) {
+    MORI_FIELDS(container)[k] = MORI_UNIT;
+    MORI_BLOCK(held)->rc = 1;
+  }
+  return container;
+}
+
 /* {1 Reuse}
 
    Perceus's reuse (lib/native/reuse.ml, D0096). A block that a match takes apart, and that
@@ -804,6 +816,10 @@ static inline mv mori_list_index_borrow_i(mv xs, int64_t k, const char *site) {
 static inline int64_t mori_list_index_int(mv xs, int64_t k, const char *site) {
   mori_list_check(xs, k, site);
   return mori_unbox_int(MORI_FIELDS(xs)[k]);
+}
+/* mori_vacate of a list's element. A double's bits are no reference, whatever they are. */
+static inline mv mori_list_vacate(mv xs, int64_t k, mv held) {
+  return mori_doubles(xs) ? xs : mori_vacate(xs, (uint64_t)k, held);
 }
 static inline mv mori_list_set(mv xs, mv i, mv x, const char *site) {
   if (mori_is_small(i) && mori_unique(xs)) {

@@ -55,6 +55,7 @@ let consumed ~borrows (e : Nir.expr) =
   | Closure { captured; _ } -> List.iter consume captured
   | Prim { prim; args; _ } ->
       List.iteri (fun i v -> if Prim_table.consumed prim i then consume v) args
+  | Vacate { container; _ } -> consume container
   | Lit _ | Proj _ | Fn_value _ | Global _ | Captured _ -> ()
   | Reset _ | Reuse _ -> Ice.fail "Rc.consumed: reuse comes after this pass");
   fun (v : Nir.var) -> Option.value ~default:0 (Hashtbl.find_opt counts v.id)
@@ -195,7 +196,7 @@ let rec collect ctx (b : Nir.body) =
       | Captured _ | Global _ -> Hashtbl.replace ctx.borrowed x.id ()
       | Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ ->
           ()
-      | Reset _ | Reuse _ -> Ice.fail "Rc.collect: reuse comes after this pass");
+      | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rc.collect: reuse comes after this pass");
       List.iter note (Nir.expr_vars e);
       collect ctx rest
   | Join { params; handler; body; label = _ } ->

@@ -276,6 +276,21 @@ let lambda_parts (e : Ir.expr) =
   | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
       None
 
+(* What [e] updates, and each change to it in order: the field, whether it holds a double,
+   and its new value. The values of `{ ..a, x: v, y: w }` are computed before any change is
+   made, so [a] can be changed in place even when [w] reads it. *)
+let updates (e : Ir.expr) =
+  let rec go changes (e : Ir.expr) =
+    match e.e with
+    | Update { target; index; value; name = _; float } ->
+        go ((index, Nir.holds_double ~float index, value) :: changes) target
+    | Lit _ | Var _ | Global _ | Lam _ | App _ | Prim _ | Let _ | Let_rec _ | Let_mut _ | Assign _
+    | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Proj _ | Switch _ | Join _
+    | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
+        (e, changes)
+  in
+  go [] e
+
 (* A range written in place, `a..<b` or `a..=b`: whether it is inclusive, and its ends. *)
 let range_in_place (e : Ir.expr) =
   match e.e with
@@ -360,15 +375,21 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
         (K
            (fun env t ->
              let_ ctx env "field" (Proj { target = t; index; double = false; borrow = false }) k))
-  | Update { target; index; value; name = _; float } ->
-      let double = Nir.holds_double ~float index in
-      conv ctx env target
+  | Update _ ->
+      let base, changes = updates e in
+      let rec change env t changes vs =
+        match (changes, vs) with
+        | (index, double, _) :: changes, value :: vs ->
+            let k = if changes = [] then k else K (fun env t -> change env t changes vs) in
+            let_ ctx env "updated" (Update { target = t; index; double; value }) k
+        | [], _ | _, [] -> Ice.fail "Lower.conv: an update that changes nothing"
+      in
+      conv ctx env base
         (K
            (fun env t ->
-             conv ctx env value
-               (K
-                  (fun env v ->
-                    let_ ctx env "updated" (Update { target = t; index; double; value = v }) k))))
+             conv_list ctx env
+               (List.map (fun (_, _, v) -> v) changes)
+               (fun env vs -> change env t changes vs)))
   | Switch { scrutinee; cases; default } -> switch ctx env scrutinee cases default k
   | Join { label; params; handler; body } -> join ctx env ~label ~params ~handler ~body k
   | Jump { label; args } ->

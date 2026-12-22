@@ -678,6 +678,14 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       let kind, tag = kind_and_tag shape in
       pr ctx "  %s = mori_make(%s, %d, %d);\n" (block_var ctx x) kind tag (List.length vs);
       fields ~doubles:(doubles shape) 0 vs
+  | Vacate { container; at; held } ->
+      assign ctx x
+        (Owned
+           (match at with
+           | Element i ->
+               Printf.sprintf "mori_list_vacate(%s, %s, %s)" (var container) (as_int ctx i)
+                 (var held)
+           | Field i -> Printf.sprintf "mori_vacate(%s, %d, %s)" (var container) i (var held)))
   | Reset { target; read } ->
       (* The fields [read] names were read without a count (Reuse): a block nothing else
          holds hands them over, and a shared one counts them now. *)
@@ -775,7 +783,7 @@ let traced_site (e : Nir.expr) =
   | Call { site; _ } | Prim { prim = { callback = true; _ }; site; _ } -> site
   | Apply { site; _ } -> Some site
   | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _
-  | Reset _ | Reuse _ ->
+  | Vacate _ | Reset _ | Reuse _ ->
       None
 
 (* Whether [b] keeps any call's site, and so needs the function's [calls]. *)

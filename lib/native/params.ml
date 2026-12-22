@@ -61,7 +61,7 @@ let check modes (f : Nir.fn) =
         | Proj { target; index = _; double = _; borrow = _ } ->
             if Reuse.builds rest then consumed target
         | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _
-        | Captured _ | Reset _ | Reuse _ ->
+        | Captured _ | Vacate _ | Reset _ | Reuse _ ->
             ());
         walk rest
     | Join { handler; body; label = _; params = _ } ->

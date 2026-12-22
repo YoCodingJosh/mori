@@ -27,7 +27,7 @@ let consumes ~borrows (e : Nir.expr) (v : Nir.var) = Rc.consumed ~borrows e v > 
    string a container still holds. *)
 let updates (e : Nir.expr) =
   match e with
-  | Update _ -> true
+  | Update _ | Vacate _ -> true
   | Prim { prim; _ } when prim.name = "String.concat" -> false
   | Prim { prim; args; _ } ->
       List.exists Fun.id (List.mapi (fun i _ -> Prim_table.consumed prim i) args)
@@ -66,7 +66,7 @@ let read ~statics (e : Nir.expr) : (Nir.var * Nir.expr) option =
       Some (xs, Prim { prim = Prim_table.index_borrowed; args = [ xs; i ]; site })
   | Proj { borrow = true; _ }
   | Prim _ | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _
-  | Captured _ ->
+  | Captured _ | Vacate _ ->
       None
   | Reset _ | Reuse _ -> Ice.fail "Borrow.read: reuse comes after this pass"
 

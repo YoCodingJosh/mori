@@ -44,6 +44,9 @@ let max_double_fields = 16
 (** Whether a record's field at [index], declared `Float` if [float], holds a double. *)
 let holds_double ~float index = float && index < max_double_fields
 
+(** Where a block keeps a value: a list's element at an index, or a field. *)
+type place = Element of var | Field of int
+
 type expr =
   | Lit of lit
   | Make of { shape : shape; args : var list }  (** consumes [args] *)
@@ -63,6 +66,10 @@ type expr =
   | Global of int  (** a constant's value, computed when first read; gives its own reference *)
   | Captured of int
       (** the current closure's captured value: borrowed, valid until the function returns *)
+  | Vacate of { container : var; at : place; held : var }
+      (** consumes [container] and gives it back, without its reference to [held], read from [at],
+          when the container is the program's alone and only the two of them hold [held]. What it
+          holds at [at] is then nothing until it is stored to (Vacate) *)
   | Reset of { target : var; read : (int * var) list }
       (** consumes [target], a block whose fields [read] names were just read into variables without
           a count. If nothing else holds it, drops its other fields and gives its memory as a token
@@ -171,6 +178,8 @@ let expr_vars (e : expr) =
   match e with
   | Lit _ -> []
   | Make { args; _ } | Call { args; _ } | Prim { args; _ } -> args
+  | Vacate { container; at = Element i; held } -> [ container; i; held ]
+  | Vacate { container; at = Field _; held } -> [ container; held ]
   | Reset { target; read } -> target :: List.map snd read
   | Reuse { token; args; _ } -> token :: args
   | Proj { target; _ } -> [ target ]
@@ -212,6 +221,9 @@ let expr_text (e : expr) =
   match e with
   | Lit l -> lit_text l
   | Make { shape; args } -> form (shape_text shape) args
+  | Vacate { container; at = Element i; held } -> form "vacate" [ container; i; held ]
+  | Vacate { container; at = Field i; held } ->
+      Printf.sprintf "(vacate %s.%d %s)" (var_name container) i (var_name held)
   | Reset { target; read } -> form "reset" (target :: List.map snd read)
   | Reuse { token; shape; args } -> form ("reuse " ^ var_name token ^ " " ^ shape_text shape) args
   | Proj { target; index; double = _; borrow } ->

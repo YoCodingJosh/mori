@@ -43,7 +43,7 @@ let builders (p : Nir.program) =
     | Lit _ | Make _ | Closure _ | Fn_value _ -> true
     | Global g -> global visiting g
     | Proj _ | Update _ | Call _ | Apply _ | Prim _ | Captured _ -> false
-    | Reset _ | Reuse _ -> Ice.fail "Simplify.builders: reuse comes after this pass"
+    | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.builders: reuse comes after this pass"
   in
   global []
 
@@ -55,7 +55,7 @@ let without_effect ~builder (e : Nir.expr) =
   | Prim { prim; args = _; site = _ } ->
       List.memq prim Prim_table.[ int_min; int_max; float_min; float_max ]
   | Call _ | Apply _ -> false
-  | Reset _ | Reuse _ -> Ice.fail "Simplify.without_effect: reuse comes after this pass"
+  | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.without_effect: reuse comes after this pass"
 
 (* [e] with `min` and `max` of Ints and of Floats made dictionary-free. *)
 let rewrite reps x (e : Nir.expr) : Nir.expr =
@@ -72,7 +72,7 @@ let rewrite reps x (e : Nir.expr) : Nir.expr =
       | Global _ | Captured _ ),
       (Boxed | Int | Float | Immediate) ) ->
       e
-  | (Reset _ | Reuse _), (Boxed | Int | Float | Immediate) ->
+  | (Vacate _ | Reset _ | Reuse _), (Boxed | Int | Float | Immediate) ->
       Ice.fail "Simplify.rewrite: reuse comes after this pass"
 
 let ids vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)
@@ -171,7 +171,7 @@ let reached (p : Nir.program) =
         Hashtbl.replace seen_globals g ();
         fn (Hashtbl.find inits g)
     | Lit _ | Make _ | Proj _ | Update _ | Apply _ | Prim _ | Captured _ -> ()
-    | Reset _ | Reuse _ -> Ice.fail "Simplify.reached: reuse comes after this pass"
+    | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.reached: reuse comes after this pass"
   and body (b : Nir.body) =
     match b with
     | Let (_, e, rest) ->

@@ -134,7 +134,7 @@ let expr ctx guess (e : Nir.expr) =
   | Proj { double = true; _ } -> Known Float
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
       Known Boxed
-  | Reset _ | Reuse _ -> Ice.fail "Rep.expr: reuse comes after this pass"
+  | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rep.expr: reuse comes after this pass"
 
 (* A function called through a closure takes and gives Mori values, as `apply` passes them. *)
 let through_closure (f : Nir.fn) = Option.is_some f.self
@@ -253,7 +253,7 @@ let wanted (p : Nir.program) =
         | Lit _ | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _
         | Captured _ ->
             ()
-        | Reset _ | Reuse _ -> Ice.fail "Rep.wanted: reuse comes after this pass");
+        | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rep.wanted: reuse comes after this pass");
         recur rest
     | Join { label; params; handler; body } ->
         let labels = Ints.add label params labels in
