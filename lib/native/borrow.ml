@@ -9,8 +9,8 @@
    unless something in between could update a list or a block in place, which a container
    held longer would make copy.
 
-   A list that may hold doubles in place of `Float`s (D0126) has no value to lend, so a read of
-   one is left as it is.
+   A list that may hold plain numbers in place of values (D0126, D0131) has no value to lend, so
+   a read of one is left as it is.
 
    A container may itself be a borrowed read, as `grid[r]` is in `grid[r][c]`. Then what it
    was read from must outlive [y] too, so the run must not give up any container on the
@@ -62,7 +62,7 @@ let read ~statics (e : Nir.expr) : (Nir.var * Nir.expr) option =
   match e with
   | Proj ({ target; borrow = false; _ } as p) -> Some (target, Proj { p with borrow = true })
   | Prim { prim; args = [ xs; i ]; site }
-    when prim.name = "List.index" && not (Nir.maybe_float (Nir.element_static statics xs)) ->
+    when prim.name = "List.index" && not (Nir.maybe_raw (Nir.element_static statics xs)) ->
       Some (xs, Prim { prim = Prim_table.index_borrowed; args = [ xs; i ]; site })
   | Proj { borrow = true; _ }
   | Prim _ | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _

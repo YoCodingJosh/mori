@@ -70,12 +70,19 @@ uint64_t mori_hash(mv v) {
   case MK_TUPLE:
   case MK_LIST: {
     uint64_t h = mix(((uint64_t)b->kind << 16) | b->tag);
-    /* A list of doubles hashes as one of the same Floats' blocks. */
-    bool all = b->kind == MK_LIST && mori_doubles(v);
+    /* A raw list hashes as one of the same numbers' blocks. */
+    if (b->kind == MK_LIST && mori_raw(v)) {
+      bool doubles = mori_doubles(v);
+      for (uint32_t i = 0; i < b->n; i++) {
+        mv x = MORI_FIELDS(v)[i];
+        h = mix(h ^ (doubles ? hash_double(mori_bits_double(x)) : mix(x)));
+      }
+      return h;
+    }
     uint32_t some = mori_double_fields(b);
     for (uint32_t i = 0; i < b->n; i++) {
       mv x = MORI_FIELDS(v)[i];
-      h = mix(h ^ (all || mori_holds_double(some, i) ? hash_double(mori_bits_double(x)) : mori_hash(x)));
+      h = mix(h ^ (mori_holds_double(some, i) ? hash_double(mori_bits_double(x)) : mori_hash(x)));
     }
     return h;
   }

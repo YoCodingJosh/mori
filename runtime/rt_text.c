@@ -401,8 +401,9 @@ mv mori_p_bytes_to_list(mv b) {
   size_t len = mori_text_len(b);
   if (len > UINT32_MAX) mori_crash(NULL, "out of memory");
   mv xs = mori_list_new((uint32_t)len);
-  for (size_t i = 0; i < len; i++)
-    MORI_FIELDS(xs)[i] = mori_sized_new(MS_U8, (unsigned char)mori_text(b)[i]);
+  const unsigned char *bytes = (const unsigned char *)mori_text(b);
+  for (size_t i = 0; i < len; i++) MORI_FIELDS(xs)[i] = bytes[i];
+  MORI_BLOCK(xs)->aux = MORI_SIZED_LIST(MS_U8);
   return xs;
 }
 

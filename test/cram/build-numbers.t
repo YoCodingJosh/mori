@@ -615,3 +615,186 @@ not fit. A crash ends only the actor it is in, so one program can make them all.
     1: ["2", "0", "1", "1", "0"] false true true 1 1
     70000: ["70001", "crash", "70000", "0", "1"] true true false 1 70000
     4294967296: ["4294967297", "crash", "4294967296", "0", "1"] true true false 1 4294967296
+
+A list of sized integers holds their bits (D0131), and every way of making, reading, changing
+and comparing one says what it did when it held a block for each, in both tiers.
+
+  $ cat > lists.mori <<'MORI'
+  > const top: UInt64 = 18446744073709551615
+  > 
+  > type Pair[T] = { a: T, b: T }
+  > opaque type Code = UInt32 derive(Eq, Ord, Show)
+  > fn number(_ c: Code) -> UInt32 {
+  >   let Code(n) = c
+  >   n
+  > }
+  > const zero: UInt32 = 0
+  > const codes: List[Code] = [Code(7), Code(4000000000)]
+  > 
+  > fn same[T: Show](_ xs: List[T]) -> List[T] {
+  >   xs.map { x -> x }
+  > }
+  > fn swapped[T](_ xs: List[T]) -> List[T] {
+  >   var out = xs
+  >   if xs.length() > 1 {
+  >     let first = out[0]
+  >     out[0] = out[xs.length() - 1]
+  >     out[xs.length() - 1] = first
+  >   }
+  >   out
+  > }
+  > fn largest[T: Ord](_ xs: List[T]) -> T? {
+  >   var best: T? = None
+  >   for x in xs {
+  >     best = match best {
+  >       None    -> Some(x)
+  >       Some(b) -> if x > b { Some(x) } else { best }
+  >     }
+  >   }
+  >   best
+  > }
+  > fn total(_ xs: List[UInt32]) -> UInt32 {
+  >   var sum: UInt32 = 0
+  >   for x in xs {
+  >     sum = sum + x
+  >   }
+  >   sum
+  > }
+  > fn shifted(_ xs: List[UInt64]) -> List[UInt64] {
+  >   var out = xs
+  >   for i in 1..<xs.length() {
+  >     out[i] = out[i - 1].wrapping_add(out[i])
+  >   }
+  >   out
+  > }
+  > 
+  > fn show(_ env: Env, _ name: String, _ xs: List[UInt64]) {
+  >   let small: UInt64 = 3
+  >   env.stdio.print("#{name}: #{xs}")
+  >   env.stdio.print("  length #{xs.length()} last #{xs.last()} max #{xs.max()} min #{xs.min()}")
+  >   env.stdio.print("  sorted #{xs.sorted_by { x -> x }} reversed #{xs.reversed()}")
+  >   env.stdio.print("  take #{xs.take(2)} drop #{xs.drop(2)} drop_last #{xs.drop_last(1)}")
+  >   env.stdio.print(
+  >     "  has 3 #{xs.contains(small)} at #{xs.index_of(small)} has top #{xs.contains(top)}",
+  >   )
+  >   env.stdio.print("  same #{same(xs)} swapped #{swapped(xs)} largest #{largest(xs)}")
+  >   env.stdio.print("  shifted #{shifted(xs)} kept #{xs}")
+  >   env.stdio.print("  big #{xs.filter { x -> x > 3 }} count #{xs.count { x -> x > 3 }}")
+  >   env.stdio.print(
+  >     "  half #{xs.map { x -> x / 2 }} pairs #{xs.enumerate()} #{xs.zip(xs.reversed())}",
+  >   )
+  >   env.stdio.print(
+  >     "  find #{xs.find { x -> x > 3 }} all #{xs.all { x -> x > 3 }} any #{xs.any { x -> x > 3 }}",
+  >   )
+  >   env.stdio.print("  some #{xs.filter_map { x -> if x > 3 { Some(x - 1) } else { None } }}")
+  >   env.stdio.print("  groups #{xs.group_by { x -> x % 2 }}")
+  >   env.stdio.print("  get #{xs.get(0)} #{xs.get(9)} appended #{xs.appended(small)}")
+  > }
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let empty: List[UInt64] = []
+  >   show(env, "empty", empty)
+  >   show(env, "one", [3])
+  >   show(env, "many", [5, top, 3, 0, 9223372036854775808, 3])
+  >   let xs: List[UInt64] = [5, top, 3]
+  >   let ys: List[UInt64] = [5, top, 4]
+  >   env.stdio.print(
+  >     "#{xs == ys} #{xs < ys} #{xs == xs.reversed().reversed()} #{empty == []} #{xs > empty}",
+  >   )
+  >   env.stdio.print("#{[top] > [1, 2]} #{%{ xs => 1, ys => 2 }.get(xs.appended(0).drop_last(1))}")
+  >   var grown: List[Int8] = []
+  >   for i in -3..=3 {
+  >     grown.append(Int8.from(i * 40))
+  >   }
+  >   env.stdio.print("#{grown} #{grown.max()} #{grown.min()} #{grown.sorted_by { x -> -x }}")
+  >   let taken = grown.remove(at: 1)
+  >   env.stdio.print("#{taken} #{grown}")
+  >   let held = grown
+  >   grown[0] = 7
+  >   env.stdio.print("#{held} #{grown} #{held == grown}")
+  >   let bytes = "héy".to_utf8().to_list()
+  >   env.stdio.print("#{bytes} #{bytes.map { b -> b.to_int() }} #{bytes.contains(104)}")
+  >   let p = Pair { a: xs, b: ys }
+  >   env.stdio.print("#{p.a[1]} #{p.b[2]} #{Pair { a: xs[0], b: ys[1] }.b}")
+  >   let nested = [xs, ys, empty]
+  >   env.stdio.print("#{nested} #{nested[1][1]} #{nested.sorted_by { l -> l }}")
+  >   env.stdio.print("#{total([1, 2, 4000000000])}")
+  >   var grid: List[List[UInt16]] = [[1, 2], [3, 4]]
+  >   grid[1][0] = 65535
+  >   env.stdio.print("#{grid} #{grid.map { row -> row.map { x -> x.to_int() } }}")
+  >   env.stdio.print("#{[xs[0], ys[1]]} #{total([])}")
+  >   env.stdio.print(
+  >     "#{codes.map { c -> number(c) }} #{codes.contains(Code(7))} #{swapped(codes)[0]} #{zero}",
+  >   )
+  >   let k = spawn Keeper()
+  >   send k.add([1, 2])
+  >   send k.add([4294967295])
+  >   env.stdio.print("#{k.all()}")
+  >   Ok(())
+  > }
+  > 
+  > actor Keeper {
+  >   state kept: List[UInt32] = []
+  >   on add(_ more: List[UInt32]) {
+  >     kept = kept.appended(more[0])
+  >   }
+  >   on all() -> List[UInt32] {
+  >     kept
+  >   }
+  > }
+  > MORI
+  $ mori run lists.mori | tee run.out
+  empty: []
+    length 0 last None max None min None
+    sorted [] reversed []
+    take [] drop [] drop_last []
+    has 3 false at None has top false
+    same [] swapped [] largest None
+    shifted [] kept []
+    big [] count 0
+    half [] pairs [] []
+    find None all true any false
+    some []
+    groups {}
+    get None None appended [3]
+  one: [3]
+    length 1 last Some(3) max Some(3) min Some(3)
+    sorted [3] reversed [3]
+    take [3] drop [] drop_last []
+    has 3 true at Some(0) has top false
+    same [3] swapped [3] largest Some(3)
+    shifted [3] kept [3]
+    big [] count 0
+    half [1] pairs [(0, 3)] [(3, 3)]
+    find None all false any false
+    some []
+    groups {1: [3]}
+    get Some(3) None appended [3, 3]
+  many: [5, 18446744073709551615, 3, 0, 9223372036854775808, 3]
+    length 6 last Some(3) max Some(18446744073709551615) min Some(0)
+    sorted [0, 3, 3, 5, 9223372036854775808, 18446744073709551615] reversed [3, 9223372036854775808, 0, 3, 18446744073709551615, 5]
+    take [5, 18446744073709551615] drop [3, 0, 9223372036854775808, 3] drop_last [5, 18446744073709551615, 3, 0, 9223372036854775808]
+    has 3 true at Some(2) has top true
+    same [5, 18446744073709551615, 3, 0, 9223372036854775808, 3] swapped [3, 18446744073709551615, 3, 0, 9223372036854775808, 5] largest Some(18446744073709551615)
+    shifted [5, 4, 7, 7, 9223372036854775815, 9223372036854775818] kept [5, 18446744073709551615, 3, 0, 9223372036854775808, 3]
+    big [5, 18446744073709551615, 9223372036854775808] count 3
+    half [2, 9223372036854775807, 1, 0, 4611686018427387904, 1] pairs [(0, 5), (1, 18446744073709551615), (2, 3), (3, 0), (4, 9223372036854775808), (5, 3)] [(5, 3), (18446744073709551615, 9223372036854775808), (3, 0), (0, 3), (9223372036854775808, 18446744073709551615), (3, 5)]
+    find Some(5) all false any true
+    some [4, 18446744073709551614, 9223372036854775807]
+    groups {1: [5, 18446744073709551615, 3, 3], 0: [0, 9223372036854775808]}
+    get Some(5) None appended [5, 18446744073709551615, 3, 0, 9223372036854775808, 3, 3]
+  false true true true true
+  true Some(1)
+  [-120, -80, -40, 0, 40, 80, 120] Some(120) Some(-120) [120, 80, 40, 0, -40, -80, -120]
+  -80 [-120, -40, 0, 40, 80, 120]
+  [-120, -40, 0, 40, 80, 120] [7, -40, 0, 40, 80, 120] false
+  [104, 195, 169, 121] [104, 195, 169, 121] true
+  18446744073709551615 4 18446744073709551615
+  [[5, 18446744073709551615, 3], [5, 18446744073709551615, 4], []] 18446744073709551615 [[], [5, 18446744073709551615, 3], [5, 18446744073709551615, 4]]
+  4000000003
+  [[1, 2], [65535, 4]] [[1, 2], [65535, 4]]
+  [5, 18446744073709551615] 0
+  [7, 4000000000] true Code(4000000000) 0
+  [1, 4294967295]
+  $ mori build --check-leaks lists.mori && ./lists | diff run.out -
+  $ mori build --release lists.mori && ./lists | diff run.out -

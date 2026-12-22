@@ -6,10 +6,10 @@
    as Lower makes each `for`, and reads or writes lists at `i + c` or at a place fixed before
    the loop, gets a precondition checked once as the loop starts: each such index is inside
    its list, each list the loop writes is unique and holds no block, and each it reads `Int`s
-   from holds no block. A list of `Float`s must hold them as doubles (D0126), which are no
-   blocks either. Emit writes such a loop twice: the general copy, as before, and a
+   from holds no block. A list of `Float`s must hold them as doubles (D0126), and one of sized
+   integers as their bits (D0131), which are no blocks either. Emit writes such a loop twice: the general copy, as before, and a
    fast copy without those checks, which runs when the precondition holds. In the fast copy,
-   a write that would leave its list holding a block, which a double never does, finishes the loop in the general copy,
+   a write that would leave its list holding a block, which a plain number never does, finishes the loop in the general copy,
    and strings are compared without a call that gcc must assume writes memory.
 
    A list keeps its length through the loop when it is a parameter of the loop, carried
@@ -27,9 +27,11 @@ type span = { root : Nir.var; base : base; offset : int64 }
 (** Indexes [base + offset] into the list [root] holds as the loop starts, which must all be inside
     it. *)
 
+type raw = Doubles | Sized of Mori_core.Ir.sized  (** sized integers' bits *)
+
 type elements =
   | Values  (** Mori values, none of them a block *)
-  | Doubles  (** a list of `Float`s' doubles *)
+  | Raw of raw  (** plain numbers in place of values *)
 
 type plan = {
   label : int;  (** the loop's join point *)
@@ -41,7 +43,7 @@ type plan = {
   flat : (Nir.var * elements) list;  (** lists it reads numbers from: holding these as it starts *)
   spans : span list;
   unchecked : Nir.Vars.t;  (** the reads and writes the fast copy makes without a check *)
-  doubles : Nir.Vars.t;  (** those of them on a list of doubles *)
+  raw : raw Nir.Ints.t;  (** those of them on a raw list, and what it holds *)
   strings : Nir.Vars.t;
       (** the string comparisons the fast copy makes with no call gcc must assume writes memory *)
 }
@@ -428,9 +430,15 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
       in
       (* Any member's type tells what the class holds: the lists are versions of one. *)
       let elements c =
-        let floats (v : Nir.var) = Nir.element_static statics v = S_float in
-        if List.exists floats (Option.value ~default:[] (Hashtbl.find_opt members c)) then Doubles
-        else Values
+        let raw (v : Nir.var) =
+          match Nir.element_static statics v with
+          | S_float -> Some Doubles
+          | S_sized s -> Some (Sized s)
+          | S_int | S_immediate | S_string | S_list _ | S_compound | S_other -> None
+        in
+        match List.find_map raw (Option.value ~default:[] (Hashtbl.find_opt members c)) with
+        | Some r -> Raw r
+        | None -> Values
       in
       let classes = List.sort_uniq compare (List.map (fun a -> class_of a.list) all) in
       let usable =
@@ -467,7 +475,9 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
             roots (fun (_, elements) w mine ->
                 (not w)
                 && List.exists
-                     (fun a -> List.mem a.name reads && (elements = Doubles || is_int l a.x))
+                     (fun a ->
+                       List.mem a.name reads
+                       && match elements with Raw _ -> true | Values -> is_int l a.x)
                      mine)
           in
           let ids of_ =
@@ -485,7 +495,14 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
               flat;
               spans;
               unchecked = ids usable;
-              doubles = ids (List.filter (fun ((_, e), _, _) -> e = Doubles) usable);
+              raw =
+                List.fold_left
+                  (fun found ((_, elements), _, mine) ->
+                    match elements with
+                    | Values -> found
+                    | Raw r ->
+                        List.fold_left (fun found a -> Nir.Ints.add a.x.Nir.id r found) found mine)
+                  Nir.Ints.empty usable;
               strings = comparisons ~statics l;
             })
 

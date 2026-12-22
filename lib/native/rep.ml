@@ -54,13 +54,14 @@ let typed ctx (v : Nir.var) =
   | S_sized s -> if_wanted (Nir.Sized s)
   | S_string | S_list _ | S_compound | S_other -> None
 
-(* An element read out of a list. A list of `Float`s holds doubles (D0126), so one read out is a
-   double already. *)
+(* An element read out of a list. A list of `Float`s holds doubles (D0126) and one of sized
+   integers their bits (D0131), so one read out is a plain number already. *)
 let element : Nir.static -> guess = function
   | S_list S_int -> Known Int
   | S_list S_immediate -> Known Immediate
   | S_list S_float -> Known Float
-  | S_list (S_sized _ | S_string | S_list _ | S_compound | S_other)
+  | S_list (S_sized s) -> Known (Sized s)
+  | S_list (S_string | S_list _ | S_compound | S_other)
   | S_int | S_sized _ | S_float | S_immediate | S_string | S_compound | S_other ->
       Known Boxed
 

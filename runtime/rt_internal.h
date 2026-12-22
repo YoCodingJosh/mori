@@ -246,8 +246,8 @@ mv mori_list_new(uint32_t n);
 /* Element [i] of a list being filled in order from 0, given up by the caller. */
 static inline void mori_list_fill(mv xs, uint32_t i, mv x) {
   if (mori_is_ptr(x)) {
-    if (i == 0 && mori_is_float(x)) MORI_BLOCK(xs)->aux = MORI_DOUBLES;
-    if (mori_doubles(xs)) x = mori_double_bits(mori_unbox_float_owned(x));
+    if (i == 0) MORI_BLOCK(xs)->aux = mori_raw_kind(x);
+    if (mori_raw(xs)) x = mori_raw_owned(x);
   }
   MORI_FIELDS(xs)[i] = x;
 }

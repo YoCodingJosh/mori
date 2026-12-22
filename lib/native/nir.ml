@@ -109,11 +109,11 @@ type static =
   | S_compound
   | S_other
 
-(** Whether a value may be a `Float`. A list of ones that may be may hold doubles in place of values
-    (D0126). *)
-let maybe_float = function
-  | S_float | S_other -> true
-  | S_int | S_sized _ | S_immediate | S_string | S_list _ | S_compound -> false
+(** Whether a list of such values may be raw: hold its `Float`s' doubles (D0126) or its sized
+    integers' bits (D0131) in place of values. *)
+let maybe_raw = function
+  | S_float | S_sized _ | S_other -> true
+  | S_int | S_immediate | S_string | S_list _ | S_compound -> false
 
 (** How a variable holds its value (Rep, D0095): as a Mori value, counted when it is a block; as a
     plain 64-bit integer, for a value known to be an `Int`, or a sized integer (D0130); as a plain

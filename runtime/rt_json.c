@@ -211,7 +211,7 @@ mv mori_p_option_from_json(mv dict, mv v) {
 static mv array_to_json(bool tuple, uint32_t n, const mv *dicts, mv xs) {
   mv items = mori_list_new(n);
   for (uint32_t i = 0; i < n; i++) {
-    /* A tuple has no elements but values; a list may hold doubles. */
+    /* A tuple has no elements but values; a list may be raw. */
     mv x = tuple ? mori_shared(MORI_FIELDS(xs)[i]) : mori_element(xs, i);
     MORI_FIELDS(items)[i] = to_json(dicts[tuple ? i : 0], x);
     mori_drop(x);

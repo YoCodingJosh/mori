@@ -434,17 +434,31 @@ let float_comparison a b = function
   | ">=" -> Printf.sprintf "!mori_float_before(%s, %s)" a b
   | op -> Ice.fail "Emit.float_comparison: `%s` is not a comparison" op
 
-(* Whether the list [xs] may hold doubles in place of `Float`s (D0126). *)
-let maybe_floats ctx xs = Nir.maybe_float (Nir.element_static ctx.statics_of xs)
+(* Whether the list [xs] may hold plain numbers in place of values (D0126, D0131). *)
+let maybe_raw ctx xs = Nir.maybe_raw (Nir.element_static ctx.statics_of xs)
+
+(* The sized type [v] is a plain integer of, if it is one. *)
+let sized_rep ctx v =
+  match rep ctx v with Nir.Sized s -> Some s | Boxed | Int | Float | Immediate -> None
+
+(* The one sized type that all of [vs] are plain integers of. *)
+let all_sized ctx vs =
+  match vs with
+  | [] -> None
+  | v :: rest -> (
+      match sized_rep ctx v with
+      | Some s when List.for_all (fun w -> sized_rep ctx w = Some s) rest -> Some s
+      | Some _ | None -> None)
 
 (* Element [i], known to be inside it, of the list [xs], for [x]. *)
 let element ctx x xs i =
   let of_kind f = Printf.sprintf "%s(%s, %s)" f (var xs) i in
   match rep ctx x with
-  | Int | Sized _ -> Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) i)
+  | Int -> Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) i)
+  | Sized s -> Number (Whole_sized s, of_kind "mori_sized_at")
   | Float -> f64 (of_kind "mori_float_at")
   | Boxed | Immediate ->
-      Owned (of_kind (if maybe_floats ctx xs then "mori_element" else "mori_list_at"))
+      Owned (of_kind (if maybe_raw ctx xs then "mori_element" else "mori_list_at"))
 
 (* An integer's method that gives an integer of its type back (D0129), on plain numbers. *)
 let on_integer (width : Mori_core.Ir.sized option) method_ args site =
@@ -598,12 +612,13 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       Some (i64 (sprintf "mori_list_index_int(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
   | "List.index", [ xs; i ] when is_float ctx x ->
       Some (f64 (sprintf "mori_list_index_float(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
-  (* A sized integer is copied out of its block, which the list keeps. *)
-  | "List.index", [ xs; i ] when is_plain ctx x ->
+  | "List.index", [ xs; i ] when Option.is_some (sized_rep ctx x) ->
       Some
-        (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
+        (Number
+           ( Whole_sized (Option.get (sized_rep ctx x)),
+             sprintf "mori_list_index_sized(%s, %s, %s)" (var xs) (as_int ctx i) (site ()) ))
   | "List.index", [ xs; i ] when is_int ctx i ->
-      let read = if maybe_floats ctx xs then "mori_list_index_any" else "mori_list_index_i" in
+      let read = if maybe_raw ctx xs then "mori_list_index_any" else "mori_list_index_i" in
       Some (Owned (sprintf "%s(%s, %s, %s)" read (var xs) (var i) (site ())))
   | "List.index (borrowed)", [ xs; i ] when is_int ctx i ->
       Some (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (var i) (site ())))
@@ -611,14 +626,30 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       Some
         (Owned
            (sprintf "mori_list_set_float(%s, %s, %s, %s)" (var xs) (as_int ctx i) (var v) (site ())))
+  | "List.set", [ xs; i; v ] when Option.is_some (sized_rep ctx v) ->
+      let s = Option.get (sized_rep ctx v) in
+      Some
+        (Owned
+           (sprintf "mori_list_set_sized(%s, %s, %s, %s, %s)" (which s) (var xs) (as_int ctx i)
+              (var v) (site ())))
   | "List.set", [ xs; i; v ] when is_int ctx i ->
       Some
         (Owned (sprintf "mori_list_set_i(%s, %s, %s, %s)" (var xs) (var i) (boxed ctx v) (site ())))
   | "List.of", _ :: _ when List.for_all (is_float ctx) vs ->
       let items = String.concat ", " (List.map var vs) in
       Some (Owned (sprintf "mori_list_of_doubles(%d, (const double[]){%s})" (List.length vs) items))
+  | "List.of", _ when Option.is_some (all_sized ctx vs) ->
+      let s = Option.get (all_sized ctx vs) in
+      let items = String.concat ", " (List.map var vs) in
+      Some
+        (Owned
+           (sprintf "mori_list_of_sized(%s, %d, (const int64_t[]){%s})" (which s) (List.length vs)
+              items))
   | "List.appended(_:)", [ xs; v ] when is_float ctx v ->
       Some (Owned (sprintf "mori_list_appended_float(%s, %s)" (var xs) (var v)))
+  | "List.appended(_:)", [ xs; v ] when Option.is_some (sized_rep ctx v) ->
+      let s = Option.get (sized_rep ctx v) in
+      Some (Owned (sprintf "mori_list_appended_sized(%s, %s, %s)" (which s) (var xs) (var v)))
   | "List.length()", [ xs ] -> Some (i64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
   | ("Int.show" | "Int.debug"), [ n ] when is_int ctx n ->
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
@@ -672,7 +703,7 @@ let generic ctx x (p : Prim_table.entry) vs at =
    be a block, to a list of values. *)
 let leaves ctx (p : Bounds.plan) (x : Nir.var) (e : Nir.expr) =
   match Bounds.prim_of e with
-  | Some ("List.set", [ _; _; v ]) when not (Nir.Vars.mem x.id p.doubles) -> (
+  | Some ("List.set", [ _; _; v ]) when not (Nir.Ints.mem x.id p.raw) -> (
       match rep ctx v with Int | Sized _ | Float | Boxed -> true | Immediate -> false)
   | Some _ | None -> false
 
@@ -687,18 +718,30 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
   | Some ("List.index", [ xs; i ]) when Nir.Vars.mem x.Nir.id p.unchecked ->
       assign ctx x
         (if is_int ctx x then int_read xs i
-         else if is_float ctx x && Nir.Vars.mem x.id p.doubles then
-           f64 (Printf.sprintf "mori_double_at(%s, %s)" (var xs) (as_int ctx i))
-         else element ctx x xs (as_int ctx i));
+         else
+           match (Nir.Ints.find_opt x.id p.raw, rep ctx x) with
+           | Some Doubles, Float ->
+               f64 (Printf.sprintf "mori_double_at(%s, %s)" (var xs) (as_int ctx i))
+           | Some (Sized s), Sized _ ->
+               Number
+                 ( Whole_sized s,
+                   Printf.sprintf "(int64_t)MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i) )
+           | (Some (Doubles | Sized _) | None), (Boxed | Int | Sized _ | Float | Immediate) ->
+               element ctx x xs (as_int ctx i));
       true
   | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
       assign ctx x
         (if is_int ctx x then int_read xs i
          else Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i)));
       true
-  | Some ("List.set", [ xs; i; v ]) when Nir.Vars.mem x.id p.doubles ->
-      pr ctx "  MORI_FIELDS(%s)[%s] = mori_double_bits(%s);\n  %s = %s;\n" (var xs) (as_int ctx i)
-        (passed ctx Float v) (var x) (var xs);
+  | Some ("List.set", [ xs; i; v ]) when Nir.Ints.mem x.id p.raw ->
+      let bits =
+        match Nir.Ints.find x.id p.raw with
+        | Doubles -> Printf.sprintf "mori_double_bits(%s)" (passed ctx Float v)
+        | Sized s -> Printf.sprintf "(mv)%s" (passed ctx (Sized s) v)
+      in
+      pr ctx "  MORI_FIELDS(%s)[%s] = %s;\n  %s = %s;\n" (var xs) (as_int ctx i) bits (var x)
+        (var xs);
       true
   | Some ("List.set", [ xs; i; v ]) when Nir.Vars.mem x.id p.unchecked ->
       (* The list is unique and holds no block, so the old element needs no drop. A value
@@ -732,7 +775,10 @@ let precondition ctx (p : Bounds.plan) =
   let sprintf = Printf.sprintf in
   let holds (r, (elements : Bounds.elements)) =
     sprintf "MORI_BLOCK(%s)->aux == %s" (var r)
-      (match elements with Values -> "MORI_FLAT" | Doubles -> "MORI_DOUBLES")
+      (match elements with
+      | Values -> "MORI_FLAT"
+      | Raw Doubles -> "MORI_DOUBLES"
+      | Raw (Sized s) -> sprintf "MORI_SIZED_LIST(%s)" (which s))
   in
   let span (s : Bounds.span) =
     let lo, hi =

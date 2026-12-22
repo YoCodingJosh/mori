@@ -249,11 +249,20 @@ static int compare_floats(double p, double q, bool keys) {
   return keys && p == q ? 0 : total_float(p, q);
 }
 
-/* Lexicographic over two lists of Floats, at least one of which holds doubles. */
-static int compare_doubles(mv a, mv b, bool keys) {
+/* Two integers of the sized type [which]. */
+static int compare_sized(uint8_t which, int64_t p, int64_t q) {
+  if (which == MS_U64) return ((uint64_t)p > (uint64_t)q) - ((uint64_t)p < (uint64_t)q);
+  return compare_ints(p, q);
+}
+
+/* Lexicographic over two lists of one kind of number, at least one of which is raw. */
+static int compare_raw(mv a, mv b, bool keys) {
   uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
+  uint8_t aux = MORI_BLOCK(mori_raw(a) ? a : b)->aux;
   for (uint32_t i = 0; i < n && i < m; i++) {
-    int c = compare_floats(mori_float_at(a, i), mori_float_at(b, i), keys);
+    int c = aux == MORI_DOUBLES
+                ? compare_floats(mori_float_at(a, i), mori_float_at(b, i), keys)
+                : compare_sized(mori_raw_sized(aux), mori_sized_at(a, i), mori_sized_at(b, i));
     if (c != 0) return c;
   }
   return compare_ints(n, m);
@@ -290,7 +299,7 @@ static int compare(mv a, mv b, bool keys) {
     if (x->tag != y->tag) return compare_ints(x->tag, y->tag);
     return compare_fields(a, b, keys);
   case MK_LIST:
-    if (mori_doubles(a) || mori_doubles(b)) return compare_doubles(a, b, keys);
+    if (mori_raw(a) || mori_raw(b)) return compare_raw(a, b, keys);
     return compare_fields(a, b, keys);
   case MK_RECORD:
   case MK_TUPLE:
@@ -300,11 +309,8 @@ static int compare(mv a, mv b, bool keys) {
     return compare_text(a, b);
   case MK_FLOAT:
     return compare_floats(mori_float_value(a), mori_float_value(b), keys);
-  case MK_SIZED: {
-    int64_t p = ((mori_int64 *)(uintptr_t)a)->i, q = ((mori_int64 *)(uintptr_t)b)->i;
-    if (x->aux == MS_U64) return ((uint64_t)p > (uint64_t)q) - ((uint64_t)p < (uint64_t)q);
-    return compare_ints(p, q);
-  }
+  case MK_SIZED:
+    return compare_sized(x->aux, mori_unbox_sized(a), mori_unbox_sized(b));
   case MK_RANGE: {
     /* By the numbers they hold, so 1..=3 equals 1..<4 and every empty range is equal. */
     int64_t f1, l1, f2, l2;
@@ -353,10 +359,13 @@ bool mori_equal(mv a, mv b) {
   }
   switch ((enum mori_kind)x->kind) {
   case MK_LIST:
-    if (mori_doubles(a) || mori_doubles(b)) {
+    if (mori_raw(a) || mori_raw(b)) {
       if (x->n != y->n) return false;
+      bool doubles = mori_doubles(a) || mori_doubles(b);
       for (uint32_t i = 0; i < x->n; i++)
-        if (mori_float_at(a, i) != mori_float_at(b, i)) return false;
+        if (doubles ? mori_float_at(a, i) != mori_float_at(b, i)
+                    : mori_sized_at(a, i) != mori_sized_at(b, i))
+          return false;
       return true;
     }
     /* fall through */

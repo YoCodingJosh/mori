@@ -3316,3 +3316,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** The twenty million rounds take 0.02 s, about what Rust takes. A list,
   map, record or constructor still holds a sized integer as a block, as does a closure's
   parameter, so sorting a `List[UInt64]` is not faster.
+
+## D0131 · A list of sized integers holds their bits
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** D0130 made a sized integer plain while a program computes with it, but a list
+  still held a block for each, as one of `Float`s did before D0126. Adding up four million
+  `UInt64`s took eight times what Rust takes, nearly all of it following pointers.
+- **Decision:**
+  - A list's `aux` can also say that it holds a sized integer's 64 bits where another list
+    holds values, and which type they are. D0126's rules then hold for both kinds of plain
+    number: the first element decides, a list of blocks is still correct, whatever reads a
+    list that may hold either asks, and Borrow lends no element of one.
+  - Each element still takes 64 bits, whatever its type, so a list's layout, growth and
+    slices do not change. A `List[UInt8]` is not a way to hold bytes; `Bytes` is.
+  - The runtime's own methods read and write the bits, so sorting, `max`, `contains`, `==`
+    and hashing make no block for an element.
+- **Consequences:** Adding up those four million takes a sixth of the time, probing an open
+  addressing table a quarter, and sorting a little over half. As with `Float`s, an element handed to a
+  closure or to generic code now takes a new block.

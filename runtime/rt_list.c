@@ -17,7 +17,7 @@ static mv list_copy(mv xs, uint32_t start, uint32_t len, uint32_t capacity) {
   mv copy = mori_list_alloc(capacity);
   MORI_BLOCK(copy)->n = len;
   const mv *src = MORI_FIELDS(xs) + start;
-  /* A list of doubles holds no block either, and its copy is one too. */
+  /* A raw list holds no block either, and its copy is raw too. */
   uint8_t aux = MORI_BLOCK(xs)->aux;
   if (aux != 0)
     memcpy(MORI_FIELDS(copy), src, (size_t)len * sizeof(mv));
@@ -54,20 +54,22 @@ static mv lengthened(mv xs) {
   return xs;
 }
 
-/* An empty list becomes one of doubles. */
-mv mori_list_push_double(mv xs, double d) {
+/* An empty list becomes a raw one. */
+mv mori_list_push_raw(mv xs, uint8_t aux, mv bits) {
   uint32_t n = mori_length(xs);
   xs = lengthened(xs);
-  if (n == 0) MORI_BLOCK(xs)->aux = MORI_DOUBLES;
-  MORI_FIELDS(xs)[n] = mori_doubles(xs) ? mori_double_bits(d) : mori_float_new(d);
+  if (n == 0) MORI_BLOCK(xs)->aux = aux;
+  MORI_FIELDS(xs)[n] = mori_raw(xs) ? bits : mori_raw_value(aux, bits);
   return xs;
 }
 
 mv mori_list_push(mv xs, mv x) {
   uint32_t n = mori_length(xs);
   /* Nearly every push is of something else to a list that is not empty. */
-  if (MORI_UNLIKELY(n == 0 || mori_is_ptr(x)) && (mori_doubles(xs) || (n == 0 && mori_is_float(x))))
-    return mori_list_push_double(xs, mori_unbox_float_owned(x));
+  if (MORI_UNLIKELY(n == 0 || mori_is_ptr(x))) {
+    uint8_t aux = n == 0 ? mori_raw_kind(x) : MORI_BLOCK(xs)->aux;
+    if (aux >= MORI_DOUBLES) return mori_list_push_raw(xs, aux, mori_raw_owned(x));
+  }
   xs = lengthened(xs);
   if (n == 0) MORI_BLOCK(xs)->aux = MORI_FLAT;
   MORI_FIELDS(xs)[n] = x;
@@ -120,7 +122,7 @@ mv mori_p_list_length(mv xs) { return mori_small(mori_length(xs)); }
 /* The elements, consumed. */
 mv mori_p_list_of(uint32_t n, const mv *items) {
   mv xs = mori_list_alloc(n);
-  if (n != 0 && mori_is_float(items[0])) {
+  if (n != 0 && mori_raw_kind(items[0]) != 0) {
     for (uint32_t i = 0; i < n; i++) mori_list_fill(xs, i, items[i]);
     return xs;
   }
@@ -136,6 +138,12 @@ mv mori_list_of_doubles(uint32_t n, const double *items) {
   mv xs = mori_list_alloc(n);
   for (uint32_t i = 0; i < n; i++) MORI_FIELDS(xs)[i] = mori_double_bits(items[i]);
   MORI_BLOCK(xs)->aux = MORI_DOUBLES;
+  return xs;
+}
+mv mori_list_of_sized(uint8_t which, uint32_t n, const int64_t *items) {
+  mv xs = mori_list_alloc(n);
+  for (uint32_t i = 0; i < n; i++) MORI_FIELDS(xs)[i] = (mv)items[i];
+  MORI_BLOCK(xs)->aux = (uint8_t)MORI_SIZED_LIST(which);
   return xs;
 }
 
@@ -213,6 +221,12 @@ static int64_t index_of(mv xs, mv x) {
     double d = n != 0 ? mori_unbox_float(x) : 0.0;
     for (uint32_t i = 0; i < n; i++)
       if (mori_double_at(xs, i) == d) return i;
+    return -1;
+  }
+  if (mori_raw(xs)) {
+    mv bits = n != 0 ? (mv)mori_unbox_sized(x) : 0;
+    for (uint32_t i = 0; i < n; i++)
+      if (MORI_FIELDS(xs)[i] == bits) return i;
     return -1;
   }
   for (uint32_t i = 0; i < n; i++)
@@ -323,7 +337,7 @@ mv mori_iter_at(mv c, mv i) {
 /* {1 More of a list's methods}
 
    Each borrows its list and its block, and gives back a list of its own. A list made of a
-   flat list's elements is flat too, and one of a list of doubles' is one of doubles. */
+   flat list's elements is flat too, and one of a raw list's is raw. */
 
 static mv inherit_flat(mv from, mv to) {
   if (MORI_BLOCK(from)->aux != 0) MORI_BLOCK(to)->aux = MORI_BLOCK(from)->aux;
@@ -332,7 +346,7 @@ static mv inherit_flat(mv from, mv to) {
 /* What [xs] holds at [k], counted again if it is a value, for a list that inherits. */
 static mv held(mv xs, uint32_t k) {
   mv x = MORI_FIELDS(xs)[k];
-  if (!mori_doubles(xs)) mori_dup(x);
+  if (!mori_raw(xs)) mori_dup(x);
   return x;
 }
 
@@ -431,6 +445,11 @@ mv mori_p_list_contains(mv dict, mv xs, mv x) {
   return MORI_BOOL(index_of(xs, x) >= 0);
 }
 
+/* A sized integer as an integer that orders, signed, as it does: a UInt64's top bit is flipped. */
+static mv sized_key(uint8_t which, int64_t n) {
+  return which == MS_U64 ? (mv)n ^ ((mv)1 << 63) : (mv)n;
+}
+
 /* The first of the largest or the smallest, as Prims' folds keep it. */
 static mv extreme(mv xs, int sign) {
   uint32_t n = mori_length(xs);
@@ -442,6 +461,17 @@ static mv extreme(mv xs, int sign) {
       if (sign > 0 ? mori_float_before(best, d) : mori_float_before(d, best)) best = d;
     }
     return mori_some(mori_float_new(best));
+  }
+  if (mori_raw(xs)) {
+    /* As signed numbers, whose order sized_key gives them. */
+    uint8_t aux = MORI_BLOCK(xs)->aux, which = mori_raw_sized(aux);
+    mv best = MORI_FIELDS(xs)[0];
+    for (uint32_t i = 1; i < n; i++) {
+      mv x = MORI_FIELDS(xs)[i];
+      int64_t p = (int64_t)sized_key(which, (int64_t)x), q = (int64_t)sized_key(which, (int64_t)best);
+      if (sign > 0 ? p > q : p < q) best = x;
+    }
+    return mori_some(mori_raw_value(aux, best));
   }
   mv best = MORI_FIELDS(xs)[0];
   /* A flat list whose first element is an Int holds only tagged Ints. Their signed
@@ -486,7 +516,7 @@ mv mori_p_list_remove_at(mv xs, mv i, const char *site) {
   uint32_t n = mori_length(xs);
   mv removed = mori_element(xs, k);
   if (mori_unique(xs)) {
-    if (!mori_doubles(xs)) mori_drop(MORI_FIELDS(xs)[k]);
+    if (!mori_raw(xs)) mori_drop(MORI_FIELDS(xs)[k]);
     memmove(&MORI_FIELDS(xs)[k], &MORI_FIELDS(xs)[k + 1], (size_t)(n - 1 - (uint32_t)k) * sizeof(mv));
     MORI_BLOCK(xs)->n = n - 1;
     return mori_tuple2(xs, removed);
@@ -512,7 +542,7 @@ static mv float_key(double d) {
 }
 
 /* Whether [b]'s key comes before [a]'s. With [small], every key is a small Int, whose tagged
-   words order as the Ints do, or a float_key. */
+   words order as the Ints do, or a float_key or sized_key. */
 static inline __attribute__((always_inline)) bool before(mv b, mv a, bool small) {
   return small ? (int64_t)b < (int64_t)a : mori_compare(b, a) < 0;
 }
@@ -564,9 +594,14 @@ mv mori_p_list_sorted_by(mv dict, mv xs, mv key) {
   mv small = 1;
   for (uint32_t i = 0; i < n; i++) {
     mv k = mori_apply1(key, mori_element(xs, i));
-    /* All keys have one type, so one Float means the rest are, and none is left to drop. */
-    if (mori_is_float(k)) {
-      ks[i] = (keyed){float_key(mori_unbox_float_owned(k)), i};
+    /* All keys have one type, so one number in a block means the rest are, and none is left to
+       drop. */
+    uint8_t aux = mori_raw_kind(k);
+    if (aux != 0) {
+      mv bits = mori_raw_owned(k);
+      ks[i] = (keyed){aux == MORI_DOUBLES ? float_key(mori_bits_double(bits))
+                                          : sized_key(mori_raw_sized(aux), (int64_t)bits),
+                      i};
       continue;
     }
     ks[i] = (keyed){k, i};
