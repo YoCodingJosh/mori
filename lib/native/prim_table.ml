@@ -332,6 +332,9 @@ let iter_first = prim "iter.first" "mori_iter_first"
 let iter_last = prim "iter.last" "mori_iter_last"
 let iter_at = prim "iter.at" "mori_iter_at"
 let iter_succ = prim "iter.succ" "mori_iter_succ"
+let line_last = prim "line.last" "mori_line_last"
+let line_stop = prim "line.stop" "mori_line_stop"
+let line_at = prim "line.at" "mori_line_at"
 let equal = prim "==" "mori_eq"
 
 (** The two results of Map.remove. Prepare consumes the map. Take transfers the removed value out of

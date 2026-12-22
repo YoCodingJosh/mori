@@ -11,6 +11,9 @@ enum json_tag { J_NULL, J_BOOL, J_INT, J_FLOAT, J_STRING, J_ARRAY, J_OBJECT };
 /* `decode` keeps the original digits, `parse` produces public json.Values. */
 mv mori_json_read(mv text, bool exact);
 
+/* An owned Ok(record) on a complete match, or 0 to use the general reader. */
+mv mori_json_try_record(mv text, mv layout);
+
 /* Writes `s` as a JSON string, in quotes and escaped. */
 void mori_json_quote(mori_buffer *buf, mv s);
 

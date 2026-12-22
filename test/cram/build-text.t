@@ -96,6 +96,39 @@ sequence after an ASCII prefix and every tail length of a 16-byte hex conversion
   ["one", "", "x\u{0}y"] ["one", "", "x\u{0}y"]
   true
 
+Iterating directly over `lines()` keeps empty lines between separators and drops
+a final empty line after stripping CR. Reassigning the source cannot change the
+remaining lines, and a closure can keep its own line after the loop ends.
+
+  $ cat > lines.mori <<'MORI'
+  > for text in ["", "\n", "\r\n", "\r", "a\r", "b\n\r", "\n\n", "é\u{0}森\r\n\n😀\rx\n"] {
+  >   var lines: List[String] = []
+  >   for line in text.lines() { lines.append(line) }
+  >   print("#{lines}")
+  > }
+  > var source = "one:skip:two:stop:three".replace(":", with: "\n")
+  > var kept: List[() -> String] = []
+  > for line in source.lines() {
+  >   source = line
+  >   continue if line == "skip"
+  >   break if line == "stop"
+  >   kept.append({ line })
+  > }
+  > print("#{kept.map { it() }} #{source}")
+  > MORI
+  $ mori run lines.mori > run.txt
+  $ mori build --check-leaks lines.mori && ./lines > built.txt && cat built.txt
+  []
+  [""]
+  [""]
+  []
+  ["a"]
+  ["b"]
+  ["", ""]
+  ["é\u{0}森", "", "😀\rx"]
+  ["one", "two"] stop
+  $ diff run.txt built.txt
+
 A list's methods give lists of their own, and `remove(at:)` changes a list nothing else holds
 in place. Sorting is stable, and `max` and `min` keep the first of equal elements. An index
 outside the list crashes where `mori run` crashes.

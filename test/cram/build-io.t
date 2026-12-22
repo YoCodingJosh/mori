@@ -29,8 +29,8 @@ rights after making a read-only view. File contents may include NULs.
   $ echo secret > built/notes/secret
   $ printf 'hé\000llo\r\n' > input
   $ mori=$(command -v mori)
-  $ (cd run && env -i GREETING=hello EMPTY= "$mori" run ../files.mori 2026 "a b") < input > run.txt
-  $ (cd built && env -i GREETING=hello EMPTY= ../files 2026 "a b") < input > built.txt
+  $ (cd run && env -i PATH="$PATH" GREETING=hello EMPTY= "$mori" run ../files.mori 2026 "a b") < input > run.txt
+  $ (cd built && env -i PATH="$PATH" GREETING=hello EMPTY= ../files 2026 "a b") < input > built.txt
   $ cat built.txt
   ["2026", "a b"] Some("hello") Some("") None
   ["hé\u{0}llo"]
@@ -41,3 +41,28 @@ rights after making a read-only view. File contents may include NULs.
   $ cmp input built/notes/2026/today
   $ cat built/notes/secret
   secret
+
+Standard input survives concatenation and an actor call unchanged. Cross the
+first buffer boundary with a NUL and a CRLF in the text, then try empty input.
+
+  $ cat > reuse.mori <<'MORI'
+  > actor Reader {
+  >   on append_bang(_ text: String) -> String { "#{text}!" }
+  > }
+  > let reader = spawn Reader()
+  > let extended = "#{stdin.read_all()}!"
+  > let again = stdin.read_all()
+  > let sent = reader.append_bang(again)
+  > print("#{again.length()} #{extended == sent} #{stdin.lines() == again.lines()}")
+  > print("#{stdin.read_all() == again} #{again.take(7).lines()}")
+  > MORI
+  $ printf '%4096s' '' >> input
+  $ mori build --check-leaks reuse.mori
+  $ mori run reuse.mori < input > run.txt
+  $ ./reuse < input > built.txt && cat built.txt
+  4104 true true
+  true ["hé\u{0}llo"]
+  $ diff run.txt built.txt
+  $ ./reuse < /dev/null
+  0 true true
+  true []

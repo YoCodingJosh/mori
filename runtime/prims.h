@@ -233,6 +233,21 @@ mv mori_p_http_post_body(mv client, mv url, mv body);
 mv mori_p_json_parse(mv text);
 mv mori_p_json_encode(mv dict, mv value);
 mv mori_p_json_decode(mv dict, mv text);
+/* A temporary string that stays within one call frame. */
+typedef struct { mori_block h; size_t len; char data[128]; } mori_short_string;
+int64_t mori_line_last(mv s);
+int64_t mori_line_stop(mv s, int64_t start);
+mv mori_line_at(mv s, int64_t start, int64_t stop, mori_short_string *local);
+
+/* Bounded storage for a decode that cannot escape (Json_record.local). */
+typedef struct {
+  mori_block result;
+  mv value;
+  mori_block record;
+  mv fields[MORI_DOUBLE_FIELDS];
+  mori_short_string strings[3];
+} mori_json_space;
+mv mori_json_decode_local(mv dict, mv text, mori_json_space *space);
 mv mori_p_json_from_value(mv dict, mv value);
 mv mori_p_json_error_show(mv e);
 mv mori_p_json_object(uint32_t n, const mv *kvs);

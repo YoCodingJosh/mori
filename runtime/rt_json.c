@@ -78,6 +78,10 @@ mv mori_p_json_from_value(mv dict, mv value) {
 }
 
 mv mori_p_json_decode(mv dict, mv text) {
+  if (MORI_BLOCK(dict)->n == 3) {
+    mv direct = mori_json_try_record(text, MORI_FIELDS(dict)[2]);
+    if (direct) return direct;
+  }
   mv parsed = mori_json_read(text, true);
   if (MORI_BLOCK(parsed)->tag) return parsed;
   return mori_apply1(MORI_FIELDS(dict)[1], take_ok(parsed));

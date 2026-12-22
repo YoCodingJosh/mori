@@ -291,15 +291,17 @@ let updates (e : Ir.expr) =
   in
   go [] e
 
-(* A range written in place, `a..<b` or `a..=b`: whether it is inclusive, and its ends. *)
-let range_in_place (e : Ir.expr) =
+(* A collection written directly in a for loop can be traversed without
+   building the range or the list of lines. *)
+let iteration (e : Ir.expr) =
   match e.e with
-  | Prim { prim = "Range.exclusive"; args = [ a; b ] } -> Some (false, a, b)
-  | Prim { prim = "Range.inclusive"; args = [ a; b ] } -> Some (true, a, b)
+  | Prim { prim = "Range.exclusive"; args = [ a; b ] } -> `Range (false, a, b)
+  | Prim { prim = "Range.inclusive"; args = [ a; b ] } -> `Range (true, a, b)
+  | Prim { prim = "String.lines()"; args = [ source ] } -> `Lines source
   | Prim _ | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _
   | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _
   | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
-      None
+      `Collection
 
 (** {1 Expressions} *)
 
@@ -361,7 +363,11 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
   | Construct { con; args } -> make ctx env (Nir.Con con.tag) args k
   | Record { fields; type_name = _; floats } ->
       make ctx env (Nir.Record (List.filter (Nir.holds_double ~float:true) floats)) fields k
-  | Tuple es -> make ctx env Nir.Tuple es k
+  | Tuple es ->
+      let es =
+        match Json_record.layout e.span es with None -> es | Some layout -> es @ [ layout ]
+      in
+      make ctx env Nir.Tuple es k
   | Field { target; index; ty; name = _; float } ->
       conv ctx env target
         (K
@@ -580,9 +586,8 @@ and join ctx env ~label ~params ~handler ~body k =
           body = conv ctx benv body k;
         })
 
-(* `for x in c { body }`: a join point that jumps to itself, stepping an Int from the first
-   of the collection's positions to the last, never past it (Eval.loop). A range written in
-   place steps through its own numbers; anything else through the runtime's loop steps. *)
+(* `for x in c { body }`: a join point that jumps to itself. A range steps through
+   its own numbers, lines step by byte offset, other collections by position. *)
 and loop ctx env ~var ~collection ~body k =
   let carried = env.muts in
   let exit_label = fresh_label ctx in
@@ -598,18 +603,30 @@ and loop ctx env ~var ~collection ~body k =
         else_ = body;
       }
   in
-  let run env ~first ~last ~element =
+  let prim entry args = Nir.Prim { prim = entry; args; site = None } in
+  let named op = Option.get (Prim_table.find op) in
+  let run ?lines env ~first ~last ~element =
     let loop_label = fresh_label ctx and next_label = fresh_label ctx in
     let i = fresh ctx "i" in
     (* A loop steps through its collection's positions, which are Ints (Eval.loop). *)
     note ctx i S_int;
+    (* For lines the position is the byte offset. Find the newline once, and
+       advance from there even on continue. The last line can end at EOF. *)
+    let stop, finished, prepare =
+      match lines with
+      | None -> (i, Prim_table.equal, Fun.id)
+      | Some text ->
+          let stop = fresh ctx "stop" in
+          note ctx stop S_int;
+          (stop, named ">=", fun b -> Nir.Let (stop, prim Prim_table.line_stop [ text; i ], b))
+    in
     let lenv, loop_params = rebind ctx env carried in
     let nenv, next_params = rebind ctx lenv carried in
     let at_end = fresh ctx "at_end" and succ = fresh ctx "succ" in
     let step =
       Nir.Let
         ( at_end,
-          Prim { prim = Prim_table.equal; args = [ i; last ]; site = None },
+          prim finished [ stop; last ],
           If
             {
               cond = at_end;
@@ -617,14 +634,14 @@ and loop ctx env ~var ~collection ~body k =
               else_ =
                 Let
                   ( succ,
-                    Prim { prim = Prim_table.iter_succ; args = [ i ]; site = None },
+                    prim Prim_table.iter_succ [ stop ],
                     Jump { label = loop_label; args = succ :: current nenv carried } );
             } )
     in
     let benv = { lenv with loop = Some { break_ = exit_label; next = next_label; carried } } in
     let each =
       tick ctx
-        (element lenv i (fun benv' x ->
+        (element lenv i stop (fun benv' x ->
              conv ctx
                (bind ctx { benv' with loop = benv.loop } var x)
                body
@@ -634,19 +651,18 @@ and loop ctx env ~var ~collection ~body k =
       {
         label = loop_label;
         params = i :: loop_params;
-        handler = Join { label = next_label; params = next_params; handler = step; body = each };
+        handler =
+          prepare (Join { label = next_label; params = next_params; handler = step; body = each });
         body = Jump { label = loop_label; args = first :: current env carried };
       }
   in
-  let prim entry args = Nir.Prim { prim = entry; args; site = None } in
   let start =
-    match range_in_place collection with
-    | Some (inclusive, a, b) ->
+    match iteration collection with
+    | `Range (inclusive, a, b) ->
         conv_list ctx env [ a; b ] (fun env ends ->
             match ends with
             | [ a; b ] ->
                 let empty = fresh ctx "empty" in
-                let named op = Option.get (Prim_table.find op) in
                 let with_last f =
                   if inclusive then f b
                   else
@@ -658,9 +674,31 @@ and loop ctx env ~var ~collection ~body k =
                     prim (named (if inclusive then ">" else ">=")) [ a; b ],
                     unless_empty env empty
                       (with_last (fun last ->
-                           run env ~first:a ~last ~element:(fun env i f -> f env i))) )
+                           run env ~first:a ~last ~element:(fun env i _ f -> f env i))) )
             | _ -> Ice.fail "Lower.loop: a range has two ends")
-    | None ->
+    | `Lines source ->
+        conv ctx env source
+          (K
+             (fun env text ->
+               let first = fresh ctx "first"
+               and last = fresh ctx "last"
+               and empty = fresh ctx "empty" in
+               note ctx last S_int;
+               let element env i stop f =
+                 let x = fresh ctx var.name in
+                 Nir.Let (x, prim Prim_table.line_at [ text; i; stop ], f env x)
+               in
+               Let
+                 ( first,
+                   Lit (Int 0L),
+                   Let
+                     ( last,
+                       prim Prim_table.line_last [ text ],
+                       Let
+                         ( empty,
+                           prim (named "<") [ last; first ],
+                           unless_empty env empty (run ~lines:text env ~first ~last ~element) ) ) )))
+    | `Collection ->
         conv ctx env collection
           (K
              (fun env c ->
@@ -677,7 +715,7 @@ and loop ctx env ~var ~collection ~body k =
                           Let
                             ( last,
                               prim Prim_table.iter_last [ c ],
-                              run env ~first ~last ~element:(fun env i f ->
+                              run env ~first ~last ~element:(fun env i _ f ->
                                   let x = fresh ctx var.name in
                                   Let (x, prim Prim_table.iter_at [ c; i ], f env x)) ) )) )))
   in

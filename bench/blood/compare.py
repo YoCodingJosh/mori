@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 MORI = HERE.parents[1] / "_build/default/bin/main.exe"
 
 
-def events(path, rows):
+def events(path, rows, *, reverse=False):
     """ASCII so byte and scalar lengths agree. Include JSON escapes and varied IDs."""
     count = total = 0
     with path.open("w", encoding="ascii", newline="\n") as out:
@@ -25,6 +25,8 @@ def events(path, rows):
             note = "x" * (i % 64) + '\n"'
             active = i % 3 != 0
             record = dict(id=i, name=name, active=active, note=note)
+            if reverse:
+                record = dict(reversed(record.items()))
             print(json.dumps(record, separators=(",", ":")), file=out)
             if active:
                 count += 1
@@ -45,7 +47,7 @@ def map_cases(check):
     yield "churn", f"{n} {width}", 1, str((n + width) * (n + width + 1) // 2)
 
 
-def cases(data, check):
+def cases(check):
     # Name, arguments, thread setting, expected stdout.
     if check:
         yield "fibonacci", "20", 1, "10945"
@@ -55,7 +57,6 @@ def cases(data, check):
         yield "bulk", "split 17 3 2", 1, "8"
         yield "bulk", "hex 17 3 2", 1, "204"
         yield "bulk", "encode 17 3 2", 1, "112"
-        yield "events", "", 1, events(data, 100)
         return
 
     yield "fibonacci", "37", 1, "39088168"
@@ -65,7 +66,6 @@ def cases(data, check):
     yield "bulk", "split 256 256 5000", 1, str(257 * 5000)
     yield "bulk", "hex 256 256 4000", 1, str(2 * 65536 * 4000)
     yield "bulk", "encode 256 256 3000", 1, str((65536 + 256 + 2) * 3000)
-    yield "events", "", 1, events(data, 100_000)
 
 
 def package(path):
@@ -179,7 +179,9 @@ def edits(blood, path, count, *, test=False, unchanged=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blood", default="blood", help="Blood executable (default: on PATH)")
-    parser.add_argument("--maps", action="store_true", help="only build and compare drain and churn")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--maps", action="store_true", help="only build and compare drain and churn")
+    group.add_argument("--events", action="store_true", help="only compare typed JSON in both field orders")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check small inputs without reporting times")
     mode.add_argument("--runs", type=int, default=11, help="timed pairs after one warm-up pair")
@@ -205,19 +207,27 @@ def main():
     results = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        data = tmp / "events.ndjson"
-        suite = [] if args.maps else list(cases(data, args.check))
-        suite.extend(map_cases(args.check))
+        suite = [] if args.maps or args.events else list(cases(args.check))
+        fixtures = {}
+        if not args.maps:
+            for order in ("", "reversed"):
+                path = tmp / f"events{order}.ndjson"
+                fixtures[order] = path
+                expected = events(path, 100 if args.check else 100_000, reverse=bool(order))
+                suite.append(("events", order, 1, expected))
+        if not args.events:
+            suite.extend(map_cases(args.check))
         binaries = {name: build(blood, tmp, name) for name in dict.fromkeys(c[0] for c in suite)}
         sizes = {n: {k: p.stat().st_size for k, p in pair.items()} for n, pair in binaries.items()}
         if not args.check:
             print(f"{'Median wall time (ms)':<32} {'Mori':>9} {'Blood':>9} {'M/B':>9}")
         for name, inputs, threads, expected in suite:
             label = f"{name} {inputs}".rstrip() + f" ({threads}T)"
-            stdin = data if name == "events" else Path(os.devnull)
-            trial = run_programs(binaries[name], inputs, threads, expected, stdin)
+            stdin = fixtures[inputs] if name == "events" else Path(os.devnull)
+            args_text = "" if name == "events" else inputs
+            trial = run_programs(binaries[name], args_text, threads, expected, stdin)
             results[label] = measure(label, runs, rng, trial)
-        if not args.maps:
+        if not args.maps and not args.events:
             for count in (1, 1000):
                 label = f"check after edit (n={count})"
                 trial = edits(blood, tmp / f"edit{count}", count)
