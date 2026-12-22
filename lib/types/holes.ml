@@ -97,10 +97,21 @@ let method_call (env : Env.t) ~expected all (receiver : local) (c : Methods.cand
              (String.concat ", " (List.map2 arg c.labels args)))
   | Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error -> None
 
+(* Whether [c] is one of an integer's bit operations or a `wrapping_add` (D0129): the methods that
+   give an integer back as its own type. They stand for operators, which are no candidates either,
+   and would otherwise be offered for every `Int`. *)
+let on_bits (env : Env.t) (receiver : local) (c : Methods.candidate) =
+  match (c.source, Ty.repr receiver.ty, Ty.repr c.scheme.body) with
+  | Own _, Con (d, []), Fn (_, result) ->
+      Known.is_integer env.known d && Protocols.same_type result receiver.ty
+  | (Own _ | Extension _ | Of_protocol _), (Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error), _ ->
+      false
+
 let method_calls (env : Env.t) (m : P.module_) ~depth ~expected all =
   List.concat_map
     (fun (receiver : local) ->
       let direct, protocol = Methods.available env m receiver.ty in
+      let direct = List.filter (fun c -> not (on_bits env receiver c)) direct in
       (* A block captures even a `var` by value (D0043), so only a `var` bound at
          the hole's own depth can receive a `var self` call (D0029). *)
       let writable =

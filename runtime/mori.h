@@ -598,13 +598,85 @@ static inline mv mori_max(mv dict, mv a, mv b) {
   return mori_p_max(dict, a, b);
 }
 
+/* {1 Integers' bits}
+
+   What wraps, and the bits of an integer (D0129), on its 64 bits: an Int, or a sized integer as
+   mori_sized_new takes it. [which] is its type, or MS_INT for an Int, which an Int64 is too.
+   Compiled code gives a constant for it, so only the one case is left. */
+
+#define MS_INT 7
+
+static inline int mori_int_width(uint8_t which) {
+  switch (which) {
+  case MS_I8: case MS_U8: return 8;
+  case MS_I16: case MS_U16: return 16;
+  case MS_I32: case MS_U32: return 32;
+  default: return 64;
+  }
+}
+/* The low bits of [n] that the type holds, read with its sign. */
+static inline int64_t mori_int_wrap(uint8_t which, int64_t n) {
+  switch (which) {
+  case MS_I8: return (int8_t)n;
+  case MS_I16: return (int16_t)n;
+  case MS_I32: return (int32_t)n;
+  case MS_U8: return (uint8_t)n;
+  case MS_U16: return (uint16_t)n;
+  case MS_U32: return (uint32_t)n;
+  default: return n;
+  }
+}
+static inline bool mori_int_unsigned(uint8_t which) { return which >= MS_U8 && which <= MS_U64; }
+
+static inline int64_t mori_wrapping_add(uint8_t which, int64_t a, int64_t b) {
+  return mori_int_wrap(which, (int64_t)((uint64_t)a + (uint64_t)b));
+}
+static inline int64_t mori_wrapping_sub(uint8_t which, int64_t a, int64_t b) {
+  return mori_int_wrap(which, (int64_t)((uint64_t)a - (uint64_t)b));
+}
+static inline int64_t mori_wrapping_mul(uint8_t which, int64_t a, int64_t b) {
+  return mori_int_wrap(which, (int64_t)((uint64_t)a * (uint64_t)b));
+}
+static inline int64_t mori_bit_not(uint8_t which, int64_t a) { return mori_int_wrap(which, ~a); }
+
+/* C leaves a shift by its operand's width or more undefined, so one crashes in both tiers. */
+_Noreturn __attribute__((cold)) void mori_crash_shift(uint8_t which, int64_t count, const char *site);
+static inline void mori_shift_check(uint8_t which, int64_t count, const char *site) {
+  if (MORI_UNLIKELY((uint64_t)count >= (uint64_t)mori_int_width(which)))
+    mori_crash_shift(which, count, site);
+}
+static inline int64_t mori_shl(uint8_t which, int64_t a, int64_t count, const char *site) {
+  mori_shift_check(which, count, site);
+  return mori_int_wrap(which, (int64_t)((uint64_t)a << count));
+}
+static inline int64_t mori_shr(uint8_t which, int64_t a, int64_t count, const char *site) {
+  mori_shift_check(which, count, site);
+  return mori_int_unsigned(which) ? (int64_t)((uint64_t)a >> count) : a >> count;
+}
+
+/* An Int as a sized integer, which crashes when it does not fit, as overflow does. */
+_Noreturn __attribute__((cold)) void mori_crash_overflow(const char *site);
+static inline int64_t mori_sized_from(uint8_t which, int64_t n, const char *site) {
+  bool fits = which == MS_U64 ? n >= 0 : mori_int_wrap(which, n) == n;
+  if (MORI_UNLIKELY(!fits)) mori_crash_overflow(site);
+  return n;
+}
+/* And back: only a UInt64 past Int's largest does not fit. */
+static inline int64_t mori_sized_to_int(uint8_t which, int64_t n, const char *site) {
+  if (MORI_UNLIKELY(which == MS_U64 && n < 0)) mori_crash_overflow(site);
+  return n;
+}
+/* A UInt64 past Int's largest is halved, converted and doubled, as Prims_bytes does. */
+static inline double mori_sized_to_float(uint8_t which, int64_t n) {
+  return which == MS_U64 && n < 0 ? (double)((uint64_t)n >> 1) * 2.0 : (double)n;
+}
+
 /* {1 Unboxed Ints}
 
    A variable that the compiler knows holds an `Int` is a plain int64_t (lib/native/rep.ml,
    D0095). These are its operations, checked as the tagged ones are, and its way in and out
    of a Mori value: tagged when it fits in 63 bits, else a block of its own. */
 
-_Noreturn __attribute__((cold)) void mori_crash_overflow(const char *site);
 _Noreturn __attribute__((cold)) void mori_crash_division(const char *site);
 
 static inline mv mori_box_int(int64_t n) {

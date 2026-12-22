@@ -328,6 +328,10 @@ counts bytes.
 - Sized integers `Int8` to `UInt64` show in decimal and convert with `to_int()` and
   `to_float()`. Their arithmetic is overflow-checked; `wrapping_add(_ other: Self) -> Self`
   wraps instead. (frame-parser)
+- `Int` and the sized integers also have `wrapping_sub`, `wrapping_mul`, `bit_and`, `bit_or`
+  and `bit_xor`, which take another of the same type, `bit_not()`, and
+  `shl(_ count: Int)` and `shr(_ count: Int)`. `UInt8.from(_ n: Int)`, and so for each sized
+  type, crashes when `n` does not fit (proposed D0129).
 - Tuples implement `Ord` lexicographically, so they work as sort keys. (word-count)
 - A `Range` (D0032) supports `for` and `contains(_ n: Int) -> Bool`. Its `map`, `filter`
   and `to_list` methods return lists. (game-of-life, lib/inflect) Its `fold` visits the

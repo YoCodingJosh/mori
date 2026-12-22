@@ -54,6 +54,10 @@ static bool is_kind(mv v, enum mori_kind k) { return mori_is_ptr(v) && MORI_BLOC
 _Noreturn static void overflow(const char *site) { mori_crash(site, "integer overflow"); }
 
 void mori_crash_overflow(const char *site) { overflow(site); }
+void mori_crash_shift(uint8_t which, int64_t count, const char *site) {
+  mori_crash(site, "a shift by %" PRId64 " is out of bounds for an integer of %d bits", count,
+             mori_int_width(which));
+}
 void mori_crash_division(const char *site) { mori_crash(site, "division by zero"); }
 
 typedef enum { ADD, SUB, MUL, DIV, REM } op;
@@ -497,16 +501,82 @@ mv mori_p_show(mv v) {
   }
 }
 
-/* A sized integer as an Int. A UInt64 past Int's largest does not fit, and crashes as
-   overflow does. */
+/* {1 Integers' conversions and bits (D0129)}
+
+   An Int64 is an Int at run time, and the other sized integers are MK_SIZED blocks whose `aux`
+   says which. What each does to the 64 bits is in mori.h, which compiled code uses on integers
+   it holds unboxed. */
+
+typedef struct { uint8_t which; int64_t n; } integer;
+
+static integer integer_of(mv v) {
+  if (is_kind(v, MK_SIZED)) return (integer){MORI_BLOCK(v)->aux, ((mori_int64 *)(uintptr_t)v)->i};
+  return (integer){MS_INT, mori_int_value(v)};
+}
+static mv integer_value(uint8_t which, int64_t n) {
+  return which == MS_INT ? mori_int(n) : mori_sized_new(which, n);
+}
+
 mv mori_p_sized_to_int(mv v, const char *site) {
-  if (is_int(v)) {
-    mori_dup(v);
-    return v;
+  integer a = integer_of(v);
+  return mori_int(mori_sized_to_int(a.which, a.n, site));
+}
+mv mori_p_sized_to_float(mv v) {
+  integer a = integer_of(v);
+  return mori_float_new(mori_sized_to_float(a.which, a.n));
+}
+
+#define FROM(name, which) \
+  mv mori_p_##name##_from(mv n, const char *site) { \
+    return mori_sized_new(which, mori_sized_from(which, mori_int_value(n), site)); \
   }
-  int64_t n = ((mori_int64 *)(uintptr_t)v)->i;
-  if (MORI_BLOCK(v)->aux == MS_U64 && n < 0) overflow(site);
-  return mori_int(n);
+FROM(int8, MS_I8)
+FROM(int16, MS_I16)
+FROM(int32, MS_I32)
+FROM(uint8, MS_U8)
+FROM(uint16, MS_U16)
+FROM(uint32, MS_U32)
+FROM(uint64, MS_U64)
+mv mori_p_int64_from(mv n, const char *site) {
+  (void)site;
+  return mori_shared(n);
+}
+
+mv mori_p_wrapping_add(mv x, mv y) {
+  integer a = integer_of(x), b = integer_of(y);
+  return integer_value(a.which, mori_wrapping_add(a.which, a.n, b.n));
+}
+mv mori_p_wrapping_sub(mv x, mv y) {
+  integer a = integer_of(x), b = integer_of(y);
+  return integer_value(a.which, mori_wrapping_sub(a.which, a.n, b.n));
+}
+mv mori_p_wrapping_mul(mv x, mv y) {
+  integer a = integer_of(x), b = integer_of(y);
+  return integer_value(a.which, mori_wrapping_mul(a.which, a.n, b.n));
+}
+mv mori_p_bit_and(mv x, mv y) {
+  integer a = integer_of(x), b = integer_of(y);
+  return integer_value(a.which, a.n & b.n);
+}
+mv mori_p_bit_or(mv x, mv y) {
+  integer a = integer_of(x), b = integer_of(y);
+  return integer_value(a.which, a.n | b.n);
+}
+mv mori_p_bit_xor(mv x, mv y) {
+  integer a = integer_of(x), b = integer_of(y);
+  return integer_value(a.which, a.n ^ b.n);
+}
+mv mori_p_bit_not(mv x) {
+  integer a = integer_of(x);
+  return integer_value(a.which, mori_bit_not(a.which, a.n));
+}
+mv mori_p_shl(mv x, mv count, const char *site) {
+  integer a = integer_of(x);
+  return integer_value(a.which, mori_shl(a.which, a.n, mori_int_value(count), site));
+}
+mv mori_p_shr(mv x, mv count, const char *site) {
+  integer a = integer_of(x);
+  return integer_value(a.which, mori_shr(a.which, a.n, mori_int_value(count), site));
 }
 
 /* {1 C integer types}
@@ -516,12 +586,7 @@ mv mori_p_sized_to_int(mv v, const char *site) {
    overflow does; `to_int()` is mori_p_sized_to_int. */
 
 static mv c_integer(mv n, uint8_t which, const char *site) {
-  int64_t k = mori_int_value(n);
-  bool fits = which == MS_I32   ? k >= INT32_MIN && k <= INT32_MAX
-              : which == MS_U32 ? k >= 0 && k <= UINT32_MAX
-                                : k >= 0;
-  if (!fits) overflow(site);
-  return mori_sized_new(which, k);
+  return mori_sized_new(which, mori_sized_from(which, mori_int_value(n), site));
 }
 
 mv mori_p_cint_from(mv n, const char *site) { return c_integer(n, MS_I32, site); }

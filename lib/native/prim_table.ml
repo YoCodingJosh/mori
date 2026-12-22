@@ -28,27 +28,34 @@ let shows =
     (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
     ([ "Int"; "Float"; "Bool"; "Range"; "Decimal"; "BigInt"; "Duration" ] @ sized_types)
 
-(* Each sized type's conversions; an Int64 is an Int at run time. *)
-let sized_methods =
-  List.concat_map
-    (fun t ->
-      [
-        prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int";
-        prim (t ^ ".to_float()") "mori_p_sized_to_float";
-        prim (t ^ ".wrapping_add(_:)") "mori_p_sized_wrapping_add";
-      ])
-    sized_types
+(* An integer type's conversion from an Int, which crashes when the number does not fit, and
+   back. An Int64 is an Int at run time. *)
+let conversions t =
+  [
+    prim ~site:true (t ^ ".from(_:)") ("mori_p_" ^ String.lowercase_ascii t ^ "_from");
+    prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int";
+  ]
 
-(* The C integer types (D0054): each is a sized integer, or an Int, as wide as the platform's C
-   type, so converting back is a sized integer's conversion. *)
-let c_integers =
+(* Arithmetic that wraps, and an integer's bits (D0129). *)
+let bits =
   List.concat_map
     (fun t ->
-      [
-        prim ~site:true (t ^ ".from(_:)") ("mori_p_" ^ String.lowercase_ascii t ^ "_from");
-        prim ~site:true (t ^ ".to_int()") "mori_p_sized_to_int";
-      ])
-    [ "CInt"; "CUInt"; "CLong"; "CULong"; "CSize" ]
+      let binary name = prim (t ^ "." ^ name ^ "(_:)") ("mori_p_" ^ name) in
+      List.map binary
+        [ "wrapping_add"; "wrapping_sub"; "wrapping_mul"; "bit_and"; "bit_or"; "bit_xor" ]
+      @ [
+          prim (t ^ ".bit_not()") "mori_p_bit_not";
+          prim ~site:true (t ^ ".shl(_:)") "mori_p_shl";
+          prim ~site:true (t ^ ".shr(_:)") "mori_p_shr";
+        ])
+    ("Int" :: sized_types)
+
+(* The C integer types (D0054) are each a sized integer, or an Int, as wide as the platform's C
+   type. *)
+let integers =
+  List.concat_map conversions (sized_types @ [ "CInt"; "CUInt"; "CLong"; "CULong"; "CSize" ])
+  @ List.map (fun t -> prim (t ^ ".to_float()") "mori_p_sized_to_float") sized_types
+  @ bits
   @ [
       prim "CFloat.from(_:)" "mori_p_cfloat_from"; prim "CFloat.to_float()" "mori_p_cfloat_to_float";
     ]
@@ -91,7 +98,7 @@ let integer_json =
 let appended = prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_list_appended"
 
 let entries =
-  shows @ sized_methods @ c_integers @ sigils
+  shows @ integers @ sigils
   @ [
       (* Operators: the checked arithmetic and the comparisons have inline paths for two
          small Ints (mori.h). *)

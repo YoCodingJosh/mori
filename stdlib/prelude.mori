@@ -52,32 +52,128 @@ pub fn Decimal.places(self) -> Int
 /// The number rounded to `places` digits after the point, as text.
 pub fn Decimal.to_fixed(self, _ places: Int) -> String
 
-// Sized integers convert explicitly, and `wrapping_add` wraps where `+` would crash.
+// Integers convert explicitly: `UInt8.from(n)` crashes when `n` does not fit, as overflow
+// does, and `to_int()` when a UInt64 is past Int's largest.
 
+pub fn Int8.from(_ n: Int) -> Int8
 pub fn Int8.to_int(self) -> Int
 pub fn Int8.to_float(self) -> Float
-pub fn Int8.wrapping_add(self, _ other: Int8) -> Int8
+pub fn Int16.from(_ n: Int) -> Int16
 pub fn Int16.to_int(self) -> Int
 pub fn Int16.to_float(self) -> Float
-pub fn Int16.wrapping_add(self, _ other: Int16) -> Int16
+pub fn Int32.from(_ n: Int) -> Int32
 pub fn Int32.to_int(self) -> Int
 pub fn Int32.to_float(self) -> Float
-pub fn Int32.wrapping_add(self, _ other: Int32) -> Int32
+pub fn Int64.from(_ n: Int) -> Int64
 pub fn Int64.to_int(self) -> Int
 pub fn Int64.to_float(self) -> Float
-pub fn Int64.wrapping_add(self, _ other: Int64) -> Int64
+pub fn UInt8.from(_ n: Int) -> UInt8
 pub fn UInt8.to_int(self) -> Int
 pub fn UInt8.to_float(self) -> Float
-pub fn UInt8.wrapping_add(self, _ other: UInt8) -> UInt8
+pub fn UInt16.from(_ n: Int) -> UInt16
 pub fn UInt16.to_int(self) -> Int
 pub fn UInt16.to_float(self) -> Float
-pub fn UInt16.wrapping_add(self, _ other: UInt16) -> UInt16
+pub fn UInt32.from(_ n: Int) -> UInt32
 pub fn UInt32.to_int(self) -> Int
 pub fn UInt32.to_float(self) -> Float
-pub fn UInt32.wrapping_add(self, _ other: UInt32) -> UInt32
+pub fn UInt64.from(_ n: Int) -> UInt64
 pub fn UInt64.to_int(self) -> Int
 pub fn UInt64.to_float(self) -> Float
+
+// Arithmetic that wraps where `+`, `-` and `*` would crash, and an integer's bits (D0129).
+// `shl` drops the bits it moves out. `shr` fills with the sign, which an unsigned integer
+// has none of, so it fills with zeros. A shift by less than 0, or by as many bits as the
+// type has or more, crashes.
+
+pub fn Int.wrapping_add(self, _ other: Int) -> Int
+pub fn Int.wrapping_sub(self, _ other: Int) -> Int
+pub fn Int.wrapping_mul(self, _ other: Int) -> Int
+pub fn Int.bit_and(self, _ other: Int) -> Int
+pub fn Int.bit_or(self, _ other: Int) -> Int
+pub fn Int.bit_xor(self, _ other: Int) -> Int
+pub fn Int.bit_not(self) -> Int
+pub fn Int.shl(self, _ count: Int) -> Int
+pub fn Int.shr(self, _ count: Int) -> Int
+
+pub fn Int8.wrapping_add(self, _ other: Int8) -> Int8
+pub fn Int8.wrapping_sub(self, _ other: Int8) -> Int8
+pub fn Int8.wrapping_mul(self, _ other: Int8) -> Int8
+pub fn Int8.bit_and(self, _ other: Int8) -> Int8
+pub fn Int8.bit_or(self, _ other: Int8) -> Int8
+pub fn Int8.bit_xor(self, _ other: Int8) -> Int8
+pub fn Int8.bit_not(self) -> Int8
+pub fn Int8.shl(self, _ count: Int) -> Int8
+pub fn Int8.shr(self, _ count: Int) -> Int8
+
+pub fn Int16.wrapping_add(self, _ other: Int16) -> Int16
+pub fn Int16.wrapping_sub(self, _ other: Int16) -> Int16
+pub fn Int16.wrapping_mul(self, _ other: Int16) -> Int16
+pub fn Int16.bit_and(self, _ other: Int16) -> Int16
+pub fn Int16.bit_or(self, _ other: Int16) -> Int16
+pub fn Int16.bit_xor(self, _ other: Int16) -> Int16
+pub fn Int16.bit_not(self) -> Int16
+pub fn Int16.shl(self, _ count: Int) -> Int16
+pub fn Int16.shr(self, _ count: Int) -> Int16
+
+pub fn Int32.wrapping_add(self, _ other: Int32) -> Int32
+pub fn Int32.wrapping_sub(self, _ other: Int32) -> Int32
+pub fn Int32.wrapping_mul(self, _ other: Int32) -> Int32
+pub fn Int32.bit_and(self, _ other: Int32) -> Int32
+pub fn Int32.bit_or(self, _ other: Int32) -> Int32
+pub fn Int32.bit_xor(self, _ other: Int32) -> Int32
+pub fn Int32.bit_not(self) -> Int32
+pub fn Int32.shl(self, _ count: Int) -> Int32
+pub fn Int32.shr(self, _ count: Int) -> Int32
+
+pub fn Int64.wrapping_add(self, _ other: Int64) -> Int64
+pub fn Int64.wrapping_sub(self, _ other: Int64) -> Int64
+pub fn Int64.wrapping_mul(self, _ other: Int64) -> Int64
+pub fn Int64.bit_and(self, _ other: Int64) -> Int64
+pub fn Int64.bit_or(self, _ other: Int64) -> Int64
+pub fn Int64.bit_xor(self, _ other: Int64) -> Int64
+pub fn Int64.bit_not(self) -> Int64
+pub fn Int64.shl(self, _ count: Int) -> Int64
+pub fn Int64.shr(self, _ count: Int) -> Int64
+
+pub fn UInt8.wrapping_add(self, _ other: UInt8) -> UInt8
+pub fn UInt8.wrapping_sub(self, _ other: UInt8) -> UInt8
+pub fn UInt8.wrapping_mul(self, _ other: UInt8) -> UInt8
+pub fn UInt8.bit_and(self, _ other: UInt8) -> UInt8
+pub fn UInt8.bit_or(self, _ other: UInt8) -> UInt8
+pub fn UInt8.bit_xor(self, _ other: UInt8) -> UInt8
+pub fn UInt8.bit_not(self) -> UInt8
+pub fn UInt8.shl(self, _ count: Int) -> UInt8
+pub fn UInt8.shr(self, _ count: Int) -> UInt8
+
+pub fn UInt16.wrapping_add(self, _ other: UInt16) -> UInt16
+pub fn UInt16.wrapping_sub(self, _ other: UInt16) -> UInt16
+pub fn UInt16.wrapping_mul(self, _ other: UInt16) -> UInt16
+pub fn UInt16.bit_and(self, _ other: UInt16) -> UInt16
+pub fn UInt16.bit_or(self, _ other: UInt16) -> UInt16
+pub fn UInt16.bit_xor(self, _ other: UInt16) -> UInt16
+pub fn UInt16.bit_not(self) -> UInt16
+pub fn UInt16.shl(self, _ count: Int) -> UInt16
+pub fn UInt16.shr(self, _ count: Int) -> UInt16
+
+pub fn UInt32.wrapping_add(self, _ other: UInt32) -> UInt32
+pub fn UInt32.wrapping_sub(self, _ other: UInt32) -> UInt32
+pub fn UInt32.wrapping_mul(self, _ other: UInt32) -> UInt32
+pub fn UInt32.bit_and(self, _ other: UInt32) -> UInt32
+pub fn UInt32.bit_or(self, _ other: UInt32) -> UInt32
+pub fn UInt32.bit_xor(self, _ other: UInt32) -> UInt32
+pub fn UInt32.bit_not(self) -> UInt32
+pub fn UInt32.shl(self, _ count: Int) -> UInt32
+pub fn UInt32.shr(self, _ count: Int) -> UInt32
+
 pub fn UInt64.wrapping_add(self, _ other: UInt64) -> UInt64
+pub fn UInt64.wrapping_sub(self, _ other: UInt64) -> UInt64
+pub fn UInt64.wrapping_mul(self, _ other: UInt64) -> UInt64
+pub fn UInt64.bit_and(self, _ other: UInt64) -> UInt64
+pub fn UInt64.bit_or(self, _ other: UInt64) -> UInt64
+pub fn UInt64.bit_xor(self, _ other: UInt64) -> UInt64
+pub fn UInt64.bit_not(self) -> UInt64
+pub fn UInt64.shl(self, _ count: Int) -> UInt64
+pub fn UInt64.shr(self, _ count: Int) -> UInt64
 
 // Text, regex and binaries.
 

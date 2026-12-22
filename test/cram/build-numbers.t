@@ -409,3 +409,51 @@ Floats that `mori run` does.
   P { x: 1.5, name: "p", y: 2.5 } P { x: 4.0, name: "p", y: 2.5 } P { x: 2.5, name: "p", y: 1.5 } true false true false
   P { x: 9.25, name: "k", y: 9.25 } P { x: 0.5, name: "o", y: -0.0 } P { x: -0.0, name: "o", y: 0.5 }
   Pair { a: 3.0, b: -2.0, c: 1.0 } Pair { a: "r", b: -2.0, c: "l" }
+
+Each integer type's bits and wrapping arithmetic, built as run (D0129), for values at its
+ends and between, by every shift that is within its width.
+
+  $ operations() {
+  >   echo "fn all_$1(_ xs: List[$1], out: Stdio) {"
+  >   echo "  for x in xs {"
+  >   echo "    out.print(\"$1 #{x} #{x.bit_not()} #{x.to_int().wrapping_add(1)} #{x.to_float()}\")"
+  >   echo "    out.print(\"  #{(0..<$2).map { n -> (x.shl(n), x.shr(n)) }}\")"
+  >   echo "    for y in xs {"
+  >   echo "      out.print(\"  #{y}: #{x.wrapping_add(y)} #{x.wrapping_sub(y)} #{x.wrapping_mul(y)} #{x.bit_and(y)} #{x.bit_or(y)} #{x.bit_xor(y)}\")"
+  >   echo "    }"
+  >   echo "  }"
+  >   echo "}"
+  >   echo "all_$1([$3].map { n -> $1.from(n) }, out: env.stdio)"
+  > }
+  $ {
+  >   operations Int8 8 "0, 1, -1, 5, 127, -128, 85"
+  >   operations Int16 16 "0, 1, -1, 300, 32767, -32768, 21845"
+  >   operations Int32 32 "0, 1, -1, 70000, 2147483647, -2147483648, 1431655765"
+  >   operations Int64 64 "0, 1, -1, 5, 9223372036854775807, -9223372036854775807, 4611686018427387904"
+  >   operations UInt8 8 "0, 1, 5, 127, 128, 255"
+  >   operations UInt16 16 "0, 1, 300, 32768, 65535"
+  >   operations UInt32 32 "0, 1, 70000, 2147483648, 4294967295"
+  >   operations UInt64 64 "0, 1, 70000, 4294967296, 9223372036854775807"
+  > } > bits.mori
+  $ mori run bits.mori > run.txt
+  $ mori build --check-leaks bits.mori && ./bits > built.txt
+  $ diff run.txt built.txt && wc -l < built.txt | tr -d ' '
+  405
+  $ cat > shift.mori <<'MORI'
+  > let huge: UInt64 = 0xffff_ffff_ffff_ffff
+  > print("#{huge.shr(63)} #{huge.shl(63)} #{huge.wrapping_mul(huge)} #{huge.bit_not()} #{huge.to_float()}")
+  > print("#{huge.shr(64)}")
+  > MORI
+  $ mori build --check-leaks shift.mori && ./shift
+  1 9223372036854775808 1 0 1.8446744073709552e+19
+  crash: a shift by 64 is out of bounds for an integer of 64 bits
+    at shift.mori:3:10
+  [101]
+  $ cat > wide.mori <<'MORI'
+  > let huge: UInt64 = 0xffff_ffff_ffff_ffff
+  > print("#{huge.to_int()}")
+  > MORI
+  $ mori build --check-leaks wide.mori && ./wide
+  crash: integer overflow
+    at wide.mori:2:10
+  [101]

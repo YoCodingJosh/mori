@@ -87,18 +87,40 @@ let sized at (s : Mori_core.Ir.sized) op a b =
   | (I8 | I16 | I32 | U8 | U16 | U32), `Div -> check at s (div at a b)
   | (I8 | I16 | I32 | U8 | U16 | U32), `Rem -> rem at a b
 
-(** [a + b] wrapped to the width of [s]. *)
+let width : Mori_core.Ir.sized -> int = function
+  | I8 | U8 -> 8
+  | I16 | U16 -> 16
+  | I32 | U32 -> 32
+  | U64 -> 64
+
+(** The low bits of [n] that [s] holds, read with its sign. *)
 let wrap (s : Mori_core.Ir.sized) n =
-  let bits = match s with I8 | U8 -> 8 | I16 | U16 -> 16 | I32 | U32 -> 32 | U64 -> 64 in
-  if bits = 64 then n
-  else
-    let mask = Int64.sub (Int64.shift_left 1L bits) 1L in
-    let low = Int64.logand n mask in
-    match s with
-    | I8 | I16 | I32 ->
-        let sign = Int64.shift_left 1L (bits - 1) in
-        if Int64.logand low sign <> 0L then Int64.sub low (Int64.shift_left 1L bits) else low
-    | U8 | U16 | U32 | U64 -> low
+  let above = 64 - width s in
+  let high = Int64.shift_left n above in
+  match s with
+  | I8 | I16 | I32 -> Int64.shift_right high above
+  | U8 | U16 | U32 | U64 -> Int64.shift_right_logical high above
+
+(** {1 Bits}
+
+    An `Int` or `Int64` is [None] here: 64 bits with a sign (D0129). *)
+
+(* A shift's count. C leaves one outside the type's width undefined, so it crashes in both
+   tiers. *)
+let count at s n =
+  let bits = Option.fold ~none:64 ~some:width s in
+  if n < 0L || n >= Int64.of_int bits then
+    V.crash at "a shift by %Ld is out of bounds for an integer of %d bits" n bits
+  else Int64.to_int n
+
+(* The caller wraps what this gives. *)
+let shl at s a n = Int64.shift_left a (count at s n)
+
+let shr at s a n =
+  let n = count at s n in
+  match s with
+  | None | Some Mori_core.Ir.(I8 | I16 | I32) -> Int64.shift_right a n
+  | Some (U8 | U16 | U32 | U64) -> Int64.shift_right_logical a n
 
 (** The decimal text of a sized integer. *)
 let sized_text (s : Mori_core.Ir.sized) n =

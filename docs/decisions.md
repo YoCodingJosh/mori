@@ -1333,7 +1333,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     a local value whose arguments are other local values, nearest receiver first; a function
     in the type's namespace that takes nothing, as `Money.empty()`, or a constant there, as
     `Money.zero`; a constructor that takes nothing, as `None`. An operator protocol's methods, such as `plus`, are written as the
-    operator, so they are not candidates.
+    operator, so they are not candidates. Nor are an integer's bits (D0129).
   - A constant in the type's namespace is a candidate as written, as `Money.zero` (D0070).
   - A hole whose type nothing fixes says so and offers nothing. A hole whose type is only
     partly known names what is known. A hole whose type is an error is silent, since the
@@ -3276,3 +3276,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Writing one element of a nested list no longer takes time in proportion
   to its row. `nbody` runs in 1.5 times the C's time and 1.1 times Go's, from 21 and 16.
   An element changed across a branch or a loop, or in a map, is still copied.
+
+## D0129 · An integer's bits are methods
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** D0006 made shifts methods, and E0026's fix rewrites `a >> b` as `a.shr(b)`,
+  but no integer had the method: applying the compiler's own fix led to E0083. Nor could a
+  program mask or combine bits, or make a sized integer of an `Int`. So hashes, checksums,
+  random generators, bit sets and most binary formats could not be written.
+- **Decision:** `Int` and each sized integer type have these methods.
+  - `shl(_ count: Int)` drops the bits it moves out. `shr(_ count: Int)` fills with the
+    sign, and so with zeros for an unsigned type. A count below 0, or of the type's width
+    or more, crashes, as C leaves it undefined and languages that mask it disagree.
+  - `bit_and`, `bit_or` and `bit_xor` take another of the same type, and `bit_not()` none.
+  - `wrapping_sub` and `wrapping_mul` join `wrapping_add`, and `Int` has all three.
+  - `UInt8.from(_ n: Int)`, and so for each sized type, crashes when `n` does not fit, as
+    `CInt.from` does (D0054).
+  - They stay methods, not operators: `&`, `|` and `^` would need precedence, which readers
+    of C-like languages often get wrong, for code that few programs have.
+  - A hole does not offer them (D0069).
+- **Consequences:** `BigInt` has none of them. A program that wants the low bits of a wider
+  integer masks before it converts: `UInt8.from(n.bit_and(0xFF))`.

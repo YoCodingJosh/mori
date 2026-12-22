@@ -1,5 +1,4 @@
-/* Bytes, and the sized integers' conversions. Bytes are laid out as a String is, with kind
-   MK_BYTES, and never change once made. */
+/* Bytes, which are laid out as a String is, with kind MK_BYTES, and never change once made. */
 
 #include "mori.h"
 #include "rt_internal.h"
@@ -118,42 +117,15 @@ mv mori_p_bytes_show(mv b) {
   return mori_buffer_string(&buf);
 }
 
-/* {1 Sized integers}
-
-   An Int64 is an Int at run time; the others are MK_SIZED blocks whose `aux` says which. */
-
-static bool is_sized(mv v) { return mori_is_ptr(v) && MORI_BLOCK(v)->kind == MK_SIZED; }
-static int64_t raw(mv v) { return is_sized(v) ? ((mori_int64 *)(uintptr_t)v)->i : mori_int_value(v); }
-
-/* A UInt64 past Int's largest is halved, converted and doubled, as Prims_bytes does. */
-mv mori_p_sized_to_float(mv v) {
-  int64_t n = raw(v);
-  if (is_sized(v) && MORI_BLOCK(v)->aux == MS_U64 && n < 0)
-    return mori_float_new((double)((uint64_t)n >> 1) * 2.0);
-  return mori_float_new((double)n);
-}
-
-/* Keeps the low bits of [n] that type [which] holds, with its sign, as Num.wrap. */
-static int64_t wrap(uint8_t which, int64_t n) {
-  static const int bits[] = {8, 16, 32, 8, 16, 32, 64};
-  int b = bits[which];
-  if (b == 64) return n;
-  uint64_t low = (uint64_t)n & ((UINT64_C(1) << b) - 1);
-  if (which <= MS_I32 && (low >> (b - 1)) & 1) return (int64_t)(low - (UINT64_C(1) << b));
-  return (int64_t)low;
-}
-
-mv mori_p_sized_wrapping_add(mv a, mv b) {
-  int64_t n = (int64_t)((uint64_t)raw(a) + (uint64_t)raw(b));
-  if (!is_sized(a)) return mori_int(n);
-  uint8_t which = MORI_BLOCK(a)->aux;
-  return mori_sized_new(which, wrap(which, n));
-}
-
 /* {1 Binary literals and patterns (D0030)}
 
    Each layout is static. The compiler has already read the segment kinds, integer
    literals, and references to preceding bindings (Emit.binary_block). */
+
+/* An Int64 is an Int at run time; the other sized integers are MK_SIZED blocks whose `aux` says
+   which. */
+static bool is_sized(mv v) { return mori_is_ptr(v) && MORI_BLOCK(v)->kind == MK_SIZED; }
+static int64_t raw(mv v) { return is_sized(v) ? ((mori_int64 *)(uintptr_t)v)->i : mori_int_value(v); }
 
 /* Check the sign and magnitude before taking the low bits. A positive UInt64 and
    a negative Int can have identical bits, and a BigInt may have more than 64. */

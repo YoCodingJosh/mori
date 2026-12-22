@@ -93,3 +93,51 @@ digit kept, by at most 1,000 places (D0090).
   1.5 -> Err(expected an integer, found a number)
   Err(expected UInt8, found a number outside it) Err(expected Int, found a number outside it)
   Ok(0.1) Ok(Array([Float(0.1), Float(1e+20)]))
+
+Every integer type has its bits (D0129): `shr` fills with the sign, `shl` and what is named
+`wrapping_` drop what does not fit, and a shift past the type's width crashes.
+
+  $ cat > bits.mori <<'MORI'
+  > let flags = 0xA6
+  > print("#{flags.shr(4)} #{flags.shl(1)} #{flags.bit_and(15)} #{flags.bit_or(1)} #{flags.bit_xor(flags)} #{flags.bit_not()}")
+  > print("#{(-8).shr(1)} #{(-1).shr(63)} #{1.shl(63)} #{9223372036854775807.wrapping_add(1)}")
+  > let byte: UInt8 = 200
+  > print("#{byte.shr(3)} #{byte.shl(1)} #{byte.bit_not()} #{byte.wrapping_mul(3)} #{byte.wrapping_sub(201)}")
+  > let low = Int8.from(-128)
+  > print("#{low.shr(7)} #{low.shl(1)} #{low.bit_not()} #{low.wrapping_sub(1)}")
+  > 
+  > /// splitmix64's finalizer, whose first output from seed 0 is 0xe220a8397b1dcdaf.
+  > fn mix(_ seed: UInt64) -> UInt64 {
+  >   let a = seed.bit_xor(seed.shr(30)).wrapping_mul(0xbf58476d1ce4e5b9)
+  >   let b = a.bit_xor(a.shr(27)).wrapping_mul(0x94d049bb133111eb)
+  >   b.bit_xor(b.shr(31))
+  > }
+  > print("#{mix(0x9e3779b97f4a7c15)} #{mix(0x9e3779b97f4a7c15) == 0xe220a8397b1dcdaf}")
+  > print("#{UInt64.from(7).to_int()} #{UInt32.from(4294967295)} #{Int64.from(-1)}")
+  > print("#{byte.shl(8)}")
+  > MORI
+  $ mori run bits.mori
+  10 332 6 167 0 -167
+  -4 -1 -9223372036854775808 -9223372036854775808
+  25 144 55 88 255
+  -1 0 127 127
+  16294208416658607535 true
+  7 4294967295 -1
+  crash: a shift by 8 is out of bounds for an integer of 8 bits
+    at bits.mori:17:10
+  [101]
+
+  $ cat > negative.mori <<'MORI'
+  > print("#{1.shr(-1)}")
+  > MORI
+  $ mori run negative.mori
+  crash: a shift by -1 is out of bounds for an integer of 64 bits
+    at negative.mori:1:10
+  [101]
+  $ cat > narrow.mori <<'MORI'
+  > print("#{UInt8.from(256)}")
+  > MORI
+  $ mori run narrow.mori
+  crash: integer overflow
+    at narrow.mori:1:10
+  [101]

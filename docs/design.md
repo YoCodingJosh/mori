@@ -272,6 +272,7 @@ fn parse_frame(packet: Bytes) -> Result[Frame, FrameError] {
 ### Numbers and collections
 
 - `Int` is 64-bit and overflow-checked, so overflow crashes the process instead of wrapping. Sized integers (`Int8` to `UInt64`), `Float`, `BigInt` and `Decimal` (`19.99d`) cover the rest.
+- `UInt8.from(n)` makes a sized integer of an `Int` and crashes if it does not fit. Shifts and bits are methods: `x.shl(3)`, `x.shr(3)`, `x.bit_and(mask)`, `bit_or`, `bit_xor` and `bit_not()`. A shift by the type's width or more crashes (D0006, proposed D0129).
 - `x ** n` takes a numeric base and an `Int` exponent and gives the base's type. Only a `Float` base allows a negative exponent. Fixed-width integer powers check for overflow. `BigInt` and `Decimal` accept exponents from 0 through 1,000,000. Decimal powers keep the places of repeated multiplication, so `1.20d ** 2` gives `1.4400` (D0045, proposed D0098).
 - Duration literals include `250ms`, `5s` and `2h`. Subtracting two instants gives a duration. An instant can move forward or back by a duration. Durations add and subtract, scale by an `Int` and divide by another duration to give an `Int` (D0042).
 - `[1, 2, 3]` is a `List`, `%{ "k" => v }` is a `Map`, and `{ name: "x" }` is a record. Maps keep insertion order, as PHP arrays and Ruby hashes do.
@@ -582,7 +583,7 @@ Most of these cuts trade a little expressiveness for local reasoning. Each one h
 | Untyped mailboxes | Erlang, Elixir | Typed message protocols |
 | Image-based development | Smalltalk | Source files are the truth; `mori attach` provides liveness |
 | Undefined behavior | C | Possible only inside `unsafe` |
-| Implicit integer wraparound | C, Rust release builds | Checked arithmetic by default. Sized integers offer explicit `wrapping_add`. |
+| Implicit integer wraparound | C, Rust release builds | Checked arithmetic by default. Integers offer explicit `wrapping_add`, `wrapping_sub` and `wrapping_mul`. |
 | Significant whitespace | Python, Haskell | Braces, which survive edits, pastes and diffs |
 | Syntactic macros (version 1) | Elixir, Rust, Lisp | `comptime`, `derive` and sigils |
 | Functors and higher-kinded types (version 1) | OCaml, Haskell | Protocols and generics |

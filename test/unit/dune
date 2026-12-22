@@ -26,4 +26,5 @@
   mori_native
   mori_bindgen
   re
+  zarith
   qcheck-core))

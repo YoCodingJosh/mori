@@ -65,3 +65,59 @@ let%test_unit "Int arithmetic agrees with 64-bit arithmetic at every width" =
         (agrees (fun a _ -> Prims.neg at a) (fun a _ -> Num.neg at a));
       QCheck.Test.make ~count:3000 ~name:"comparisons" pairs compares;
     ]
+
+(** {1 Bits (D0129)}
+
+    What wraps, and the shifts, against whole numbers of any size: a type's value is what the result
+    leaves over from two to the power of its width. *)
+
+type kind = Mori_core.Ir.sized option
+
+let kinds : kind list = [ None; Some I8; Some I16; Some I32; Some U8; Some U16; Some U32; Some U64 ]
+let width : kind -> int = function None -> 64 | Some s -> Num.width s
+
+let signed : kind -> bool = function
+  | None | Some (I8 | I16 | I32) -> true
+  | Some (U8 | U16 | U32 | U64) -> false
+
+let wrap (s : kind) n = match s with None -> n | Some s -> Num.wrap s n
+let whole s n = if signed s then Z.of_int64 n else Z.of_int64_unsigned n
+
+let left_over s z =
+  let all = Z.shift_left Z.one (width s) in
+  let low = Z.erem z all in
+  if signed s && Z.geq low (Z.shift_right all 1) then Z.sub low all else low
+
+let wraps (a, b) =
+  List.for_all
+    (fun s ->
+      let a = wrap s a and b = wrap s b in
+      let same op on_bits =
+        Z.equal (whole s (wrap s (on_bits a b))) (left_over s (op (whole s a) (whole s b)))
+      in
+      same Z.add Int64.add && same Z.sub Int64.sub && same Z.mul Int64.mul)
+    kinds
+
+let shifts (a, count) =
+  List.for_all
+    (fun s ->
+      let a = wrap s a in
+      let shift op reference =
+        match outcome (fun () -> wrap s (op at s a count)) with
+        | None -> Int64.compare count 0L < 0 || Int64.compare count (Int64.of_int (width s)) >= 0
+        | Some n -> Z.equal (whole s n) (left_over s (reference (whole s a) (Int64.to_int count)))
+      in
+      shift Num.shl Z.shift_left && shift Num.shr Z.shift_right)
+    kinds
+
+let%test_unit "what wraps, and the shifts, agree with whole numbers at every width" =
+  let shifted =
+    QCheck.make
+      ~print:(fun (a, n) -> Printf.sprintf "%Ld by %Ld" a n)
+      QCheck.Gen.(pair operand (map Int64.of_int (int_range (-2) 66)))
+  in
+  List.iter QCheck.Test.check_exn
+    [
+      QCheck.Test.make ~count:3000 ~name:"wrapping" pairs wraps;
+      QCheck.Test.make ~count:3000 ~name:"shifts" shifted shifts;
+    ]

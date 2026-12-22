@@ -180,46 +180,74 @@ let to_hex s =
     s;
   Bytes.unsafe_to_string out
 
-(* Each sized integer type's conversions. An [Int64] is an [Int] at run time; a [UInt64]
-   past [Int.max] cannot become an [Int], and converting one crashes, as overflow does. *)
-let sized_methods =
-  let unsigned_float n =
+(* The sized integer types. An [Int64] is an [Int] at run time. *)
+let sized_types : (string * Mori_core.Ir.sized option) list =
+  [
+    ("Int8", Some I8);
+    ("Int16", Some I16);
+    ("Int32", Some I32);
+    ("Int64", None);
+    ("UInt8", Some U8);
+    ("UInt16", Some U16);
+    ("UInt32", Some U32);
+    ("UInt64", Some U64);
+  ]
+
+(* The type [name]'s conversions from and to an [Int]. Making one crashes when the number does
+   not fit, and so does converting back a [UInt64] past [Int.max], as overflow does. *)
+let conversions (name, (s : Mori_core.Ir.sized option)) =
+  [
+    at (name ^ ".from(_:)") (fun at ->
+        A1
+          (fun v ->
+            let n = raw v in
+            match s with
+            | None -> V.int64 n
+            | Some U64 -> if n < 0L then Num.overflow at else V.Sized (U64, n)
+            | Some s -> V.Sized (s, Num.check at s n)));
+    at (name ^ ".to_int()") (fun at ->
+        A1
+          (fun v ->
+            match (s, raw v) with Some U64, n when n < 0L -> Num.overflow at | _, n -> V.int64 n));
+  ]
+
+let to_float (name, (s : Mori_core.Ir.sized option)) =
+  let unsigned n =
     if n >= 0L then Int64.to_float n else Int64.to_float (Int64.shift_right_logical n 1) *. 2.0
   in
-  List.concat_map
-    (fun (name, (s : Mori_core.Ir.sized option)) ->
-      [
-        at (name ^ ".to_int()") (fun at ->
-            A1
-              (fun v ->
-                match (s, raw v) with
-                | Some U64, n when n < 0L -> Num.overflow at
-                | _, n -> V.int64 n));
-        pure (name ^ ".to_float()")
-          (A1
-             (fun v ->
-               V.Float (if s = Some U64 then unsigned_float (raw v) else Int64.to_float (raw v))));
-        pure (name ^ ".wrapping_add(_:)")
-          (A2
-             (fun a b ->
-               let n = Int64.add (raw a) (raw b) in
-               match s with Some s -> V.Sized (s, Num.wrap s n) | None -> V.int64 n));
-      ])
-    [
-      ("Int8", Some I8);
-      ("Int16", Some I16);
-      ("Int32", Some I32);
-      ("Int64", None);
-      ("UInt8", Some U8);
-      ("UInt16", Some U16);
-      ("UInt32", Some U32);
-      ("UInt64", Some U64);
-    ]
+  pure (name ^ ".to_float()")
+    (A1 (fun v -> V.Float (if s = Some U64 then unsigned (raw v) else Int64.to_float (raw v))))
+
+(* Arithmetic that wraps, and an integer's bits (D0129). *)
+let bits (name, (s : Mori_core.Ir.sized option)) =
+  let value n : V.t = match s with Some s -> Sized (s, Num.wrap s n) | None -> V.int64 n in
+  let binary method_ op =
+    pure (name ^ "." ^ method_ ^ "(_:)") (A2 (fun a b -> value (op (raw a) (raw b))))
+  in
+  let shift method_ op =
+    at
+      (name ^ "." ^ method_ ^ "(_:)")
+      (fun at -> A2 (fun a count -> value (op at s (raw a) (V.to_int count))))
+  in
+  [
+    binary "wrapping_add" Int64.add;
+    binary "wrapping_sub" Int64.sub;
+    binary "wrapping_mul" Int64.mul;
+    binary "bit_and" Int64.logand;
+    binary "bit_or" Int64.logor;
+    binary "bit_xor" Int64.logxor;
+    pure (name ^ ".bit_not()") (A1 (fun a -> value (Int64.lognot (raw a))));
+    shift "shl" Num.shl;
+    shift "shr" Num.shr;
+  ]
+
+let integers =
+  List.concat_map (fun t -> to_float t :: conversions t) sized_types
+  @ List.concat_map bits (("Int", None) :: sized_types)
 
 (* The C integer types (D0054) are sized integers as wide as this platform's C types: an
    [int] is 32 bits, a [long] 32 bits on Windows and 64 elsewhere, and a [size_t] as wide as
-   a pointer. [None] is 64 signed bits, which an [Int] holds, as an [Int64]'s do. Making one
-   crashes when the number does not fit, as overflow does. *)
+   a pointer. [None] is 64 signed bits, which an [Int] holds, as an [Int64]'s do. *)
 let c_integers : (string * Mori_core.Ir.sized option) list =
   let long, ulong =
     if Sys.win32 then (Some Mori_core.Ir.I32, Some Mori_core.Ir.U32)
@@ -242,25 +270,7 @@ let c_memory s : V.memory =
   m
 
 let c_methods =
-  List.concat_map
-    (fun (name, (s : Mori_core.Ir.sized option)) ->
-      [
-        at (name ^ ".from(_:)") (fun at ->
-            A1
-              (fun v ->
-                let n = raw v in
-                match s with
-                | None -> V.int64 n
-                | Some U64 -> if n < 0L then Num.overflow at else V.Sized (U64, n)
-                | Some s -> V.Sized (s, Num.check at s n)));
-        at (name ^ ".to_int()") (fun at ->
-            A1
-              (fun v ->
-                match (s, raw v) with
-                | Some U64, n when n < 0L -> Num.overflow at
-                | _, n -> V.int64 n));
-      ])
-    c_integers
+  List.concat_map conversions c_integers
   @ [
       (* A CFloat is a Float that a C `float` holds exactly (D0119). OCaml's conversion to single
          precision rounds to nearest, and past the range gives an infinity, as C's does. *)
@@ -273,7 +283,7 @@ let c_methods =
     ]
 
 let entries : entry list =
-  sized_methods @ c_methods
+  integers @ c_methods
   @ [
       (* A pointer for C holds a copy of the bytes, which lives as long as the pointer, as a built
          program's does (D0104). It is outside OCaml's heap, so the collector never moves what C

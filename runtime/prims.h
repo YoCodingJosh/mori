@@ -120,7 +120,23 @@ mv mori_p_bytes_to_hex(mv b);
 mv mori_p_bytes_from_hex(mv text);
 mv mori_p_bytes_show(mv b);
 mv mori_p_sized_to_float(mv v);
-mv mori_p_sized_wrapping_add(mv a, mv b);
+mv mori_p_int8_from(mv n, const char *site);
+mv mori_p_int16_from(mv n, const char *site);
+mv mori_p_int32_from(mv n, const char *site);
+mv mori_p_int64_from(mv n, const char *site);
+mv mori_p_uint8_from(mv n, const char *site);
+mv mori_p_uint16_from(mv n, const char *site);
+mv mori_p_uint32_from(mv n, const char *site);
+mv mori_p_uint64_from(mv n, const char *site);
+mv mori_p_wrapping_add(mv a, mv b);
+mv mori_p_wrapping_sub(mv a, mv b);
+mv mori_p_wrapping_mul(mv a, mv b);
+mv mori_p_bit_and(mv a, mv b);
+mv mori_p_bit_or(mv a, mv b);
+mv mori_p_bit_xor(mv a, mv b);
+mv mori_p_bit_not(mv a);
+mv mori_p_shl(mv a, mv count, const char *site);
+mv mori_p_shr(mv a, mv count, const char *site);
 
 /* Lists and ranges (rt_list.c). */
 mv mori_p_list_of(uint32_t n, const mv *items);
