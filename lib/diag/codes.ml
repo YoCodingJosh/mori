@@ -35,7 +35,7 @@ let statement_end = { id = "E0022"; title = "expected the end of a statement" }
 let statement_in_module = { id = "E0023"; title = "statement in a module" }
 let chained_comparison = { id = "E0024"; title = "chained comparison" }
 let bare_range = { id = "E0025"; title = "range without `<` or `=`" }
-let shift_operator = { id = "E0026"; title = "shift operator" }
+let bit_operator = { id = "E0026"; title = "shift or bit operator" }
 let angle_brackets = { id = "E0027"; title = "type arguments in angle brackets" }
 let message_send = { id = "E0028"; title = "`send`, `try` or `async` without a message send" }
 let not_a_place = { id = "E0029"; title = "assignment to something that is not a place" }
@@ -224,7 +224,7 @@ let all =
     statement_in_module;
     chained_comparison;
     bare_range;
-    shift_operator;
+    bit_operator;
     angle_brackets;
     message_send;
     not_a_place;

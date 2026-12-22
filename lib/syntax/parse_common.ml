@@ -19,6 +19,7 @@ let describe (t : Token.t) =
   | Sigil { name; _ } -> "a ~" ^ name ^ " sigil"
   | Regex _ -> "a regex"
   | Punct p -> code (Token.punct_text p)
+  | Foreign c -> code (String.make 1 c)
   | Eof -> "the end of the file"
 
 (** Describes the current token, or the end of its line when a newline ends what the parser was

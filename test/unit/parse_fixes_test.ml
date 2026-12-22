@@ -74,3 +74,55 @@ let%expect_test "fixes leave code that parses" =
     E0039,E0040 -> let anchors = /^a/
     let names = /(?<year>\d+)/
     |}]
+
+(* Applies the first fix of the first diagnostic that has one, and parses the result again,
+   until none is left: what a tool does with fixes that touch. *)
+let rec settle ?(rounds = 9) text =
+  let fix =
+    List.find_map
+      (fun (d : Diagnostic.t) -> List.nth_opt d.fixes 0)
+      (Parser.diagnostics (parse text))
+  in
+  match fix with
+  | Some fix when rounds > 0 -> settle ~rounds:(rounds - 1) (apply text fix.edits)
+  | Some _ | None -> text
+
+let%expect_test "an operator on bits becomes a method on the operand it was on" =
+  List.iter
+    (fun text ->
+      let fixed = settle text in
+      Printf.printf "%s -> %s%s\n" text fixed
+        (if Parser.diagnostics (parse fixed) = [] then "" else "   STILL WRONG"))
+    [
+      "a + 1 >> 2";
+      "-a >> 2";
+      "a >> 2 + 1";
+      "a.b[0] << 2 << 3";
+      "a & 0xFF == 0";
+      "x ^ (x >> 30)";
+      "a | b & c";
+      "a & b | c ^ d << 1";
+      "~a & b";
+      "~~a";
+      "~(a | b)";
+      "~a.b(c)";
+      "a & ~b";
+      "f(a&1, b|2)";
+    ];
+  [%expect
+    {|
+    a + 1 >> 2 -> (a + 1).shr(2)
+    -a >> 2 -> (-a).shr(2)
+    a >> 2 + 1 -> a.shr(2 + 1)
+    a.b[0] << 2 << 3 -> a.b[0].shl(2).shl(3)
+    a & 0xFF == 0 -> a.bit_and(0xFF) == 0
+    x ^ (x >> 30) -> x.bit_xor((x.shr(30)))
+    a | b & c -> a.bit_or(b.bit_and(c))
+    a & b | c ^ d << 1 -> a.bit_and(b).bit_or(c.bit_xor(d.shl(1)))
+    ~a & b -> a.bit_not().bit_and(b)
+    ~~a -> (a.bit_not()).bit_not()
+    ~(a | b) -> (a.bit_or(b)).bit_not()
+    ~a.b(c) -> a.b(c).bit_not()
+    a & ~b -> a.bit_and(b.bit_not())
+    f(a&1, b|2) -> f(a.bit_and(1), b.bit_or(2))
+    |}]

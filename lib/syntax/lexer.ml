@@ -233,6 +233,7 @@ let rec scan (ctx : Lex_ctx.t) ~regex (trivia : Lex_trivia.t) interpolations =
                   | _ -> interpolations
                 in
                 finish ~interpolations (Token.Punct p) stop
+            | None when c = '&' || c = '^' -> finish (Token.Foreign c) (pos + 1)
             | None -> rescan (unexpected ctx pos)))
 
 (** Lexes the token at [state]. [~regex] says whether the parser expects an operand there, so that

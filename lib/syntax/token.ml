@@ -118,6 +118,9 @@ type kind =
   | Sigil of { name : string; text : string }  (** [~d"2026-12-05"] *)
   | Regex of { pattern : string; flags : string }
   | Punct of punct
+  | Foreign of char
+      (** [&] or [^], which other languages have for an integer's bits. Mori has no such token; the
+          parser says what to write in its place (D0129) *)
   | Eof
 
 type comment_kind = Line | Doc | Shebang

@@ -42,6 +42,63 @@ Expression errors. Most come with a fix; `mori parse --json` shows the edits.
   
   [1]
 
+So are the operators other languages have for an integer's bits, and the fix keeps what the
+operator applied to (D0129).
+
+  $ cat > bits.mori <<'MORI'
+  > let low = word & 0xFF
+  > let both = a + 1 | b ^ c
+  > let none = ~(low)
+  > let address = &low
+  > MORI
+  $ mori parse bits.mori
+  (let low <error>)
+  (let both <error>)
+  (let none <error>)
+  (let address <error>)
+  error[E0026]: Mori has no `&` operator
+   --> bits.mori:1:16
+    |
+  1 | let low = word & 0xFF
+    |                ^
+    = note: an integer's bits are methods (D0129)
+    = note: `&&` joins two `Bool`s
+    = help: call `.bit_and(...)`
+  
+  error[E0026]: Mori has no `|` operator
+   --> bits.mori:2:18
+    |
+  2 | let both = a + 1 | b ^ c
+    |                  ^
+    = note: an integer's bits are methods (D0129)
+    = note: `||` joins two `Bool`s
+    = help: call `.bit_or(...)`
+  
+  error[E0026]: Mori has no `^` operator
+   --> bits.mori:2:22
+    |
+  2 | let both = a + 1 | b ^ c
+    |                      ^
+    = note: an integer's bits are methods (D0129)
+    = note: `**` raises to a power
+    = help: call `.bit_xor(...)`
+  
+  error[E0026]: Mori has no `~` operator
+   --> bits.mori:3:12
+    |
+  3 | let none = ~(low)
+    |            ^
+    = note: an integer's bits are methods (D0129)
+    = help: call `.bit_not()`
+  
+  error[E0019]: expected an expression, found `&`
+   --> bits.mori:4:15
+    |
+  4 | let address = &low
+    |               ^
+  
+  [1]
+
 A missing operand, element or condition.
 
   $ cat > missing.mori <<'EOF'

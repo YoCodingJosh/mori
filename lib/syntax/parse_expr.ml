@@ -73,7 +73,7 @@ type assoc = Left | Right | Neither
 
 (* An infix token. Bare `..` and the shifts are not Mori operators; they are parsed so
    that the error can say what to write instead (D0032, D0006). *)
-type infix_kind = Op of binary_op | Bare_range | Shift of string
+type infix_kind = Op of binary_op | Bare_range | Bits of string
 
 type infix = {
   kind : infix_kind;
@@ -85,6 +85,8 @@ type infix = {
 let op ?(leads_line = false) kind level assoc = Some { kind; level; assoc; leads_line }
 let comparison_level = 4
 let range_level = 6
+let sum_level = 11
+let product_level = 12
 
 let infix_of : Token.kind -> infix option = function
   | Punct Pipe -> op (Op Pipe) 1 Left ~leads_line:true
@@ -101,14 +103,17 @@ let infix_of : Token.kind -> infix option = function
   | Punct Range_excl -> op (Op Range_excl) range_level Neither
   | Punct Range_incl -> op (Op Range_incl) range_level Neither
   | Punct Dot_dot -> op Bare_range range_level Neither
-  (* Where C puts shifts: looser than `+`, tighter than ranges and comparisons. *)
-  | Punct Binary_open -> op (Shift "shl") 7 Left
-  | Punct Binary_close -> op (Shift "shr") 7 Left
-  | Punct Plus -> op (Op Add) 8 Left
-  | Punct Minus -> op (Op Sub) 8 Left
-  | Punct Star -> op (Op Mul) 9 Left
-  | Punct Slash -> op (Op Div) 9 Left
-  | Punct Percent -> op (Op Rem) 9 Left
+  (* What Mori has methods for, where Rust puts it: looser than `+`, tighter than comparisons. *)
+  | Punct Bar -> op (Bits "bit_or") 7 Left
+  | Foreign '^' -> op (Bits "bit_xor") 8 Left
+  | Foreign '&' -> op (Bits "bit_and") 9 Left
+  | Punct Binary_open -> op (Bits "shl") 10 Left
+  | Punct Binary_close -> op (Bits "shr") 10 Left
+  | Punct Plus -> op (Op Add) sum_level Left
+  | Punct Minus -> op (Op Sub) sum_level Left
+  | Punct Star -> op (Op Mul) product_level Left
+  | Punct Slash -> op (Op Div) product_level Left
+  | Punct Percent -> op (Op Rem) product_level Left
   | _ -> None
 
 (* The infix operator at the cursor, if it continues the current expression. *)
@@ -142,20 +147,53 @@ let bare_range p (op_token : Token.t) =
            Diagnostic.fix "include the end: `..=`" [ Diagnostic.replace op_token.span "..=" ];
          ])
 
-let shift p name (op_token : Token.t) (left : expr) (right : expr) =
-  let gap = P.span p left.span.stop right.span.start in
+(* Why an operator for an integer's bits is not one, and what else its reader may have meant. *)
+let bits_notes = function
+  | "shl" | "shr" -> [ "`<<` and `>>` delimit binary literals; shifts are methods (D0006)" ]
+  | name ->
+      "an integer's bits are methods (D0129)"
+      ::
+      (match name with
+      | "bit_and" -> [ "`&&` joins two `Bool`s" ]
+      | "bit_or" -> [ "`||` joins two `Bool`s" ]
+      | "bit_xor" -> [ "`**` raises to a power" ]
+      | _ -> [])
+
+(* Whether `.name` after [e] would be on part of it: `-x.abs()` is `-(x.abs())`. An operator that
+   was itself a mistake is an [E_error] here. *)
+let binds_loosely (e : expr) =
+  match e.expr with
+  | E_unary _ | E_message _ | E_binary _ | E_error -> true
+  | E_literal _ | E_string _ | E_name _ | E_self | E_constructor _ | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_call _ | E_try _ ->
+      false
+
+(* An operator other languages have for an integer's bits, which Mori has method [name] for: `a >> b`
+   is `a.shr(b)`, and `~a`, which has no [right], `a.bit_not()`. *)
+let bits p name (op_token : Token.t) (left : expr) (right : expr option) =
+  let insert at text = Diagnostic.replace (Span.point ~file:(P.file p) at) text in
+  let loose = binds_loosely left in
+  let before = if loose then [ insert left.span.start "(" ] else [] in
+  let call = (if loose then ")." else ".") ^ name ^ "(" in
+  let edits =
+    match right with
+    | Some right ->
+        let gap = P.span p left.span.stop right.span.start in
+        before @ [ Diagnostic.replace gap call; insert right.span.stop ")" ]
+    | None ->
+        let gap = P.span p op_token.span.start left.span.start in
+        [ Diagnostic.replace gap (if loose then "(" else ""); insert left.span.stop (call ^ ")") ]
+  in
   P.report p
-    (Diagnostic.error Codes.shift_operator op_token.span
+    (Diagnostic.error Codes.bit_operator op_token.span
        (Printf.sprintf "Mori has no `%s` operator" (text_of p op_token.span))
-       ~notes:[ "`<<` and `>>` delimit binary literals; shifts are methods (D0006)" ]
+       ~notes:(bits_notes name)
        ~fixes:
          [
            Diagnostic.fix
-             (Printf.sprintf "call `.%s(...)`" name)
-             [
-               Diagnostic.replace gap ("." ^ name ^ "(");
-               Diagnostic.replace (Span.point ~file:(P.file p) right.span.stop) ")";
-             ];
+             (Printf.sprintf "call `.%s(%s)`" name (if Option.is_some right then "..." else ""))
+             edits;
          ])
 
 let chained p (op_token : Token.t) (middle : expr) ~level =
@@ -248,8 +286,10 @@ and combine p start o op_token left right =
   | Bare_range ->
       bare_range p op_token;
       make p E_error start
-  | Shift name ->
-      shift p name op_token left right;
+  | Bits name ->
+      (* An operand that is not there, as in `&x`, was reported and leaves nothing to fix. *)
+      let written (e : expr) = Span.length e.span > 0 in
+      if written left && written right then bits p name op_token left (Some right);
       make p E_error start
 
 and unary p =
@@ -263,6 +303,11 @@ and unary p =
   match P.kind p with
   | Punct Minus -> prefix Neg
   | Punct Bang -> prefix Not
+  | Punct Tilde ->
+      let op_token = P.advance p in
+      let operand = unary p in
+      bits p "bit_not" op_token operand None;
+      make p E_error start
   | Keyword Send -> message p start Send
   | Keyword Try -> message p start Try_call
   | Keyword Async -> message p start Async

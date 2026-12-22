@@ -50,6 +50,7 @@ let kind_text : Token.kind -> string = function
   | Sigil { name; text } -> "sigil ~" ^ name ^ " " ^ quoted text
   | Regex { pattern; flags } -> "regex /" ^ pattern ^ "/" ^ flags
   | Punct p -> Token.punct_text p
+  | Foreign c -> Printf.sprintf "foreign %c" c
   | Eof -> "eof"
 
 let comment_label : Token.comment_kind -> string = function
