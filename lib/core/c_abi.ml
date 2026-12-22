@@ -118,3 +118,14 @@ let struct_declaration (s : Ir.c_struct) =
           (fun i (name, t) -> Printf.sprintf "  %s f%d; /* %s */\n" (c_type t) i name)
           s.fields))
     (struct_type s)
+
+(** The positions of [s]'s fields that are C doubles, which its record declares `Float`: the
+    record's [floats]. *)
+let float_positions (s : Ir.c_struct) =
+  let is_double : Ir.c_type -> bool = function
+    | C_double -> true
+    | C_sized _ | C_int64 | C_float | C_bool | C_int | C_uint | C_long | C_ulong | C_size | C_ptr
+    | C_void | C_struct _ | C_bytes | C_fn _ ->
+        false
+  in
+  List.concat (List.mapi (fun i (_, t) -> if is_double t then [ i ] else []) s.fields)

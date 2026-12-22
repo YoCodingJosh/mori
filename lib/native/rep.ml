@@ -1,7 +1,8 @@
 (* Rep: how each variable holds its value (D0095). A value known to be an `Int` is a plain
    64-bit integer in C, so arithmetic on it needs no tags and no counting; a `Bool` or `()`
    is a Mori value that is never a block, so it needs no counting either. A `Float` that is
-   computed with is a plain double (D0123). Everything else is a counted Mori value. Emit converts between them where one meets another: a list holds
+   computed with is a plain double (D0123). Everything else is a counted Mori value. Emit
+   converts between them where one meets another: a list holds
    Mori values, so an `Int` going into one is tagged, and one read out of it is untagged.
 
    What is known comes from two places. Core's types say what a variable bound to a Core
@@ -16,7 +17,7 @@
    value.
 
    Making a Mori value of a double takes a new block, where one of an `Int` only tags it. So
-   a `Float` that is read out of a record or a tuple, or passed in, and then only stored, passed on or
+   a `Float` that is read out of a tuple or a constructor, or passed in, and then only stored, passed on or
    shown stays the block it was: it becomes a double only when the program computes with it,
    here or in a function or loop it is passed to. [wanted] finds those. What arithmetic gives
    is a double whatever becomes of it. *)
@@ -130,6 +131,7 @@ let expr ctx guess (e : Nir.expr) =
   | Lit (Sized _ | Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) -> Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
   | Call { fn; _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
+  | Proj { double = true; _ } -> Known Float
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
       Known Boxed
   | Reset _ | Reuse _ -> Ice.fail "Rep.expr: reuse comes after this pass"
@@ -221,7 +223,7 @@ let read_statics (p : Nir.program) =
   List.fold_left (fun statics (f : Nir.fn) -> visit statics f.body) p.statics p.fns
 
 (* The `Float` variables the program computes with, by id: the operands of arithmetic and
-   comparisons, and then whatever is passed to one of them, as a loop's running total is each
+   comparisons, what goes into a record's field that holds a double, and then whatever is passed to one of them, as a loop's running total is each
    time around, until there are no more. *)
 let wanted (p : Nir.program) =
   let found = Hashtbl.create 64 in
@@ -245,6 +247,9 @@ let wanted (p : Nir.program) =
         (match e with
         | Prim { prim; args; site = _ } -> if computes prim.name args then List.iter want args
         | Call { fn; args; site = _ } -> pass_to (Hashtbl.find fns fn : Nir.fn).params args
+        | Make { shape = Record doubles; args } ->
+            List.iteri (fun i v -> if List.mem i doubles then want v) args
+        | Update { double = true; value; _ } -> want value
         | Lit _ | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _
         | Captured _ ->
             ()

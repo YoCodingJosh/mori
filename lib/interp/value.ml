@@ -20,7 +20,8 @@ type t =
   | Duration of int64  (** nanoseconds *)
   | Instant of int64  (** nanoseconds since the clock's start *)
   | Con of { tag : int; name : string; args : t array }
-  | Record of { type_name : string; fields : t array }
+  | Record of { type_name : string; fields : t array; floats : int list }
+      (** [floats] as [Ir.Record] has them, so a comptime result can be written back as one *)
   | Tuple of t array
   | List of t Pvec.t
   | Map of map

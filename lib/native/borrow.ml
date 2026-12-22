@@ -60,7 +60,7 @@ let rec release ~borrows ~(y : Nir.var) ~(xs : Nir.var) ~outer ~moved (b : Nir.b
 (* The container [e] reads from, and the read without its count, if [e] is a read. *)
 let read ~statics (e : Nir.expr) : (Nir.var * Nir.expr) option =
   match e with
-  | Proj { target; index; borrow = false } -> Some (target, Proj { target; index; borrow = true })
+  | Proj ({ target; borrow = false; _ } as p) -> Some (target, Proj { p with borrow = true })
   | Prim { prim; args = [ xs; i ]; site }
     when prim.name = "List.index" && not (Nir.maybe_float (Nir.element_static statics xs)) ->
       Some (xs, Prim { prim = Prim_table.index_borrowed; args = [ xs; i ]; site })

@@ -34,7 +34,7 @@ let limit_text = function
 (* A [Diagnostic]: an error in the code, by its line counted from the code's first. *)
 let problem (src : Source.t) (d : Diagnostic.t) =
   let line = if d.span.file = src.id then (Source.position src d.span.start).line else 0 in
-  V.Record { type_name = "Diagnostic"; fields = [| V.Int line; V.Str d.message |] }
+  V.Record { type_name = "Diagnostic"; fields = [| V.Int line; V.Str d.message |]; floats = [] }
 
 let entries : Prim.entry list =
   [
@@ -69,6 +69,7 @@ let env_value given =
           (List.map
              (fun (c : Plugin.capability) -> List.assoc c.grant given)
              (Plugin.granted (List.map fst given)));
+      floats = [];
     }
 
 (* A [Budget]'s limits, each at least 1, as the caller wrote them and as the runtime counts

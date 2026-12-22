@@ -209,16 +209,16 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
         let v = V.Con { tag; name; args = [||] } in
         fun _ -> v
       else fun f -> V.Con { tag; name; args = Array.map (fun a -> a f) args }
-  | Record { type_name; fields } ->
+  | Record { type_name; fields; floats } ->
       let fields = Array.of_list (List.map compile fields) in
-      fun f -> V.Record { type_name; fields = Array.map (fun a -> a f) fields }
+      fun f -> V.Record { type_name; fields = Array.map (fun a -> a f) fields; floats }
   | Tuple es ->
       let es = Array.of_list (List.map compile es) in
       fun f -> V.Tuple (Array.map (fun a -> a f) es)
-  | Field { target; index; name = _; ty = _ } -> (
+  | Field { target; index; name = _; ty = _; float = _ } -> (
       let target = compile target in
       fun f -> match target f with Record r -> r.fields.(index) | v -> V.wrong "a record" v)
-  | Update { target; index; value; name = _ } -> (
+  | Update { target; index; value; name = _; float = _ } -> (
       let target = compile target and value = compile value in
       fun f ->
         match target f with

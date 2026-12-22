@@ -31,15 +31,27 @@ type lit =
       (** a regex literal, which C holds as the program Regex_prog compiles it to *)
 
 (** What a block of values is. *)
-type shape = Con of int  (** a constructor, by its tag *) | Record | Tuple
+type shape =
+  | Con of int  (** a constructor, by its tag *)
+  | Record of int list
+      (** a record; the fields at these positions hold a `Float`'s double in place of a value
+          (D0127) *)
+  | Tuple
+
+(* A record's header has a bit for each field that may hold a double. *)
+let max_double_fields = 16
+
+(** Whether a record's field at [index], declared `Float` if [float], holds a double. *)
+let holds_double ~float index = float && index < max_double_fields
 
 type expr =
   | Lit of lit
   | Make of { shape : shape; args : var list }  (** consumes [args] *)
-  | Proj of { target : var; index : int; borrow : bool }
+  | Proj of { target : var; index : int; double : bool; borrow : bool }
       (** borrows [target], and gives its own reference to the field unless [borrow], when the field
-          is only looked at while [target] is still held (Borrow) *)
-  | Update of { target : var; index : int; value : var }  (** consumes both *)
+          is only looked at while [target] is still held (Borrow); [double] says the field holds a
+          double *)
+  | Update of { target : var; index : int; double : bool; value : var }  (** consumes both *)
   | Call of { fn : int; args : var list; site : string option }
       (** a known function, by its index; consumes [args]. A closure wrapper forwards a call without
           adding a site of its own. *)
@@ -190,7 +202,7 @@ let lit_text (l : lit) =
 
 let shape_text = function
   | Con tag -> Printf.sprintf "con#%d" tag
-  | Record -> "record"
+  | Record _ -> "record"
   | Tuple -> "tuple"
 
 (* A form in parentheses: its head, then each argument after a space. *)
@@ -202,9 +214,9 @@ let expr_text (e : expr) =
   | Make { shape; args } -> form (shape_text shape) args
   | Reset { target; read } -> form "reset" (target :: List.map snd read)
   | Reuse { token; shape; args } -> form ("reuse " ^ var_name token ^ " " ^ shape_text shape) args
-  | Proj { target; index; borrow } ->
+  | Proj { target; index; double = _; borrow } ->
       Printf.sprintf "%s%s.%d" (if borrow then "borrow " else "") (var_name target) index
-  | Update { target; index; value } ->
+  | Update { target; index; double = _; value } ->
       Printf.sprintf "(update %s.%d %s)" (var_name target) index (var_name value)
   | Call { fn; args; _ } -> form (Printf.sprintf "call f%d" fn) args
   | Apply { closure; args; _ } -> form "apply" (closure :: args)

@@ -3231,3 +3231,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   code that reads lists, such as a `best[T: Ord]`, runs about 7% slower for the question,
   and a chain of `map` and `filter` over `Int`s about 5%. A Mori list still cannot be
   passed to C as a `double *`.
+
+## D0127 · A record holds its `Float` fields as doubles
+
+- **Status:** accepted; Josh asked for it after the benchmarks against C and Go
+- **Context:** After D0123 and D0126 a record still held a block for each `Float` in it, so
+  a body in `nbody` was eight blocks. The built program took 16 times as long as Go's.
+- **Decision:**
+  - A field declared `Float` holds the double's bits in the field's place. The declaration
+    decides, not the type at a use: a field declared with a type parameter holds a value
+    even in a `Pair[Float]`, since generic code makes and reads it. So does a field of an
+    opaque type over `Float`, and an actor's `state`.
+  - The first 16 fields can. A record's `tag`, which only constructors used, has a bit for
+    each that does, so freeing, copying, moving, comparing and hashing a record can tell
+    them apart without knowing its type. Compiled code knows from Core and does not ask.
+  - Core notes on each record it builds, reads or updates which fields are declared
+    `Float`. Whatever else builds one must agree: decoding JSON is told, a C struct's
+    doubles are the same fields, and the interpreter's records carry it, so a compile-time
+    result written back as Core has it.
+  - A `--check-leaks` build crashes when a field read as a double was not made as one.
+- **Consequences:** `nbody` runs in about half the time. A
+  variant's `Float`s and a tuple's are still blocks.

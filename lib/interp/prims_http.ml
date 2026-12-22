@@ -20,7 +20,7 @@ module W = Http_wire
 
 (** {1 Values} *)
 
-let status code = V.Record { type_name = "Status"; fields = [| V.Int code |] }
+let status code = V.Record { type_name = "Status"; fields = [| V.Int code |]; floats = [] }
 
 let response ~code ~headers body =
   V.Record
@@ -32,6 +32,7 @@ let response ~code ~headers body =
           V.of_list (List.map (fun (k, v) -> V.Tuple [| V.Str k; V.Str v |]) headers);
           V.Str body;
         |];
+      floats = [];
     }
 
 let text_type = ("Content-Type", "text/plain; charset=utf-8")
@@ -59,12 +60,18 @@ let method_value name =
   | None -> V.Con { tag = 7; name = "Other"; args = [| V.Str name |] }
 
 let request_value (r : W.request) =
-  V.Record { type_name = "Request"; fields = [| method_value r.meth; V.Str r.path; V.Str r.body |] }
+  V.Record
+    {
+      type_name = "Request";
+      fields = [| method_value r.meth; V.Str r.path; V.Str r.body |];
+      floats = [];
+    }
 
 (* A handler's [Response] as the wire carries it, or why it cannot go. *)
 let wire_of_response = function
   | V.Record
-      { type_name = "Response"; fields = [| Record { fields = [| code |]; _ }; headers; body |] } ->
+      { type_name = "Response"; fields = [| Record { fields = [| code |]; _ }; headers; body |]; _ }
+    ->
       let code = Int64.to_int (V.to_int code) in
       let headers =
         Array.to_list

@@ -19,14 +19,21 @@ let mk = Ir.mk
 (* The parts of [value], a [con]'s fields or a record's, shown with their own dictionaries'
    [debug], or [show] when [method_] says so. *)
 let debug_fields ?(method_ = "debug") (ctx : L.t) span (value : Ir.expr)
-    (fields : (string option * Ty.t) list) ~record =
+    (fields : (string option * Ty.t) list) ~floats ~record =
   let k = L.known ctx in
   List.mapi
     (fun i (label, ty) ->
       let part =
         if record then
           mk span
-            (Ir.Field { target = value; index = i; name = Option.value label ~default:""; ty })
+            (Ir.Field
+               {
+                 target = value;
+                 index = i;
+                 name = Option.value label ~default:"";
+                 ty;
+                 float = List.mem i floats;
+               })
         else mk span (Ir.Proj { target = value; index = i })
       in
       let shown = Dicts.call ctx span k.show (Dicts.for_type ctx span k.show ty) method_ [ part ] in
@@ -59,19 +66,20 @@ let show_body (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
               let fields = List.combine labels (List.map subst tys) in
               concat span
                 (L.string span (c.name ^ "(")
-                 :: join span ", " (debug_fields ctx span value fields ~record:false)
+                 :: join span ", " (debug_fields ctx span value fields ~floats:[] ~record:false)
                 @ [ L.string span ")" ])
         in
         (Ir.Tag (L.con_info ctx.st c).con, text)
       in
       mk span (Ir.Switch { scrutinee = value; cases = List.map case vs; default = None })
   | Record fields ->
+      let floats = L.float_positions ctx.st fields in
       let fields = List.map (fun ((f : Def.t), t) -> (Some f.name, subst t)) fields in
       if fields = [] then L.string span (decl.def.name ^ " {}")
       else
         concat span
           (L.string span (decl.def.name ^ " { ")
-           :: join span ", " (debug_fields ctx span value fields ~record:true)
+           :: join span ", " (debug_fields ctx span value fields ~floats ~record:true)
           @ [ L.string span " }" ])
   | Opaque t ->
       let k = L.known ctx in
@@ -88,13 +96,13 @@ let show_body (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
    field's `show`, labelled as the type declares it. *)
 let answer_text (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
   let subst t = Ty.subst (List.map2 (fun (p : Ty.param) a -> (p.pid, a)) decl.params args) t in
-  let text name fields ~record =
+  let text ?(floats = []) name fields ~record =
     match fields with
     | [] -> L.string span name
     | _ ->
         concat span
           (L.string span (name ^ ": ")
-          :: join span ", " (debug_fields ~method_:"show" ctx span value fields ~record))
+          :: join span ", " (debug_fields ~method_:"show" ctx span value fields ~floats ~record))
   in
   match decl.body with
   | Variants vs ->
@@ -113,7 +121,7 @@ let answer_text (ctx : L.t) span (decl : Decl.t) args (value : Ir.expr) =
   | Record fields ->
       text decl.def.name
         (List.map (fun ((f : Def.t), t) -> (Some f.name, subst t)) fields)
-        ~record:true
+        ~floats:(L.float_positions ctx.st fields) ~record:true
   | Opaque t ->
       let k = L.known ctx in
       concat span
@@ -143,6 +151,7 @@ let rec json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
       in
       mk span (Ir.Tuple methods)
   | Record fields ->
+      let floats = L.float_positions ctx.st fields in
       let fields = List.map (fun ((f : Def.t), t) -> (f.name, subst t)) fields in
       let to_json =
         Lexpr.eta ctx span "to_json" [ Ty.Error ] (fun xs ->
@@ -154,25 +163,30 @@ let rec json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
                       [
                         L.string span name;
                         convert "to_json" ty
-                          (mk span (Ir.Field { target = x; index = i; name; ty }));
+                          (mk span
+                             (Ir.Field
+                                { target = x; index = i; name; ty; float = List.mem i floats }));
                       ])
                     fields)))
       in
       let make =
         Lexpr.eta ctx span "make" (List.map snd fields) (fun values ->
-            mk span (Ir.Record { type_name = decl.def.name; fields = values }))
+            mk span (Ir.Record { type_name = decl.def.name; fields = values; floats }))
       in
       let from_json =
         Lexpr.eta ctx span "from_json" [ Ty.Error ] (fun xs ->
+            (* Each field's name, whether it is declared `Float`, and its converter. *)
             let converters =
-              List.concat_map
-                (fun (name, ty) ->
-                  [
-                    L.string span name;
-                    Lexpr.eta ctx span name [ Ty.Error ] (fun vs ->
-                        convert "from_json" ty (List.hd vs));
-                  ])
-                fields
+              List.concat
+              @@ List.mapi
+                   (fun i (name, ty) ->
+                     [
+                       L.string span name;
+                       mk span (Ir.Lit (Bool (List.mem i floats)));
+                       Lexpr.eta ctx span name [ Ty.Error ] (fun vs ->
+                           convert "from_json" ty (List.hd vs));
+                     ])
+                   fields
             in
             L.prim span "json.record" [ List.hd xs; mk span (Ir.Tuple converters); make ])
       in

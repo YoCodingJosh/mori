@@ -71,10 +71,12 @@ uint64_t mori_hash(mv v) {
   case MK_LIST: {
     uint64_t h = mix(((uint64_t)b->kind << 16) | b->tag);
     /* A list of doubles hashes as one of the same Floats' blocks. */
-    if (b->kind == MK_LIST && mori_doubles(v))
-      for (uint32_t i = 0; i < b->n; i++) h = mix(h ^ hash_double(mori_double_at(v, i)));
-    else
-      for (uint32_t i = 0; i < b->n; i++) h = mix(h ^ mori_hash(MORI_FIELDS(v)[i]));
+    bool all = b->kind == MK_LIST && mori_doubles(v);
+    uint32_t some = mori_double_fields(b);
+    for (uint32_t i = 0; i < b->n; i++) {
+      mv x = MORI_FIELDS(v)[i];
+      h = mix(h ^ (all || mori_holds_double(some, i) ? hash_double(mori_bits_double(x)) : mori_hash(x)));
+    }
     return h;
   }
   case MK_RANGE: {

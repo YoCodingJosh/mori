@@ -344,24 +344,31 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
              with_join ctx env k (fun env k ->
                  If { cond = c; then_ = conv ctx env then_ k; else_ = conv ctx env else_ k })))
   | Construct { con; args } -> make ctx env (Nir.Con con.tag) args k
-  | Record { fields; type_name = _ } -> make ctx env Nir.Record fields k
+  | Record { fields; type_name = _; floats } ->
+      make ctx env (Nir.Record (List.filter (Nir.holds_double ~float:true) floats)) fields k
   | Tuple es -> make ctx env Nir.Tuple es k
-  | Field { target; index; ty; name = _ } ->
+  | Field { target; index; ty; name = _; float } ->
       conv ctx env target
         (K
            (fun env t ->
              let v = fresh ctx "field" in
              note ctx v (static_of_ty ty);
-             Nir.Let (v, Proj { target = t; index; borrow = false }, return_to env k v)))
+             let double = Nir.holds_double ~float index in
+             Nir.Let (v, Proj { target = t; index; double; borrow = false }, return_to env k v)))
   | Proj { target; index } ->
       conv ctx env target
-        (K (fun env t -> let_ ctx env "field" (Proj { target = t; index; borrow = false }) k))
-  | Update { target; index; value; name = _ } ->
+        (K
+           (fun env t ->
+             let_ ctx env "field" (Proj { target = t; index; double = false; borrow = false }) k))
+  | Update { target; index; value; name = _; float } ->
+      let double = Nir.holds_double ~float index in
       conv ctx env target
         (K
            (fun env t ->
              conv ctx env value
-               (K (fun env v -> let_ ctx env "updated" (Update { target = t; index; value = v }) k))))
+               (K
+                  (fun env v ->
+                    let_ ctx env "updated" (Update { target = t; index; double; value = v }) k))))
   | Switch { scrutinee; cases; default } -> switch ctx env scrutinee cases default k
   | Join { label; params; handler; body } -> join ctx env ~label ~params ~handler ~body k
   | Jump { label; args } ->
@@ -819,7 +826,9 @@ let unpack ctx ~from n k =
   let vars = List.init n (fun i -> fresh ctx (Printf.sprintf "field%d" i)) in
   let rec go i = function
     | [] -> k vars
-    | v :: rest -> Nir.Let (v, Proj { target = from; index = i; borrow = false }, go (i + 1) rest)
+    | v :: rest ->
+        Nir.Let
+          (v, Proj { target = from; index = i; double = false; borrow = false }, go (i + 1) rest)
   in
   go 0 vars
 

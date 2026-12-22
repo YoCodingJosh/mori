@@ -58,7 +58,8 @@ let check modes (f : Nir.fn) =
     | Let (_, e, rest) ->
         List.iter (fun v -> if Rc.consumed ~borrows e v > 0 then consumed v) (Nir.expr_vars e);
         (match e with
-        | Proj { target; index = _; borrow = _ } -> if Reuse.builds rest then consumed target
+        | Proj { target; index = _; double = _; borrow = _ } ->
+            if Reuse.builds rest then consumed target
         | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _
         | Captured _ | Reset _ | Reuse _ ->
             ());

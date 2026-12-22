@@ -255,19 +255,30 @@ static mv copy_fields(mv v) {
   mori_block *b = MORI_BLOCK(v);
   mv c = mori_make(b->kind, b->tag, b->n);
   MORI_BLOCK(c)->aux = b->aux;
+  uint32_t doubles = mori_double_fields(b);
   for (uint32_t i = 0; i < b->n; i++) {
     MORI_FIELDS(c)[i] = MORI_FIELDS(v)[i];
-    mori_dup(MORI_FIELDS(v)[i]);
+    if (!mori_holds_double(doubles, i)) mori_dup(MORI_FIELDS(v)[i]);
   }
   return c;
 }
 
+/* `target`, consumed, as a block that nothing else holds. */
+static mv owned_fields(mv target) {
+  if (mori_unique(target)) return target;
+  mv copy = copy_fields(target);
+  mori_drop(target);
+  return copy;
+}
+
+mv mori_update_double_slow(mv target, uint32_t index, double d) {
+  target = owned_fields(target);
+  MORI_FIELDS(target)[index] = mori_double_bits(d);
+  return target;
+}
+
 mv mori_update(mv target, uint32_t index, mv value) {
-  if (!mori_unique(target)) {
-    mv copy = copy_fields(target);
-    mori_drop(target);
-    target = copy;
-  }
+  target = owned_fields(target);
   mori_drop(MORI_FIELDS(target)[index]);
   MORI_FIELDS(target)[index] = value;
   return target;
@@ -308,8 +319,11 @@ static void release(mori_block *b) {
     if (b->aux != 0 || mori_none_are_blocks((mv *)(b + 1), b->n)) break;
     for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
     break;
-  case MK_CON:
   case MK_RECORD:
+    for (uint32_t i = 0; i < b->n; i++)
+      if (!mori_holds_double(b->tag, i)) drop_inner(((mv *)(b + 1))[i]);
+    break;
+  case MK_CON:
   case MK_TUPLE:
     for (uint32_t i = 0; i < b->n; i++) drop_inner(((mv *)(b + 1))[i]);
     break;

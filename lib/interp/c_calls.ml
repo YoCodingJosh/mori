@@ -327,7 +327,8 @@ let rec read (t : Ir.c_type) slots at =
             (next, v))
           at s.fields
       in
-      (V.Record { type_name = s.struct_name; fields = Array.of_list fields }, at)
+      let floats = Mori_core.C_abi.float_positions s in
+      (V.Record { type_name = s.struct_name; fields = Array.of_list fields; floats }, at)
   | C_void -> (V.Unit, at)
   | C_bytes -> Mori_diag.Ice.fail "C_calls.read: a `var` Bytes is memory, not a slot"
   | C_fn _ -> Mori_diag.Ice.fail "C_calls.read: C gives no function"

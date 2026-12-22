@@ -292,8 +292,13 @@ static int compare_doubles(mv a, mv b, bool keys) {
 /* Lexicographic over the values after a block's header, a shorter prefix first. */
 static int compare_fields(mv a, mv b, bool keys) {
   uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
+  /* Two records of one type hold doubles in the same fields. */
+  uint32_t doubles = mori_double_fields(MORI_BLOCK(a));
   for (uint32_t i = 0; i < n && i < m; i++) {
-    int c = compare(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i], keys);
+    mv x = MORI_FIELDS(a)[i], y = MORI_FIELDS(b)[i];
+    int c = mori_holds_double(doubles, i)
+                ? compare_floats(mori_bits_double(x), mori_bits_double(y), keys)
+                : compare(x, y, keys);
     if (c != 0) return c;
   }
   return compare_ints(n, m);
@@ -389,11 +394,17 @@ bool mori_equal(mv a, mv b) {
     if (x->tag != y->tag) return false;
     /* fall through */
   case MK_RECORD:
-  case MK_TUPLE:
+  case MK_TUPLE: {
     if (x->n != y->n) return false;
-    for (uint32_t i = 0; i < x->n; i++)
-      if (!mori_equal(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i])) return false;
+    uint32_t doubles = mori_double_fields(x);
+    for (uint32_t i = 0; i < x->n; i++) {
+      mv p = MORI_FIELDS(a)[i], q = MORI_FIELDS(b)[i];
+      if (mori_holds_double(doubles, i) ? mori_bits_double(p) != mori_bits_double(q)
+                                        : !mori_equal(p, q))
+        return false;
+    }
     return true;
+  }
   case MK_STRING:
   case MK_BYTES:
     return mori_text_len(a) == mori_text_len(b) &&

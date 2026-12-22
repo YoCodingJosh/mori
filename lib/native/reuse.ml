@@ -83,11 +83,12 @@ let fuse ctx taken (steps : step array) =
         if Vars.mem x.id taken then Hashtbl.add resets i [];
         count x
     | Inc x -> count x
-    | Let (f, Proj { target; index; borrow = false }) when index < 64 && counted ctx f -> (
+    | Let (f, Proj ({ target; index; borrow = false; _ } as p)) when index < 64 && counted ctx f
+      -> (
         let j = next_use target in
         match Hashtbl.find_opt resets j with
         | Some reads when next_use f > j && not (List.mem_assoc index reads) ->
-            steps.(i) <- Let (f, Proj { target; index; borrow = true });
+            steps.(i) <- Let (f, Proj { p with borrow = true });
             Hashtbl.replace resets j ((index, f) :: reads)
         | Some _ | None -> ())
     | Let (_, e) ->

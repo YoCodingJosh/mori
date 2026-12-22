@@ -329,7 +329,7 @@ and reference (ctx : L.t) span ~evidence ?ty (d : Def.t) =
       match (L.actor_field ctx d, ctx.self) with
       | Some index, Some self ->
           let ty = Option.value ty ~default:Ty.Error in
-          mk span (Ir.Field { target = L.var span self; index; name = d.name; ty })
+          mk span (Ir.Field { target = L.var span self; index; name = d.name; ty; float = false })
       | Some _, None -> Ice.fail "Lexpr.reference: an actor's field outside its state"
       | None, _ -> L.var span (L.local ctx d))
   | Fn _ -> fn_value ctx span ~evidence ?fn_type:ty d
@@ -387,7 +387,8 @@ and read_field (ctx : L.t) span t target (field : name) =
       L.prim span "Match.capture" [ target; L.string span field.text ]
   | Con (d, _) ->
       let index = L.field_index ctx.st d field.text and ty = field_type ctx t field in
-      mk span (Ir.Field { target; index; name = field.text; ty })
+      let float = L.float_field ctx.st d index in
+      mk span (Ir.Field { target; index; name = field.text; ty; float })
   | Tuple _ | Fn _ | Var _ | Param _ | Error ->
       Ice.fail "Lexpr.read_field: `.%s` on a value that is not a record" field.text
 
@@ -406,28 +407,25 @@ and record ctx (e : expr) base (fields : field_init list) =
   | Some b ->
       List.fold_left
         (fun target (f : field_init) ->
-          mk span
-            (Ir.Update
-               {
-                 target;
-                 index = L.field_index ctx.st d f.field.text;
-                 name = f.field.text;
-                 value = value f;
-               }))
+          let index = L.field_index ctx.st d f.field.text in
+          let float = L.float_field ctx.st d index in
+          mk span (Ir.Update { target; index; name = f.field.text; value = value f; float }))
         (expr ctx b) fields
   | None ->
       let written = List.map (fun (f : field_init) -> (f.field.text, value f)) fields in
       let rec bind_all acc = function
         | [] ->
+            let declared = L.record_fields ctx.st d in
             let in_order =
               List.map
                 (fun ((f : Def.t), _) ->
                   match List.assoc_opt f.name acc with
                   | Some v -> v
                   | None -> Ice.fail "Lexpr.record: `%s` is missing `%s`" d.name f.name)
-                (L.record_fields ctx.st d)
+                declared
             in
-            mk span (Ir.Record { type_name = d.name; fields = in_order })
+            let floats = L.float_positions ctx.st declared in
+            mk span (Ir.Record { type_name = d.name; fields = in_order; floats })
         | (name, v) :: rest ->
             L.share ctx span name Ty.Error v (fun v -> bind_all ((name, v) :: acc) rest)
       in
@@ -1145,9 +1143,16 @@ and access ctx (path : path) (k : read:Ir.expr -> write:(Ir.expr -> Ir.expr) -> 
             match part with
             | At_field { index; name } ->
                 let ty = field_type ctx t { text = name; span } in
+                (* An actor's state has no declared type, and holds its Floats as values. *)
+                let float =
+                  match Ty.repr t with
+                  | Con (d, _) -> L.float_field ctx.st d index
+                  | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+                in
                 go
-                  (mk span (Ir.Field { target = holder; index; name; ty }))
-                  (fun value -> write (mk span (Ir.Update { target = holder; index; name; value })))
+                  (mk span (Ir.Field { target = holder; index; name; ty; float }))
+                  (fun value ->
+                    write (mk span (Ir.Update { target = holder; index; name; value; float })))
                   rest
             | At_key key ->
                 go

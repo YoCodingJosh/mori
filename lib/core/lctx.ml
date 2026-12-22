@@ -264,6 +264,18 @@ let record_fields st (d : Def.t) =
   | Variants _ | Opaque _ | Built_in | Other ->
       Ice.fail "Lctx.record_fields: `%s` is not a record" d.name
 
+(** The positions of [fields] declared `Float`, for [Ir.Record]. *)
+let float_positions st (fields : (Def.t * Ty.t) list) =
+  let is_float t =
+    match Ty.repr t with
+    | Con (d, []) -> Mori_types.Known.is d st.env.known.float
+    | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+  in
+  List.concat (List.mapi (fun i (_, t) -> if is_float t then [ i ] else []) fields)
+
+(** Whether [d]'s field at [index] is declared `Float`. *)
+let float_field st (d : Def.t) index = List.mem index (float_positions st (record_fields st d))
+
 let field_index st (d : Def.t) name =
   let rec find i = function
     | [] -> Ice.fail "Lctx.field_index: `%s` has no field `%s`" d.name name

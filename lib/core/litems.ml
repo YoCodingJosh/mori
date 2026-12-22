@@ -265,7 +265,7 @@ let actor_init (st : L.state) m (code : L.actor_code) ~built_in =
                   L.var name.span (L.local ctx (Lexpr.def_of ctx name.span)))
                 fields
             in
-            mk span (Ir.Record { type_name = "State"; fields = values })
+            mk span (Ir.Record { type_name = "State"; fields = values; floats = [] })
         | ((name : name), init) :: rest ->
             let value = Lexpr.expr ctx init in
             let d = Lexpr.def_of ctx name.span in

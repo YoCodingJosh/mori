@@ -214,8 +214,8 @@ The first rows order NaNs, whose sign the processor picks, so they are only comp
   Some(7.0) 1.3100000000000003 7.999999999999999
   $ diff run.txt built.txt
 
-A Float that is only moved stays the block it was, as `swap`'s fields do, and one that is
-computed with is a double, marked `:float`.
+A record's Float is a double in its field (D0127), so `swap` moves doubles, as `area`
+computes with them. Each is marked `:float`.
 
   $ cat > rep.mori <<'MORI'
   > type P = { x: Float, y: Float }
@@ -225,9 +225,9 @@ computed with is a double, marked `:float`.
   > MORI
   $ mori dump native rep.mori | grep -A 9 -E 'swap|area'
   f1 swap(p/0):
-    let field/1 = borrow p/0.1
-    let field/2 = borrow p/0.0
-    let token/15 = (reset p/0 field/1 field/2)
+    let field/1:float = p/0.1
+    let field/2:float = p/0.0
+    let token/15 = (reset p/0)
     let made/3 = (reuse token/15 record field/1 field/2)
     return made/3
   
@@ -335,3 +335,77 @@ A loop over such lists reads and writes the doubles themselves, with one check b
   [3.0, 3.0, 5.0, 9.0]
   $ mori build --emit-c smooth.mori | grep -c -E 'aux == MORI_DOUBLES|mori_double_at|= mori_double_bits'
   6
+
+A record keeps the Floats among its first 16 fields as doubles (D0127), and a field declared
+with a type parameter as a value, whatever the parameter stands for. Comparing, hashing,
+decoding, sending and changing records, and a compile-time constant that is one, find the
+Floats that `mori run` does.
+
+  $ cat > records.mori <<'MORI'
+  > import std/json
+  > 
+  > opaque type Meters = Float derive(Eq, Show)
+  > type P = { x: Float, name: String, y: Float } derive(Eq, Show, Json, Ord)
+  > type Pair[T] = { a: T, b: Float, c: T } derive(Eq, Show)
+  > type Line = { from: P, to: P, width: Float, marks: List[Float], long: Meters } derive(Eq, Show)
+  > type Wide = { f0: Float, f1: Float, f2: Float, f3: Float, f4: Float, f5: Float, f6: Float, f7: Float, f8: Float, f9: Float, f10: Float, f11: Float, f12: Float, f13: Float, f14: Float, f15: Float, f16: Float, f17: Float, f18: Float, f19: Float, name: String } derive(Eq, Show, Json)
+  > 
+  > fn wide(_ x: Float) -> Wide { Wide { f0: x + 0.0, f1: x + 1.0, f2: x + 2.0, f3: x + 3.0, f4: x + 4.0, f5: x + 5.0, f6: x + 6.0, f7: x + 7.0, f8: x + 8.0, f9: x + 9.0, f10: x + 10.0, f11: x + 11.0, f12: x + 12.0, f13: x + 13.0, f14: x + 14.0, f15: x + 15.0, f16: x + 16.0, f17: x + 17.0, f18: x + 18.0, f19: x + 19.0, name: "w" } }
+  > fn swap(_ p: P) -> P { P { x: p.y, name: p.name, y: p.x } }
+  > fn flip[T](_ p: Pair[T]) -> Pair[T] { Pair { a: p.c, b: -p.b, c: p.a } }
+  > fn kept(_ x: Float, _ n: Int) -> P { if n == 0 { P { x: x, name: "k", y: x } } else { kept(x, n - 1) } }
+  > comptime fn origin() -> P { P { x: 0.5, name: "o", y: -0.0 } }
+  > const start: P = origin()
+  > 
+  > let p = P { x: 1.5, name: "p", y: 2.5 }
+  > let q = { ..p, x: p.x + p.y }
+  > print("#{p} #{q} #{swap(p)} #{swap(swap(p)) == p} #{p == q} #{p < q} #{q < p}")
+  > print("#{kept(9.25, 3)} #{start} #{swap(start)}")
+  > print("#{flip(Pair { a: 1.0, b: 2.0, c: 3.0 })} #{flip(Pair { a: "l", b: 2.0, c: "r" })}")
+  > let line = Line { from: p, to: q, width: 0.25, marks: [1.0, 2.0], long: Meters(7.5) }
+  > var moved = line
+  > moved.from.x = 100.0
+  > moved.to.y += 1.0
+  > moved.width *= 2.0
+  > moved.long = Meters(8.5)
+  > print("#{line}")
+  > print("#{moved} #{moved == line}")
+  > let w = wide(0.5)
+  > let v = { ..w, f3: 33.0, f15: 15.15, f16: 16.16, f19: 19.19 }
+  > print("#{w}")
+  > print("#{v} #{v == w} #{v.f15 + v.f16}")
+  > print("#{json.encode(p)} #{json.decode[P](json.encode(q))} #{json.decode[Wide](json.encode(v)) == Ok(v)}")
+  > print("#{json.decode[P]("{\"x\":1.5,\"name\":2,\"y\":2.5}")}")
+  > let zero = P { x: 0.0, name: "z", y: 1.0 }
+  > let m = %{ zero => "zero", p => "p" }
+  > print("#{m.get({ ..zero, x: -0.0 })} #{m.get(p)} #{m.get(q)}")
+  > var ps = (0..<5).map { i -> P { x: (7 * i % 5).to_float(), name: "n#{i}", y: 0.5 } }
+  > ps[2].x = 9.0
+  > for i in 0..<4 { ps[i] = { ..ps[i + 1], y: ps[i].x } }
+  > print("#{ps} #{ps.sorted_by { it.x }.map { it.name }} #{ps.max()} #{ps.map { it.y }.sum()}")
+  > 
+  > actor Track {
+  >   state last: P = P { x: 0.0, name: "none", y: 0.0 }
+  >   state far: Float = 0.0
+  > 
+  >   on move(_ to: P) -> P {
+  >     let old = last
+  >     last = to
+  >     last.x += 1.0
+  >     far += to.x
+  >     old
+  >   }
+  > 
+  >   on seen() -> (P, Float) { (last, far) }
+  > }
+  > let track = spawn Track()
+  > print("#{track.move(p)} #{track.move(q)} #{track.seen()} #{p}")
+  > MORI
+  $ mori run records.mori > run.txt
+  $ mori build --check-leaks records.mori
+  $ ./records > built.txt
+  $ diff run.txt built.txt
+  $ head -3 built.txt
+  P { x: 1.5, name: "p", y: 2.5 } P { x: 4.0, name: "p", y: 2.5 } P { x: 2.5, name: "p", y: 1.5 } true false true false
+  P { x: 9.25, name: "k", y: 9.25 } P { x: 0.5, name: "o", y: -0.0 } P { x: -0.0, name: "o", y: 0.5 }
+  Pair { a: 3.0, b: -2.0, c: 1.0 } Pair { a: "r", b: -2.0, c: "l" }

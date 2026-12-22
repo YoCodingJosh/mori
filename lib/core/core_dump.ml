@@ -54,10 +54,12 @@ let rec expr ~here (e : expr) =
   | Seq (a, b) -> tagged "seq" [ expr a; expr b ]
   | If { cond; then_; else_ } -> tagged "if" [ expr cond; expr then_; expr else_ ]
   | Construct { con; args } -> S.List (atom con.con_name :: List.map expr args)
-  | Record { type_name; fields } -> tagged "record" (atom type_name :: List.map expr fields)
+  | Record { type_name; fields; floats = _ } ->
+      tagged "record" (atom type_name :: List.map expr fields)
   | Tuple es -> tagged "tuple" (List.map expr es)
-  | Field { target; name; index = _; ty = _ } -> tagged ("." ^ name) [ expr target ]
-  | Update { target; name; value; index = _ } -> tagged ("with." ^ name) [ expr target; expr value ]
+  | Field { target; name; index = _; ty = _; float = _ } -> tagged ("." ^ name) [ expr target ]
+  | Update { target; name; value; index = _; float = _ } ->
+      tagged ("with." ^ name) [ expr target; expr value ]
   | Proj { target; index } -> tagged (Printf.sprintf ".%d" index) [ expr target ]
   | Switch { scrutinee; cases; default } ->
       tagged "switch"

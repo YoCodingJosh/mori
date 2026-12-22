@@ -34,7 +34,7 @@ typedef uint64_t mv;
 
 enum mori_kind {
   MK_CON = 1,   /* a constructor's fields; `tag` is its place in its type */
-  MK_RECORD,    /* a record's fields, in declaration order */
+  MK_RECORD,    /* a record's fields, in declaration order; `tag` says which hold doubles */
   MK_TUPLE,     /* a tuple's elements */
   MK_LIST,      /* a list's elements; `cap` is how many fit before it must grow, and `aux`
                    is MORI_FLAT when it is known that no element is a block, or MORI_DOUBLES
@@ -71,6 +71,30 @@ typedef struct mori_block {
 #define MORI_BLOCK(v) ((mori_block *)(uintptr_t)(v))
 #define MORI_FIELDS(v) ((mv *)(MORI_BLOCK(v) + 1))
 #define MORI_VALUE(p) ((mv)(uintptr_t)(p))
+
+/* A double kept in a value's place. */
+static inline mv mori_double_bits(double d) {
+  mv bits;
+  memcpy(&bits, &d, sizeof bits);
+  return bits;
+}
+static inline double mori_bits_double(mv bits) {
+  double d;
+  memcpy(&d, &bits, sizeof d);
+  return d;
+}
+
+/* A record's field declared `Float` holds the Float's double (D0127). The record's `tag` has
+   a bit for each such field, among the first 16, so that what walks a block's values without
+   knowing its type can leave them out. Core's types tell compiled code which they are. */
+#define MORI_DOUBLE_FIELDS 16
+static inline uint32_t mori_double_fields(const mori_block *b) {
+  return b->kind == MK_RECORD ? b->tag : 0;
+}
+/* Whether bit [i] of [fields], from mori_double_fields, is set. */
+static inline bool mori_holds_double(uint32_t fields, uint32_t i) {
+  return i < MORI_DOUBLE_FIELDS && ((fields >> i) & 1);
+}
 
 typedef struct { mori_block h; size_t len; char data[]; } mori_string;
 typedef struct { mori_block h; double d; } mori_float;
@@ -347,6 +371,7 @@ mv mori_update(mv target, uint32_t index, mv value);
 
 static inline void mori_drop_fields_except(mv x, uint64_t read) {
   uint32_t n = MORI_BLOCK(x)->n;
+  read |= mori_double_fields(MORI_BLOCK(x));
   for (uint32_t i = 0; i < n; i++)
     if (i >= 64 || !((read >> i) & 1)) mori_drop(MORI_FIELDS(x)[i]);
 }
@@ -660,6 +685,26 @@ static inline mv mori_update_float(mv target, uint32_t index, double d) {
   return target;
 }
 
+/* Field [index] of a record, which holds a double. A build that checks for leaks also checks
+   that the record was made with one there. */
+static inline double mori_double_field(mv record, uint32_t index) {
+#ifdef MORI_CHECK_LEAKS
+  if (!mori_holds_double(mori_double_fields(MORI_BLOCK(record)), index))
+    mori_crash(NULL, "internal error: field %u holds no double", index);
+#endif
+  return mori_bits_double(MORI_FIELDS(record)[index]);
+}
+mv mori_update_double_slow(mv target, uint32_t index, double d);
+/* mori_update of such a field. Consumes `target`. */
+static inline mv mori_update_double(mv target, uint32_t index, double d) {
+#ifdef MORI_CHECK_LEAKS
+  (void)mori_double_field(target, index);
+#endif
+  if (MORI_UNLIKELY(!mori_unique(target))) return mori_update_double_slow(target, index, d);
+  MORI_FIELDS(target)[index] = mori_double_bits(d);
+  return target;
+}
+
 /* {1 Lists, ranges and loops} */
 
 static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
@@ -677,17 +722,6 @@ static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
    holds no block, so copying and freeing it is as for a flat one. */
 #define MORI_DOUBLES 2
 static inline bool mori_doubles(mv xs) { return MORI_BLOCK(xs)->aux == MORI_DOUBLES; }
-/* A double kept in a value's place. */
-static inline mv mori_double_bits(double d) {
-  mv bits;
-  memcpy(&bits, &d, sizeof bits);
-  return bits;
-}
-static inline double mori_bits_double(mv bits) {
-  double d;
-  memcpy(&d, &bits, sizeof d);
-  return d;
-}
 /* Element [k] of a list of doubles. */
 static inline double mori_double_at(mv xs, int64_t k) { return mori_bits_double(MORI_FIELDS(xs)[k]); }
 /* Element [k] of a list of Floats, however it holds them. */

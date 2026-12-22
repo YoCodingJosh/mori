@@ -493,6 +493,7 @@ let entries : entry list =
                           V.Handle Vars;
                           V.of_list (List.map str rt.Rt.args);
                         |];
+                      floats = [];
                     }));
       pure "main.failed"
         (A1

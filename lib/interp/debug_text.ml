@@ -46,7 +46,7 @@ let rec value (v : V.t) =
   | Instant ns -> Printf.sprintf "Instant(%Ld)" ns
   | Con { name; args = [||]; _ } -> name
   | Con { name; args; _ } -> name ^ "(" ^ list (Array.to_list args) ^ ")"
-  | Record { type_name; fields } -> type_name ^ "(" ^ list (Array.to_list fields) ^ ")"
+  | Record { type_name; fields; floats = _ } -> type_name ^ "(" ^ list (Array.to_list fields) ^ ")"
   | Tuple vs -> "(" ^ list (Array.to_list vs) ^ ")"
   | List vs -> "[" ^ list (Pvec.to_list vs) ^ "]"
   | Map m ->

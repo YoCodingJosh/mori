@@ -67,11 +67,15 @@ and expr_kind =
   | Seq of expr * expr
   | If of { cond : expr; then_ : expr; else_ : expr }
   | Construct of { con : con; args : expr list }
-  | Record of { type_name : string; fields : expr list }  (** in declaration order *)
+  | Record of { type_name : string; fields : expr list; floats : int list }
+      (** [fields] in declaration order. [floats] are the positions of those declared `Float`, which
+          a backend may lay out apart (D0127): a field declared with a type parameter is not one,
+          whatever the parameter stands for. *)
   | Tuple of expr list
-  | Field of { target : expr; index : int; name : string; ty : Ty.t }
-      (** a record's field; [ty] is its type, or [Error] where lowering does not know it *)
-  | Update of { target : expr; index : int; name : string; value : expr }
+  | Field of { target : expr; index : int; name : string; ty : Ty.t; float : bool }
+      (** a record's field; [ty] is its type, or [Error] where lowering does not know it, and
+          [float] whether its position is in the record's [floats] *)
+  | Update of { target : expr; index : int; name : string; value : expr; float : bool }
       (** a copy of a record with one field changed *)
   | Proj of { target : expr; index : int }  (** a tuple's element or a constructor's argument *)
   | Switch of { scrutinee : expr; cases : (test * expr) list; default : expr option }

@@ -71,7 +71,8 @@ static bool crosses_as_is(const mori_block *b) {
   return false;
 }
 
-/* The values inside `b` that go with it, if any may be blocks. */
+/* The values inside `b` that go with it, if any may be blocks. The last is a value; before
+   it, a record may hold doubles (mori_double_fields). */
 static bool values_of(mori_block *b, mv **values, uint32_t *n) {
   switch ((enum mori_kind)b->kind) {
   case MK_LIST:
@@ -79,8 +80,12 @@ static bool values_of(mori_block *b, mv **values, uint32_t *n) {
     *values = (mv *)(b + 1);
     *n = b->n;
     break;
-  case MK_CON:
   case MK_RECORD:
+    *values = (mv *)(b + 1);
+    *n = b->n;
+    while (*n > 0 && mori_holds_double(b->tag, *n - 1)) *n -= 1;
+    break;
+  case MK_CON:
   case MK_TUPLE:
   case MK_HANDLE:
     *values = (mv *)(b + 1);
@@ -195,7 +200,9 @@ static void copy_into(mv *slot, mv v, uint32_t to, bool share) {
     uint32_t n;
     if (!values_of(b, &from, &n)) return;
     values_of(c, &into, &n);
-    for (uint32_t i = 0; i + 1 < n; i++) copy_into(&into[i], from[i], to, share);
+    uint32_t doubles = mori_double_fields(b);
+    for (uint32_t i = 0; i + 1 < n; i++)
+      if (!mori_holds_double(doubles, i)) copy_into(&into[i], from[i], to, share);
     slot = &into[n - 1];
     v = from[n - 1];
   }
@@ -216,7 +223,9 @@ static void move_into(mv *slot, uint32_t to) {
     mv *values;
     uint32_t n;
     if (!values_of(b, &values, &n)) return;
-    for (uint32_t i = 0; i + 1 < n; i++) move_into(&values[i], to);
+    uint32_t doubles = mori_double_fields(b);
+    for (uint32_t i = 0; i + 1 < n; i++)
+      if (!mori_holds_double(doubles, i)) move_into(&values[i], to);
     slot = &values[n - 1];
   }
 }
@@ -252,8 +261,9 @@ void mori_freeze(mv v) {
       pending = realloc(pending, cap * sizeof *pending);
       if (pending == NULL) mori_crash(NULL, "out of memory");
     }
-    memcpy(pending + len, values, n * sizeof *values);
-    len += n;
+    uint32_t doubles = mori_double_fields(b);
+    for (uint32_t i = 0; i < n; i++)
+      if (!mori_holds_double(doubles, i)) pending[len++] = values[i];
   }
   free(pending);
 }

@@ -256,8 +256,8 @@ let entries : entry list =
                   match fields with
                   | V.Tuple fs ->
                       List.init
-                        (Array.length fs / 2)
-                        (fun i -> (V.to_string fs.(2 * i), fs.((2 * i) + 1)))
+                        (Array.length fs / 3)
+                        (fun i -> (V.to_string fs.(3 * i), fs.((3 * i) + 2)))
                   | v -> V.wrong "a tuple of fields" v
                 in
                 let rec go acc = function

@@ -399,10 +399,13 @@ mv mori_p_json_record(mv v, mv fields, mv make) {
   (void)make;
   if (MORI_BLOCK(v)->tag != J_OBJECT) return mori_json_expected("an object", v);
   mv map = MORI_FIELDS(v)[0];
-  uint32_t n = MORI_BLOCK(fields)->n / 2;
-  mv record = mori_make(MK_RECORD, 0, n);
+  /* For each field its name, whether it is declared `Float`, and its converter. */
+  uint32_t n = MORI_BLOCK(fields)->n / 3, doubles = 0;
+  for (uint32_t i = 0; i < n && i < MORI_DOUBLE_FIELDS; i++)
+    if (MORI_FIELDS(fields)[3 * i + 1] == MORI_TRUE) doubles |= 1u << i;
+  mv record = mori_make(MK_RECORD, (uint16_t)doubles, n);
   for (uint32_t i = 0; i < n; i++) {
-    mv name = MORI_FIELDS(fields)[2 * i], convert = MORI_FIELDS(fields)[2 * i + 1];
+    mv name = MORI_FIELDS(fields)[3 * i], convert = MORI_FIELDS(fields)[3 * i + 2];
     mv field = mori_map_find(map, name);
     mv result = field ? mori_apply1(convert, mori_shared(field))
                       : mori_json_error(mori_string_new("missing", 7));
@@ -411,7 +414,10 @@ mv mori_p_json_record(mv v, mv fields, mv make) {
       mori_drop(record);
       return inside(name, result);
     }
-    MORI_FIELDS(record)[i] = take_ok(result);
+    mv value = take_ok(result);
+    MORI_FIELDS(record)[i] = mori_holds_double(doubles, i)
+                                 ? mori_double_bits(mori_unbox_float_owned(value))
+                                 : value;
   }
   return mori_ok(record);
 }

@@ -12,8 +12,8 @@ open Prim
 module V = Value
 module Sigils = Mori_types.Sigils
 
-let error type_name message = V.Record { type_name; fields = [| V.Str message |] }
-let one_text type_name text = V.Record { type_name; fields = [| V.Str text |] }
+let error type_name message = V.Record { type_name; fields = [| V.Str message |]; floats = [] }
+let one_text type_name text = V.Record { type_name; fields = [| V.Str text |]; floats = [] }
 let url text = match Sigils.url text with Ok () -> Ok (one_text "Url" text) | Error m -> Error m
 
 let date text =
@@ -26,6 +26,7 @@ let date text =
                {
                  type_name = "Date";
                  fields = Array.map (fun s -> V.Int (int_of_string s)) [| y; m; d |];
+                 floats = [];
                })
       | _ -> Mori_diag.Ice.fail "Prims_sigils.date: an accepted date has three parts")
   | Error m -> Error m
@@ -53,14 +54,15 @@ let version text =
            {
              type_name = "Version";
              fields = [| V.int64 major; V.int64 minor; V.int64 patch; pre; V.Str text |];
+             floats = [];
            })
 
 let text_of = function
-  | V.Record { type_name = "Url" | "UrlError" | "VersionError" | "DateError"; fields = [| Str s |] }
-    ->
+  | V.Record
+      { type_name = "Url" | "UrlError" | "VersionError" | "DateError"; fields = [| Str s |]; _ } ->
       s
-  | V.Record { type_name = "Version"; fields = [| _; _; _; _; Str s |] } -> s
-  | V.Record { type_name = "Date"; fields = [| Int y; Int m; Int d |] } ->
+  | V.Record { type_name = "Version"; fields = [| _; _; _; _; Str s |]; _ } -> s
+  | V.Record { type_name = "Date"; fields = [| Int y; Int m; Int d |]; _ } ->
       Printf.sprintf "%04d-%02d-%02d" y m d
   | v -> V.wrong "a Url, Version or Date" v
 

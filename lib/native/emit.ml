@@ -639,19 +639,31 @@ let precondition ctx (p : Bounds.plan) =
 
 (** {1 Expressions} *)
 
+(* A record's tag: a bit for each field that holds a double (D0127). *)
+let record_tag doubles = List.fold_left (fun tag i -> tag lor (1 lsl i)) 0 doubles
+
 let kind_and_tag (shape : Nir.shape) =
-  match shape with Con t -> ("MK_CON", t) | Record -> ("MK_RECORD", 0) | Tuple -> ("MK_TUPLE", 0)
+  match shape with
+  | Con t -> ("MK_CON", t)
+  | Record doubles -> ("MK_RECORD", record_tag doubles)
+  | Tuple -> ("MK_TUPLE", 0)
 
 (* [x]'s variable for code that fills a block in place, which only a Mori value can be. *)
 let block_var ctx x =
   if is_plain ctx x then Ice.fail "Emit.expr: a block bound to the number `%s`" (var x) else var x
 
 let expr ctx (f : Nir.fn) x (e : Nir.expr) =
-  let fields first vs =
+  let fields ?(doubles = []) first vs =
     List.iteri
-      (fun i v -> pr ctx "  MORI_FIELDS(%s)[%d] = %s;\n" (var x) (first + i) (boxed ctx v))
+      (fun i v ->
+        let value =
+          if List.mem i doubles then Printf.sprintf "mori_double_bits(%s)" (passed ctx Float v)
+          else boxed ctx v
+        in
+        pr ctx "  MORI_FIELDS(%s)[%d] = %s;\n" (var x) (first + i) value)
       vs
   in
+  let doubles : Nir.shape -> int list = function Record ds -> ds | Con _ | Tuple -> [] in
   match e with
   | Lit (Int n) when is_int ctx x -> assign ctx x (I64 (int64_decimal n))
   | Lit (Float f) when is_float ctx x ->
@@ -665,7 +677,7 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   | Make { shape; args = vs } ->
       let kind, tag = kind_and_tag shape in
       pr ctx "  %s = mori_make(%s, %d, %d);\n" (block_var ctx x) kind tag (List.length vs);
-      fields 0 vs
+      fields ~doubles:(doubles shape) 0 vs
   | Reset { target; read } ->
       (* The fields [read] names were read without a count (Reuse): a block nothing else
          holds hands them over, and a shared one counts them now. *)
@@ -680,16 +692,23 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       let kind, tag = kind_and_tag shape in
       pr ctx "  %s = mori_reuse(%s, %s, %d, %d);\n" (block_var ctx x) (var token) kind tag
         (List.length vs);
-      fields 0 vs
-  | Proj { target; index; borrow } ->
+      fields ~doubles:(doubles shape) 0 vs
+  | Proj { target; index; double = true; borrow = _ } ->
+      assign ctx x (F64 (Printf.sprintf "mori_double_field(%s, %d)" (var target) index))
+  | Proj { target; index; double = false; borrow } ->
       let field = Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index in
       (* A number read out is copied, so it needs no reference of its own. *)
       if borrow || is_plain ctx x then assign ctx x (Borrowed field)
       else assign ctx x (Owned (Printf.sprintf "mori_shared(%s)" field))
-  | Update { target; index; value } when is_float ctx value ->
+  | Update { target; index; double = true; value } ->
+      assign ctx x
+        (Owned
+           (Printf.sprintf "mori_update_double(%s, %d, %s)" (var target) index
+              (passed ctx Float value)))
+  | Update { target; index; double = false; value } when is_float ctx value ->
       assign ctx x
         (Owned (Printf.sprintf "mori_update_float(%s, %d, %s)" (var target) index (var value)))
-  | Update { target; index; value } ->
+  | Update { target; index; double = false; value } ->
       assign ctx x
         (Owned (Printf.sprintf "mori_update(%s, %d, %s)" (var target) index (boxed ctx value)))
   | Call { fn; args = vs; _ } ->
@@ -1001,22 +1020,28 @@ let of_c (t : Mori_core.Ir.c_type) r =
   | C_fn _ -> Ice.fail "Emit.of_c: C gives no function"
 
 (* C struct [s]'s declaration, and what converts a record to it and back (D0118). A record's
-   fields are in declaration order, as the struct's are. Converting to C borrows the record;
+   fields are in declaration order, as the struct's are, and one that is a C double holds it
+   as it is. Converting to C borrows the record;
    converting back makes a new one. *)
 let c_struct b (s : Mori_core.Ir.c_struct) =
   let name = Mori_core.C_abi.struct_type s in
   Buffer.add_string b (Mori_core.C_abi.struct_declaration s);
   Printf.bprintf b "static %s %s_to_c(mv v) {\n  %s s;\n" name name name;
+  let doubles = List.filter (Nir.holds_double ~float:true) (Mori_core.C_abi.float_positions s) in
   List.iteri
     (fun i (_, t) ->
-      Printf.bprintf b "  s.f%d = %s;\n" i (to_c t (Printf.sprintf "MORI_FIELDS(v)[%d]" i)))
+      Printf.bprintf b "  s.f%d = %s;\n" i
+        (if List.mem i doubles then Printf.sprintf "mori_double_field(v, %d)" i
+         else to_c t (Printf.sprintf "MORI_FIELDS(v)[%d]" i)))
     s.fields;
   Printf.bprintf b "  return s;\n}\n";
-  Printf.bprintf b "static mv %s_of_c(%s s) {\n  mv v = mori_make(MK_RECORD, 0, %d);\n" name name
-    (List.length s.fields);
+  Printf.bprintf b "static mv %s_of_c(%s s) {\n  mv v = mori_make(MK_RECORD, %d, %d);\n" name name
+    (record_tag doubles) (List.length s.fields);
   List.iteri
     (fun i (_, t) ->
-      Printf.bprintf b "  MORI_FIELDS(v)[%d] = %s;\n" i (of_c t (Printf.sprintf "s.f%d" i)))
+      let field = Printf.sprintf "s.f%d" i in
+      Printf.bprintf b "  MORI_FIELDS(v)[%d] = %s;\n" i
+        (if List.mem i doubles then Printf.sprintf "mori_double_bits(%s)" field else of_c t field))
     s.fields;
   Printf.bprintf b "  return v;\n}\n"
 

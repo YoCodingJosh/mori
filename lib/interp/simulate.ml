@@ -23,7 +23,7 @@ let replay_note (rt : Rt.t) ~run ~total seed =
 (* Runs [body] once, with [seed], and gives the crash that ended it, if one did. *)
 let run_once (rt : Rt.t) body seed =
   let mode = Proc.Simulated { choices = Splitmix.make seed; now = 0L } in
-  let sim = V.Record { type_name = "Sim"; fields = [| V.Handle Clock |] } in
+  let sim = V.Record { type_name = "Sim"; fields = [| V.Handle Clock |]; floats = [] } in
   match Sched.run_main rt mode (fun () -> Rt.call rt body [| sim |]) with
   | Ok _, _ -> None
   | Error (V.Crash { message; at; inner }, _), s ->

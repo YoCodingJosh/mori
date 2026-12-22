@@ -26,7 +26,7 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
   | Bytes s -> prim "Bytes.raw" [ lit (String s) ]
   | Con { tag; name; args } ->
       mk (Construct { con = { con_name = name; tag; type_name = "" }; args = all args })
-  | Record { type_name; fields } -> mk (Record { type_name; fields = all fields })
+  | Record { type_name; fields; floats } -> mk (Record { type_name; fields = all fields; floats })
   | Tuple vs -> mk (Tuple (all vs))
   | List vs -> prim "List.of" (all (Pvec.to_array vs))
   | Map m ->
