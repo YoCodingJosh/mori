@@ -10,7 +10,10 @@
    When the fields are read right before the drop, they are read without a count: a value
    nothing else holds hands its fields over, and only a shared one counts them. Taking apart
    a list that nothing shares then costs no counting, and freeing a cell does not ask what
-   kind of block it is. *)
+   kind of block it is.
+
+   A block built to be stored over a list's element, as in `items[i] = Item { ... }`, takes the
+   memory of the element it replaces, which the store would drop (D0134). *)
 
 module Vars = Nir.Vars
 
@@ -141,9 +144,39 @@ let rec body ctx ~taken (b : Nir.body) : Nir.body =
   done;
   !rebuilt
 
+(* [b] with each block built right before it is stored in a list made in the memory of the
+   element there. By then everything the new block needs from the old one has been read out. *)
+let rec over_element ctx (b : Nir.body) : Nir.body =
+  let recur = over_element ctx in
+  match b with
+  | Let
+      ( x,
+        Make { shape; args = _ :: _ as args },
+        (Let (_, Prim { prim = { name = "List.set"; _ }; args = [ xs; i; stored ]; _ }, _) as rest)
+      )
+    when stored.id = x.id ->
+      let token = fresh ctx "room" in
+      let room = Nir.Prim { prim = Prim_table.take_room; args = [ xs; i ]; site = None } in
+      Let (token, room, Let (x, Reuse { token; shape; args }, recur rest))
+  | Let (x, e, rest) -> Let (x, e, recur rest)
+  | Inc (x, rest) -> Inc (x, recur rest)
+  | Dec (x, rest) -> Dec (x, recur rest)
+  | Join j -> Join { j with handler = recur j.handler; body = recur j.body }
+  | If i -> If { i with then_ = recur i.then_; else_ = recur i.else_ }
+  | Switch s ->
+      Switch
+        {
+          s with
+          cases = List.map (fun (t, b) -> (t, recur b)) s.cases;
+          default = Option.map recur s.default;
+        }
+  | Jump _ | Return _ | Panic _ -> b
+
 let program (p : Nir.program) =
   let ctx = { next = p.next_var; reps = p.reps; borrows = Nir.borrows p } in
   let fns =
-    List.map (fun (f : Nir.fn) -> { f with body = body ctx ~taken:Vars.empty f.body }) p.fns
+    List.map
+      (fun (f : Nir.fn) -> { f with body = over_element ctx (body ctx ~taken:Vars.empty f.body) })
+      p.fns
   in
   { p with fns; next_var = ctx.next }

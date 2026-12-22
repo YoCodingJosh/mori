@@ -937,6 +937,19 @@ static inline void mori_list_put(mv xs, uint32_t k, mv x) {
   }
 }
 
+/* The memory of element [k] of [xs], for the block about to be stored there, or 0 unless the
+   list and the element are the program's alone (Reuse, D0134). What the element held is
+   dropped, and () stands in its place until the store. */
+static inline mv mori_list_take_room(mv xs, int64_t k) {
+  mori_block *b = MORI_BLOCK(xs);
+  if (MORI_UNLIKELY(b->aux != 0 || (uint64_t)k >= b->n || !mori_unique(xs))) return 0;
+  mv old = MORI_FIELDS(xs)[k];
+  if (!mori_is_ptr(old) || !mori_unique(old) || MORI_BLOCK(old)->kind > MK_TUPLE) return 0;
+  mori_drop_fields_except(old, 0);
+  MORI_FIELDS(xs)[k] = MORI_UNIT;
+  return old;
+}
+
 /* `xs` with `x` at its end, consuming both: in place when nothing else holds `xs`, which grows
    by doubling. */
 mv mori_list_push(mv xs, mv x);

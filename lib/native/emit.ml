@@ -622,6 +622,8 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       Some (Owned (sprintf "%s(%s, %s, %s)" read (var xs) (var i) (site ())))
   | "List.index (borrowed)", [ xs; i ] when is_int ctx i ->
       Some (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (var i) (site ())))
+  | "List.take_room", [ xs; i ] ->
+      Some (Owned (sprintf "mori_list_take_room(%s, %s)" (var xs) (as_int ctx i)))
   | "List.set", [ xs; i; v ] when is_float ctx v ->
       Some
         (Owned

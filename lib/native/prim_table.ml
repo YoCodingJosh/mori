@@ -390,6 +390,9 @@ let tick = prim "tick" "mori_tick"
     (Borrow). *)
 let index_borrowed = prim ~site:true "List.index (borrowed)" "mori_list_index_borrow"
 
+(** The memory of a list's element that the block made next is about to replace (Reuse, D0134). *)
+let take_room = prim "List.take_room" "mori_list_take_room"
+
 (** `min` and `max` of two Ints (Simplify), which need no dictionary: `Ord` has no methods, so the
     ordering is the built-in one. Emit writes them inline. *)
 let int_min = prim "min (Int)" "mori_imin"

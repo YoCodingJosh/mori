@@ -919,3 +919,110 @@ several places, and a list or record kept from before the change.
   [P { x: 2.0, n: 1, tags: ["a", "b"] }, P { x: 3.0, n: 0, tags: ["a", "b"] }, P { x: 2.5, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]
   [P { x: 0.5, n: 0, tags: ["a", "b"] }, P { x: 1.5, n: 1, tags: ["a", "b"] }, P { x: 5.0, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]
   [P { x: 0.5, n: 0, tags: ["a", "b"] }, P { x: 1.5, n: 1, tags: ["a", "b"] }, P { x: 2.5, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]
+
+A block built right before it is stored in a list takes the memory of the element it replaces
+(D0134), when nothing else holds the list or that element.
+
+  $ cat > elements.mori <<'MORI'
+  > const width: Int = 10
+  > const scale: Float = 0.5
+  > 
+  > type Item = { id: Int, name: String, weight: Float } derive(Show)
+  > 
+  > type Shape =
+  >   | Dot
+  >   | Circle(Int)
+  >   | Box(Int, Int, String)
+  >   derive(Show)
+  > 
+  > fn renamed(_ items: List[Item]) -> List[Item] {
+  >   var made = items
+  >   for i in 0..<made.length() {
+  >     let old = made[i]
+  >     made[i] = Item { id: old.id + width, name: "#{old.name}!", weight: old.weight * scale }
+  >   }
+  >   made
+  > }
+  > 
+  > actor Board {
+  >   state items: List[Item] = []
+  > 
+  >   on put(_ all: List[Item]) {
+  >     items = all
+  >   }
+  > 
+  >   on bump(_ at: Int) -> Item {
+  >     let old = items[at]
+  >     items[at] = Item { id: old.id * 2, name: "#{old.name}#{at}", weight: old.weight }
+  >     items[at]
+  >   }
+  > }
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let out = env.stdio
+  >   // The list is shared, then the program's alone, then one element is held elsewhere.
+  >   let first = (0..<4).map { i -> Item { id: i, name: "n#{i}", weight: i.to_float() } }
+  >   let second = renamed(first)
+  >   out.print("#{first} #{second}")
+  >   var mine = renamed(second)
+  >   let kept = mine[1]
+  >   for round in 0..<3 {
+  >     for i in 0..<mine.length() {
+  >       mine[i] = Item { id: round, name: "#{mine[i].name}#{mine[0].name}", weight: 1.5 }
+  >     }
+  >   }
+  >   out.print("#{kept} #{mine.length()} #{mine[1].name.length()} #{mine[3].id}")
+  > 
+  >   // Constructors with more fields, fewer and none, over each other.
+  >   var shapes = [Dot, Circle(1), Box(1, 2, "a"), Circle(4)]
+  >   for i in 0..<4 {
+  >     shapes[i] = Box(i, i * i, "#{shapes[i]}")
+  >   }
+  >   out.print("#{shapes}")
+  >   for i in 0..<4 {
+  >     shapes[i] = Circle(i)
+  >   }
+  >   shapes[2] = Dot
+  >   for i in 0..<4 {
+  >     shapes[i] = Box(i, 0, "b#{i}")
+  >   }
+  >   out.print("#{shapes}")
+  > 
+  >   // Tuples, and a list in a list.
+  >   var pairs = [("a", 1), ("b", 2)]
+  >   let (letter, _) = pairs[1]
+  >   pairs[0] = (letter, 3)
+  >   out.print("#{pairs}")
+  >   var grid = (0..<2).map { y -> (0..<2).map { x -> Item { id: x, name: "#{y}", weight: 0.0 } } }
+  >   for y in 0..<2 {
+  >     for x in 0..<2 {
+  >       grid[y][x] = Item { id: grid[y][x].id + y * width, name: grid[1][1].name, weight: scale }
+  >     }
+  >   }
+  >   out.print("#{grid}")
+  > 
+  >   let board = spawn Board()
+  >   send board.put(second)
+  >   out.print("#{board.bump(2)} #{board.bump(2)} #{second[2]}")
+  > 
+  >   mine[9] = Item { id: 0, name: "none", weight: 0.0 }
+  >   Ok(())
+  > }
+  > MORI
+  $ mori dump native elements.mori | grep -c take_room
+  5
+  $ mori run elements.mori > run.txt 2>&1
+  [101]
+  $ mori build --check-leaks elements.mori
+  $ ./elements > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt && cat run.txt
+  [Item { id: 0, name: "n0", weight: 0.0 }, Item { id: 1, name: "n1", weight: 1.0 }, Item { id: 2, name: "n2", weight: 2.0 }, Item { id: 3, name: "n3", weight: 3.0 }] [Item { id: 10, name: "n0!", weight: 0.0 }, Item { id: 11, name: "n1!", weight: 0.5 }, Item { id: 12, name: "n2!", weight: 1.0 }, Item { id: 13, name: "n3!", weight: 1.5 }]
+  Item { id: 21, name: "n1!!", weight: 0.25 } 4 60 2
+  [Box(0, 0, "Dot"), Box(1, 1, "Circle(1)"), Box(2, 4, "Box(1, 2, \"a\")"), Box(3, 9, "Circle(4)")]
+  [Box(0, 0, "b0"), Box(1, 0, "b1"), Box(2, 0, "b2"), Box(3, 0, "b3")]
+  [("b", 3), ("b", 2)]
+  [[Item { id: 0, name: "1", weight: 0.5 }, Item { id: 1, name: "1", weight: 0.5 }], [Item { id: 10, name: "1", weight: 0.5 }, Item { id: 11, name: "1", weight: 0.5 }]]
+  Item { id: 24, name: "n2!2", weight: 1.0 } Item { id: 48, name: "n2!22", weight: 1.0 } Item { id: 12, name: "n2!", weight: 1.0 }
+  crash: index 9 is out of bounds for a list of length 4
+    at elements.mori:82:3 in main(_:)
