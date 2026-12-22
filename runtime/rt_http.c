@@ -1037,11 +1037,13 @@ mv mori_p_http_get_timeout(mv client, mv url, mv timeout) {
 mv mori_p_http_post_json(mv client, mv url, mv map) {
   mori_buffer b = {0};
   add(&b, "{");
+  uint32_t cursor = 0;
   for (uint32_t i = 0; i < mori_map_length(map); i++) {
+    const mv *pair = mori_map_next(map, &cursor);
     if (i > 0) add(&b, ",");
-    mori_json_quote(&b, mori_map_key(map, i));
+    mori_json_quote(&b, pair[0]);
     add(&b, ":");
-    mori_json_quote(&b, mori_map_value(map, i));
+    mori_json_quote(&b, pair[1]);
   }
   add(&b, "}");
   mv r = fetch(client, "POST", url, JSON_TYPE, b.data, b.len, -1);

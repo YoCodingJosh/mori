@@ -458,8 +458,23 @@ and leave_loop env label =
   | Some l -> Nir.Jump { label = label l; args = current env l.carried }
   | None -> Ice.fail "Lower.conv: `break` or `continue` outside a loop"
 
+(* Expose both results to Forward. Nothing can observe or share the prepared
+   map between the ownership check and taking the entry out of it. *)
+and map_remove ctx env m key k =
+  let updated = fresh ctx "updated" in
+  let removed = fresh ctx "removed" in
+  let option = fresh ctx "option" in
+  let bind x prim args rest = Nir.Let (x, Prim { prim; args; site = None }, rest) in
+  bind updated Prim_table.map_prepare [ m; key ]
+  @@ bind removed Prim_table.map_take [ updated; key ]
+  @@ bind option Prim_table.map_option [ removed ]
+  @@ let_ ctx env "pair" (Make { shape = Tuple; args = [ updated; option ] }) k
+
 and primitive ctx env (e : Ir.expr) prim args k =
   match (prim, args) with
+  | "Map.remove(_:)", [ map; key ] ->
+      conv ctx env map
+        (K (fun env m -> conv ctx env key (K (fun env v -> map_remove ctx env m v k))))
   | "Regex.compile", [ { e = Lit (String pattern); _ }; { e = Lit (String flags); _ } ] ->
       (* A regex literal, compiled now (D0100). *)
       let_ ctx env "regex" (Lit (Regex { pattern; flags })) k

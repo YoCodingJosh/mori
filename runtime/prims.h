@@ -196,7 +196,16 @@ mv mori_p_map_get(mv m, mv k);
 mv mori_p_map_keys(mv m);
 mv mori_p_map_values(mv m);
 mv mori_p_map_entries(mv m);
-mv mori_p_map_remove(mv m, mv k);
+/* Lower emits prepare and take together. A shared map needs a copy only on a hit.
+   Keep the removed value unwrapped until the program actually needs an Option. */
+mv mori_map_prepare_shared(mv m, mv k);
+static inline mv mori_map_prepare(mv m, mv k) {
+  return mori_unique(m) ? m : mori_map_prepare_shared(m, k);
+}
+mv mori_map_take(mv m, mv k);
+static inline mv mori_map_option(mv x) { return x == MORI_MAP_GAP ? mori_none() : mori_some(x); }
+static inline mv mori_map_present(mv x) { return MORI_BOOL(x != MORI_MAP_GAP); }
+static inline mv mori_map_payload(mv x) { return x; }
 mv mori_p_map_show(mv kdict, mv vdict, mv m);
 mv mori_p_list_group_by(mv dict, mv xs, mv key);
 

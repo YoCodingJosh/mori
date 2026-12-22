@@ -75,3 +75,23 @@ words, duplicate words, and a grid and JSON batch that do not divide evenly.
   $ doc='{"id":2,"name":"Mori","active":true,"note":"森"}'
   $ mori run parallel.mori 3 json 7 "$doc"
   14
+
+The paired Blood benchmarks also run here without a Blood installation. The native
+drain exercises repeated compaction. Its immediate `??` needs neither a result tuple
+nor an Option allocation in the loop.
+
+  $ cp ../../bench/blood/*.mori .
+  $ echo "$doc" | mori run events.mori
+  1 7
+  $ mori run churn.mori 1000 17
+  517653
+  $ mori run drain.mori 257
+  33153
+  $ mori build --check-leaks drain.mori && ./drain 100000
+  5000050000
+  $ mori build --emit-c drain.mori > drain.c
+  $ grep -c 'mori_map_take(' drain.c
+  1
+  $ grep -Ec 'mori_map_option\(|mori_tuple2\(|MK_TUPLE' drain.c
+  0
+  [1]

@@ -144,11 +144,13 @@ static void encode(mori_buffer *buf, mv value) {
   case J_OBJECT: {
     mv map = MORI_FIELDS(value)[0];
     mori_buffer_add(buf, "{", 1);
+    uint32_t cursor = 0;
     for (uint32_t i = 0; i < mori_map_length(map); i++) {
+      const mv *pair = mori_map_next(map, &cursor);
       if (i) mori_buffer_add(buf, ",", 1);
-      quote(buf, mori_map_key(map, i));
+      quote(buf, pair[0]);
       mori_buffer_add(buf, ":", 1);
-      encode(buf, mori_map_value(map, i));
+      encode(buf, pair[1]);
     }
     mori_buffer_add(buf, "}", 1);
     break;
@@ -260,9 +262,11 @@ mv mori_p_list_from_json(mv dict, mv v) { return array_from_json(false, 0, &dict
 /* The key dictionary translates to and from member names (D0076). */
 mv mori_p_map_to_json(mv kd, mv vd, mv map) {
   mv fields = mori_map_new();
-  for (uint32_t i = 0; i < mori_map_length(map); i++) {
-    mv name = to_json(kd, mori_map_key(map, i));
-    fields = mori_p_map_set(fields, name, to_json(vd, mori_map_value(map, i)));
+  uint32_t cursor = 0;
+  const mv *pair;
+  while ((pair = mori_map_next(map, &cursor))) {
+    mv name = to_json(kd, pair[0]);
+    fields = mori_p_map_set(fields, name, to_json(vd, pair[1]));
   }
   return mori_con1(J_OBJECT, fields);
 }
@@ -270,8 +274,10 @@ mv mori_p_map_to_json(mv kd, mv vd, mv map) {
 mv mori_p_map_from_json(mv kd, mv vd, mv v) {
   if (MORI_BLOCK(v)->tag != J_OBJECT) return mori_json_expected("an object", v);
   mv fields = MORI_FIELDS(v)[0], map = mori_map_new(), names = mori_map_new();
-  for (uint32_t i = 0; i < mori_map_length(fields); i++) {
-    mv name = mori_map_key(fields, i);
+  uint32_t cursor = 0;
+  const mv *pair;
+  while ((pair = mori_map_next(fields, &cursor))) {
+    mv name = pair[0];
     mv result = mori_p_json_from_value(kd, name);
     if (!MORI_BLOCK(result)->tag) {
       mv key = take_ok(result);
@@ -282,7 +288,7 @@ mv mori_p_map_from_json(mv kd, mv vd, mv v) {
                                            mori_text(first)));
       } else {
         names = mori_p_map_set(names, mori_shared(key), mori_shared(name));
-        result = mori_p_json_from_value(vd, mori_map_value(fields, i));
+        result = mori_p_json_from_value(vd, pair[1]);
         if (!MORI_BLOCK(result)->tag) {
           map = mori_p_map_set(map, key, take_ok(result));
           continue;
@@ -478,9 +484,10 @@ mv mori_p_json_variant_of(mv v, mv specs) {
   mv name, body = 0;
   if (MORI_BLOCK(v)->tag == J_STRING) name = MORI_FIELDS(v)[0];
   else if (MORI_BLOCK(v)->tag == J_OBJECT && mori_map_length(MORI_FIELDS(v)[0]) == 1) {
-    mv map = MORI_FIELDS(v)[0];
-    name = mori_map_key(map, 0);
-    body = mori_map_value(map, 0);
+    uint32_t cursor = 0;
+    const mv *pair = mori_map_next(MORI_FIELDS(v)[0], &cursor);
+    name = pair[0];
+    body = pair[1];
   } else return mori_json_expected("a string or an object with one key", v);
 
   /* Each spec holds (name, converters, make) at its constructor's tag. */

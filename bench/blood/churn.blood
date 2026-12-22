@@ -1,0 +1,16 @@
+namespace kernels
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let n = std.num.parse_i64(args[0]) ?? 0
+    let width = std.num.parse_i64(args[1]) ?? 0
+    let m = std.OrderedMap.new<i64, i64>()
+    for i in 0i64..width { m.insert(i, i + 1) }
+    let sum = 0i64
+    for i in 0i64..n {
+        sum += m.remove(i) ?? 0
+        m.insert(i + width, i + width + 1)
+    }
+    for i in n..(n + width) { sum += m.remove(i) ?? 0 }
+    std.sys.Stdio.write_out("$sum\n")?
+}

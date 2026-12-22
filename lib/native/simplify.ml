@@ -53,7 +53,8 @@ let without_effect ~builder (e : Nir.expr) =
   | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Captured _ -> true
   | Global g -> builder g
   | Prim { prim; args = _; site = _ } ->
-      List.memq prim Prim_table.[ int_min; int_max; float_min; float_max ]
+      List.memq prim
+        Prim_table.[ int_min; int_max; float_min; float_max; map_option; map_payload; map_present ]
   | Call _ | Apply _ -> false
   | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.without_effect: reuse comes after this pass"
 

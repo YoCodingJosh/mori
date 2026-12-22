@@ -1,0 +1,10 @@
+let Some(n) = env.args.get(0)?.to_int() else { panic("give a length") }
+var m: Map[Int, Int] = %{}
+for i in 0..<n {
+  m[i] = i + 1
+}
+var sum = 0
+for i in 0..<n {
+  sum += m.remove(i) ?? 0
+}
+print("#{sum}")

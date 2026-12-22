@@ -168,6 +168,7 @@ typedef struct { mori_block h; int64_t now; } mori_manual;
 #define MORI_UNIT ((mv)0x2)
 #define MORI_FALSE ((mv)0x6)
 #define MORI_TRUE ((mv)0xA)
+#define MORI_MAP_GAP ((mv)0xE) /* private, never a Mori value */
 #define MORI_BOOL(b) ((b) ? MORI_TRUE : MORI_FALSE)
 
 #define MORI_SMALL_MIN (-((int64_t)1 << 62))

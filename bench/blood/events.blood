@@ -1,0 +1,20 @@
+namespace kernels
+
+@derive(std.Json)
+struct Event { id: i64, name: str, active: bool, note: str }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut bytes)? > 0 {}
+    let text = bytes.to_str()?
+    let count = 0i64
+    let total = 0i64
+    for line in text.lines() {
+        let event = std.json.decode<Event>(line)?
+        if event.active {
+            count += 1
+            total += event.id + event.name.len().to_i64() + event.note.len().to_i64()
+        }
+    }
+    std.sys.Stdio.write_out("$count $total\n")?
+}

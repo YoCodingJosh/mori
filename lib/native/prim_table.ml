@@ -258,7 +258,6 @@ let entries =
       prim "Map.keys()" "mori_p_map_keys";
       prim "Map.values()" "mori_p_map_values";
       prim "Map.entries()" "mori_p_map_entries";
-      prim "Map.remove(_:)" ~consumes:(Positions [ 0 ]) "mori_p_map_remove";
       prim ~callback:true "Map.show" "mori_p_map_show";
       prim ~callback:true "Map.debug" "mori_p_map_show";
       (* Ranges. *)
@@ -334,6 +333,15 @@ let iter_last = prim "iter.last" "mori_iter_last"
 let iter_at = prim "iter.at" "mori_iter_at"
 let iter_succ = prim "iter.succ" "mori_iter_succ"
 let equal = prim "==" "mori_eq"
+
+(** The two results of Map.remove. Prepare consumes the map. Take transfers the removed value out of
+    the prepared map, or gives a private immediate on a miss. *)
+let map_prepare = prim ~consumes:(Positions [ 0 ]) "Map.prepare" "mori_map_prepare"
+
+let map_take = prim "Map.take" "mori_map_take"
+let map_option = prim ~consumes:All "Map.option" "mori_map_option"
+let map_present = prim "Map.present" "mori_map_present"
+let map_payload = prim ~consumes:All "Map.payload" "mori_map_payload"
 
 (** What Lower emits for actors (rt_proc.c): a spawn takes the actor's behavior and its header's
     values as a tuple, and a send takes the target, the message's name and its arguments as a tuple,

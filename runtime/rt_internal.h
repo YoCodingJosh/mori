@@ -58,8 +58,8 @@ typedef struct {
   uint32_t watcher;
 } mori_monitor;
 
-/* A map's keys and values, each key followed by its value (rt_map.c). */
-mv *mori_map_pairs(mv v);
+/* The physical words to walk, including immediate placeholders for deleted pairs. */
+mv *mori_map_pairs(mv v, uint32_t *n);
 /* A map with `v`'s entries, which are not counted again: the caller gives them their counts. */
 mv mori_map_clone(mv v);
 
@@ -271,13 +271,13 @@ void mori_buffer_add(mori_buffer *b, const char *data, size_t len);
 static inline void mori_buffer_text(mori_buffer *b, mv s) { mori_buffer_add(b, mori_text(s), mori_text_len(s)); }
 mv mori_buffer_string(mori_buffer *b);
 
-/* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries by position,
+/* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries in order,
    and what equality, order and freeing need. */
 uint64_t mori_hash(mv v);
 mv mori_map_new(void);
 uint32_t mori_map_length(mv m);
-mv mori_map_key(mv m, uint32_t i);
-mv mori_map_value(mv m, uint32_t i);
+/* Start cursor at zero. Each call borrows the next key/value pair, or NULL at the end. */
+const mv *mori_map_next(mv m, uint32_t *cursor);
 mv mori_map_find(mv m, mv k);
 bool mori_map_equal(mv a, mv b);
 int mori_map_compare(mv a, mv b, bool keys);

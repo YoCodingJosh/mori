@@ -3,7 +3,8 @@
 The three CPU benchmarks follow the original ("legacy") programs in
 [bddicken/languages](https://github.com/bddicken/languages). Each reads command-line
 arguments and prints its result. The [language comparison](#comparing-languages) runs
-both Mori modes, Ruby, Python, Go and C on the same inputs. A
+both Mori modes, Ruby, Python, Go and C on the same inputs. Add `--blood` to include
+the [paired Mori and Blood suite](blood/README.md). A
 [messaging benchmark](#messaging) passes tokens around a ring of actors, in Mori and in Go.
 Six more benchmarks measure [the runtime's own work](#the-runtimes-own-work).
 The [macOS results](#macos-on-apple-silicon) cover both groups. Three
@@ -48,6 +49,39 @@ python3 bench/compare.py input.txt   # time each input three times
 The script builds the binaries in a temporary directory before timing. Each measurement
 includes process startup. It checks every result, allowing for the random offset in
 `loops`. With one outer iteration the offset is always zero.
+
+On arm64, fusing a multiply and an add changed the Mandelbrot step count and the final
+positions in `nbody`. For those two comparisons, C uses `-ffp-contract=off` and Go
+converts the products to `float64` explicitly to round each step as Mori does (D0123).
+
+### Including Blood
+
+With [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) on PATH,
+add `--blood` to either command. Use `--blood-bin /path/to/blood` for a local compiler.
+The default comparison has no Blood dependency.
+
+```sh
+python3 bench/compare.py --blood             # small checks across both suites
+python3 bench/compare.py input.txt --blood   # time both suites
+```
+
+The [Blood comparison](blood/README.md) runs first. It compares release binaries for
+Fibonacci, serial and parallel Mandelbrot, text scans, JSON events and [ordered map
+deletion](blood/README.md#ordered-maps) at 5,000 through one million keys. It also
+measures a moving window of 4,096 keys and checks the edit and test loop. Its
+table reports median milliseconds across 11 shuffled pairs after a warm-up. The
+legacy tables below report the best of three in seconds.
+
+To run just those pairs without Go, Ruby or the word list, use the standalone runner.
+It also accepts `--blood /path/to/blood` and `--runs N`.
+
+```sh
+python3 bench/blood/compare.py --check
+python3 bench/blood/compare.py --maps     # just ordered map deletion and churn
+python3 bench/blood/compare.py --samples /tmp/mori-blood.json
+```
+
+### Legacy CPU results
 
 The [Ruby](ruby/), [Go](go/) and [Python](python/) versions also run independently.
 They take the same arguments as Mori.

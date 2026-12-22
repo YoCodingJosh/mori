@@ -1,5 +1,5 @@
 Maps, built as run (M15). A map keeps its entries in insertion order, as the interpreter's
-does; setting a key it has keeps the key's place, and removing one closes the gap. Two
+does. Setting a key it has keeps the key's place, and reinsertion goes last. Two
 keys are one when the interpreter's key order says so: `0.0` and `-0.0` are one key, and a
 map or a tuple can be a key. A map nothing else holds is changed in place; `before` still
 sees the map as it was. A missing key crashes as `mori run` does.
@@ -62,6 +62,100 @@ sees the map as it was. A missing key crashes as `mori run` does.
   1000 261762500 857
   crash: key "plum" is not in the map
     at maps.mori:37:10
+  $ diff run.txt built.txt
+
+Removing an entry leaves the others in order. These Int keys hash to the last slot of
+the initial table, so the probe chain wraps around. After deleting the head, updating
+the next key must look past the gap. Then share the map and delete from the middle.
+Reinsertion goes at the end. A map with gaps is still a key.
+
+Keep 128 live entries through many deletions and insertions, then remove every third
+entry. Send the result to an actor and keep a snapshot while draining the original,
+so both copying across heaps and copying on first write have to skip the gaps.
+
+  $ cat > deletion.mori <<'MORI'
+  > import std/json
+  > var m = %{ 8 => "a", 16 => "b", 21 => "c", 29 => "d" }
+  > let first = m.remove(8)
+  > m[16] = "B"
+  > let snapshot = m
+  > let middle = m.remove(21)
+  > let missing = m.remove(21)
+  > m[8] = "A"
+  > print("#{first} #{middle} #{missing} #{m[29]}")
+  > print("#{snapshot} #{m.keys()} #{m.values()}")
+  > print(json.encode(m))
+  > let other = %{ 29 => "d", 21 => "c", 16 => "B" }
+  > let table = %{ snapshot => 1 }
+  > print("#{snapshot == other} #{table.get(other)}")
+  > actor Reader {
+  >   on inspect(_ items: Map[String, List[Int]]) -> List[(String, List[Int])] {
+  >     if items["k2050"] != [2050] { panic("wrong value after send") }
+  >     items.entries()
+  >   }
+  > }
+  > var queue: Map[String, List[Int]] = %{}
+  > for i in 0..<128 {
+  >   queue["k#{i}"] = [i]
+  > }
+  > for i in 0..<2048 {
+  >   let Some(old) = queue.remove("k#{i}") else { panic("missing entry") }
+  >   if old != [i] { panic("wrong entry") }
+  >   queue["k#{i + 128}"] = [i + 128]
+  > }
+  > for (k, v) in queue.entries() {
+  >   if v[0] % 3 == 0 { queue.remove(k) }
+  > }
+  > let reader = spawn Reader()
+  > let sent = reader.inspect(queue)
+  > let expected = (2048..<2176).filter { it % 3 != 0 }.map { ("k#{it}", [it]) }
+  > let saved = queue
+  > for k in queue.keys() {
+  >   queue.remove(k)
+  > }
+  > print("#{sent == expected} #{saved.entries() == expected} #{queue.length()}")
+  > queue["new"] = [1]
+  > print("#{queue} #{queue["new"]}")
+  > MORI
+  $ mori run deletion.mori > run.txt
+  $ mori build --check-leaks deletion.mori && ./deletion > built.txt && cat built.txt
+  Some("a") Some("c") None d
+  {16: "B", 21: "c", 29: "d"} [16, 29, 8] ["B", "d", "A"]
+  {"16":"B","29":"d","8":"A"}
+  true Some(1)
+  true true 0
+  {"new": [1]} [1]
+  $ diff run.txt built.txt
+
+`remove` with `??` evaluates the default only on a miss, even for a stored None.
+Keeping or discarding the Option must also leave the map updated.
+
+  $ cat > removed.mori <<'MORI'
+  > var ints = %{ 1 => 9223372036854775807 }
+  > let wide = ints.remove(1) ?? ints[2]
+  > let missing = ints.remove(1) ?? -1
+  > print("#{wide} #{missing} #{ints.length()}")
+  > var floats = %{ 1 => 1.25 }
+  > print("#{floats.remove(1) ?? 0.0} #{floats.remove(1) ?? 0.0}")
+  > var options: Map[Int, Int?] = %{ 1 => None, 2 => Some(3) }
+  > let present = options.remove(1) ?? Some(4)
+  > let absent = options.remove(1) ?? Some(4)
+  > let saved = options.remove(2)
+  > options[2] = Some(5)
+  > options.remove(2)
+  > print("#{present} #{absent} #{saved} #{options.length()}")
+  > var names = %{ 1 => ["oak"] }
+  > let held = names.remove(1)
+  > var extracted = held ?? []
+  > extracted[0] = "pine"
+  > print("#{held} #{extracted}")
+  > MORI
+  $ mori run removed.mori > run.txt
+  $ mori build --check-leaks removed.mori && ./removed > built.txt && cat built.txt
+  9223372036854775807 -1 0
+  1.25 0.0
+  None Some(4) Some(Some(3)) 0
+  Some(["oak"]) ["pine"]
   $ diff run.txt built.txt
 
 Two maps are equal when they hold the same entries, in any order, so a map is found again

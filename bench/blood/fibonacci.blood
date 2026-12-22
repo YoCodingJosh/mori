@@ -1,0 +1,17 @@
+namespace kernels
+
+fn fibonacci(n: i64) -> i64 {
+    if n == 0 { return 0 }
+    if n == 1 { return 1 }
+    fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let n = std.num.parse_i64(args[0]) ?? 0
+    let sum = 0i64
+    for i in 1i64..n {
+        sum += fibonacci(i)
+    }
+    std.sys.Stdio.write_out("$sum\n")?
+}
