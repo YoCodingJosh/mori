@@ -157,8 +157,8 @@ static size_t size_of(const mori_block *b) {
   not_copied(b);
 }
 
-/* A new block like `b`, in `to`'s heap, holding the same values uncounted. A list's copy has
-   no spare room. */
+/* A new block like `b`, in `to`'s heap, holding the same values uncounted. A list's or a
+   string's copy has no spare room. */
 static mori_block *shallow(const mori_block *b, uint32_t to) {
   mori_block *c;
   if (b->kind == MK_MAP) c = MORI_BLOCK(mori_map_clone(MORI_VALUE(b)));
@@ -167,7 +167,8 @@ static mori_block *shallow(const mori_block *b, uint32_t to) {
     c = mori_alloc(size);
     memcpy(c, b, size);
     c->rc = 1;
-    c->cap = c->kind == MK_LIST ? c->n : b->cap;
+    if (c->kind == MK_LIST) c->cap = c->n;
+    if (c->kind == MK_STRING) c->cap = 0;
   }
   mori_adopt(c, to);
   return c;

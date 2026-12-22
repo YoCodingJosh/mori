@@ -92,3 +92,47 @@ outside the list crashes where `mori run` crashes.
   crash: index 5 is out of bounds for a list of length 2
     at lists.mori:18:10
   $ diff run.txt built.txt
+
+Joining to a string that nothing else holds grows it in place (D0124). A copy taken before
+keeps its text, as do a string joined to itself, one in a list or a map, and one sent to an
+actor, whose copy has none of the sender's spare room.
+
+  $ cat > grow.mori <<'MORI'
+  > actor Keeper {
+  >   state text: String = ""
+  >   on add(_ more: String) { text = "#{text}#{more}" }
+  >   on text() -> String { text }
+  > }
+  > var s = ""
+  > for i in 0..<40 { s = "#{s}#{i}," }
+  > let snapshot = s
+  > s = "#{s}end"
+  > let twice = "#{s}#{s}"
+  > print("#{snapshot}\n#{s}\n#{twice.length()}")
+  > let keeper = spawn Keeper()
+  > for i in 0..<12 {
+  >   s = "#{s}é#{i}"
+  >   keeper.add(s)
+  >   s = "#{s}!"
+  > }
+  > let kept = keeper.text()
+  > print("#{kept.length()} #{"#{kept}?".length()} #{s}")
+  > fn wrap(s: String, times n: Int) -> String { if n == 0 { s } else { wrap("#{s}<#{s.length()}>", times: n - 1) } }
+  > let words = ["a", "b"]
+  > print("#{words.map { wrap(it, times: 3) }} #{words} #{"#{words[0]}#{words[1]}#{words[0]}"}")
+  > var parts = ["x"]
+  > for i in 0..<5 { parts[0] = "#{parts[0]}#{i}" }
+  > let m = %{s => 1}
+  > s = "#{s}more"
+  > print("#{parts} #{m.get(s)} #{m.keys().map { it.length() }} #{s.length()}")
+  > MORI
+  $ mori run grow.mori > run.txt
+  $ mori build --check-leaks grow.mori && ./grow > built.txt
+  $ cat built.txt
+  0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,
+  0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,end
+  226
+  1581 1582 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,endé0!é1!é2!é3!é4!é5!é6!é7!é8!é9!é10!é11!
+  ["a<1><4><7>", "b<1><4><7>"] ["a", "b"] aba
+  ["x01234"] None [151] 155
+  $ diff run.txt built.txt

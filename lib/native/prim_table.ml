@@ -156,7 +156,8 @@ let entries =
       (* Text. *)
       prim "String.show" "mori_p_string_show";
       prim "String.debug" "mori_p_string_debug";
-      prim "String.concat" ~variadic:true "mori_p_string_concat";
+      (* Consumes its first piece, so `s = "#{s}..."` grows [s] in place (D0124). *)
+      prim "String.concat" ~consumes:(Positions [ 0 ]) ~variadic:true "mori_p_string_concat";
       prim "String.length()" "mori_p_string_length";
       prim "String.chars()" "mori_p_string_chars";
       prim "String.to_int()" "mori_p_string_to_int";

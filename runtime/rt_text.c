@@ -71,12 +71,37 @@ mv mori_p_string_show(mv s) {
   return s;
 }
 
+/* The string [s], which nothing else holds, in a block with room for [len] bytes. The first
+   time a string grows it gets just that, as most are built once; a string that grows again
+   is likely being built in a loop, so its room doubles. `cap` is a string's room in bytes, or
+   0 where it was never noted. */
+static mv string_room(mv s, size_t len) {
+  mori_block *b = MORI_BLOCK(s);
+  if (b->cap >= len) return s;
+  size_t room = b->cap != 0 && len < 2 * (size_t)b->cap ? 2 * (size_t)b->cap : len;
+  b = mori_grow_block(b, sizeof(mori_string) + room + 1);
+  b->cap = room <= UINT32_MAX ? (uint32_t)room : 0;
+  return MORI_VALUE(b);
+}
+
+/* The pieces joined. Consumes the first, which grows in place when nothing else holds it, so
+   building a string by adding to its end in a loop copies each byte a few times at most. No
+   other piece can then be that same block, since it would hold it too. */
 mv mori_p_string_concat(uint32_t n, const mv *parts) {
-  size_t len = 0;
-  for (uint32_t i = 0; i < n; i++) len += mori_text_len(parts[i]);
-  mv s = mori_string_alloc(len);
-  char *at = MORI_STRING(s)->data;
-  for (uint32_t i = 0; i < n; i++) {
+  size_t first = mori_text_len(parts[0]), len = first;
+  for (uint32_t i = 1; i < n; i++) len += mori_text_len(parts[i]);
+  mv s;
+  if (mori_unique(parts[0])) {
+    s = string_room(parts[0], len);
+    MORI_STRING(s)->len = len;
+    MORI_STRING(s)->data[len] = '\0';
+  } else {
+    s = mori_string_alloc(len);
+    memcpy(MORI_STRING(s)->data, mori_text(parts[0]), first);
+    mori_drop(parts[0]);
+  }
+  char *at = MORI_STRING(s)->data + first;
+  for (uint32_t i = 1; i < n; i++) {
     memcpy(at, mori_text(parts[i]), mori_text_len(parts[i]));
     at += mori_text_len(parts[i]);
   }

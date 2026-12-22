@@ -150,7 +150,6 @@ and drops `ys` once it has been shown. An `Int`, such as the length, is a plain 
     let p/14 = (%String.concat p/10 lit/11 p/13)
     dec p/8
     dec lit/11
-    dec p/10
     let p/15 = (%script.print(_:) p/14)
     dec p/14
     return p/15
@@ -159,7 +158,6 @@ and drops `ys` once it has been shown. An `Int`, such as the length, is a plain 
     let lit/5 = "!"
     let p/6 = (%String.concat it/4 lit/5)
     dec lit/5
-    dec it/4
     return p/6
 
 A value read out of a list or a record without counting it is still there when it is used,
@@ -450,10 +448,10 @@ nothing else holds it, its other fields are dropped and the new link is built in
     case #0:
       let field/1 = borrow c/0.0
       let field/2 = borrow c/0.1
+      let token/18 = (reset c/0 field/1 field/2)
       let lit/3 = "!"
       let p/4 = (%String.concat field/1 lit/3)
       dec lit/3
-      let token/18 = (reset c/0 field/2)
       let r/5 = (call f1 field/2)
       let made/6 = (reuse token/18 con#0 p/4 r/5)
       return made/6

@@ -19,11 +19,13 @@ module Ints = Map.Make (Int)
 (* Whether [e] takes over a reference to [v]. *)
 let consumes ~borrows (e : Nir.expr) (v : Nir.var) = Rc.consumed ~borrows e v > 0
 
-(* Whether [e] can update a value in place, which it may do only to one that nothing else
-   holds. *)
+(* Whether [e] can update a list or a block in place, which it may do only to one that nothing
+   else holds. Joining strings grows its first piece in place (D0124), which at worst copies a
+   string a container still holds. *)
 let updates (e : Nir.expr) =
   match e with
   | Update _ -> true
+  | Prim { prim; _ } when prim.name = "String.concat" -> false
   | Prim { prim; args; _ } ->
       List.exists Fun.id (List.mapi (fun i _ -> Prim_table.consumed prim i) args)
   | Lit _ | Make _ | Proj _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->

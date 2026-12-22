@@ -64,7 +64,7 @@ typedef struct mori_block {
   uint8_t aux;
   uint16_t tag;
   uint32_t n;   /* how many values follow, for the kinds made of values */
-  uint32_t cap; /* a list's capacity */
+  uint32_t cap; /* a list's capacity, or a string's in bytes once it has grown (rt_text.c) */
 } mori_block;
 
 #define MORI_BLOCK(v) ((mori_block *)(uintptr_t)(v))

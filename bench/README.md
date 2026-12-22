@@ -6,7 +6,8 @@ arguments and prints its result. The [language comparison](#comparing-languages)
 both Mori modes, Ruby, Python, Go and C on the same inputs. A
 [messaging benchmark](#messaging) passes tokens around a ring of actors, in Mori and in Go.
 Six more benchmarks measure [the runtime's own work](#the-runtimes-own-work).
-The [macOS results](#macos-on-apple-silicon) cover both groups.
+The [macOS results](#macos-on-apple-silicon) cover both groups. Two
+[`Float` benchmarks](#floats-text-and-build-times) came later.
 
 - `fibonacci.mori N`: the sum of `fibonacci(i)` for `1 <= i < N`, by naive recursion.
 - `loops.mori U [OUTER] [INNER]`: `OUTER` times (10,000 by default), `INNER` updates
@@ -244,6 +245,39 @@ by a fifth, so it is the best of thirty, whose ratio over three such runs was 2.
 - **levenshtein's Mori copies a row where the C swaps two.** `prev = curr` shares the row,
   so the next `curr[0] = i` copies it. That and freeing the old row are about a tenth of
   the time.
+
+## Floats, text and build times
+
+A performance pass after M19 measured what the benchmarks above leave out. Two programs
+joined them:
+
+- `mandelbrot.mori SIZE`: the steps that `SIZE` × `SIZE` points take to escape, which is
+  `Float` arithmetic alone. [Its C version](c/mandelbrot.c) has the same loops.
+- `nbody.mori STEPS`: five bodies, each a record of `Float`s in a list.
+
+Milliseconds built, the best of seven or more, on the Linux machine above with one
+scheduler thread. **Before** is `8b00ba1`. The last three rows are one-off programs.
+
+| Program                                             | Before | After |  Ratio |
+| --------------------------------------------------- | -----: | ----: | -----: |
+| mandelbrot 400 (C at `-O2`: 23.1)                   |    840 |  24.8 |    34× |
+| nbody 200,000                                       |    559 |   197 |   2.8× |
+| Multiply two 200 × 200 `List[List[Float]]`s         |    137 |  33.0 |   4.2× |
+| Build a string of 200,000 characters, one at a time |    297 |   6.8 |    44× |
+| Split, scan and rewrite 300,000 lines of text       |    420 |   327 |   1.3× |
+
+fibonacci, loops, levenshtein and ring ran within 2% of before.
+
+- **A `Float` the program computes with is a C `double`** (D0123). Each result was a block
+  of its own, allocated and freed.
+- **Joining to a string nothing else holds grows it in place** (D0124), so building one in
+  a loop no longer copies it each time.
+- **A regex search starts only at a byte some match can start with**, rather than starting
+  a thread at every character.
+- **Sorting keeps each key beside its position** and compares small `Int`s directly. A
+  million `Int`s, made and then sorted, take 0.08 s rather than 0.14.
+- **`mori build` compiles the runtime's files side by side**, up to eight at once: hello
+  builds in 0.6 s rather than 3.2.
 
 ## The runtime's own work
 

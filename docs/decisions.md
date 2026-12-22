@@ -3165,3 +3165,17 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   of different signs are added is the processor's and the C compiler's choice, so an order
   that rests on it is not promised. `Float`s in lists and records are still blocks: a list
   of doubles laid out flat is left for later.
+
+## D0124 · Joining strings grows the first in place
+
+- **Status:** proposed (awaiting Josh); made in the performance pass after M19
+- **Context:** `s = "#{s}#{x}"` in a loop copied all of `s` each time, so building a string
+  of n pieces took time in n squared. A list that nothing else holds already grows in place.
+- **Decision:** In a built program, `String.concat` consumes its first piece. When nothing
+  else holds that string, the others are added to its end in its own block. The first time
+  a string grows, its block gets just the room it needs, as most strings are built once;
+  after that the room doubles. A string's `cap`, unused before, holds its room in bytes. A
+  copy sent to another process has no spare room.
+- **Consequences:** Building a string by adding to its end takes time in proportion to its
+  length. No program can tell, since a string something else holds is copied as before. A
+  string built this way may keep up to twice its length in memory. `mori run` still copies.
