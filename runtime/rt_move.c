@@ -75,7 +75,7 @@ static bool crosses_as_is(const mori_block *b) {
 static bool values_of(mori_block *b, mv **values, uint32_t *n) {
   switch ((enum mori_kind)b->kind) {
   case MK_LIST:
-    if (b->aux == MORI_FLAT) return false;
+    if (b->aux != 0) return false;
     *values = (mv *)(b + 1);
     *n = b->n;
     break;

@@ -9,6 +9,9 @@
    unless something in between could update a list or a block in place, which a container
    held longer would make copy.
 
+   A list that may hold doubles in place of `Float`s (D0126) has no value to lend, so a read of
+   one is left as it is.
+
    A container may itself be a borrowed read, as `grid[r]` is in `grid[r][c]`. Then what it
    was read from must outlive [y] too, so the run must not give up any container on the
    way out. *)
@@ -55,10 +58,11 @@ let rec release ~borrows ~(y : Nir.var) ~(xs : Nir.var) ~outer ~moved (b : Nir.b
   | Join _ | Jump _ | If _ | Switch _ | Return _ | Panic _ -> None
 
 (* The container [e] reads from, and the read without its count, if [e] is a read. *)
-let read (e : Nir.expr) : (Nir.var * Nir.expr) option =
+let read ~statics (e : Nir.expr) : (Nir.var * Nir.expr) option =
   match e with
   | Proj { target; index; borrow = false } -> Some (target, Proj { target; index; borrow = true })
-  | Prim { prim; args = [ xs; i ]; site } when prim.name = "List.index" ->
+  | Prim { prim; args = [ xs; i ]; site }
+    when prim.name = "List.index" && not (Nir.maybe_float (Nir.element_static statics xs)) ->
       Some (xs, Prim { prim = Prim_table.index_borrowed; args = [ xs; i ]; site })
   | Proj { borrow = true; _ }
   | Prim _ | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Global _
@@ -67,11 +71,11 @@ let read (e : Nir.expr) : (Nir.var * Nir.expr) option =
   | Reset _ | Reuse _ -> Ice.fail "Borrow.read: reuse comes after this pass"
 
 (* [from] maps each variable this pass made a borrowed read to its container. *)
-let rec body ~borrows from (b : Nir.body) : Nir.body =
-  let body = body ~borrows in
+let rec body ~borrows ~statics from (b : Nir.body) : Nir.body =
+  let body = body ~borrows ~statics in
   match b with
   | Let (y, e, rest) -> (
-      match read e with
+      match read ~statics e with
       | Some (xs, borrowed) -> (
           let rec containers id =
             match Ints.find_opt id from with
@@ -99,5 +103,8 @@ let program (p : Nir.program) =
   let borrows = Nir.borrows p in
   {
     p with
-    fns = List.map (fun (f : Nir.fn) -> { f with body = body ~borrows Ints.empty f.body }) p.fns;
+    fns =
+      List.map
+        (fun (f : Nir.fn) -> { f with body = body ~borrows ~statics:p.statics Ints.empty f.body })
+        p.fns;
   }

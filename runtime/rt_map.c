@@ -37,6 +37,14 @@ static uint64_t mix(uint64_t z) {
   return z ^ (z >> 31);
 }
 
+/* 0.0 and -0.0 are one key. */
+static uint64_t hash_double(double d) {
+  uint64_t bits;
+  if (d == 0.0) d = 0.0;
+  memcpy(&bits, &d, sizeof bits);
+  return mix(bits ^ 0x5A5A5A5A5A5A5A5AULL);
+}
+
 static uint64_t hash_bytes(const char *t, size_t n) {
   uint64_t h = 0xCBF29CE484222325ULL;
   for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)t[i]) * 0x100000001B3ULL;
@@ -52,14 +60,8 @@ uint64_t mori_hash(mv v) {
     return mix((uint64_t)mori_int_value(v));
   case MK_SIZED:
     return mix((uint64_t)((mori_int64 *)(uintptr_t)v)->i);
-  case MK_FLOAT: {
-    /* 0.0 and -0.0 are one key. */
-    double d = mori_float_value(v);
-    uint64_t bits;
-    if (d == 0.0) d = 0.0;
-    memcpy(&bits, &d, sizeof bits);
-    return mix(bits ^ 0x5A5A5A5A5A5A5A5AULL);
-  }
+  case MK_FLOAT:
+    return hash_double(mori_float_value(v));
   case MK_STRING:
   case MK_BYTES:
     return hash_bytes(mori_text(v), mori_text_len(v));
@@ -68,7 +70,11 @@ uint64_t mori_hash(mv v) {
   case MK_TUPLE:
   case MK_LIST: {
     uint64_t h = mix(((uint64_t)b->kind << 16) | b->tag);
-    for (uint32_t i = 0; i < b->n; i++) h = mix(h ^ mori_hash(MORI_FIELDS(v)[i]));
+    /* A list of doubles hashes as one of the same Floats' blocks. */
+    if (b->kind == MK_LIST && mori_doubles(v))
+      for (uint32_t i = 0; i < b->n; i++) h = mix(h ^ hash_double(mori_double_at(v, i)));
+    else
+      for (uint32_t i = 0; i < b->n; i++) h = mix(h ^ mori_hash(MORI_FIELDS(v)[i]));
     return h;
   }
   case MK_RANGE: {
@@ -284,9 +290,10 @@ static mv each(mv v, int which) {
   mv out = mori_list_alloc(n);
   for (uint32_t i = 0; i < n; i++) {
     mv k = m->pairs[2 * i], x = m->pairs[2 * i + 1];
-    MORI_FIELDS(out)[i] = which == 0   ? mori_shared(k)
-                          : which == 1 ? mori_shared(x)
-                                       : mori_tuple2(mori_shared(k), mori_shared(x));
+    mori_list_fill(out, i,
+                   which == 0   ? mori_shared(k)
+                   : which == 1 ? mori_shared(x)
+                                : mori_tuple2(mori_shared(k), mori_shared(x)));
   }
   return out;
 }
@@ -337,15 +344,15 @@ mv mori_p_list_group_by(mv dict, mv xs, mv key) {
   (void)dict;
   mv m = map_alloc(4);
   for (uint32_t i = 0; i < mori_length(xs); i++) {
-    mv x = MORI_FIELDS(xs)[i];
+    mv x = mori_element(xs, i);
     mv k = mori_apply1(key, mori_shared(x));
     uint64_t h = mori_hash(k);
     int64_t at = find(MAP(m), k, h);
     if (at < 0) {
-      put(m, k, mori_list_push(mori_list_new(0), mori_shared(x)));
+      put(m, k, mori_list_push(mori_list_new(0), x));
     } else {
       mv *group = &MAP(m)->pairs[2 * at + 1];
-      *group = mori_list_push(*group, mori_shared(x));
+      *group = mori_list_push(*group, x);
       /* Keep the latest spelling of an equal key, just as put does (1.0d vs 1.00d). */
       mori_drop(MAP(m)->pairs[2 * at]);
       MAP(m)->pairs[2 * at] = k;

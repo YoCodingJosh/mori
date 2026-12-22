@@ -124,6 +124,9 @@ mv mori_p_sized_wrapping_add(mv a, mv b);
 
 /* Lists and ranges (rt_list.c). */
 mv mori_p_list_of(uint32_t n, const mv *items);
+mv mori_list_of_doubles(uint32_t n, const double *items);
+mv mori_list_append_float(mv xs, double d);
+mv mori_list_appended_float(mv xs, double d);
 mv mori_p_list_get(mv xs, mv i);
 mv mori_p_list_show(mv dict, mv xs);
 mv mori_p_option_is_some(mv o);

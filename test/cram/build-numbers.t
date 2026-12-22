@@ -236,3 +236,102 @@ computed with is a double, marked `:float`.
     let field/6:float = p/4.1
     let p/7:float = (%* field/5 field/6)
     return p/7
+
+A list of Floats holds their doubles in place of blocks (D0126). Whatever reads one, generic
+code and an opaque type over Float included, finds the Floats that `mori run` does.
+
+  $ cat > lists.mori <<'MORI'
+  > import std/json
+  > 
+  > opaque type Meters = Float derive(Eq, Show)
+  > type P = { xs: List[Float], n: Int } derive(Eq, Show, Json)
+  > 
+  > fn pick[T](xs: List[T], _ i: Int) -> T { xs[i] }
+  > fn put[T](xs: List[T], _ i: Int, _ x: T) -> List[T] {
+  >   var ys = xs
+  >   ys[i] = x
+  >   ys
+  > }
+  > fn swap_all[T](xs: List[T]) -> List[T] {
+  >   var ys = xs
+  >   let n = ys.length()
+  >   for i in 0..<n {
+  >     ys[i] = xs[n - 1 - i]
+  >   }
+  >   ys
+  > }
+  > fn same[T: Eq](xs: List[T], _ ys: List[T]) -> Int {
+  >   var n = 0
+  >   for i in 0..<xs.length() {
+  >     if xs[i] == ys[i] { n += 1 }
+  >   }
+  >   n
+  > }
+  > 
+  > let a = [3.5, -1.0, 2.25, 0.0, -0.0, 2.25]
+  > print("#{a} #{pick(a, 2)} #{put(a, 0, 9.5)} #{a}")
+  > print("#{swap_all(a)} #{swap_all([1, 2, 3])} #{swap_all(["a", "b"])} #{same(a, swap_all(a))}")
+  > print("#{a.sorted_by { it }} #{a.sorted_by { -it }} #{a.min()} #{a.max()} #{a.sum()}")
+  > print("#{a.map { it * 2.0 }} #{a.filter { it > 0.0 }} #{a.reversed()} #{a.index_of(2.25)}")
+  > print("#{a.contains(-0.0)} #{a.get(0)} #{a.last()} #{a.get(9)} #{a.get(1)} #{a.take(3)} #{a.drop(4)}")
+  > print("#{a.zip(a.reversed())} #{a.enumerate()} #{[a, [], [1.5]].flatten()}")
+  > print("#{a.fold(0.0) { x, y -> x + y }} #{a.any { it == 2.25 }} #{a.all { it > 0.0 }}")
+  > print("#{a.filter_map { if it > 0.0 { Some(it / 2.0) } else { None } }} #{a.find { it < 0.0 }}")
+  > print("#{a == [3.5, -1.0, 2.25, 0.0, 0.0, 2.25]} #{a == a.map { it + 1.0 }} #{[1.0] < [1.0, 2.0]}")
+  > 
+  > var b: List[Float] = []
+  > for i in 0..<10 { b.append(i.to_float() / 4.0) }
+  > let kept = b
+  > b[3] = 100.0
+  > let gone = b.remove(at: 1)
+  > print("#{b} #{gone} #{kept}")
+  > for i in 1..<b.length() { b[i] = b[i] + b[i - 1] }
+  > print("#{b}")
+  > for x in b { print("#{x}") }
+  > 
+  > let kv = %{ "k" => 1.5, "l" => 2.5 }
+  > let m = %{ [1.0, 2.0] => "a", [0.0] => "z" }
+  > print("#{m.get([1.0, 2.0])} #{m.get([-0.0])} #{kv.values()}")
+  > print("#{a.group_by { it > 0.0 }}")
+  > let ms = [Meters(1.5), Meters(2.5)]
+  > print("#{ms} #{ms[1]} #{pick(ms, 0)} #{swap_all(ms)}")
+  > let p = P { xs: a, n: 1 }
+  > print("#{json.encode(p)} #{json.decode[P](json.encode(p))}")
+  > 
+  > actor Mean {
+  >   state seen: List[Float] = []
+  > 
+  >   on add(_ xs: List[Float]) -> Float {
+  >     seen = [seen, xs].flatten()
+  >     seen.sum() / seen.length().to_float()
+  >   }
+  > 
+  >   on all() -> List[Float] { seen }
+  > }
+  > let mean = spawn Mean()
+  > let sent = [1.0, 2.0, 6.0]
+  > print("#{mean.add(sent)} #{mean.add([3.0])} #{sent} #{mean.all()}")
+  > MORI
+  $ mori run lists.mori > run.txt
+  $ mori build --check-leaks lists.mori
+  $ ./lists > built.txt
+  $ diff run.txt built.txt
+  $ head -3 built.txt
+  [3.5, -1.0, 2.25, 0.0, -0.0, 2.25] 2.25 [9.5, -1.0, 2.25, 0.0, -0.0, 2.25] [3.5, -1.0, 2.25, 0.0, -0.0, 2.25]
+  [2.25, -0.0, 0.0, 2.25, -1.0, 3.5] [3, 2, 1] ["b", "a"] 0
+  [-1.0, -0.0, 0.0, 2.25, 2.25, 3.5] [3.5, 2.25, 2.25, 0.0, -0.0, -1.0] Some(-1.0) Some(3.5) 7.0
+
+A loop over such lists reads and writes the doubles themselves, with one check before it.
+
+  $ cat > smooth.mori <<'MORI'
+  > fn smooth(xs: List[Float]) -> List[Float] {
+  >   var out = xs
+  >   for i in 1..<(xs.length() - 1) { out[i] = (xs[i - 1] + xs[i] + xs[i + 1]) / 3.0 }
+  >   out
+  > }
+  > print("#{smooth([3.0, 0.0, 6.0, 9.0])}")
+  > MORI
+  $ mori build smooth.mori && ./smooth
+  [3.0, 3.0, 5.0, 9.0]
+  $ mori build --emit-c smooth.mori | grep -c -E 'aux == MORI_DOUBLES|mori_double_at|= mori_double_bits'
+  6

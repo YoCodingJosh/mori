@@ -6,9 +6,10 @@
    as Lower makes each `for`, and reads or writes lists at `i + c` or at a place fixed before
    the loop, gets a precondition checked once as the loop starts: each such index is inside
    its list, each list the loop writes is unique and holds no block, and each it reads `Int`s
-   from holds no block. Emit writes such a loop twice: the general copy, as before, and a
+   from holds no block. A list of `Float`s must hold them as doubles (D0126), which are no
+   blocks either. Emit writes such a loop twice: the general copy, as before, and a
    fast copy without those checks, which runs when the precondition holds. In the fast copy,
-   a write that would leave its list holding a block finishes the loop in the general copy,
+   a write that would leave its list holding a block, which a double never does, finishes the loop in the general copy,
    and strings are compared without a call that gcc must assume writes memory.
 
    A list keeps its length through the loop when it is a parameter of the loop, carried
@@ -26,15 +27,21 @@ type span = { root : Nir.var; base : base; offset : int64 }
 (** Indexes [base + offset] into the list [root] holds as the loop starts, which must all be inside
     it. *)
 
+type elements =
+  | Values  (** Mori values, none of them a block *)
+  | Doubles  (** a list of `Float`s' doubles *)
+
 type plan = {
   label : int;  (** the loop's join point *)
   labels : int list;  (** its own and those of the join points inside it *)
   counter : Nir.var;
   last : Nir.var;  (** the counter's last value, fixed before the loop *)
-  written : Nir.var list;  (** lists the loop writes in place: unique and flat as it starts *)
-  flat : Nir.var list;  (** lists it reads `Int`s from: flat as it starts *)
+  written : (Nir.var * elements) list;
+      (** lists the loop writes in place: unique as it starts, and holding these *)
+  flat : (Nir.var * elements) list;  (** lists it reads numbers from: holding these as it starts *)
   spans : span list;
   unchecked : Nir.Vars.t;  (** the reads and writes the fast copy makes without a check *)
+  doubles : Nir.Vars.t;  (** those of them on a list of doubles *)
   strings : Nir.Vars.t;
       (** the string comparisons the fast copy makes with no call gcc must assume writes memory *)
 }
@@ -317,7 +324,7 @@ let comparisons ~statics l =
   let is_string (v : Nir.var) =
     match Nir.Ints.find_opt v.id statics with
     | Some Nir.S_string -> true
-    | Some (S_int | S_float | S_immediate | S_list _ | S_other) | None -> false
+    | Some (S_int | S_float | S_immediate | S_list _ | S_compound | S_other) | None -> false
   in
   let found = ref Nir.Vars.empty in
   Hashtbl.iter
@@ -418,6 +425,12 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
         | [], [ o ] -> Some (o, false)
         | _ -> None
       in
+      (* Any member's type tells what the class holds: the lists are versions of one. *)
+      let elements c =
+        let floats (v : Nir.var) = Nir.element_static statics v = S_float in
+        if List.exists floats (Option.value ~default:[] (Hashtbl.find_opt members c)) then Doubles
+        else Values
+      in
       let classes = List.sort_uniq compare (List.map (fun a -> class_of a.list) all) in
       let usable =
         List.filter_map
@@ -429,7 +442,7 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
               when List.for_all (fun a -> Option.is_some a.at) mine
                    && (not (Hashtbl.mem escaping c))
                    && ((not writes) || (is_param && not (Hashtbl.mem shared c))) ->
-                Some (c, r, writes, mine)
+                Some ((r, elements c), writes, mine)
             | Some _ | None -> None)
           classes
       in
@@ -439,24 +452,27 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
           let spans =
             List.sort_uniq compare
               (List.concat_map
-                 (fun (_, root, _, mine) ->
+                 (fun ((root, _), _, mine) ->
                    List.filter_map
                      (fun a -> Option.map (fun (base, offset) -> { root; base; offset }) a.at)
                      mine)
                  usable)
           in
           let roots f =
-            List.filter_map (fun (_, r, w, mine) -> if f w mine then Some r else None) usable
+            List.filter_map (fun (r, w, mine) -> if f r w mine then Some r else None) usable
           in
-          let written = roots (fun w _ -> w) in
+          let written = roots (fun _ w _ -> w) in
           let flat =
-            roots (fun w mine ->
-                (not w) && List.exists (fun a -> List.mem a.name reads && is_int l a.x) mine)
+            roots (fun (_, elements) w mine ->
+                (not w)
+                && List.exists
+                     (fun a -> List.mem a.name reads && (elements = Doubles || is_int l a.x))
+                     mine)
           in
-          let unchecked =
+          let ids of_ =
             List.fold_left
-              (fun s (_, _, _, mine) -> List.fold_left (fun s a -> Nir.Vars.add a.x.id s) s mine)
-              Nir.Vars.empty usable
+              (fun s (_, _, mine) -> List.fold_left (fun s a -> Nir.Vars.add a.x.id s) s mine)
+              Nir.Vars.empty of_
           in
           Some
             {
@@ -467,7 +483,8 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
               written;
               flat;
               spans;
-              unchecked;
+              unchecked = ids usable;
+              doubles = ids (List.filter (fun ((_, e), _, _) -> e = Doubles) usable);
               strings = comparisons ~statics l;
             })
 

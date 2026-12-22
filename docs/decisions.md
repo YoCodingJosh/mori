@@ -3203,3 +3203,31 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   first build to say so. Changing a header that `$CFLAGS` names, without changing `$CFLAGS`, is not
   noticed. The tests use the same cache as the user's builds, whose entries they may share
   safely, since the name says all that an entry holds.
+
+## D0126 · A list of `Float`s holds doubles
+
+- **Status:** accepted; Josh asked for it after the performance pass that followed M19
+- **Context:** D0123 made a `Float` the program computes with a C double, but a list still
+  held a block for each. Reading one followed a pointer, and writing one freed a block or
+  wrote through to it.
+- **Decision:**
+  - A list whose `aux` is `MORI_DOUBLES` holds the bits of doubles where another list holds
+    values. The two are the same size, so a list's layout, growth and slices do not change,
+    and one of doubles is copied, moved between processes and freed as one of `Int`s is.
+  - A list becomes one of doubles as its first `Float` goes in. One that holds `Float`s as
+    blocks is still correct, so whatever reads a list that may hold `Float`s asks which it
+    is. Generic code does, and so does code on an opaque type, whose value is the one it
+    wraps.
+  - The backend uses Core's types to leave the question out: a list of `Int`s, `String`s,
+    lists, tuples, functions, records or variants never holds doubles. A `Float` read out
+    of a list is a double from then on (Rep).
+  - Borrow does not lend an element of a list that may hold doubles, since no value is
+    there to lend.
+  - A loop's fast copy (D0097) checks once that a list of `Float`s holds doubles, and then
+    reads and writes them as C does an array.
+- **Consequences:** Multiplying two 200 × 200 matrices takes 7.5 ms rather than 31.5, and
+  sorting, mapping and adding up `Float`s about half the time it did. A `Float` read out
+  of a list to be stored in a record, or by generic code, now takes a new block. Generic
+  code that reads lists, such as a `best[T: Ord]`, runs about 7% slower for the question,
+  and a chain of `map` and `filter` over `Int`s about 5%. A Mori list still cannot be
+  passed to C as a `double *`.

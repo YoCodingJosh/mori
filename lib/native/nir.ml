@@ -77,8 +77,16 @@ type body =
   | Dec of var * body
 
 (** What Core's types say about a variable's values, where Lower knows them: an `Int`, a `Float`, a
-    value that is never a block (a `Bool` or `()`), a `String`, or a list of one of these. *)
-type static = S_int | S_float | S_immediate | S_string | S_list of static | S_other
+    value that is never a block (a `Bool` or `()`), a `String`, a list, or a value of a type made of
+    others (a record, a variant type, a tuple or a function). [S_other] is any type the backend is
+    not told more of, such as a type parameter, and so perhaps a `Float`. *)
+type static = S_int | S_float | S_immediate | S_string | S_list of static | S_compound | S_other
+
+(** Whether a value may be a `Float`. A list of ones that may be may hold doubles in place of values
+    (D0126). *)
+let maybe_float = function
+  | S_float | S_other -> true
+  | S_int | S_immediate | S_string | S_list _ | S_compound -> false
 
 (** How a variable holds its value (Rep, D0095): as a Mori value, counted when it is a block; as a
     plain 64-bit integer, for a value known to be an `Int`; as a plain double, for a `Float`
@@ -114,6 +122,12 @@ type program = {
   pointer_fns : Mori_core.Ir.pointer_fn list;
       (** the pointer functions the program calls, each a C function Emit writes (D0118) *)
 }
+
+(** What is known of the elements of the list [xs]. *)
+let element_static statics (xs : var) =
+  match Ints.find_opt xs.id statics with
+  | Some (S_list s) -> s
+  | Some (S_int | S_float | S_immediate | S_string | S_compound | S_other) | None -> S_other
 
 (** The C function that calls C function [x] on Mori values: it converts each argument to its C type
     and the result back. The program calls it as a primitive. *)

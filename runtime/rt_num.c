@@ -274,6 +274,21 @@ static int compare_text(mv a, mv b) {
 
 static int compare(mv a, mv b, bool keys);
 
+/* Two Floats: with [keys], two equal by `==` are the same. */
+static int compare_floats(double p, double q, bool keys) {
+  return keys && p == q ? 0 : total_float(p, q);
+}
+
+/* Lexicographic over two lists of Floats, at least one of which holds doubles. */
+static int compare_doubles(mv a, mv b, bool keys) {
+  uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
+  for (uint32_t i = 0; i < n && i < m; i++) {
+    int c = compare_floats(mori_float_at(a, i), mori_float_at(b, i), keys);
+    if (c != 0) return c;
+  }
+  return compare_ints(n, m);
+}
+
 /* Lexicographic over the values after a block's header, a shorter prefix first. */
 static int compare_fields(mv a, mv b, bool keys) {
   uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
@@ -299,18 +314,17 @@ static int compare(mv a, mv b, bool keys) {
   case MK_CON:
     if (x->tag != y->tag) return compare_ints(x->tag, y->tag);
     return compare_fields(a, b, keys);
+  case MK_LIST:
+    if (mori_doubles(a) || mori_doubles(b)) return compare_doubles(a, b, keys);
+    return compare_fields(a, b, keys);
   case MK_RECORD:
   case MK_TUPLE:
-  case MK_LIST:
     return compare_fields(a, b, keys);
   case MK_STRING:
   case MK_BYTES:
     return compare_text(a, b);
-  case MK_FLOAT: {
-    double p = mori_float_value(a), q = mori_float_value(b);
-    if (keys && p == q) return 0;
-    return total_float(p, q);
-  }
+  case MK_FLOAT:
+    return compare_floats(mori_float_value(a), mori_float_value(b), keys);
   case MK_SIZED: {
     int64_t p = ((mori_int64 *)(uintptr_t)a)->i, q = ((mori_int64 *)(uintptr_t)b)->i;
     if (x->aux == MS_U64) return ((uint64_t)p > (uint64_t)q) - ((uint64_t)p < (uint64_t)q);
@@ -363,12 +377,19 @@ bool mori_equal(mv a, mv b) {
     return x == y || (n == mori_text_len(b) && memcmp(mori_text(a), mori_text(b), n) == 0);
   }
   switch ((enum mori_kind)x->kind) {
+  case MK_LIST:
+    if (mori_doubles(a) || mori_doubles(b)) {
+      if (x->n != y->n) return false;
+      for (uint32_t i = 0; i < x->n; i++)
+        if (mori_float_at(a, i) != mori_float_at(b, i)) return false;
+      return true;
+    }
+    /* fall through */
   case MK_CON:
     if (x->tag != y->tag) return false;
     /* fall through */
   case MK_RECORD:
   case MK_TUPLE:
-  case MK_LIST:
     if (x->n != y->n) return false;
     for (uint32_t i = 0; i < x->n; i++)
       if (!mori_equal(MORI_FIELDS(a)[i], MORI_FIELDS(b)[i])) return false;

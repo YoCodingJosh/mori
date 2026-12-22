@@ -205,7 +205,10 @@ mv mori_p_option_from_json(mv dict, mv v) {
 static mv array_to_json(bool tuple, uint32_t n, const mv *dicts, mv xs) {
   mv items = mori_list_new(n);
   for (uint32_t i = 0; i < n; i++) {
-    MORI_FIELDS(items)[i] = to_json(dicts[tuple ? i : 0], MORI_FIELDS(xs)[i]);
+    /* A tuple has no elements but values; a list may hold doubles. */
+    mv x = tuple ? mori_shared(MORI_FIELDS(xs)[i]) : mori_element(xs, i);
+    MORI_FIELDS(items)[i] = to_json(dicts[tuple ? i : 0], x);
+    mori_drop(x);
   }
   return mori_con1(J_ARRAY, items);
 }
@@ -228,7 +231,8 @@ static mv array_from_json(bool tuple, uint32_t arity, const mv *dicts, mv v) {
       mori_drop(index);
       return failed;
     }
-    MORI_FIELDS(xs)[i] = take_ok(result);
+    if (tuple) MORI_FIELDS(xs)[i] = take_ok(result);
+    else mori_list_fill(xs, i, take_ok(result));
   }
   return mori_ok(xs);
 }

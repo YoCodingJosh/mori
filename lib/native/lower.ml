@@ -89,7 +89,8 @@ let fresh ctx name =
   { Nir.id; name }
 
 (* What a Core type says about its values, for Rep and Emit: whether they are `Int`s, `Float`s,
-   never blocks, `String`s, or lists of one of these. *)
+   never blocks, `String`s, lists of one of these, or made of other values. An opaque type's
+   value is the one it wraps, and a built-in type's may be a `Float`, as a `CFloat` is. *)
 let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
   let prelude (d : Mori_resolve.Def.t) name = d.name = name && d.module_path = "std/prelude" in
   match Mori_types.Ty.repr t with
@@ -99,17 +100,19 @@ let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
   | Con (d, []) when prelude d "String" -> S_string
   | Tuple [] -> S_immediate
   | Con (d, [ e ]) when prelude d "List" -> S_list (static_of_ty e)
-  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> S_other
+  | Con ({ kind = Type { opaque = false; built_in = false; _ }; _ }, _) | Tuple (_ :: _) | Fn _ ->
+      S_compound
+  | Con _ | Var _ | Param _ | Error -> S_other
 
 (* Notes what [nv] is known to hold. A variable bound to several Core variables keeps the
    most that any says, since all of them name its one value. *)
 let note ctx (nv : Nir.var) (s : Nir.static) =
   match (s, Hashtbl.find_opt ctx.statics nv.id) with
   | S_other, _ -> ()
-  | (S_int | S_float | S_immediate | S_string | S_list _), (None | Some S_other) ->
+  | (S_int | S_float | S_immediate | S_string | S_list _ | S_compound), (None | Some S_other) ->
       Hashtbl.replace ctx.statics nv.id s
-  | ( (S_int | S_float | S_immediate | S_string | S_list _),
-      Some (S_int | S_float | S_immediate | S_string | S_list _) ) ->
+  | ( (S_int | S_float | S_immediate | S_string | S_list _ | S_compound),
+      Some (S_int | S_float | S_immediate | S_string | S_list _ | S_compound) ) ->
       ()
 
 (* [copy] holds what [original] does, as a closure's slot holds what it captured. *)

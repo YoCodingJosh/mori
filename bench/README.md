@@ -262,7 +262,7 @@ scheduler thread. **Before** is `8b00ba1`. The last three rows are one-off progr
 | --------------------------------------------------- | -----: | ----: | -----: |
 | mandelbrot 400 (C at `-O2`: 23.1)                   |    840 |  24.8 |    34× |
 | nbody 200,000                                       |    559 |   197 |   2.8× |
-| Multiply two 200 × 200 `List[List[Float]]`s         |    137 |  33.0 |   4.2× |
+| Multiply two 200 × 200 `List[List[Float]]`s         |    137 |   7.5 |    18× |
 | Build a string of 200,000 characters, one at a time |    297 |   6.8 |    44× |
 | Split, scan and rewrite 300,000 lines of text       |    420 |   327 |   1.3× |
 
@@ -270,6 +270,9 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
 
 - **A `Float` the program computes with is a C `double`** (D0123). Each result was a block
   of its own, allocated and freed.
+- **A list of `Float`s holds doubles rather than blocks** (D0126). Without this the matrices
+  took 31.5 ms. It costs generic code over lists about 7%, and a chain of `map` and
+  `filter` over `Int`s about 5%.
 - **Joining to a string nothing else holds grows it in place** (D0124), so building one in
   a loop no longer copies it each time.
 - **A regex search starts only at a byte some match can start with**, rather than starting

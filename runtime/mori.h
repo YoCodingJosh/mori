@@ -37,7 +37,8 @@ enum mori_kind {
   MK_RECORD,    /* a record's fields, in declaration order */
   MK_TUPLE,     /* a tuple's elements */
   MK_LIST,      /* a list's elements; `cap` is how many fit before it must grow, and `aux`
-                   is MORI_FLAT when it is known that no element is a block */
+                   is MORI_FLAT when it is known that no element is a block, or MORI_DOUBLES
+                   when its elements are doubles rather than values */
   MK_CLOSURE,   /* fields[0] is the code, the rest are the values it captured */
   MK_STRING,    /* UTF-8 text */
   MK_BYTES,     /* bytes */
@@ -668,6 +669,38 @@ static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
    A list starts unknown, 0. Copying it learns whether it is flat, as the copy scans its
    elements anyway; anything that writes a block into a list makes it unknown again. */
 #define MORI_FLAT 1
+
+/* A list whose `aux` is MORI_DOUBLES is a list of Floats that holds their bits in place of
+   blocks (D0126), so reading and writing one touches no other memory. Whatever makes a list
+   of Floats marks it so where it can, by its first element, but may leave it a list of
+   blocks: what reads a list whose elements may be Floats asks which it is. Such a list
+   holds no block, so copying and freeing it is as for a flat one. */
+#define MORI_DOUBLES 2
+static inline bool mori_doubles(mv xs) { return MORI_BLOCK(xs)->aux == MORI_DOUBLES; }
+/* A double kept in a value's place. */
+static inline mv mori_double_bits(double d) {
+  mv bits;
+  memcpy(&bits, &d, sizeof bits);
+  return bits;
+}
+static inline double mori_bits_double(mv bits) {
+  double d;
+  memcpy(&d, &bits, sizeof d);
+  return d;
+}
+/* Element [k] of a list of doubles. */
+static inline double mori_double_at(mv xs, int64_t k) { return mori_bits_double(MORI_FIELDS(xs)[k]); }
+/* Element [k] of a list of Floats, however it holds them. */
+static inline double mori_float_at(mv xs, int64_t k) {
+  return MORI_LIKELY(mori_doubles(xs)) ? mori_double_at(xs, k) : mori_unbox_float(MORI_FIELDS(xs)[k]);
+}
+/* Element [k] of any list, as a value with a reference of its own. */
+static inline mv mori_element(mv xs, int64_t k) {
+  if (MORI_UNLIKELY(mori_doubles(xs))) return mori_float_new(mori_double_at(xs, k));
+  return mori_shared(MORI_FIELDS(xs)[k]);
+}
+static inline bool mori_is_float(mv v) { return mori_is_ptr(v) && MORI_BLOCK(v)->kind == MK_FLOAT; }
+
 static inline void mori_list_wrote(mv xs, mv x) {
   if (mori_is_ptr(x)) MORI_BLOCK(xs)->aux = 0;
 }
@@ -676,6 +709,8 @@ static inline void mori_list_put(mv xs, uint32_t k, mv x) {
   if (MORI_LIKELY(MORI_BLOCK(xs)->aux == MORI_FLAT)) {
     MORI_FIELDS(xs)[k] = x;
     mori_list_wrote(xs, x);
+  } else if (mori_doubles(xs)) {
+    MORI_FIELDS(xs)[k] = mori_double_bits(mori_unbox_float_owned(x));
   } else {
     mv old = MORI_FIELDS(xs)[k];
     MORI_FIELDS(xs)[k] = x;
@@ -688,18 +723,13 @@ mv mori_list_index(mv xs, mv i, const char *site);
 static inline mv mori_list_index_fast(mv xs, mv i, const char *site) {
   if (mori_is_small(i)) {
     int64_t k = mori_small_value(i);
-    if (k >= 0 && (uint64_t)k < MORI_BLOCK(xs)->n) {
-      mv x = MORI_FIELDS(xs)[k];
-      mori_dup(x);
-      return x;
-    }
+    if (k >= 0 && (uint64_t)k < MORI_BLOCK(xs)->n) return mori_element(xs, k);
   }
   return mori_list_index(xs, i, site);
 }
 
-/* `xs[i] = x`, consuming `xs` and `x`: in place when nothing else holds `xs`. */
 /* `xs[i]` without counting the element, for a caller that looks at it only while it holds
-   `xs` (lib/native/borrow.ml). */
+   `xs`, whose elements it knows are not Floats (lib/native/borrow.ml). */
 static inline mv mori_list_index_borrow(mv xs, mv i, const char *site) {
   if (mori_is_small(i)) {
     int64_t k = mori_small_value(i);
@@ -709,6 +739,7 @@ static inline mv mori_list_index_borrow(mv xs, mv i, const char *site) {
   return mori_list_index(xs, i, site);
 }
 
+/* `xs[i] = x`, consuming `xs` and `x`: in place when nothing else holds `xs`. */
 mv mori_list_set_slow(mv xs, mv i, mv x, const char *site);
 _Noreturn void mori_list_out_of_bounds(mv xs, int64_t k, const char *site);
 
@@ -717,6 +748,15 @@ _Noreturn void mori_list_out_of_bounds(mv xs, int64_t k, const char *site);
 static inline void mori_list_check(mv xs, int64_t k, const char *site) {
   if (MORI_UNLIKELY((uint64_t)k >= MORI_BLOCK(xs)->n)) mori_list_out_of_bounds(xs, k, site);
 }
+static inline mv mori_list_index_any(mv xs, int64_t k, const char *site) {
+  mori_list_check(xs, k, site);
+  return mori_element(xs, k);
+}
+static inline double mori_list_index_float(mv xs, int64_t k, const char *site) {
+  mori_list_check(xs, k, site);
+  return mori_float_at(xs, k);
+}
+/* For elements known not to be Floats. */
 static inline mv mori_list_index_i(mv xs, int64_t k, const char *site) {
   mori_list_check(xs, k, site);
   mv x = MORI_FIELDS(xs)[k];
@@ -755,7 +795,8 @@ static inline mv mori_list_set_float(mv xs, int64_t k, double d, const char *sit
   mori_list_check(xs, k, site);
   if (MORI_UNLIKELY(!mori_unique(xs)))
     return mori_list_set_slow(xs, mori_small(k), mori_float_new(d), site);
-  mori_put_float(&MORI_FIELDS(xs)[k], d);
+  if (MORI_LIKELY(mori_doubles(xs))) MORI_FIELDS(xs)[k] = mori_double_bits(d);
+  else mori_put_float(&MORI_FIELDS(xs)[k], d);
   return xs;
 }
 
@@ -768,7 +809,7 @@ static inline bool mori_span(int64_t lo, int64_t hi, int64_t off, mv xs) {
   if (__builtin_add_overflow(lo, off, &a) || __builtin_add_overflow(hi, off, &b)) return false;
   return a >= 0 && b < (int64_t)MORI_BLOCK(xs)->n;
 }
-/* Element [k] of [xs], with a reference of its own. */
+/* Element [k] of [xs], known not to be a Float, with a reference of its own. */
 static inline mv mori_list_at(mv xs, int64_t k) {
   mv x = MORI_FIELDS(xs)[k];
   mori_dup(x);

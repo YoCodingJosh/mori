@@ -1076,7 +1076,7 @@ mv mori_p_task_await_all(mv tasks, const char *site) {
   for (uint32_t i = 0; i < n; i++) {
     mv task = MORI_FIELDS(tasks)[i];
     await_task(task);
-    MORI_FIELDS(results)[i] = result_of(mori_shared(task), site);
+    mori_list_fill(results, i, result_of(mori_shared(task), site));
   }
   mori_unlock();
   return results;

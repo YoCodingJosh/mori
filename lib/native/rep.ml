@@ -16,7 +16,7 @@
    value.
 
    Making a Mori value of a double takes a new block, where one of an `Int` only tags it. So
-   a `Float` that is read out of a block, or passed in, and then only stored, passed on or
+   a `Float` that is read out of a record or a tuple, or passed in, and then only stored, passed on or
    shown stays the block it was: it becomes a double only when the program computes with it,
    here or in a function or loop it is passed to. [wanted] finds those. What arithmetic gives
    is a double whatever becomes of it. *)
@@ -47,15 +47,16 @@ let typed ctx (v : Nir.var) =
   | S_int -> Some (Known Nir.Int)
   | S_immediate -> Some (Known Nir.Immediate)
   | S_float -> if Hashtbl.mem ctx.wanted v.id then Some (Known Nir.Float) else None
-  | S_string | S_list _ | S_other -> None
+  | S_string | S_list _ | S_compound | S_other -> None
 
-(* An element read out of a list. A `Float` stays the block it is; one the program computes with
-   has a type of its own (read_statics), which decides first. *)
+(* An element read out of a list. A list of `Float`s holds doubles (D0126), so one read out is a
+   double already. *)
 let element : Nir.static -> guess = function
   | S_list S_int -> Known Int
   | S_list S_immediate -> Known Immediate
-  | S_list (S_float | S_string | S_list _ | S_other)
-  | S_int | S_float | S_immediate | S_string | S_other ->
+  | S_list S_float -> Known Float
+  | S_list (S_string | S_list _ | S_compound | S_other)
+  | S_int | S_float | S_immediate | S_string | S_compound | S_other ->
       Known Boxed
 
 (** The operands that say whether arithmetic, `min` or `max` works on `Int`s: all of them, since
@@ -110,7 +111,7 @@ let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
     match static ctx v with
     | S_int -> Known Nir.Int
     | S_float -> Known Nir.Float
-    | S_immediate | S_string | S_list _ | S_other -> guess v
+    | S_immediate | S_string | S_list _ | S_compound | S_other -> guess v
   in
   match (deciding name args, args) with
   | Some operands, _ -> numeric (List.map operand operands)
@@ -202,18 +203,14 @@ let decides ~fixed (f : Nir.fn) = (not (through_closure f)) && not (List.mem f.i
 (* What Core's types say of a list's elements holds for one read out of it, which has no Core
    variable of its own: the character `a[j - 1]` is a `String` when `a` is a `List[String]`. *)
 let read_statics (p : Nir.program) =
-  let element statics (xs : Nir.var) =
-    match Ints.find_opt xs.id statics with
-    | Some (Nir.S_list s) -> Some s
-    | Some (S_int | S_float | S_immediate | S_string | S_other) | None -> None
-  in
   let rec visit statics (b : Nir.body) =
     match b with
     | Let (x, Prim { prim; args = xs :: _; site = _ }, rest)
       when (prim.name = "List.index" || prim.name = "iter.at") && not (Ints.mem x.id statics) -> (
-        match element statics xs with
-        | Some s -> visit (Ints.add x.id s statics) rest
-        | None -> visit statics rest)
+        match Nir.element_static statics xs with
+        | S_other -> visit statics rest
+        | (S_int | S_float | S_immediate | S_string | S_list _ | S_compound) as s ->
+            visit (Ints.add x.id s statics) rest)
     | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> visit statics rest
     | Join { handler; body; label = _; params = _ } -> visit (visit statics body) handler
     | If { then_; else_; cond = _ } -> visit (visit statics then_) else_

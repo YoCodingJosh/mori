@@ -244,6 +244,14 @@ mv mori_list_new(uint32_t n);
 
 /* Appends `x` to `xs`, which it consumes, growing it in place when it is unique. */
 mv mori_list_push(mv xs, mv x);
+/* Element [i] of a list being filled in order from 0, given up by the caller. */
+static inline void mori_list_fill(mv xs, uint32_t i, mv x) {
+  if (mori_is_ptr(x)) {
+    if (i == 0 && mori_is_float(x)) MORI_BLOCK(xs)->aux = MORI_DOUBLES;
+    if (mori_doubles(xs)) x = mori_double_bits(mori_unbox_float_owned(x));
+  }
+  MORI_FIELDS(xs)[i] = x;
+}
 
 /* Iteration, membership and equality all use the same inclusive bounds. Only a
    nonempty exclusive range has a predecessor to compute at its upper end. */
