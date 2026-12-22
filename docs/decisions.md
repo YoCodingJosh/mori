@@ -3279,7 +3279,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0129 · An integer's bits are methods
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the comparison with Blood
 - **Context:** D0006 made shifts methods, and E0026's fix rewrites `a >> b` as `a.shr(b)`,
   but no integer had the method: applying the compiler's own fix led to E0083. Nor could a
   program mask or combine bits, or make a sized integer of an `Int`. So hashes, checksums,
@@ -3300,7 +3300,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0130 · Sized integers a program computes with are plain in the C
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the comparison with Blood
 - **Context:** D0095 made an `Int` a C integer and D0123 a `Float` a double, but each result
   of a `UInt32` or a `UInt64` was still a new block. D0129 gave them the operations that
   hashes and random generators are made of, and twenty million rounds of one took 3.3 s.
@@ -3319,7 +3319,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0131 · A list of sized integers holds their bits
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the comparison with Blood
 - **Context:** D0130 made a sized integer plain while a program computes with it, but a list
   still held a block for each, as one of `Float`s did before D0126. Adding up four million
   `UInt64`s took eight times what Rust takes, nearly all of it following pointers.
@@ -3338,7 +3338,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0132 · A list's method given a block is a loop
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the comparison with Blood
 - **Context:** `xs.map { x -> x + 1 }` called the block through a closure for each element,
   which takes and gives Mori values. A `for` loop did the same work with plain numbers, so
   the way Mori asks you to write it was the slow one, and D0126 and D0131 widened the gap: an
@@ -3359,7 +3359,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0133 · A thread keeps the small blocks it frees
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the comparison with Blood
 - **Context:** Every block came from malloc and went back to free, which took more than
   half the time of a program that makes many: one that returns a `Result` from each of eight
   nested calls, or joins strings. glibc's own cache keeps seven blocks of a size.
@@ -3378,7 +3378,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0134 · A built block takes the memory it replaces
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the comparison with Blood
 - **Context:** Three habits of ordinary programs cost far more than what they do. A `for` over
   a list that a built-in makes, `for line in text.lines()`, asked at each step what it was
   stepping through and boxed the index. Reading `const width: Int = 1024` went through the
