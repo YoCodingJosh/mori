@@ -156,6 +156,28 @@ At M18's gate both built columns grew with the threads, to 1.28 s for one token 
   stack under that lock, and every hop switches to a stack whose memory is cold: 8,000
   actors take 0.50 s on one thread, where Go takes 0.12.
 
+D0138 answered the last of these: an actor between messages has no stack, so the next one runs
+on the stack the last one used, and a spawn takes no global lock. This is the ring again, on
+the four-CPU container of [Rows from Blood's suite](#rows-from-bloods-suite) with Go 1.27.
+Seconds, the best of nine runs taken in turn; the 32-thread machine above has not been timed
+again.
+
+| Actors  | Tokens | Hops each | Threads | Before |   Now |    Go |
+| ------: | -----: | --------: | ------: | -----: | ----: | ----: |
+|   1,000 |      1 | 1,000,000 |       1 |  0.194 | 0.077 | 0.231 |
+|   1,000 |      1 | 1,000,000 |       4 |  0.225 | 0.098 | 0.211 |
+|   1,000 |    100 |    10,000 |       1 |  0.302 | 0.079 | 0.170 |
+|   1,000 |    100 |    10,000 |       4 |  0.083 | 0.047 | 0.111 |
+|   8,000 |  1,000 |     1,000 |       1 |  0.298 | 0.089 | 0.183 |
+|   8,000 |  1,000 |     1,000 |       4 |  0.222 | 0.035 | 0.109 |
+| 100,000 |  1,000 |     1,000 |       1 |  0.832 | 0.284 | 0.663 |
+| 100,000 |  1,000 |     1,000 |       4 |  1.616 | 0.302 | 0.400 |
+
+With 100,000 actors the program's peak memory falls from 77 MiB to 43, where Go's is 279. Four
+threads do not yet beat one there: they pass the tokens six or seven times as fast, but most of their
+time goes on spawning the relays and linking them, work so short that passing it between
+threads costs more than doing it.
+
 ## Interpreter results at M7 and after tuning
 
 Wall-clock seconds on one Linux machine, the best of three, against CPython 3.14 running
@@ -321,21 +343,21 @@ need the integer methods of D0129.
 
 | Row               | Before | Now   | Rust  | To Rust |
 | ----------------- | -----: | ----: | ----: | ------: |
-| vec_sum_i64       |   14.1 |   2.4 |   2.5 |    1.0× |
-| vec_push          |    7.4 |  18.0 |  12.9 |    1.4× |
-| vec_index_write   |    3.1 |   2.7 |   0.9 |    2.9× |
-| vec_sort_u64      |   40.7 |  15.6 |   3.8 |    4.1× |
-| heapsort          |  235.5 | 208.8 | 132.2 |    1.6× |
-| particles         |        | 611.4 | 120.8 |    5.1× |
-| hashmap           |   81.9 |  15.8 |  13.6 |    1.2× |
-| closure_hof_chain |   23.2 |   2.6 |   1.1 |    2.4× |
-| fails_propagate   |   46.1 |  29.2 |   3.5 |    8.4× |
+| vec_sum_i64       |   14.1 |   2.0 |   2.3 |    0.9× |
+| vec_push          |    7.4 |  15.1 |  11.8 |    1.3× |
+| vec_index_write   |    3.1 |   2.6 |   0.9 |    2.9× |
+| vec_sort_u64      |   40.7 |   3.4 |   3.8 |    0.9× |
+| heapsort          |  235.5 | 178.5 | 132.9 |    1.3× |
+| particles         |        | 317.2 | 122.3 |    2.6× |
+| hashmap           |   81.9 |  11.3 |  13.5 |    0.8× |
+| closure_hof_chain |   23.2 |   2.4 |   1.1 |    2.2× |
+| fails_propagate   |   46.1 |   5.2 |   3.5 |    1.5× |
 | service_dispatch  |    7.4 |   6.3 |   6.3 |    1.0× |
-| map_insert_u64    |   62.1 |  53.9 | 137.9 |    0.4× |
-| map_count_words   |   94.3 |  59.6 |  28.9 |    2.1× |
-| str_join          |  214.7 |  23.1 |  16.3 |    1.4× |
+| map_insert_u64    |   62.1 |  51.8 | 136.8 |    0.4× |
+| map_count_words   |   94.3 |  59.3 |  28.9 |    2.1× |
+| str_join          |  214.7 |  25.1 |  16.1 |    1.6× |
 
-The geometric mean is 1.9 times Rust's. `vec_push` varies from 7 to 25 ms between runs, most of
+The geometric mean is 1.3 times Rust's. `vec_push` varies from 7 to 25 ms between runs, most of
 it the system handing over fresh memory. Rust's `HashMap` hashes with SipHash, which is slower
 than what Mori uses. Blood was not run here: its own receipts put the whole suite of 41 rows, on
 another machine, at 0.41 times Rust's standard library.
@@ -345,9 +367,12 @@ another machine, at 0.41 times Rust's standard library.
   of `map` and `filter` that D0126 slowed faster than it was.
 - **A thread keeps the small blocks it frees** (D0133), and **a block built to replace a list's
   element takes its memory** (D0134), as each of `particles`' does.
-- **What is left** is mostly blocks. `fails_propagate` returns a `Result` from each of eight
-  nested calls, each a block, where Rust returns it in registers, and each particle is a block
-  of its own, where Rust's lie side by side.
+- **A small value that nothing needs whole is held as its fields** (D0135), so a `Result` that
+  `fails_propagate` returns from each of eight nested calls comes back in registers, as in Rust.
+- **A small record stored over another is written in its place** (D0136), in `particles`, and
+  **a list is sorted by numbers that stand for its keys** (D0137), in `vec_sort_u64`.
+- **What is left** in `particles` is that each is a block of its own, where Rust's lie side by
+  side, and its `Int`s are tagged. A C loop over the same blocks is no faster than Mori's now.
 - `nbody` takes 3 to 10% longer than before D0132, whose loops make its one function larger.
 
 ## The runtime's own work

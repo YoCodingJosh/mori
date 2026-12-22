@@ -3436,7 +3436,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     the list's alone.
   - A loop that stores such values gets no fast copy (D0097), which it would leave at the
     first one.
-- **Consequences:** A loop that moves 4,096 particles takes a little over half the time. The
+- **Consequences:** A loop that moves 4,096 particles takes half the time. The
   list still holds a reference to each record: keeping records side by side in the list itself
   is another change, to every list built-in.
 
@@ -3481,8 +3481,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     given in the order spawns ask for them, as before.
   - A thread with nothing left to run looks at the queues for a few microseconds before it
     rests, one thread at a time, and while it looks no other is woken.
-- **Consequences:** What a program prints does not change, and on one thread processes run in the
-  same order. A million hops around 1,000 actors take a third of the time on one thread, and
-  around 100,000 as well, less than half of what Go takes, in half the memory. On four threads
-  spawning 100,000 actors that do nearly nothing is still slower than on one: the threads pass
-  the queue and the actors' records between their caches.
+- **Consequences:** What a program prints does not change, and on one thread processes run
+  in the same order. A million hops around 1,000 actors, or around 100,000, take between a
+  quarter and two fifths of the time on one thread, less than half of what Go takes, and
+  100,000 actors take 43 MiB at the peak rather than 77. On four threads spawning 100,000
+  actors that do nearly nothing is still slower than on one: the threads pass the queue and
+  the actors' records between their caches.
