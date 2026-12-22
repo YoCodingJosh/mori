@@ -53,11 +53,11 @@ let without_effect ~builder (e : Nir.expr) =
   | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Captured _ -> true
   | Global g -> builder g
   | Prim { prim; args = _; site = _ } ->
-      List.memq prim Prim_table.[ int_min; int_max; float_min; float_max ]
+      List.memq prim Prim_table.[ int_min; int_max; float_min; float_max; sized_min; sized_max ]
   | Call _ | Apply _ -> false
   | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.without_effect: reuse comes after this pass"
 
-(* [e] with `min` and `max` of Ints and of Floats made dictionary-free. *)
+(* [e] with `min` and `max` of plain numbers made dictionary-free. *)
 let rewrite reps x (e : Nir.expr) : Nir.expr =
   match (e, Nir.rep_of reps x) with
   | Prim { prim; args = [ _dictionary; a; b ]; site }, Int when prim.name = "min(_:_:)" ->
@@ -68,11 +68,15 @@ let rewrite reps x (e : Nir.expr) : Nir.expr =
       Prim { prim = Prim_table.float_min; args = [ a; b ]; site }
   | Prim { prim; args = [ _dictionary; a; b ]; site }, Float when prim.name = "max(_:_:)" ->
       Prim { prim = Prim_table.float_max; args = [ a; b ]; site }
+  | Prim { prim; args = [ _dictionary; a; b ]; site }, Sized _ when prim.name = "min(_:_:)" ->
+      Prim { prim = Prim_table.sized_min; args = [ a; b ]; site }
+  | Prim { prim; args = [ _dictionary; a; b ]; site }, Sized _ when prim.name = "max(_:_:)" ->
+      Prim { prim = Prim_table.sized_max; args = [ a; b ]; site }
   | ( ( Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
       | Global _ | Captured _ ),
-      (Boxed | Int | Float | Immediate) ) ->
+      (Boxed | Int | Sized _ | Float | Immediate) ) ->
       e
-  | (Vacate _ | Reset _ | Reuse _), (Boxed | Int | Float | Immediate) ->
+  | (Vacate _ | Reset _ | Reuse _), (Boxed | Int | Sized _ | Float | Immediate) ->
       Ice.fail "Simplify.rewrite: reuse comes after this pass"
 
 let ids vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)

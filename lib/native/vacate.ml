@@ -100,9 +100,7 @@ let program (p : Nir.program) =
     next := id + 1;
     { Nir.id; name }
   in
-  let counted v =
-    match Nir.rep_of p.reps v with Boxed -> true | Int | Float | Immediate -> false
-  in
+  let counted v = Nir.counted (Nir.rep_of p.reps v) in
   (* What follows a read is done first, so changing an element's own element makes the outer
      one vacated in turn: a [Vacate] changes its container. *)
   let rec body (b : Nir.body) : Nir.body =

@@ -731,6 +731,74 @@ static inline int64_t mori_imin(int64_t a, int64_t b) { return b < a ? b : a; }
 static inline int64_t mori_imax(int64_t a, int64_t b) { return b > a ? b : a; }
 mv mori_show_i(int64_t n);
 
+/* {1 Unboxed sized integers}
+
+   A variable that the program computes with as a sized integer is its 64 bits (lib/native/rep.ml,
+   D0130), as mori_sized_new takes them: a UInt64 past Int's largest is negative. [which] is its
+   type, a constant in compiled code, so only that type's case is left. Each operation is checked
+   in the C type of that width, whose overflow a processor reports itself. */
+
+static inline int64_t mori_unbox_sized(mv v) { return ((const mori_int64 *)(uintptr_t)v)->i; }
+static inline int64_t mori_unbox_sized_owned(mv v) {
+  int64_t n = mori_unbox_sized(v);
+  mori_drop(v);
+  return n;
+}
+
+#define MORI_SIZED_CASE(which, type, overflows) \
+  case which: { \
+    type r; \
+    if (MORI_UNLIKELY(overflows((type)a, (type)b, &r))) mori_crash_overflow(site); \
+    return (int64_t)r; \
+  }
+#define MORI_SIZED_CHECKED(name, overflows) \
+  static inline int64_t name(uint8_t which, int64_t a, int64_t b, const char *site) { \
+    switch (which) { \
+    MORI_SIZED_CASE(MS_I8, int8_t, overflows) \
+    MORI_SIZED_CASE(MS_I16, int16_t, overflows) \
+    MORI_SIZED_CASE(MS_I32, int32_t, overflows) \
+    MORI_SIZED_CASE(MS_U8, uint8_t, overflows) \
+    MORI_SIZED_CASE(MS_U16, uint16_t, overflows) \
+    MORI_SIZED_CASE(MS_U32, uint32_t, overflows) \
+    default: \
+    MORI_SIZED_CASE(MS_U64, uint64_t, overflows) \
+    } \
+  }
+MORI_SIZED_CHECKED(mori_sized_add, __builtin_add_overflow)
+MORI_SIZED_CHECKED(mori_sized_sub, __builtin_sub_overflow)
+MORI_SIZED_CHECKED(mori_sized_mul, __builtin_mul_overflow)
+
+/* A quotient fits its type, but for the smallest signed number's by -1. */
+static inline int64_t mori_sized_div(uint8_t which, int64_t a, int64_t b, const char *site) {
+  if (MORI_UNLIKELY(b == 0)) mori_crash_division(site);
+  if (which == MS_U64) return (int64_t)((uint64_t)a / (uint64_t)b);
+  if (mori_int_unsigned(which)) return (int64_t)((uint32_t)a / (uint32_t)b);
+  int64_t r = a / b;
+  if (MORI_UNLIKELY(mori_int_wrap(which, r) != r)) mori_crash_overflow(site);
+  return r;
+}
+static inline int64_t mori_sized_rem(uint8_t which, int64_t a, int64_t b, const char *site) {
+  if (MORI_UNLIKELY(b == 0)) mori_crash_division(site);
+  if (which == MS_U64) return (int64_t)((uint64_t)a % (uint64_t)b);
+  if (mori_int_unsigned(which)) return (int64_t)((uint32_t)a % (uint32_t)b);
+  return a % b;
+}
+static inline int64_t mori_sized_neg(uint8_t which, int64_t a, const char *site) {
+  return mori_sized_sub(which, 0, a, site);
+}
+int64_t mori_sized_ipow(uint8_t which, int64_t a, int64_t n, const char *site);
+/* Whether [a] orders before [b]. */
+static inline bool mori_sized_before(uint8_t which, int64_t a, int64_t b) {
+  return which == MS_U64 ? (uint64_t)a < (uint64_t)b : a < b;
+}
+static inline int64_t mori_sized_min(uint8_t which, int64_t a, int64_t b) {
+  return mori_sized_before(which, b, a) ? b : a;
+}
+static inline int64_t mori_sized_max(uint8_t which, int64_t a, int64_t b) {
+  return mori_sized_before(which, a, b) ? b : a;
+}
+mv mori_show_sized(uint8_t which, int64_t n);
+
 /* {1 Unboxed Floats}
 
    A variable that the program computes with as a `Float` is a plain double (lib/native/rep.ml,

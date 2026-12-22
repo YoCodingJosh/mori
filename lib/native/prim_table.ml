@@ -20,7 +20,20 @@ let consumed entry i = match entry.consumes with All -> true | Positions ps -> L
 let prim ?(consumes = Positions []) ?(site = false) ?(callback = false) ?(variadic = false) name c =
   { name; c; consumes; site; callback; variadic }
 
-let sized_types = [ "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64" ]
+(* The integer types of fixed width, with [None] for an Int64, which is an Int at run time. *)
+let widths : (string * Mori_core.Ir.sized option) list =
+  [
+    ("Int8", Some I8);
+    ("Int16", Some I16);
+    ("Int32", Some I32);
+    ("Int64", None);
+    ("UInt8", Some U8);
+    ("UInt16", Some U16);
+    ("UInt32", Some U32);
+    ("UInt64", Some U64);
+  ]
+
+let sized_types = List.map fst widths
 
 (* Showing a built-in type: the same text for `show` and `debug`, as Prims.show writes it. *)
 let shows =
@@ -37,18 +50,27 @@ let conversions t =
   ]
 
 (* Arithmetic that wraps, and an integer's bits (D0129). *)
+let on_two = [ "wrapping_add"; "wrapping_sub"; "wrapping_mul"; "bit_and"; "bit_or"; "bit_xor" ]
+let shifts = [ "shl"; "shr" ]
+
 let bits =
   List.concat_map
     (fun t ->
-      let binary name = prim (t ^ "." ^ name ^ "(_:)") ("mori_p_" ^ name) in
-      List.map binary
-        [ "wrapping_add"; "wrapping_sub"; "wrapping_mul"; "bit_and"; "bit_or"; "bit_xor" ]
-      @ [
-          prim (t ^ ".bit_not()") "mori_p_bit_not";
-          prim ~site:true (t ^ ".shl(_:)") "mori_p_shl";
-          prim ~site:true (t ^ ".shr(_:)") "mori_p_shr";
-        ])
+      List.map (fun name -> prim (t ^ "." ^ name ^ "(_:)") ("mori_p_" ^ name)) on_two
+      @ List.map (fun name -> prim ~site:true (t ^ "." ^ name ^ "(_:)") ("mori_p_" ^ name)) shifts
+      @ [ prim (t ^ ".bit_not()") "mori_p_bit_not" ])
     ("Int" :: sized_types)
+
+(** The type and method of a primitive that is a method of an integer type and gives an integer of
+    that type back: [UInt8.shl(_:)] is [(Some U8, "shl")]. The type is [None] for an [Int]. *)
+let on_integer name =
+  match String.split_on_char '.' name with
+  | [ t; signature ] ->
+      let method_ = List.hd (String.split_on_char '(' signature) in
+      if List.mem method_ (("from" :: "bit_not" :: shifts) @ on_two) then
+        Option.map (fun width -> (width, method_)) (List.assoc_opt t (("Int", None) :: widths))
+      else None
+  | _ -> None
 
 (* The C integer types (D0054) are each a sized integer, or an Int, as wide as the platform's C
    type. *)
@@ -371,3 +393,8 @@ let int_max = prim "max (Int)" "mori_imax"
 let float_min = prim "min (Float)" "mori_fmin"
 
 let float_max = prim "max (Float)" "mori_fmax"
+
+(** And of two sized integers (D0130), whose type Emit adds. *)
+let sized_min = prim "min (sized)" "mori_sized_min"
+
+let sized_max = prim "max (sized)" "mori_sized_max"

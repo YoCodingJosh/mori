@@ -88,13 +88,18 @@ let fresh ctx name =
   ctx.next_var <- id + 1;
   { Nir.id; name }
 
-(* What a Core type says about its values, for Rep and Emit: whether they are `Int`s, `Float`s,
+(* What a Core type says about its values, for Rep and Emit: whether they are integers, `Float`s,
    never blocks, `String`s, lists of one of these, or made of other values. An opaque type's
    value is the one it wraps, and a built-in type's may be a `Float`, as a `CFloat` is. *)
 let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
   let prelude (d : Mori_resolve.Def.t) name = d.name = name && d.module_path = "std/prelude" in
+  let integer (d : Mori_resolve.Def.t) =
+    if d.module_path = "std/prelude" then List.assoc_opt d.name (("Int", None) :: Prim_table.widths)
+    else None
+  in
   match Mori_types.Ty.repr t with
-  | Con (d, []) when prelude d "Int" || prelude d "Int64" -> S_int
+  | Con (d, []) when Option.is_some (integer d) -> (
+      match Option.join (integer d) with Some s -> S_sized s | None -> S_int)
   | Con (d, []) when prelude d "Float" -> S_float
   | Con (d, []) when prelude d "Bool" -> S_immediate
   | Con (d, []) when prelude d "String" -> S_string
@@ -109,10 +114,11 @@ let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
 let note ctx (nv : Nir.var) (s : Nir.static) =
   match (s, Hashtbl.find_opt ctx.statics nv.id) with
   | S_other, _ -> ()
-  | (S_int | S_float | S_immediate | S_string | S_list _ | S_compound), (None | Some S_other) ->
+  | ( (S_int | S_sized _ | S_float | S_immediate | S_string | S_list _ | S_compound),
+      (None | Some S_other) ) ->
       Hashtbl.replace ctx.statics nv.id s
-  | ( (S_int | S_float | S_immediate | S_string | S_list _ | S_compound),
-      Some (S_int | S_float | S_immediate | S_string | S_list _ | S_compound) ) ->
+  | ( (S_int | S_sized _ | S_float | S_immediate | S_string | S_list _ | S_compound),
+      Some (S_int | S_sized _ | S_float | S_immediate | S_string | S_list _ | S_compound) ) ->
       ()
 
 (* [copy] holds what [original] does, as a closure's slot holds what it captured. *)

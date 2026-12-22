@@ -3297,3 +3297,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A hole does not offer them (D0069).
 - **Consequences:** `BigInt` has none of them. A program that wants the low bits of a wider
   integer masks before it converts: `UInt8.from(n.bit_and(0xFF))`.
+
+## D0130 · Sized integers a program computes with are plain in the C
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** D0095 made an `Int` a C integer and D0123 a `Float` a double, but each result
+  of a `UInt32` or a `UInt64` was still a new block. D0129 gave them the operations that
+  hashes and random generators are made of, and twenty million rounds of one took 3.3 s.
+- **Decision:**
+  - Rep has a third plain number: a sized integer's 64 bits, for each type but `Int64`,
+    which is an `Int` already. D0123's rule decides which variables hold one: what an
+    operation gives, and whatever the program computes with.
+  - Emit passes the runtime's inline operations the type as a constant, so the C compiler
+    keeps only that type's case. The runtime's operations on blocks call the same ones, so
+    generic code cannot differ.
+  - A checked `+`, `-` or `*` is done in the C type of its width, whose overflow the
+    processor reports.
+- **Consequences:** The twenty million rounds take 0.02 s, about what Rust takes. A list,
+  map, record or constructor still holds a sized integer as a block, as does a closure's
+  parameter, so sorting a `List[UInt64]` is not faster.

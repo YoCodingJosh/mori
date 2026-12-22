@@ -33,9 +33,9 @@ type ctx = {
   globals : (int, Nir.global) Hashtbl.t;
   reps : Nir.rep Nir.Ints.t;  (** from Rep *)
   statics_of : Nir.static Nir.Ints.t;  (** what Core's types say, from Lower *)
-  float_lits : (int, float) Hashtbl.t;
-      (** the doubles bound to a literal, whose Mori value is a static block rather than a new one
-      *)
+  block_lits : (int, Nir.lit) Hashtbl.t;
+      (** the plain numbers bound to a literal whose Mori value is a static block, rather than a new
+          one *)
   tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
   plans : (int, Bounds.plan) Hashtbl.t;  (** the current function's loops written twice, by label *)
 }
@@ -98,14 +98,15 @@ let site ctx = function
 let small_min = Int64.neg (Int64.shift_left 1L 62)
 let small_max = Int64.sub (Int64.shift_left 1L 62) 1L
 
-let sized_index : Mori_core.Ir.sized -> int = function
-  | I8 -> 0
-  | I16 -> 1
-  | I32 -> 2
-  | U8 -> 3
-  | U16 -> 4
-  | U32 -> 5
-  | U64 -> 6
+(* A sized integer's type, as the runtime names it (enum mori_sized). *)
+let which : Mori_core.Ir.sized -> string = function
+  | I8 -> "MS_I8"
+  | I16 -> "MS_I16"
+  | I32 -> "MS_I32"
+  | U8 -> "MS_U8"
+  | U16 -> "MS_U16"
+  | U32 -> "MS_U32"
+  | U64 -> "MS_U64"
 
 (* A Decimal literal's units and places, as Decimal.of_string reads it: [12_000.50] is
    1200050 with 2 places. *)
@@ -249,8 +250,8 @@ let lit ctx (l : Nir.lit) =
           Printf.sprintf "static mori_int64 %s = {{0, MK_WIDE, 0, 0, 0, 0}, %s};" name (int64 n))
   | Sized (s, n) ->
       block (fun name ->
-          Printf.sprintf "static mori_int64 %s = {{0, MK_SIZED, %d, 0, 0, 0}, %s};" name
-            (sized_index s) (int64 n))
+          Printf.sprintf "static mori_int64 %s = {{0, MK_SIZED, %s, 0, 0, 0}, %s};" name (which s)
+            (int64 n))
   | Float f ->
       block (fun name ->
           Printf.sprintf "static mori_float %s = {{0, MK_FLOAT, 0, 0, 0, 0}, %s};" name (double f))
@@ -277,71 +278,97 @@ let lit ctx (l : Nir.lit) =
 let rep ctx v = Nir.rep_of ctx.reps v
 
 let ctype : Nir.rep -> string = function
-  | Int -> "int64_t"
+  | Int | Sized _ -> "int64_t"
   | Float -> "double"
   | Boxed | Immediate -> "mv"
 
-let is_int ctx v = match rep ctx v with Nir.Int -> true | Boxed | Float | Immediate -> false
-let is_float ctx v = match rep ctx v with Nir.Float -> true | Boxed | Int | Immediate -> false
+let is_int ctx v =
+  match rep ctx v with Nir.Int -> true | Boxed | Sized _ | Float | Immediate -> false
+
+let is_float ctx v =
+  match rep ctx v with Nir.Float -> true | Boxed | Int | Sized _ | Immediate -> false
+
+(* The kinds of plain C number a variable may hold in place of a Mori value. *)
+type number = Whole | Whole_sized of Mori_core.Ir.sized | Double
+
+let number_of : Nir.rep -> number option = function
+  | Int -> Some Whole
+  | Sized s -> Some (Whole_sized s)
+  | Float -> Some Double
+  | Boxed | Immediate -> None
 
 (* Whether [v] is a plain C number, so that a Mori value of it is one of its own. *)
-let is_plain ctx v = is_int ctx v || is_float ctx v
+let is_plain ctx v = Option.is_some (number_of (rep ctx v))
+
+(* The C expression [s], a plain number, as a Mori value of its own. *)
+let box n s =
+  match n with
+  | Whole -> Printf.sprintf "mori_box_int(%s)" s
+  | Whole_sized w -> Printf.sprintf "mori_sized_new(%s, %s)" (which w) s
+  | Double -> Printf.sprintf "mori_float_new(%s)" s
+
+(* The C expression [s], a Mori value that something else keeps alive, as a plain number. *)
+let unbox n s =
+  match n with
+  | Whole -> Printf.sprintf "mori_unbox_int(%s)" s
+  | Whole_sized _ -> Printf.sprintf "mori_unbox_sized(%s)" s
+  | Double -> Printf.sprintf "mori_unbox_float(%s)" s
+
+(* The same of a Mori value given up. *)
+let unbox_owned n s =
+  match n with
+  | Whole -> Printf.sprintf "mori_unbox_int_owned(%s)" s
+  | Whole_sized _ -> Printf.sprintf "mori_unbox_sized_owned(%s)" s
+  | Double -> Printf.sprintf "mori_unbox_float_owned(%s)" s
 
 (* [v] as a Mori value. A plain number becomes one afresh, so whoever takes it owns it. *)
 let boxed ctx (v : Nir.var) =
-  match rep ctx v with
-  | Int -> Printf.sprintf "mori_box_int(%s)" (var v)
-  | Float -> (
-      match Hashtbl.find_opt ctx.float_lits v.id with
-      | Some f -> lit ctx (Float f)
-      | None -> Printf.sprintf "mori_float_new(%s)" (var v))
-  | Boxed | Immediate -> var v
+  match (number_of (rep ctx v), Hashtbl.find_opt ctx.block_lits v.id) with
+  | Some _, Some l -> lit ctx l
+  | Some n, None -> box n (var v)
+  | None, _ -> var v
 
-(* [v] as an int64_t or a double, read without taking its reference. *)
-let as_int ctx v = if is_int ctx v then var v else Printf.sprintf "mori_unbox_int(%s)" (var v)
-let as_float ctx v = if is_float ctx v then var v else Printf.sprintf "mori_unbox_float(%s)" (var v)
+(* [v] as the plain number [n], read without taking its reference. *)
+let as_number ctx n v = if is_plain ctx v then var v else unbox n (var v)
+let as_int ctx v = as_number ctx Whole v
+let as_float ctx v = as_number ctx Double v
 
-(* Where an Int meets a Float, which no two values of one type do. *)
-let mixed v = Ice.fail "Emit: `%s` is an Int in one place and a Float in another" (var v)
+(* Where one type's number meets another's, which no two values of one type do. *)
+let mixed v = Ice.fail "Emit: `%s` is one kind of number in one place and another elsewhere" (var v)
 
 (* The C expression [s], a Mori value given up, as [r] holds it. *)
-let given (r : Nir.rep) s =
-  match r with
-  | Int -> Printf.sprintf "mori_unbox_int_owned(%s)" s
-  | Float -> Printf.sprintf "mori_unbox_float_owned(%s)" s
-  | Boxed | Immediate -> s
+let given (r : Nir.rep) s = match number_of r with Some n -> unbox_owned n s | None -> s
 
 (* [v] handed over where [r] is expected: a Mori value made plain gives up its reference. *)
 let passed ctx (r : Nir.rep) v =
-  match (r, rep ctx v) with
-  | Int, Int | Float, Float -> var v
-  | Int, Float | Float, Int -> mixed v
-  | (Int | Float), (Boxed | Immediate) -> given r (var v)
-  | (Boxed | Immediate), _ -> boxed ctx v
+  match (number_of r, number_of (rep ctx v)) with
+  | Some n, Some m -> if n = m then var v else mixed v
+  | Some n, None -> unbox_owned n (var v)
+  | None, _ -> boxed ctx v
 
 (* What an expression gives, before its variable holds it. *)
 type value =
-  | I64 of string  (** an int64_t *)
-  | F64 of string  (** a double *)
+  | Number of number * string  (** an int64_t or a double *)
   | Owned of string  (** a Mori value with a reference of its own *)
   | Borrowed of string  (** a Mori value something else keeps alive *)
 
+let i64 s = Number (Whole, s)
+let f64 s = Number (Double, s)
+let boolean s = Owned (Printf.sprintf "MORI_BOOL(%s)" s)
+
 (* What a call of a function that returns [r] gives. *)
 let returned (r : Nir.rep) call =
-  match r with Int -> I64 call | Float -> F64 call | Boxed | Immediate -> Owned call
+  match number_of r with Some n -> Number (n, call) | None -> Owned call
 
 (* [x] set to [v], converted as [x]'s rep needs. *)
 let assign ctx x v =
   let source =
-    match (rep ctx x, v) with
-    | Int, I64 s | Float, F64 s -> s
-    | Int, F64 _ | Float, I64 _ -> mixed x
-    | ((Int | Float) as r), Owned s -> given r s
-    | Int, Borrowed s -> Printf.sprintf "mori_unbox_int(%s)" s
-    | Float, Borrowed s -> Printf.sprintf "mori_unbox_float(%s)" s
-    | (Boxed | Immediate), I64 s -> Printf.sprintf "mori_box_int(%s)" s
-    | (Boxed | Immediate), F64 s -> Printf.sprintf "mori_float_new(%s)" s
-    | (Boxed | Immediate), (Owned s | Borrowed s) -> s
+    match (number_of (rep ctx x), v) with
+    | Some n, Number (m, s) -> if n = m then s else mixed x
+    | Some n, Owned s -> unbox_owned n s
+    | Some n, Borrowed s -> unbox n s
+    | None, Number (n, s) -> box n s
+    | None, (Owned s | Borrowed s) -> s
   in
   pr ctx "  %s = %s;\n" (var x) source
 
@@ -364,12 +391,7 @@ let fn_value ctx index =
     let ps = List.mapi (fun i _ -> Printf.sprintf "mv a%d" i) f.params in
     let pass = List.mapi (fun i p -> given (rep ctx p) (Printf.sprintf "a%d" i)) f.params in
     let call = Printf.sprintf "%s(%s)" (fn_name f) (String.concat ", " pass) in
-    let result =
-      match f.returns with
-      | Int -> Printf.sprintf "mori_box_int(%s)" call
-      | Float -> Printf.sprintf "mori_float_new(%s)" call
-      | Boxed | Immediate -> call
-    in
+    let result = match number_of f.returns with Some n -> box n call | None -> call in
     (* `apply` gives the closure its arguments; the function keeps none it only borrows. *)
     let drops =
       String.concat ""
@@ -389,14 +411,9 @@ let fn_value ctx index =
 
 (** {1 Primitives} *)
 
-let int_arithmetic =
-  [
-    ("+", "mori_iadd");
-    ("-", "mori_isub");
-    ("*", "mori_imul");
-    ("/", "mori_idiv");
-    ("%", "mori_irem");
-  ]
+(* What arithmetic on two integers calls, after `mori_i` for `Int`s and `mori_sized_` for others,
+   which take their type first. *)
+let int_arithmetic = [ ("+", "add"); ("-", "sub"); ("*", "mul"); ("/", "div"); ("%", "rem") ]
 
 (* Each as C writes it on two doubles: `==` is IEEE 754's, and the orderings are its total
    order, as the interpreter's Compare has them. *)
@@ -424,10 +441,67 @@ let maybe_floats ctx xs = Nir.maybe_float (Nir.element_static ctx.statics_of xs)
 let element ctx x xs i =
   let of_kind f = Printf.sprintf "%s(%s, %s)" f (var xs) i in
   match rep ctx x with
-  | Int -> Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) i)
-  | Float -> F64 (of_kind "mori_float_at")
+  | Int | Sized _ -> Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) i)
+  | Float -> f64 (of_kind "mori_float_at")
   | Boxed | Immediate ->
       Owned (of_kind (if maybe_floats ctx xs then "mori_element" else "mori_list_at"))
+
+(* An integer's method that gives an integer of its type back (D0129), on plain numbers. *)
+let on_integer (width : Mori_core.Ir.sized option) method_ args site =
+  let number, which =
+    match width with Some s -> (Whole_sized s, which s) | None -> (Whole, "MS_INT")
+  in
+  let call name args = Printf.sprintf "mori_%s(%s)" name (String.concat ", " (which :: args)) in
+  let source =
+    match (method_, args) with
+    | "bit_and", [ a; b ] -> Printf.sprintf "%s & %s" a b
+    | "bit_or", [ a; b ] -> Printf.sprintf "%s | %s" a b
+    | "bit_xor", [ a; b ] -> Printf.sprintf "%s ^ %s" a b
+    | ("wrapping_add" | "wrapping_sub" | "wrapping_mul" | "bit_not"), _ -> call method_ args
+    | ("shl" | "shr"), _ -> call method_ (args @ [ site ])
+    | "from", _ -> call "sized_from" (args @ [ site ])
+    | _ -> Ice.fail "Emit.on_integer: `%s` gives no integer" method_
+  in
+  Number (number, source)
+
+(* A primitive on numbers, all of kind [n], as C on plain ones; [None] when it is no arithmetic.
+   [a] and [b] are its operands as [n], and [exponent] the second as the Int `**` takes. *)
+let arithmetic n name a b ~exponent ~site =
+  let sprintf = Printf.sprintf in
+  let call f args = sprintf "%s(%s)" f (String.concat ", " args) in
+  let source =
+    match (n, name) with
+    | Double, "+" | Double, "-" | Double, "*" | Double, "/" -> Some (sprintf "%s %s %s" a name b)
+    | Double, "%" -> Some (call "fmod" [ a; b ])
+    | Double, "**" -> Some (sprintf "pow(%s, (double)%s)" a (exponent ()))
+    | Whole, "**" -> Some (call "mori_ipow" [ a; exponent (); site () ])
+    | Whole_sized s, "**" -> Some (call "mori_sized_ipow" [ which s; a; exponent (); site () ])
+    | Whole, _ ->
+        Option.map
+          (fun op -> call ("mori_i" ^ op) [ a; b; site () ])
+          (List.assoc_opt name int_arithmetic)
+    | Whole_sized s, _ ->
+        Option.map
+          (fun op -> call ("mori_sized_" ^ op) [ which s; a; b; site () ])
+          (List.assoc_opt name int_arithmetic)
+    | Double, _ -> None
+  in
+  Option.map (fun s -> Number (n, s)) source
+
+let negated n a ~site =
+  Number
+    ( n,
+      match n with
+      | Double -> "-" ^ a
+      | Whole -> Printf.sprintf "mori_ineg(%s, %s)" a (site ())
+      | Whole_sized s -> Printf.sprintf "mori_sized_neg(%s, %s, %s)" (which s) a (site ()) )
+
+(* An ordering or equality of two plain numbers. *)
+let comparison n a b op =
+  match n with
+  | Double -> float_comparison a b op
+  | Whole | Whole_sized (I8 | I16 | I32 | U8 | U16 | U32) -> Printf.sprintf "%s %s %s" a op b
+  | Whole_sized U64 -> Printf.sprintf "(uint64_t)%s %s (uint64_t)%s" a op b
 
 (* A primitive the runtime has an unboxed form of, given its operands' reps; [None] when the
    Mori-value form is needed. *)
@@ -440,67 +514,94 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   let is_list v =
     match static v with
     | S_list _ -> true
-    | S_int | S_float | S_immediate | S_string | S_compound | S_other -> false
+    | S_int | S_sized _ | S_float | S_immediate | S_string | S_compound | S_other -> false
   in
-  (* A Float, plain or, as a closure's parameter is, still a Mori value. *)
-  let floats v = is_float ctx v || static v = Nir.S_float in
-  (* Rep made [x] an Int when the operation is on Ints, by the operands' reps or types. *)
-  let on_ints =
-    match Rep.deciding p.name vs with
-    | Some ops -> is_int ctx x || List.exists (is_int ctx) ops
-    | None -> false
+  (* The number [v] is, plain or, as a closure's parameter is, still a Mori value. *)
+  let number v =
+    match (number_of (rep ctx v), static v) with
+    | (Some _ as n), _ -> n
+    | None, S_float -> Some Double
+    | None, S_sized s -> Some (Whole_sized s)
+    | None, (S_int | S_immediate | S_string | S_list _ | S_compound | S_other) -> None
   in
-  let on_floats =
-    match Rep.deciding p.name vs with
-    | Some ops -> is_float ctx x || List.exists floats ops
-    | None -> false
+  (* What arithmetic is on, by its operands or by what Rep found its result to be. *)
+  let on =
+    Option.bind (Rep.deciding p.name vs) (fun operands ->
+        match number_of (rep ctx x) with Some _ as n -> n | None -> List.find_map number operands)
   in
   let sprintf = Printf.sprintf in
   match (p.name, vs) with
-  | ("+" | "-" | "*" | "/" | "%"), [ a; b ] when on_floats ->
-      Option.map (fun c -> F64 c) (float_arithmetic (as_float ctx a) (as_float ctx b) p.name)
-  | "**", [ a; b ] when on_floats ->
-      Some (F64 (sprintf "pow(%s, (double)%s)" (as_float ctx a) (as_int ctx b)))
-  | "neg", [ a ] when on_floats -> Some (F64 (sprintf "-%s" (as_float ctx a)))
+  | "neg", [ a ] when Option.is_some on ->
+      Option.map (fun n -> negated n (as_number ctx n a) ~site) on
+  | ("+" | "-" | "*" | "/" | "%" | "**"), [ a; b ] when Option.is_some on ->
+      Option.bind on (fun n ->
+          let second = if p.name = "**" then "" else as_number ctx n b in
+          let exponent () = as_int ctx b in
+          arithmetic n p.name (as_number ctx n a) second ~exponent ~site)
   | ("min (Float)" | "max (Float)"), [ a; b ] ->
-      Some (F64 (sprintf "%s(%s, %s)" p.c (as_float ctx a) (as_float ctx b)))
-  | name, [ a; b ] when List.mem name Rep.orderings && (floats a || floats b) ->
-      Some
-        (Owned (sprintf "MORI_BOOL(%s)" (float_comparison (as_float ctx a) (as_float ctx b) name)))
-  | "Float.sqrt()", [ a ] -> Some (F64 (sprintf "sqrt(%s)" (as_float ctx a)))
-  | "Int.to_float()", [ n ] -> Some (F64 (sprintf "(double)%s" (as_int ctx n)))
+      Some (f64 (sprintf "%s(%s, %s)" p.c (as_float ctx a) (as_float ctx b)))
+  | ("min (Int)" | "max (Int)"), [ a; b ] ->
+      Some (i64 (sprintf "%s(%s, %s)" p.c (as_int ctx a) (as_int ctx b)))
+  | ("min (sized)" | "max (sized)"), [ a; b ] -> (
+      match number_of (rep ctx x) with
+      | Some (Whole_sized s as n) ->
+          let a = as_number ctx n a and b = as_number ctx n b in
+          Some (Number (n, sprintf "%s(%s, %s, %s)" p.c (which s) a b))
+      | Some (Whole | Double) | None ->
+          Ice.fail "Emit.unboxed: `%s` for `%s`, which is no sized integer" p.name (var x))
+  | name, [ a; b ]
+    when List.mem name Rep.orderings && (Option.is_some (number a) || Option.is_some (number b)) ->
+      (* Both operands have one type, so what one is, the other is too. *)
+      let n = Option.get (match number a with Some _ as n -> n | None -> number b) in
+      Some (boolean (comparison n (as_number ctx n a) (as_number ctx n b) name))
+  | "Float.sqrt()", [ a ] -> Some (f64 (sprintf "sqrt(%s)" (as_float ctx a)))
+  | "Int.to_float()", [ n ] -> Some (f64 (sprintf "(double)%s" (as_int ctx n)))
   | ("Float.show" | "Float.debug"), [ a ] when is_float ctx a ->
       Some (Owned (sprintf "mori_show_float_value(%s)" (var a)))
-  | name, [ a; b ] when on_ints && List.mem_assoc name int_arithmetic ->
-      Some
-        (I64
-           (sprintf "%s(%s, %s, %s)" (List.assoc name int_arithmetic) (as_int ctx a) (as_int ctx b)
-              (site ())))
-  | "**", [ a; b ] when on_ints ->
-      Some (I64 (sprintf "mori_ipow(%s, %s, %s)" (as_int ctx a) (as_int ctx b) (site ())))
-  | "neg", [ a ] when on_ints -> Some (I64 (sprintf "mori_ineg(%s, %s)" (as_int ctx a) (site ())))
-  | ("min (Int)" | "max (Int)"), [ a; b ] ->
-      Some (I64 (sprintf "%s(%s, %s)" p.c (as_int ctx a) (as_int ctx b)))
-  | name, [ a; b ] when List.mem name Rep.orderings && (is_int ctx a || is_int ctx b) ->
-      (* Both operands have one type, so one Int makes the other an Int too. *)
-      Some (Owned (sprintf "MORI_BOOL(%s %s %s)" (as_int ctx a) name (as_int ctx b)))
+  | name, _ when Option.is_some (Prim_table.on_integer name) ->
+      let width, method_ = Option.get (Prim_table.on_integer name) in
+      let of_type = match width with Some s -> Whole_sized s | None -> Whole in
+      (* A shift's count and what `from` takes are Ints; every other operand is of the type. *)
+      let operand i v =
+        match method_ with
+        | "from" -> as_int ctx v
+        | ("shl" | "shr") when i = 1 -> as_int ctx v
+        | _ -> as_number ctx of_type v
+      in
+      Some (on_integer width method_ (List.mapi operand vs) (site ()))
+  | name, [ a ] when List.mem name (Rep.sized_to ".to_int()") -> (
+      match number a with
+      | Some (Whole_sized s as n) ->
+          Some
+            (i64 (sprintf "mori_sized_to_int(%s, %s, %s)" (which s) (as_number ctx n a) (site ())))
+      | Some Whole -> Some (i64 (var a))
+      | Some Double | None -> None)
+  | name, [ a ] when List.mem name (Rep.sized_to ".to_float()") -> (
+      match number a with
+      | Some (Whole_sized s as n) ->
+          Some (f64 (sprintf "mori_sized_to_float(%s, %s)" (which s) (as_number ctx n a)))
+      | Some Whole -> Some (f64 (sprintf "(double)%s" (var a)))
+      | Some Double | None -> None)
   | ("==" | "!="), [ a; b ] when is_string a && is_string b ->
       Some
-        (Owned
-           (sprintf "MORI_BOOL(%smori_strings_equal(%s, %s))"
+        (boolean
+           (sprintf "%smori_strings_equal(%s, %s)"
               (if p.name = "!=" then "!" else "")
               (var a) (var b)))
   (* A loop over a list steps through indexes it knows are inside it. *)
-  | "iter.empty", [ c ] when is_list c ->
-      Some (Owned (sprintf "MORI_BOOL(mori_length(%s) == 0)" (var c)))
-  | "iter.first", [ c ] when is_list c -> Some (I64 "0")
-  | "iter.last", [ c ] when is_list c -> Some (I64 (sprintf "(int64_t)mori_length(%s) - 1" (var c)))
+  | "iter.empty", [ c ] when is_list c -> Some (boolean (sprintf "mori_length(%s) == 0" (var c)))
+  | "iter.first", [ c ] when is_list c -> Some (i64 "0")
+  | "iter.last", [ c ] when is_list c -> Some (i64 (sprintf "(int64_t)mori_length(%s) - 1" (var c)))
   | "iter.at", [ c; i ] when is_list c -> Some (element ctx x c (as_int ctx i))
-  | "iter.succ", [ i ] when is_int ctx i -> Some (I64 (sprintf "%s + 1" (var i)))
+  | "iter.succ", [ i ] when is_int ctx i -> Some (i64 (sprintf "%s + 1" (var i)))
   | "List.index", [ xs; i ] when is_int ctx x ->
-      Some (I64 (sprintf "mori_list_index_int(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
+      Some (i64 (sprintf "mori_list_index_int(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
   | "List.index", [ xs; i ] when is_float ctx x ->
-      Some (F64 (sprintf "mori_list_index_float(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
+      Some (f64 (sprintf "mori_list_index_float(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
+  (* A sized integer is copied out of its block, which the list keeps. *)
+  | "List.index", [ xs; i ] when is_plain ctx x ->
+      Some
+        (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
   | "List.index", [ xs; i ] when is_int ctx i ->
       let read = if maybe_floats ctx xs then "mori_list_index_any" else "mori_list_index_i" in
       Some (Owned (sprintf "%s(%s, %s, %s)" read (var xs) (var i) (site ())))
@@ -518,9 +619,14 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       Some (Owned (sprintf "mori_list_of_doubles(%d, (const double[]){%s})" (List.length vs) items))
   | "List.appended(_:)", [ xs; v ] when is_float ctx v ->
       Some (Owned (sprintf "mori_list_appended_float(%s, %s)" (var xs) (var v)))
-  | "List.length()", [ xs ] -> Some (I64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
+  | "List.length()", [ xs ] -> Some (i64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
   | ("Int.show" | "Int.debug"), [ n ] when is_int ctx n ->
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
+  | name, [ v ] when List.mem name (Rep.sized_to ".show" @ Rep.sized_to ".debug") -> (
+      match number_of (rep ctx v) with
+      | Some Whole -> Some (Owned (sprintf "mori_show_i(%s)" (var v)))
+      | Some (Whole_sized s) -> Some (Owned (sprintf "mori_show_sized(%s, %s)" (which s) (var v)))
+      | Some Double | None -> None)
   | _ -> None
 
 (* A primitive on Mori values. A plain number it consumes becomes one afresh for it; one it only
@@ -567,7 +673,7 @@ let generic ctx x (p : Prim_table.entry) vs at =
 let leaves ctx (p : Bounds.plan) (x : Nir.var) (e : Nir.expr) =
   match Bounds.prim_of e with
   | Some ("List.set", [ _; _; v ]) when not (Nir.Vars.mem x.id p.doubles) -> (
-      match rep ctx v with Int | Float | Boxed -> true | Immediate -> false)
+      match rep ctx v with Int | Sized _ | Float | Boxed -> true | Immediate -> false)
   | Some _ | None -> false
 
 (* [x]'s let in the fast copy of [p], when it differs from the general copy: a read or write
@@ -575,14 +681,14 @@ let leaves ctx (p : Bounds.plan) (x : Nir.var) (e : Nir.expr) =
    Says whether it wrote one. *)
 let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
   let int_read xs i =
-    I64 (Printf.sprintf "mori_small_value(MORI_FIELDS(%s)[%s])" (var xs) (as_int ctx i))
+    i64 (Printf.sprintf "mori_small_value(MORI_FIELDS(%s)[%s])" (var xs) (as_int ctx i))
   in
   match Bounds.prim_of e with
   | Some ("List.index", [ xs; i ]) when Nir.Vars.mem x.Nir.id p.unchecked ->
       assign ctx x
         (if is_int ctx x then int_read xs i
          else if is_float ctx x && Nir.Vars.mem x.id p.doubles then
-           F64 (Printf.sprintf "mori_double_at(%s, %s)" (var xs) (as_int ctx i))
+           f64 (Printf.sprintf "mori_double_at(%s, %s)" (var xs) (as_int ctx i))
          else element ctx x xs (as_int ctx i));
       true
   | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
@@ -606,7 +712,7 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
           pr ctx "  if (MORI_UNLIKELY(!mori_fits(%s))) {\n" (var v);
           pr ctx "    %s = mori_int(%s);\n    MORI_BLOCK(%s)->aux = 0;\n" field (var v) (var xs);
           pr ctx "    goto A%d;\n  }\n" x.id
-      | Float | Boxed ->
+      | Sized _ | Float | Boxed ->
           pr ctx "  %s = %s;\n  %s = %s;\n" field (boxed ctx v) (var x) (var xs);
           pr ctx "  if (MORI_UNLIKELY(mori_is_ptr(%s))) {\n" field;
           pr ctx "    MORI_BLOCK(%s)->aux = 0;\n    goto A%d;\n  }\n" (var xs) x.id
@@ -670,10 +776,15 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   in
   let doubles : Nir.shape -> int list = function Record ds -> ds | Con _ | Tuple -> [] in
   match e with
-  | Lit (Int n) when is_int ctx x -> assign ctx x (I64 (int64_decimal n))
-  | Lit (Float f) when is_float ctx x ->
-      Hashtbl.replace ctx.float_lits x.id f;
-      assign ctx x (F64 (double f));
+  | Lit (Int n) when is_int ctx x -> assign ctx x (i64 (int64_decimal n))
+  | Lit ((Float _ | Sized _) as l) when is_plain ctx x ->
+      Hashtbl.replace ctx.block_lits x.id l;
+      assign ctx x
+        (match l with
+        | Float f -> f64 (double f)
+        | Sized (s, n) -> Number (Whole_sized s, int64_decimal n)
+        | Int _ | Decimal _ | Big _ | Duration _ | Bool _ | Unit | String _ | Binary _ | Regex _ ->
+            Ice.fail "Emit.expr: a literal in no block");
       (* Where a Mori value must hold it, its static block stands in for the variable. *)
       pr ctx "  (void)%s;\n" (var x)
   | Lit l -> assign ctx x (Owned (lit ctx l))
@@ -707,7 +818,7 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
         (List.length vs);
       fields ~doubles:(doubles shape) 0 vs
   | Proj { target; index; double = true; borrow = _ } ->
-      assign ctx x (F64 (Printf.sprintf "mori_double_field(%s, %d)" (var target) index))
+      assign ctx x (f64 (Printf.sprintf "mori_double_field(%s, %d)" (var target) index))
   | Proj { target; index; double = false; borrow } ->
       let field = Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index in
       (* A number read out is copied, so it needs no reference of its own. *)
@@ -871,6 +982,7 @@ let lit_test ctx scrutinee (l : Nir.lit) =
   | Int n when n >= small_min && n <= small_max -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Unit -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Float f when is_float ctx scrutinee -> Printf.sprintf "%s == %s" s (double f)
+  | Sized (_, n) when is_plain ctx scrutinee -> Printf.sprintf "%s == %s" s (int64_decimal n)
   | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Duration _ | String _ ->
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
   | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
@@ -1016,7 +1128,7 @@ let to_c (t : Mori_core.Ir.c_type) v =
 (* The Mori value of [r], a C function's result of type [t] other than void. *)
 let of_c (t : Mori_core.Ir.c_type) r =
   match t with
-  | C_sized s -> Printf.sprintf "mori_sized_new(%d, (int64_t)%s)" (sized_index s) r
+  | C_sized s -> Printf.sprintf "mori_sized_new(%s, (int64_t)%s)" (which s) r
   | C_int64 -> Printf.sprintf "mori_int(%s)" r
   | C_int -> Printf.sprintf "mori_sized_new(MS_I32, %s)" r
   | C_uint -> Printf.sprintf "mori_sized_new(MS_U32, %s)" r
@@ -1338,7 +1450,7 @@ let program ~file (p : Nir.program) =
       globals = Hashtbl.create 16;
       reps = p.reps;
       statics_of = p.statics;
-      float_lits = Hashtbl.create 16;
+      block_lits = Hashtbl.create 16;
       tokens = Hashtbl.create 16;
       plans = Hashtbl.create 8;
     }

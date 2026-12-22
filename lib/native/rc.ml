@@ -33,10 +33,7 @@ type ctx = {
 }
 
 let borrowed ctx (v : Nir.var) = Hashtbl.mem ctx.borrowed v.id
-
-let counted ctx (v : Nir.var) =
-  match Nir.rep_of ctx.reps v with Boxed -> true | Int | Float | Immediate -> false
-
+let counted ctx v = Nir.counted (Nir.rep_of ctx.reps v)
 let var ctx id = Hashtbl.find ctx.vars id
 let of_list vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)
 

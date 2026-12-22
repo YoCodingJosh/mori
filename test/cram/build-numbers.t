@@ -457,3 +457,161 @@ ends and between, by every shift that is within its width.
   crash: integer overflow
     at wide.mori:2:10
   [101]
+
+A sized integer that a program computes with is its 64 bits in the C, and a block of its own
+where a Mori value must hold it (D0130): in a list, a map, a constructor or a closure.
+
+  $ cat > plain.mori <<'MORI'
+  > type Pixel = { red: UInt8, alpha: UInt16 }
+  > type Cell = | Empty | Full(UInt64)
+  > 
+  > fn twice[T](_ x: T, _ f: (T) -> T) -> T { f(f(x)) }
+  > fn pick(_ flag: Bool, _ a: UInt64, _ b: UInt64) -> UInt64 { if flag { a } else { b + 1 } }
+  > fn keep(_ x: UInt64) -> UInt64 { x }
+  > fn name(_ x: UInt8) -> String {
+  >   match x {
+  >     0 -> "none"
+  >     255 -> "all"
+  >     n -> "some #{n + 1}"
+  >   }
+  > }
+  > fn collatz(_ start: UInt64) -> Int {
+  >   var n = start
+  >   var steps = 0
+  >   for i in 0..<1000 {
+  >     if n == 1 { break }
+  >     n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }
+  >     steps = steps + 1
+  >   }
+  >   steps
+  > }
+  > fn full(_ cell: Cell) -> UInt64 {
+  >   match cell {
+  >     Empty -> 0
+  >     Full(n) -> n + 1
+  >   }
+  > }
+  > fn largest(_ xs: List[UInt64]) -> UInt64 {
+  >   var best: UInt64 = 0
+  >   for x in xs { best = max(best, x) }
+  >   best
+  > }
+  > fn bump(_ xs: List[UInt64]) -> List[UInt64] {
+  >   var ys = xs
+  >   for i in 0..<ys.length() { ys[i] = ys[i].wrapping_mul(3) + UInt64.from(i) }
+  >   ys
+  > }
+  > 
+  > let top: UInt64 = 18446744073709551615
+  > let xs: List[UInt64] = [top, 0, 9223372036854775808, 7]
+  > print("#{largest(xs)} #{min(top, 7)} #{max(xs[2], xs[3])} #{top > 1} #{xs[2] < 1} #{top == top}")
+  > print("#{bump([1, 2, 3])} #{bump(xs)[1]} #{xs}")
+  > let step: UInt64 = 5
+  > print("#{twice(step, { x -> x * step })} #{twice(step, keep)} #{pick(true, 1, 2)} #{pick(false, 1, 2)}")
+  > print("#{name(0)} #{name(255)} #{name(41)} #{collatz(27)}")
+  > print("#{full(Full(41))} #{full(Empty)}")
+  > let p = Pixel { red: 200, alpha: 9 }
+  > let q = { ..p, red: p.red / 3 }
+  > print("#{q.red} #{q.alpha ** 2} #{q.red.to_float()} #{top.to_float()} #{p.red.to_int() + 1}")
+  > let small: Int8 = -128
+  > print("#{small % -1} #{small / 2} #{-(small + 1)} #{small.shr(3)} #{min(small, 3)}")
+  > var seen: Map[UInt32, UInt32] = %{}
+  > for i in 0..<10 {
+  >   let key = UInt32.from(i % 3)
+  >   seen[key] = (seen.get(key) ?? 0) + key + 1
+  > }
+  > print("#{seen}")
+  > let words = xs.map { x -> x.shr(60) }
+  > print("#{words} #{words.filter { w -> w > 7 }}")
+  > MORI
+  $ mori run plain.mori > run.txt
+  $ mori build --check-leaks plain.mori && ./plain > built.txt
+  $ diff run.txt built.txt && cat built.txt
+  18446744073709551615 7 9223372036854775808 true false true
+  [3, 7, 11] 1 [18446744073709551615, 0, 9223372036854775808, 7]
+  125 5 1 3
+  none all some 42 111
+  42 0
+  66 81 66.0 1.8446744073709552e+19 201
+  0 -64 127 -16 -128
+  {0: 4, 1: 6, 2: 9}
+  [15, 0, 8, 0] [15, 8]
+  $ mori dump native plain.mori | grep -A 12 ' collatz('
+  f7 collatz(start/56:uint64) -> int:
+    let lit/57:int = 0
+    let lit/61:int = 0
+    let lit/62:int = 1000
+    let empty/63:imm = (%>= lit/61 lit/62)
+    if empty/63:
+      jump L7(lit/57)
+    else:
+      let one/64:int = 1
+      let last/65:int = (%- lit/62 one/64)
+      jump L8(lit/61 start/56 lit/57)
+      join L8(i/66:int n/67:uint64 steps/68:int):
+        let lit/73:uint64 = 1
+
+Its checked arithmetic, at each type's ends: the same numbers, and a crash for each that does
+not fit. A crash ends only the actor it is in, so one program can make them all.
+
+  $ checked() {
+  >   cat <<END
+  > actor Calc$1 {
+  >   state ran: Int = 0
+  >   on add(_ a: $1, _ b: $1) -> $1 { a + b }
+  >   on sub(_ a: $1, _ b: $1) -> $1 { a - b }
+  >   on mul(_ a: $1, _ b: $1) -> $1 { a * b }
+  >   on div(_ a: $1, _ b: $1) -> $1 { a / b }
+  >   on rem(_ a: $1, _ b: $1) -> $1 { a % b }
+  >   on neg(_ a: $1) -> $1 { -a }
+  >   on cube(_ a: $1) -> $1 { a ** 3 }
+  >   on from(_ n: Int) -> $1 { $1.from(n) }
+  > }
+  > fn text_$1(_ r: Result[$1, CallError]) -> String {
+  >   match r {
+  >     Ok(n) -> "#{n}"
+  >     Err(_) -> "crash"
+  >   }
+  > }
+  > fn all_$1(_ xs: List[$1], out: Stdio) {
+  >   for x in xs {
+  >     out.print("$1 #{x}: #{text_$1(try (spawn Calc$1()).neg(x))} #{text_$1(try (spawn Calc$1()).cube(x))}")
+  >     for y in xs {
+  >       let made = [
+  >         try (spawn Calc$1()).add(x, y),
+  >         try (spawn Calc$1()).sub(x, y),
+  >         try (spawn Calc$1()).mul(x, y),
+  >         try (spawn Calc$1()).div(x, y),
+  >         try (spawn Calc$1()).rem(x, y),
+  >       ].map(text_$1)
+  >       out.print("  #{y}: #{made} #{x < y} #{x <= y} #{x == y} #{min(x, y)} #{max(x, y)}")
+  >     }
+  >   }
+  >   for n in [-1, 128, 256, 32768, 65536, 2147483648, 4294967296] {
+  >     out.print("  from #{n}: #{text_$1(try (spawn Calc$1()).from(n))}")
+  >   }
+  > }
+  > all_$1([$2], out: env.stdio)
+  > END
+  > }
+  $ {
+  > checked Int8 "0, 1, -1, 5, 127, -128"
+  > checked Int16 "0, 1, -1, 300, 32767, -32768"
+  > checked Int32 "0, 1, -1, 70000, 2147483647, -2147483648"
+  > checked UInt8 "0, 1, 5, 127, 128, 255"
+  > checked UInt16 "0, 1, 300, 32768, 65535"
+  > checked UInt32 "0, 1, 70000, 2147483648, 4294967295"
+  > checked UInt64 "0, 1, 70000, 4294967296, 9223372036854775807, 9223372036854775808, 18446744073709551615"
+  > } > checked.mori
+  $ mori run checked.mori > run.txt 2> /dev/null
+  $ mori build --check-leaks checked.mori && ./checked > built.txt 2> /dev/null
+  $ diff run.txt built.txt && wc -l < built.txt | tr -d ' '
+  333
+  $ grep -c crash built.txt
+  237
+  $ grep -A 4 '^UInt64 1:' built.txt
+  UInt64 1: crash 1
+    0: ["1", "1", "0", "crash", "crash"] false false false 0 1
+    1: ["2", "0", "1", "1", "0"] false true true 1 1
+    70000: ["70001", "crash", "70000", "0", "1"] true true false 1 70000
+    4294967296: ["4294967297", "crash", "4294967296", "0", "1"] true true false 1 4294967296

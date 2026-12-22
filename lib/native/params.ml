@@ -25,9 +25,7 @@ let start (p : Nir.program) =
   let modes = Hashtbl.create 64 in
   List.iter
     (fun (f : Nir.fn) ->
-      let counted (v : Nir.var) =
-        match Nir.rep_of p.reps v with Boxed -> true | Int | Float | Immediate -> false
-      in
+      let counted v = Nir.counted (Nir.rep_of p.reps v) in
       Hashtbl.replace modes f.index
         (Array.of_list (List.map (fun v -> Option.is_none f.self && counted v) f.params)))
     p.fns;

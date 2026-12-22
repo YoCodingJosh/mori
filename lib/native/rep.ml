@@ -1,7 +1,8 @@
 (* Rep: how each variable holds its value (D0095). A value known to be an `Int` is a plain
    64-bit integer in C, so arithmetic on it needs no tags and no counting; a `Bool` or `()`
    is a Mori value that is never a block, so it needs no counting either. A `Float` that is
-   computed with is a plain double (D0123). Everything else is a counted Mori value. Emit
+   computed with is a plain double (D0123), and a sized integer that is, such as a `UInt32`,
+   its 64 bits (D0130). Everything else is a counted Mori value. Emit
    converts between them where one meets another: a list holds
    Mori values, so an `Int` going into one is tagged, and one read out of it is untagged.
 
@@ -20,7 +21,7 @@
    a `Float` that is read out of a tuple or a constructor, or passed in, and then only stored, passed on or
    shown stays the block it was: it becomes a double only when the program computes with it,
    here or in a function or loop it is passed to. [wanted] finds those. What arithmetic gives
-   is a double whatever becomes of it. *)
+   is a double whatever becomes of it. A sized integer is a block too, and goes the same way. *)
 
 open Mori_diag
 module Ints = Nir.Ints
@@ -37,17 +38,20 @@ type ctx = {
   statics : Nir.static Ints.t;
   returns : (int, guess) Hashtbl.t;  (** each function's result, by index *)
   joins : (int, guess) Hashtbl.t;  (** each join point parameter without a type, by id *)
-  wanted : (int, unit) Hashtbl.t;  (** the variables the program computes with as `Float`s *)
+  wanted : (int, unit) Hashtbl.t;
+      (** the variables the program computes with as `Float`s or sized integers *)
 }
 
 let static ctx (v : Nir.var) = Option.value ~default:Nir.S_other (Ints.find_opt v.id ctx.statics)
 
 (* What [v]'s type alone decides. *)
 let typed ctx (v : Nir.var) =
+  let if_wanted r = if Hashtbl.mem ctx.wanted v.id then Some (Known r) else None in
   match static ctx v with
   | S_int -> Some (Known Nir.Int)
   | S_immediate -> Some (Known Nir.Immediate)
-  | S_float -> if Hashtbl.mem ctx.wanted v.id then Some (Known Nir.Float) else None
+  | S_float -> if_wanted Nir.Float
+  | S_sized s -> if_wanted (Nir.Sized s)
   | S_string | S_list _ | S_compound | S_other -> None
 
 (* An element read out of a list. A list of `Float`s holds doubles (D0126), so one read out is a
@@ -56,13 +60,13 @@ let element : Nir.static -> guess = function
   | S_list S_int -> Known Int
   | S_list S_immediate -> Known Immediate
   | S_list S_float -> Known Float
-  | S_list (S_string | S_list _ | S_compound | S_other)
-  | S_int | S_float | S_immediate | S_string | S_compound | S_other ->
+  | S_list (S_sized _ | S_string | S_list _ | S_compound | S_other)
+  | S_int | S_sized _ | S_float | S_immediate | S_string | S_compound | S_other ->
       Known Boxed
 
-(** The operands that say whether arithmetic, `min` or `max` works on `Int`s: all of them, since
-    they share one type, except that `*`, `/` and `**` go by the first alone, as a `Duration` times
-    or divided by an `Int` and a `Float` to an `Int`'s power do. [None] for any other primitive. *)
+(** The operands that say what numbers arithmetic, `min` or `max` works on: all of them, since they
+    share one type, except that `*`, `/` and `**` go by the first alone, as a `Duration` times or
+    divided by an `Int` and a `Float` to an `Int`'s power do. [None] for any other primitive. *)
 let deciding name (args : 'a list) =
   match (name, args) with
   | ("+" | "-" | "%"), _ -> Some args
@@ -70,23 +74,24 @@ let deciding name (args : 'a list) =
   | ("min(_:_:)" | "max(_:_:)"), _dict :: operands -> Some operands
   | _ -> None
 
-(* On `Int`s or `Float`s if any deciding operand is one. *)
+(* On plain numbers if any deciding operand is one. *)
 let numeric gs =
-  if List.mem (Known Nir.Int) gs then Known Nir.Int
-  else if List.mem (Known Nir.Float) gs then Known Nir.Float
-  else if List.mem Unknown gs then Unknown
-  else Known Boxed
+  let number = function
+    | Known (Nir.Int | Sized _ | Float) -> true
+    | Known (Boxed | Immediate) | Unknown -> false
+  in
+  match List.find_opt number gs with
+  | Some g -> g
+  | None -> if List.mem Unknown gs then Unknown else Known Boxed
 
 let orderings = [ "=="; "!="; "<"; "<="; ">"; ">=" ]
 let comparisons = orderings @ [ "not"; "=~" ]
 
-(* Primitives whose result is a `Float` whatever their operands. *)
-let floats = [ "Float.sqrt()"; "Int.to_float()" ]
+(* A sized integer's conversions, by the primitive's name. *)
+let sized_to method_ = List.map (fun t -> t ^ method_) Prim_table.sized_types
 
-(* Whether a primitive computes with its operands when they are `Float`s, in a form Emit writes
-   on doubles. *)
-let computes name args =
-  Option.is_some (deciding name args) || List.mem name orderings || name = "Float.sqrt()"
+(* Primitives whose result is a `Float` whatever their operands. *)
+let floats = "Float.sqrt()" :: "Int.to_float()" :: sized_to ".to_float()"
 
 (* Primitives whose result is an `Int` whatever their operands: counts, positions, and a
    sized integer widened. *)
@@ -102,20 +107,33 @@ let counts =
     "iter.first";
     "iter.last";
   ]
-  @ List.map (fun t -> t ^ ".to_int()") Prim_table.sized_types
+  @ sized_to ".to_int()"
+
+(* Whether a primitive computes with its operands when they are `Float`s or sized integers, in
+   a form Emit writes on plain numbers. *)
+let computes name args =
+  Option.is_some (deciding name args)
+  || List.mem name orderings || List.mem name floats
+  || List.mem name (sized_to ".to_int()")
+  || Option.is_some (Prim_table.on_integer name)
 
 let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
   let name = p.name in
-  (* An operand whose type says `Int` or `Float` makes the operation one on them even when it is
-     boxed, as a closure's parameter is. *)
+  (* An operand whose type says what number it is makes the operation one on them even when it
+     is boxed, as a closure's parameter is. *)
   let operand v =
     match static ctx v with
     | S_int -> Known Nir.Int
+    | S_sized s -> Known (Nir.Sized s)
     | S_float -> Known Nir.Float
     | S_immediate | S_string | S_list _ | S_compound | S_other -> guess v
   in
   match (deciding name args, args) with
   | Some operands, _ -> numeric (List.map operand operands)
+  | None, _ when Option.is_some (Prim_table.on_integer name) -> (
+      match Prim_table.on_integer name with
+      | Some (Some s, _) -> Known (Sized s)
+      | Some (None, _) | None -> Known Int)
   | None, _ when List.mem name comparisons || name = "iter.empty" -> Known Immediate
   | None, _ when List.mem name counts -> Known Int
   | None, _ when List.mem name floats -> Known Float
@@ -127,8 +145,9 @@ let expr ctx guess (e : Nir.expr) =
   match e with
   | Lit (Int _) -> Known Nir.Int
   | Lit (Float _) -> Known Float
+  | Lit (Sized (s, _)) -> Known (Sized s)
   | Lit (Bool _ | Unit) -> Known Immediate
-  | Lit (Sized _ | Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) -> Known Boxed
+  | Lit (Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) -> Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
   | Call { fn; _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
   | Proj { double = true; _ } -> Known Float
@@ -211,7 +230,7 @@ let read_statics (p : Nir.program) =
       when (prim.name = "List.index" || prim.name = "iter.at") && not (Ints.mem x.id statics) -> (
         match Nir.element_static statics xs with
         | S_other -> visit statics rest
-        | (S_int | S_float | S_immediate | S_string | S_list _ | S_compound) as s ->
+        | (S_int | S_sized _ | S_float | S_immediate | S_string | S_list _ | S_compound) as s ->
             visit (Ints.add x.id s statics) rest)
     | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> visit statics rest
     | Join { handler; body; label = _; params = _ } -> visit (visit statics body) handler
@@ -222,15 +241,20 @@ let read_statics (p : Nir.program) =
   in
   List.fold_left (fun statics (f : Nir.fn) -> visit statics f.body) p.statics p.fns
 
-(* The `Float` variables the program computes with, by id: the operands of arithmetic and
+(* The `Float`s and sized integers the program computes with, by variable: the operands of arithmetic and
    comparisons, what goes into a record's field that holds a double, and then whatever is passed to one of them, as a loop's running total is each
    time around, until there are no more. *)
 let wanted (p : Nir.program) =
   let found = Hashtbl.create 64 in
-  let is_float (v : Nir.var) = Ints.find_opt v.id p.statics = Some Nir.S_float in
+  (* What takes a block of its own as a Mori value: an `Int` is plain wherever it is known. *)
+  let in_block (v : Nir.var) =
+    match Ints.find_opt v.id p.statics with
+    | Some (S_float | S_sized _) -> true
+    | Some (S_int | S_immediate | S_string | S_list _ | S_compound | S_other) | None -> false
+  in
   let changed = ref false in
   let want v =
-    if is_float v && not (Hashtbl.mem found v.id) then begin
+    if in_block v && not (Hashtbl.mem found v.id) then begin
       Hashtbl.replace found v.id ();
       changed := true
     end

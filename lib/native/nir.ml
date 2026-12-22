@@ -95,22 +95,34 @@ type body =
   | Inc of var * body
   | Dec of var * body
 
-(** What Core's types say about a variable's values, where Lower knows them: an `Int`, a `Float`, a
-    value that is never a block (a `Bool` or `()`), a `String`, a list, or a value of a type made of
-    others (a record, a variant type, a tuple or a function). [S_other] is any type the backend is
-    not told more of, such as a type parameter, and so perhaps a `Float`. *)
-type static = S_int | S_float | S_immediate | S_string | S_list of static | S_compound | S_other
+(** What Core's types say about a variable's values, where Lower knows them: an `Int`, another sized
+    integer, a `Float`, a value that is never a block (a `Bool` or `()`), a `String`, a list, or a
+    value of a type made of others (a record, a variant type, a tuple or a function). [S_other] is
+    any type the backend is not told more of, such as a type parameter, and so perhaps a `Float`. *)
+type static =
+  | S_int
+  | S_sized of Mori_core.Ir.sized
+  | S_float
+  | S_immediate
+  | S_string
+  | S_list of static
+  | S_compound
+  | S_other
 
 (** Whether a value may be a `Float`. A list of ones that may be may hold doubles in place of values
     (D0126). *)
 let maybe_float = function
   | S_float | S_other -> true
-  | S_int | S_immediate | S_string | S_list _ | S_compound -> false
+  | S_int | S_sized _ | S_immediate | S_string | S_list _ | S_compound -> false
 
 (** How a variable holds its value (Rep, D0095): as a Mori value, counted when it is a block; as a
-    plain 64-bit integer, for a value known to be an `Int`; as a plain double, for a `Float`
-    (D0123); or as a Mori value that is never a block, which needs no counting. *)
-type rep = Boxed | Int | Float | Immediate
+    plain 64-bit integer, for a value known to be an `Int`, or a sized integer (D0130); as a plain
+    double, for a `Float` (D0123); or as a Mori value that is never a block, which needs no
+    counting. *)
+type rep = Boxed | Int | Sized of Mori_core.Ir.sized | Float | Immediate
+
+(** Whether a variable held as [r] counts its references. *)
+let counted = function Boxed -> true | Int | Sized _ | Float | Immediate -> false
 
 type fn = {
   index : int;
@@ -146,7 +158,8 @@ type program = {
 let element_static statics (xs : var) =
   match Ints.find_opt xs.id statics with
   | Some (S_list s) -> s
-  | Some (S_int | S_float | S_immediate | S_string | S_compound | S_other) | None -> S_other
+  | Some (S_int | S_sized _ | S_float | S_immediate | S_string | S_compound | S_other) | None ->
+      S_other
 
 (** The C function that calls C function [x] on Mori values: it converts each argument to its C type
     and the result back. The program calls it as a primitive. *)
@@ -195,6 +208,15 @@ let expr_vars (e : expr) =
 let var_name (v : var) = Printf.sprintf "%s/%d" v.name v.id
 let vars vs = String.concat " " (List.map var_name vs)
 
+let sized_text : Mori_core.Ir.sized -> string = function
+  | I8 -> "int8"
+  | I16 -> "int16"
+  | I32 -> "int32"
+  | U8 -> "uint8"
+  | U16 -> "uint16"
+  | U32 -> "uint32"
+  | U64 -> "uint64"
+
 let lit_text (l : lit) =
   match l with
   | Int n -> Int64.to_string n
@@ -240,13 +262,17 @@ let expr_text (e : expr) =
 
 let test_text (t : test) = match t with Tag t -> Printf.sprintf "#%d" t | Lit l -> lit_text l
 
-(* A variable where it is bound, with its rep when that is not [Boxed]. *)
+(* A rep's name, or [None] for [Boxed], which goes without saying. *)
+let rep_text = function
+  | Boxed -> None
+  | Int -> Some "int"
+  | Sized s -> Some (sized_text s)
+  | Float -> Some "float"
+  | Immediate -> Some "imm"
+
+(* A variable where it is bound, with its rep. *)
 let binder reps v =
-  match rep_of reps v with
-  | Boxed -> var_name v
-  | Int -> var_name v ^ ":int"
-  | Float -> var_name v ^ ":float"
-  | Immediate -> var_name v ^ ":imm"
+  match rep_text (rep_of reps v) with None -> var_name v | Some r -> var_name v ^ ":" ^ r
 
 let binders reps vs = String.concat " " (List.map (binder reps) vs)
 
@@ -281,13 +307,7 @@ let rec body_text reps indent b =
 (* A borrowed parameter is marked `&`. *)
 let fn_text reps f =
   let self = match f.self with Some s -> Printf.sprintf "[%s] " (var_name s) | None -> "" in
-  let returns =
-    match f.returns with
-    | Boxed -> ""
-    | Int -> " -> int"
-    | Float -> " -> float"
-    | Immediate -> " -> imm"
-  in
+  let returns = match rep_text f.returns with None -> "" | Some r -> " -> " ^ r in
   let params =
     String.concat " "
       (List.mapi (fun i v -> (if borrows_param f i then "&" else "") ^ binder reps v) f.params)

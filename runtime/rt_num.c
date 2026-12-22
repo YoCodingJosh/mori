@@ -86,53 +86,20 @@ static int64_t int_op(op o, int64_t a, int64_t b, const char *site) {
   return 0;
 }
 
-static const int64_t sized_lo[] = {INT8_MIN, INT16_MIN, INT32_MIN, 0, 0, 0, 0};
-static const int64_t sized_hi[] = {INT8_MAX, INT16_MAX, INT32_MAX, UINT8_MAX, UINT16_MAX, UINT32_MAX, 0};
-
 bool mori_sized_fits(uint8_t which, int64_t n) {
-  return which == MS_U64 || (sized_lo[which] <= n && n <= sized_hi[which]);
+  return which == MS_U64 || mori_int_wrap(which, n) == n;
 }
 
-static int64_t sized_check(uint8_t which, int64_t n, const char *site) {
-  if (!mori_sized_fits(which, n)) overflow(site);
-  return n;
-}
-
-/* A UInt64 is unsigned, so its checks compare without sign, as Num.sized does. */
+/* On what compiled code holds unboxed (mori.h), so the two agree. */
 static int64_t sized_op(uint8_t which, op o, int64_t a, int64_t b, const char *site) {
-  if (which == MS_U64) {
-    uint64_t x = (uint64_t)a, y = (uint64_t)b, r;
-    switch (o) {
-    case ADD:
-      if (__builtin_add_overflow(x, y, &r)) overflow(site);
-      return (int64_t)r;
-    case SUB:
-      if (x < y) overflow(site);
-      return (int64_t)(x - y);
-    case MUL:
-      if (__builtin_mul_overflow(x, y, &r)) overflow(site);
-      return (int64_t)r;
-    case DIV:
-      if (y == 0) mori_crash(site, "division by zero");
-      return (int64_t)(x / y);
-    case REM:
-      if (y == 0) mori_crash(site, "division by zero");
-      return (int64_t)(x % y);
-    }
-  }
-  if (o == REM) return int_op(REM, a, b, site);
-  /* A product of two UInt32s can exceed even INT64_MAX. */
-  int64_t r;
   switch (o) {
-  case ADD: r = a + b; break;
-  case SUB: r = a - b; break;
-  case MUL:
-    if (__builtin_mul_overflow(a, b, &r)) overflow(site);
-    break;
-  case DIV: r = int_op(DIV, a, b, site); break;
-  case REM: r = 0; break;
+  case ADD: return mori_sized_add(which, a, b, site);
+  case SUB: return mori_sized_sub(which, a, b, site);
+  case MUL: return mori_sized_mul(which, a, b, site);
+  case DIV: return mori_sized_div(which, a, b, site);
+  case REM: return mori_sized_rem(which, a, b, site);
   }
-  return sized_check(which, r, site);
+  return 0;
 }
 
 /* Time arithmetic, as Prims.arith has it (D0042): Durations add and subtract, a Duration
@@ -212,12 +179,7 @@ mv mori_neg(mv a, const char *site) {
   }
   if (is_kind(a, MK_SIZED)) {
     uint8_t which = MORI_BLOCK(a)->aux;
-    int64_t n = ((mori_int64 *)(uintptr_t)a)->i;
-    if (which == MS_U64) {
-      if (n != 0) overflow(site);
-      return mori_sized_new(which, 0);
-    }
-    return mori_sized_new(which, sized_check(which, -n, site));
+    return mori_sized_new(which, mori_sized_neg(which, mori_unbox_sized(a), site));
   }
   mori_wrong("a number", a);
 }
@@ -235,6 +197,17 @@ int64_t mori_ipow(int64_t base, int64_t n, const char *site) {
 }
 
 /* Sized powers check every product in the base's type, including UInt64. */
+int64_t mori_sized_ipow(uint8_t which, int64_t base, int64_t n, const char *site) {
+  int64_t acc = 1;
+  if (n < 0) mori_crash(site, "negative exponent %" PRId64, n);
+  while (n != 0) {
+    if (n & 1) acc = mori_sized_mul(which, acc, base, site);
+    n >>= 1;
+    if (n != 0) base = mori_sized_mul(which, base, base, site);
+  }
+  return acc;
+}
+
 mv mori_pow(mv a, mv b, const char *site) {
   if (!is_int(b)) mori_wrong("an Int", b);
   int64_t n = mori_int_value(b);
@@ -243,14 +216,7 @@ mv mori_pow(mv a, mv b, const char *site) {
   if (is_kind(a, MK_BIG) || is_kind(a, MK_DECIMAL)) return mori_number_pow(a, n, site);
   if (!is_kind(a, MK_SIZED)) mori_wrong("a number", a);
   uint8_t which = MORI_BLOCK(a)->aux;
-  int64_t base = ((mori_int64 *)(uintptr_t)a)->i, acc = 1;
-  if (n < 0) mori_crash(site, "negative exponent %" PRId64, n);
-  while (n != 0) {
-    if (n & 1) acc = sized_op(which, MUL, acc, base, site);
-    n >>= 1;
-    if (n != 0) base = sized_op(which, MUL, base, base, site);
-  }
-  return mori_sized_new(which, acc);
+  return mori_sized_new(which, mori_sized_ipow(which, mori_unbox_sized(a), n, site));
 }
 
 /* {1 Equality and order} */
@@ -445,9 +411,12 @@ mv mori_show_i(int64_t n) {
   return mori_string_new(text, (size_t)len);
 }
 
-mv mori_show_int(mv n) {
+mv mori_show_int(mv n) { return mori_show_i(mori_int_value(n)); }
+
+mv mori_show_sized(uint8_t which, int64_t n) {
+  if (which != MS_U64) return mori_show_i(n);
   char text[32];
-  int len = snprintf(text, sizeof text, "%" PRId64, mori_int_value(n));
+  int len = snprintf(text, sizeof text, "%" PRIu64, (uint64_t)n);
   return mori_string_new(text, (size_t)len);
 }
 
@@ -478,12 +447,7 @@ mv mori_p_show(mv v) {
   if (v == MORI_FALSE) return mori_string_new("false", 5);
   switch ((enum mori_kind)MORI_BLOCK(v)->kind) {
   case MK_FLOAT: return mori_show_float_value(mori_float_value(v));
-  case MK_SIZED: {
-    int64_t n = ((mori_int64 *)(uintptr_t)v)->i;
-    if (MORI_BLOCK(v)->aux == MS_U64) len = snprintf(text, sizeof text, "%" PRIu64, (uint64_t)n);
-    else len = snprintf(text, sizeof text, "%" PRId64, n);
-    return mori_string_new(text, (size_t)len);
-  }
+  case MK_SIZED: return mori_show_sized(MORI_BLOCK(v)->aux, mori_unbox_sized(v));
   case MK_RANGE: {
     mori_range *r = (mori_range *)(uintptr_t)v;
     len = snprintf(text, sizeof text, "%" PRId64 "%s%" PRId64, r->start, r->h.aux ? "..=" : "..<", r->stop);
