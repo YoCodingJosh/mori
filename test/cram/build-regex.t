@@ -173,3 +173,55 @@ Matching takes time linear in the text, with no backtracking to blow up.
   $ mori build --check-leaks linear.mori && ./linear
   false false true
   1
+
+A search starts a thread only at a byte some match can start with, which leaves out no match:
+not an empty one, one after a loop or an option that takes nothing, nor one that starts
+outside ASCII.
+
+  $ cat > first.mori <<'MORI'
+  > let texts = ["", "a", "abc 12, x9", "  éa né 7", "aaa", "foo\nbar\n", "ab-ab_ab", "日本 x日"]
+  > fn show(name: String, of found: List[List[String]]) -> String { "#{name}: #{found}" }
+  > print(show("empty", of: texts.map { it.scan(/x*/) }))
+  > print(show("optional", of: texts.map { it.scan(/a?b/) }))
+  > print(show("word", of: texts.map { it.scan(/\b[a-z]+\b/) }))
+  > print(show("either", of: texts.map { it.scan(/(?:foo|[0-9]+|é)/) }))
+  > print(show("maybe empty", of: texts.map { it.scan(/(?:a|)/) }))
+  > print(show("lazy", of: texts.map { it.scan(/a+?b?/) }))
+  > print(show("lazy skipped", of: texts.map { it.scan(/a*?b/) }))
+  > print(show("loop skipped", of: texts.map { it.scan(/(?:xy)*[0-9]/) }))
+  > print(show("nested", of: texts.map { it.scan(/(?:(?:a*)*b)/) }))
+  > print(show("start", of: texts.map { it.scan(/^[a-z]/) }))
+  > print(show("end", of: texts.map { it.scan(/$/) }))
+  > print(show("not ascii", of: texts.map { it.scan(/[^a-z ]/) }))
+  > print(show("wide", of: texts.map { it.scan(/日/) }))
+  > print(show("any", of: texts.map { it.scan(/./) }))
+  > for t in texts { print("#{t =~ /[0-9]/} #{t =~ /b$/} #{t.replace(matches: /[aé]/, with: { m -> "<#{m.text()}>" })}") }
+  > MORI
+  $ mori run first.mori > run.txt
+  $ mori build --check-leaks first.mori && ./first > built.txt
+  $ cat built.txt
+  empty: [[""], ["", ""], ["", "", "", "", "", "", "", "", "x", ""], ["", "", "", "", "", "", "", "", "", ""], ["", "", "", ""], ["", "", "", "", "", "", "", "", ""], ["", "", "", "", "", "", "", "", ""], ["", "", "", "x", ""]]
+  optional: [[], [], ["ab"], [], [], ["b"], ["ab", "ab", "ab"], []]
+  word: [[], ["a"], ["abc"], ["a", "n"], ["aaa"], ["foo", "bar"], ["ab"], ["x"]]
+  either: [[], [], ["12", "9"], ["é", "é", "7"], [], ["foo"], [], []]
+  maybe empty: [[""], ["a"], ["a", "", "", "", "", "", "", "", "", ""], ["", "", "", "a", "", "", "", "", ""], ["a", "a", "a"], ["", "", "", "", "", "a", "", ""], ["a", "", "a", "", "a", ""], ["", "", "", "", "", ""]]
+  lazy: [[], ["a"], ["ab"], ["a"], ["a", "a", "a"], ["a"], ["ab", "ab", "ab"], []]
+  lazy skipped: [[], [], ["ab"], [], [], ["b"], ["ab", "ab", "ab"], []]
+  loop skipped: [[], [], ["1", "2", "9"], ["7"], [], [], [], []]
+  nested: [[], [], ["ab"], [], [], ["b"], ["ab", "ab", "ab"], []]
+  start: [[], ["a"], ["a"], [], ["a"], ["f"], ["a"], []]
+  end: [[""], [""], [""], [""], [""], ["", ""], [""], [""]]
+  not ascii: [[], [], ["1", "2", ",", "9"], ["é", "é", "7"], [], ["\n", "\n"], ["-", "_"], ["日", "本", "日"]]
+  wide: [[], [], [], [], [], [], [], ["日", "日"]]
+  any: [[], ["a"], ["a", "b", "c", " ", "1", "2", ",", " ", "x", "9"], [" ", " ", "é", "a", " ", "n", "é", " ", "7"], ["a", "a", "a"], ["f", "o", "o", "b", "a", "r"], ["a", "b", "-", "a", "b", "_", "a", "b"], ["日", "本", " ", "x", "日"]]
+  false false 
+  false false <a>
+  true false <a>bc 12, x9
+  true false   <é><a> n<é> 7
+  false false <a><a><a>
+  false false foo
+  b<a>r
+  
+  false true <a>b-<a>b_<a>b
+  false false 日本 x日
+  $ diff run.txt built.txt

@@ -98,6 +98,9 @@ typedef struct {
      the first such iteration; and the slots it was entered with. */
   bool *active, *has_empty;
   int64_t *empty, *saved;
+  /* Whether every match reads a byte first, and then which bytes it may be (find_first). */
+  bool has_first;
+  bool first[256];
 } vm;
 
 /* Scratch memory comes from mori_grow, which the leak count does not track: it is freed
@@ -114,6 +117,52 @@ static void threads_init(threads *t, uint32_t ninst, uint32_t nslots) {
   t->pc = scratch(ninst, sizeof *t->pc);
   t->caps = scratch((size_t)ninst * nslots, sizeof *t->caps);
   t->mark = scratch(ninst, sizeof *t->mark);
+}
+
+/* Finds which bytes a match can start with, so the search starts no thread at any other. It
+   goes every way from the program's start to the instructions that read a byte, taking each
+   assertion to hold and each loop's body to be skipped as well as tried, so the set may
+   hold a byte no match starts with but never lacks one. When a way reaches the end, a match
+   may be empty and start anywhere. */
+static void find_first(vm *m) {
+  const mori_rinst *code = m->re->code;
+  bool *seen = scratch(m->re->ninst, sizeof *seen);
+  int32_t *todo = scratch((size_t)2 * m->re->ninst + 1, sizeof *todo);
+  uint32_t n = 0;
+  memset(m->first, 0, sizeof m->first);
+  m->has_first = true;
+  todo[n++] = 0;
+  while (n > 0 && m->has_first) {
+    int32_t pc = todo[--n];
+    if (seen[pc]) continue;
+    seen[pc] = true;
+    const mori_rinst *in = &code[pc];
+    switch ((enum mori_rop)in->op) {
+    case R_BYTE: m->first[in->x] = true; break;
+    case R_SET: {
+      const uint8_t *set = m->re->sets[in->x];
+      for (int c = 0; c < 256; c++) m->first[c] |= (set[c >> 3] >> (c & 7)) & 1;
+      break;
+    }
+    case R_MATCH: m->has_first = false; break;
+    case R_JUMP: todo[n++] = in->x; break;
+    case R_SPLIT:
+      todo[n++] = in->x;
+      todo[n++] = in->y;
+      break;
+    case R_SAVE:
+    case R_CHECK: todo[n++] = pc + 1; break;
+    case R_LOOP:
+    case R_LOOP_LAZY:
+      todo[n++] = pc + 1;
+      todo[n++] = in->y;
+      break;
+    /* An iteration that read nothing: its loop's start has led to every way on. */
+    case R_LOOP_END: todo[n++] = in->y; break;
+    }
+  }
+  free(seen);
+  free(todo);
 }
 
 static void vm_init(vm *m, mv r, mv text) {
@@ -134,6 +183,7 @@ static void vm_init(vm *m, mv r, mv text) {
   m->has_empty = scratch(nloops, sizeof *m->has_empty);
   m->empty = scratch((size_t)nloops * m->nslots, sizeof *m->empty);
   m->saved = scratch((size_t)nloops * m->nslots, sizeof *m->saved);
+  find_first(m);
 }
 
 static void vm_free(vm *m) {
@@ -268,14 +318,18 @@ static size_t next_scalar(const char *s, size_t len, size_t at) {
 }
 
 /* The leftmost-first match that starts at `from` or later, into `out`'s slots. A new
-   thread starts at each scalar value's start, after every older one, until a match is
-   found. */
+   thread starts at each scalar value's start whose byte a match can start with, after every
+   older one, until a match is found. */
 static bool search(vm *m, size_t from, int64_t *out) {
   threads *now = &m->now, *next = &m->next;
   clear(now);
   bool found = false;
   for (size_t at = from;; at++) {
-    if (!found && boundary(m->s, m->len, at)) {
+    /* With no thread waiting, nothing happens until a byte that can start a match. */
+    if (m->has_first && !found && now->n == 0)
+      while (at < m->len && !m->first[(uint8_t)m->s[at]]) at++;
+    bool starts = !m->has_first || (at < m->len && m->first[(uint8_t)m->s[at]]);
+    if (!found && starts && boundary(m->s, m->len, at)) {
       for (uint32_t i = 0; i < m->nslots; i++) m->caps[i] = -1;
       add(m, now, 0, at);
     }
