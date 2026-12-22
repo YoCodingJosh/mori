@@ -47,20 +47,37 @@ let release_flags has =
    one, and the system never turns it on. Indirect branches are still checked. *)
 let stack_flags has = if has "x86_64" || has "amd64" then [ "-fcf-protection=branch" ] else []
 
+(* What decides an object file beside its source and the command line: the macros [compiler]
+   predefines, which give its version, its target and what its flags turn on, even what
+   `-march=native` means on this machine, and the variables that add header directories.
+   [None] when the compiler cannot say, as a `$CC` that is not one cannot. *)
+let compiler_identity ~in_dir compiler =
+  let macros = in_dir "macros.txt" in
+  write (in_dir "empty.c") "";
+  match
+    Sys.command
+      (Filename.quote_command (List.hd compiler) ~stdout:macros ~stderr:Filename.null
+         (List.tl compiler @ [ "-dM"; "-E"; in_dir "empty.c" ]))
+  with
+  | 0 ->
+      let paths = [ "CPATH"; "C_INCLUDE_PATH" ] in
+      Some
+        (In_channel.with_open_bin macros In_channel.input_all
+        :: List.map (fun v -> Option.value ~default:"" (Sys.getenv_opt v)) paths)
+  | _ -> None
+
 (* Runs the C compiler on the runtime and [program]'s C, making [output] and linking
    [libraries]. Each file is compiled by a compiler of its own, several at once, since the
-   runtime's twenty files take ten times as long one after another. The compiler's own
-   messages go to standard error only when it fails. *)
+   runtime's twenty files take ten times as long one after another, and the runtime's objects
+   are kept for the next build (Runtime_cache). The compiler's own messages go to standard
+   error only when it fails. *)
 let compile_c ~options ~output ~libraries ~actors c =
   with_temp_dir (fun dir ->
       let in_dir = Filename.concat dir in
       List.iter (fun (name, text) -> write (in_dir name) text) Runtime_files.all;
       write (in_dir "program.c") c;
-      let sources =
-        "program.c"
-        :: List.filter
-             (fun name -> Filename.check_suffix name ".c")
-             (List.map fst Runtime_files.all)
+      let runtime =
+        List.filter (fun name -> Filename.check_suffix name ".c") (List.map fst Runtime_files.all)
       in
       let cc = cc () in
       let has = if options.release || actors then targets ~dir cc else fun _ -> false in
@@ -70,41 +87,79 @@ let compile_c ~options ~output ~libraries ~actors c =
          fuse a Float's `*` and `+` into one rounding, which prints other digits than
          `mori run`. Without -ftrapping-math, which gcc has by default, clang computes `0.0 /
          0.0` itself, as a NaN of the other sign than x86-64's (D0123). *)
-      let flags =
-        [ "-std=gnu11"; "-O3"; "-ffp-contract=off"; "-ftrapping-math"; "-pthread" ]
+      let base =
+        cc
+        @ [ "-std=gnu11"; "-O3"; "-ffp-contract=off"; "-ftrapping-math"; "-pthread" ]
         @ if actors then stack_flags has else []
       in
       let cflags = env_words "CFLAGS" [] in
-      let command ~log args =
-        Filename.quote_command (List.hd cc) ~stderr:(in_dir log) (List.tl cc @ flags @ args)
+      let command ~log words =
+        Filename.quote_command (List.hd words) ~stderr:(in_dir log) (List.tl words)
       in
-      let log name = name ^ ".log" and obj name = in_dir (name ^ ".o") in
-      let compile name =
-        command ~log:(log name)
-          ([ "-I"; dir ]
-          @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
-          @ compiling @ cflags
-          @ [ "-c"; in_dir name; "-o"; obj name ])
+      let compiler =
+        base @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else []) @ compiling @ cflags
       in
-      let link =
-        command ~log:"link.log"
-          (linking @ cflags @ List.map obj sources @ [ "-o"; output ]
-          @ List.map (fun l -> "-l" ^ l) libraries
-          @ [ "-lm" ])
-      in
+      let log name = name ^ ".log" and obj name = name ^ ".o" in
       let failed log status =
         prerr_string (In_channel.with_open_bin (in_dir log) In_channel.input_all);
         Printf.eprintf "mori build: `%s` failed with status %d\n%!" (String.concat " " cc) status;
-        1
+        Error 1
       in
       (* The first failure is enough: a compiler that fails on one file often does on all. *)
-      match
-        List.find_opt
-          (fun (_, status) -> status <> 0)
-          (List.combine sources (run_all (List.map compile sources)))
-      with
-      | Some (name, status) -> failed (log name) status
-      | None -> ( match Sys.command link with 0 -> 0 | status -> failed "link.log" status))
+      let compile names =
+        let one name =
+          command ~log:(log name)
+            (compiler @ [ "-I"; dir; "-c"; in_dir name; "-o"; in_dir (obj name) ])
+        in
+        match
+          List.find_opt
+            (fun (_, status) -> status <> 0)
+            (List.combine names (run_all (List.map one names)))
+        with
+        | Some (name, status) -> failed (log name) status
+        | None -> Ok ()
+      in
+      let link ~runtime_in =
+        command ~log:"link.log"
+          (base @ linking @ cflags
+          @ in_dir (obj "program.c")
+            :: List.map (fun name -> Filename.concat runtime_in (obj name)) runtime
+          @ [ "-o"; output ]
+          @ List.map (fun l -> "-l" ^ l) libraries
+          @ [ "-lm" ])
+        |> Sys.command
+      in
+      let key =
+        match Runtime_cache.dir () with
+        | None -> None
+        | Some _ ->
+            Option.map
+              (fun identity ->
+                Runtime_cache.key
+                  (identity @ compiler @ List.concat_map (fun (n, t) -> [ n; t ]) Runtime_files.all))
+              (compiler_identity ~in_dir compiler)
+      in
+      let objects = List.map obj runtime in
+      let ( let* ) = Result.bind in
+      let fresh ~also =
+        let* () = compile (also @ runtime) in
+        Option.iter (fun key -> Runtime_cache.store key ~from:dir objects) key;
+        match link ~runtime_in:dir with 0 -> Ok () | status -> failed "link.log" status
+      in
+      let built =
+        match Option.bind key (fun key -> Runtime_cache.find key objects) with
+        | None -> fresh ~also:[ "program.c" ]
+        | Some entry -> (
+            let* () = compile [ "program.c" ] in
+            match link ~runtime_in:entry with
+            | 0 -> Ok ()
+            | _ ->
+                (* The program may be at fault, for a library it lacks, or the entry, if
+                   something damaged it: making the entry again settles which. *)
+                Option.iter Runtime_cache.forget key;
+                fresh ~also:[])
+      in
+      match built with Ok () -> 0 | Error code -> code)
 
 (* The files of the standard library, and the derive copies made from them: code the program
    did not write, so E0108 points at where the program reached it instead (D0094). *)

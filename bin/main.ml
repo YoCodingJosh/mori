@@ -192,6 +192,11 @@ let build_cmd =
          it. $(b,CC) names the compiler, $(b,cc) by default, and $(b,CFLAGS) adds flags after \
          Mori's own. A program that uses something $(b,mori build) cannot compile yet gets E0108; \
          $(b,mori run) runs every program.";
+      `P
+        "The first build with a C compiler and its flags compiles Mori's runtime too, and keeps it \
+         for later builds in $(b,MORI_CACHE_DIR), by default $(b,mori) in $(b,XDG_CACHE_HOME) or \
+         $(b,~/.cache). What no build has used for 30 days is removed. An empty \
+         $(b,MORI_CACHE_DIR) keeps nothing.";
     ]
   in
   let build_exits =

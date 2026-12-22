@@ -688,3 +688,53 @@ still crashes at the multiplication.
   crash: integer overflow
     at product.mori:2:10
   [101]
+
+The runtime's compiled C is kept between builds (D0125), one entry for each compiler and set
+of flags. A build with a kept runtime compiles only the program, which `$CC` here counts.
+
+  $ cat > counting-cc <<SH
+  > #!/bin/sh
+  > for a in "\$@"; do if [ "\$a" = -c ]; then echo compiled >> "\$COUNT"; fi; done
+  > exec ${CC:-cc} "\$@"
+  > SH
+  $ chmod +x counting-cc
+  $ counted() {
+  >   : > count.txt
+  >   COUNT="$PWD/count.txt" CC="$PWD/counting-cc" MORI_CACHE_DIR="$PWD/cache" mori build "$@" rc.mori
+  >   ./rc
+  >   if [ "$(wc -l < count.txt)" -eq 1 ]; then echo "the program"; else echo "everything"; fi
+  > }
+  $ counted
+  2 a!
+  everything
+  $ counted
+  2 a!
+  the program
+  $ counted --check-leaks
+  2 a!
+  everything
+  $ ls cache | wc -l | tr -d ' '
+  2
+
+A damaged entry is made again, and one long unused goes when another is made.
+
+  $ for f in cache/runtime-*/rt_core.c.o; do echo damaged > "$f"; done
+  $ counted 2>&1
+  2 a!
+  everything
+  $ counted
+  2 a!
+  the program
+  $ touch -t 202001010000 cache/runtime-*
+  $ counted --release
+  2 a!
+  everything
+  $ ls cache | wc -l | tr -d ' '
+  1
+
+With an empty `$MORI_CACHE_DIR`, or one that cannot be made, nothing is kept.
+
+  $ MORI_CACHE_DIR= mori build rc.mori && ./rc
+  2 a!
+  $ MORI_CACHE_DIR=rc.mori/cache mori build rc.mori && ./rc
+  2 a!

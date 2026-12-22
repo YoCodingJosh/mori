@@ -3179,3 +3179,27 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Building a string by adding to its end takes time in proportion to its
   length. No program can tell, since a string something else holds is copied as before. A
   string built this way may keep up to twice its length in memory. `mori run` still copies.
+
+## D0125 · `mori build` keeps the compiled runtime between builds
+
+- **Status:** accepted; Josh asked for it after the performance pass that followed M19
+- **Context:** The runtime's C is the same for every program, yet each build compiled all
+  of it, which was nearly all of a small program's build: 0.6 s even with the files
+  compiled side by side.
+- **Decision:**
+  - The runtime's object files are kept in `$MORI_CACHE_DIR`, or else `mori` in
+    `$XDG_CACHE_HOME` or `~/.cache`. An empty `$MORI_CACHE_DIR` turns this off, as having
+    no home directory does.
+  - An entry's name is a hash of what decides its objects: the runtime's source, the C
+    compiler's command with every flag, the macros the compiler predefines with those
+    flags, and `$CPATH` and `$C_INCLUDE_PATH`. The macros give the compiler's version, its
+    target and the processor features that `-march=native` finds, for one quick run of it.
+  - An entry is filled under another name and renamed into place, so builds that run at
+    once need no lock. When a program does not link with a kept runtime, the entry is made
+    again and the program linked again, in case the entry was damaged.
+  - Making an entry removes those no build has used for 30 days.
+- **Consequences:** Building hello takes 0.07 s once the runtime is kept. An entry is about
+  half a megabyte. A program that fails to link for its own reasons takes as long as a
+  first build to say so. Changing a header that `$CFLAGS` names, without changing `$CFLAGS`, is not
+  noticed. The tests use the same cache as the user's builds, whose entries they may share
+  safely, since the name says all that an entry holds.

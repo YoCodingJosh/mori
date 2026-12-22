@@ -277,7 +277,8 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
 - **Sorting keeps each key beside its position** and compares small `Int`s directly. A
   million `Int`s, made and then sorted, take 0.08 s rather than 0.14.
 - **`mori build` compiles the runtime's files side by side**, up to eight at once: hello
-  builds in 0.6 s rather than 3.2.
+  builds in 0.6 s rather than 3.2. It then keeps them (D0125), and the next build takes
+  0.07 s.
 
 ## The runtime's own work
 
