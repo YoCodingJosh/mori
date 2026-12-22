@@ -9,6 +9,10 @@ working. With one outer iteration, `loops` adds no random offset.
   $ mori run levenshtein.mori kitten sitting saturday sunday
   times: 12
   min_distance: 3
+  $ mori run mandelbrot.mori 20
+  33118
+  $ mori run nbody.mori 10
+  0.000061 1.500161 3.000252 4.500324 6.000313
 
 `ring` casts tokens around a ring of actors. With more tokens than actors, several wait in
 one relay's mailbox.

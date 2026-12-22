@@ -25,7 +25,8 @@ let debug_fields ?(method_ = "debug") (ctx : L.t) span (value : Ir.expr)
     (fun i (label, ty) ->
       let part =
         if record then
-          mk span (Ir.Field { target = value; index = i; name = Option.value label ~default:"" })
+          mk span
+            (Ir.Field { target = value; index = i; name = Option.value label ~default:""; ty })
         else mk span (Ir.Proj { target = value; index = i })
       in
       let shown = Dicts.call ctx span k.show (Dicts.for_type ctx span k.show ty) method_ [ part ] in
@@ -152,7 +153,8 @@ let rec json_dict (ctx : L.t) span (decl : Decl.t) args ~needs =
                     (fun i (name, ty) ->
                       [
                         L.string span name;
-                        convert "to_json" ty (mk span (Ir.Field { target = x; index = i; name }));
+                        convert "to_json" ty
+                          (mk span (Ir.Field { target = x; index = i; name; ty }));
                       ])
                     fields)))
       in

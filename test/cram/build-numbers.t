@@ -143,3 +143,96 @@ Precision must fit before conversion to the host's integer type.
   crash: out of memory
     at precision.mori:1:7
   $ diff run.txt built.txt
+
+Floats a program computes with are C's doubles (Rep, D0123): `==` is IEEE 754's and the
+orderings its total order, a NaN's sign included; a multiplication and an addition round
+separately; and a list's, a record's and a closure's Floats change only where they should.
+The first rows order NaNs, whose sign the processor picks, so they are only compared.
+
+  $ cat > floats.mori <<'MORI'
+  > type P = { x: Float, y: Float, n: Int } derive(Show)
+  > fn norm(p: P) -> Float { (p.x * p.x + p.y * p.y).sqrt() }
+  > fn pick(a: Float, b: Float, first: Bool) -> Float { if first { a } else { b } }
+  > fn total(xs: List[Float]) -> Float {
+  >   var t = 0.0
+  >   for x in xs { t += x }
+  >   t
+  > }
+  > fn count(n: Int, acc: Float) -> Float { if n == 0 { acc } else { count(n - 1, acc: acc + 0.1) } }
+  > fn name(x: Float) -> String {
+  >   match x { 0.0 -> "zero"
+  >     1.5 -> "one and a half"
+  >     _ -> "other" }
+  > }
+  > let nan = 0.0 / 0.0
+  > let inf = 1.0 / 0.0
+  > let all = [0.0, -0.0, 1.5, -1.5, nan, -nan, inf, -inf, 0.1 + 0.2]
+  > for a in all {
+  >   let row = all.map { b -> "#{a < b} #{a <= b} #{a > b} #{a >= b} #{a == b} #{a != b} #{min(a, b)} #{max(a, b)}" }
+  >   print("#{a}: #{row.join(" | ")} #{name(a)} #{-a}")
+  > }
+  > let p = P { x: 3.0, y: 4.0, n: 2 }
+  > let q = { ..p, x: p.x * 2.0 }
+  > print("#{norm(p)} #{norm(q)} #{p.x} #{q.x} #{p.y == q.y}")
+  > print("#{pick(p.x, b: q.x, first: true)} #{pick(1.5, b: 2.5, first: false)}")
+  > print("#{total(all.take(4))} #{total([])} #{count(1000, acc: 0.0)}")
+  > var grid = [[1.0, 2.0], [3.0, 4.0]]
+  > let before = grid
+  > grid[1][0] += 0.5
+  > grid[0][1] = grid[1][0] * grid[1][1]
+  > var shared = grid[0]
+  > shared[0] = 9.0
+  > let kept = shared[0]
+  > shared[0] = 10.0
+  > print("#{before} #{grid} #{shared} #{kept}")
+  > var r = p
+  > let old = r
+  > r.x += 1.0
+  > let mid = r.x
+  > r.x += 1.0
+  > print("#{old} #{r} #{mid}")
+  > print("#{7.5 % 2.0} #{-7.5 % 2.0} #{2.0 ** 10} #{2.0 ** -1} #{(7).to_float() / 2.0}")
+  > fn f(x: Float) -> Float { x * 2.0 + 1.0 }
+  > print("#{f(1.5)} #{all.map(f)} #{[3.5, 1.25, 2.0].sorted_by { it }} #{[3.5, 1.25].sum()}")
+  > let m = %{1.5 => "a", 0.0 => "z"}
+  > print("#{m.get(-0.0)} #{m.get(1.0 + 0.5)}")
+  > var best: Float? = None
+  > for x in [2.0, 7.0, 3.0] { if let Some(b) = best { if x > b { best = Some(x) } } else { best = Some(x) } }
+  > print("#{best} #{1.1 * 1.1 + 0.1} #{(0.1 + 0.7) * 10.0}")
+  > MORI
+  $ mori run floats.mori > run.txt
+  $ mori build --check-leaks floats.mori && ./floats > built.txt
+  $ tail -n +10 built.txt
+  5.0 7.211102550927978 3.0 6.0 true
+  3.0 2.5
+  0.0 0.0 99.9999999999986
+  [[1.0, 2.0], [3.0, 4.0]] [[1.0, 14.0], [3.5, 4.0]] [10.0, 14.0] 9.0
+  P { x: 3.0, y: 4.0, n: 2 } P { x: 5.0, y: 4.0, n: 2 } 4.0
+  1.5 -1.5 1024.0 0.5 3.5
+  4.0 [1.0, 1.0, 4.0, -2.0, NaN, NaN, Infinity, -Infinity, 1.6] [1.25, 2.0, 3.5] 4.75
+  Some("z") Some("a")
+  Some(7.0) 1.3100000000000003 7.999999999999999
+  $ diff run.txt built.txt
+
+A Float that is only moved stays the block it was, as `swap`'s fields do, and one that is
+computed with is a double, marked `:float`.
+
+  $ cat > rep.mori <<'MORI'
+  > type P = { x: Float, y: Float }
+  > fn swap(p: P) -> P { P { x: p.y, y: p.x } }
+  > fn area(p: P) -> Float { p.x * p.y }
+  > print("#{area(swap(P { x: 2.0, y: 3.0 }))}")
+  > MORI
+  $ mori dump native rep.mori | grep -A 9 -E 'swap|area'
+  f1 swap(p/0):
+    let field/1 = borrow p/0.1
+    let field/2 = borrow p/0.0
+    let token/15 = (reset p/0 field/1 field/2)
+    let made/3 = (reuse token/15 record field/1 field/2)
+    return made/3
+  
+  f2 area(&p/4) -> float:
+    let field/5:float = p/4.0
+    let field/6:float = p/4.1
+    let p/7:float = (%* field/5 field/6)
+    return p/7

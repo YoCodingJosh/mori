@@ -215,7 +215,7 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
   | Tuple es ->
       let es = Array.of_list (List.map compile es) in
       fun f -> V.Tuple (Array.map (fun a -> a f) es)
-  | Field { target; index; name = _ } -> (
+  | Field { target; index; name = _; ty = _ } -> (
       let target = compile target in
       fun f -> match target f with Record r -> r.fields.(index) | v -> V.wrong "a record" v)
   | Update { target; index; value; name = _ } -> (

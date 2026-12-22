@@ -618,6 +618,47 @@ static inline int64_t mori_imin(int64_t a, int64_t b) { return b < a ? b : a; }
 static inline int64_t mori_imax(int64_t a, int64_t b) { return b > a ? b : a; }
 mv mori_show_i(int64_t n);
 
+/* {1 Unboxed Floats}
+
+   A variable that the program computes with as a `Float` is a plain double (lib/native/rep.ml,
+   D0123), and arithmetic on it is C's. */
+
+static inline double mori_unbox_float(mv v) { return ((const mori_float *)(uintptr_t)v)->d; }
+/* A Float's value, giving up the reference. */
+static inline double mori_unbox_float_owned(mv v) {
+  double d = mori_unbox_float(v);
+  mori_drop(v);
+  return d;
+}
+/* Whether [a] comes before [b] in IEEE 754's total order, which `<` is. Two that C finds
+   neither less nor greater are equal, or differ only in a zero's sign, or one is a NaN. */
+bool mori_float_before_slow(double a, double b);
+static inline bool mori_float_before(double a, double b) {
+  if (MORI_LIKELY(a < b || a > b)) return a < b;
+  return mori_float_before_slow(a, b);
+}
+static inline double mori_fmin(double a, double b) { return mori_float_before(b, a) ? b : a; }
+static inline double mori_fmax(double a, double b) { return mori_float_before(a, b) ? b : a; }
+mv mori_show_float_value(double d);
+
+/* Puts [d] in [slot], a Float's place in a block that nothing else holds: in the old Float's
+   own block when nothing else holds that either, which spares making one and freeing one. */
+static inline void mori_put_float(mv *slot, double d) {
+  mv old = *slot;
+  if (MORI_LIKELY(mori_unique(old))) {
+    ((mori_float *)(uintptr_t)old)->d = d;
+    return;
+  }
+  *slot = mori_float_new(d);
+  mori_drop(old);
+}
+/* mori_update with a double. Consumes `target`. */
+static inline mv mori_update_float(mv target, uint32_t index, double d) {
+  if (MORI_UNLIKELY(!mori_unique(target))) return mori_update(target, index, mori_float_new(d));
+  mori_put_float(&MORI_FIELDS(target)[index], d);
+  return target;
+}
+
 /* {1 Lists, ranges and loops} */
 
 static inline uint32_t mori_length(mv xs) { return MORI_BLOCK(xs)->n; }
@@ -707,6 +748,15 @@ static inline mv mori_list_set_i(mv xs, int64_t k, mv x, const char *site) {
     return xs;
   }
   return mori_list_set_slow(xs, mori_small(k), x, site);
+}
+
+/* `xs[k] = d` with a double. Consumes `xs`. */
+static inline mv mori_list_set_float(mv xs, int64_t k, double d, const char *site) {
+  mori_list_check(xs, k, site);
+  if (MORI_UNLIKELY(!mori_unique(xs)))
+    return mori_list_set_slow(xs, mori_small(k), mori_float_new(d), site);
+  mori_put_float(&MORI_FIELDS(xs)[k], d);
+  return xs;
 }
 
 /* A loop's fast copy (Bounds, D0097): run when one check, made as the loop starts, shows

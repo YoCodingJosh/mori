@@ -1,6 +1,6 @@
 (* Simplify: two small rewrites after Rep, before Rc counts anything.
 
-   `min` and `max` of two Ints take no dictionary. `Ord` has no methods, so the ordering is
+   `min` and `max` of two Ints or two Floats take no dictionary. `Ord` has no methods, so the ordering is
    the built-in one whatever the dictionary, and Emit writes these two inline.
 
    A variable nothing uses, bound to an expression without effects, is not bound at all, so
@@ -52,22 +52,27 @@ let without_effect ~builder (e : Nir.expr) =
   match e with
   | Lit _ | Make _ | Proj _ | Update _ | Closure _ | Fn_value _ | Captured _ -> true
   | Global g -> builder g
-  | Prim { prim; args = _; site = _ } -> prim == Prim_table.int_min || prim == Prim_table.int_max
+  | Prim { prim; args = _; site = _ } ->
+      List.memq prim Prim_table.[ int_min; int_max; float_min; float_max ]
   | Call _ | Apply _ -> false
   | Reset _ | Reuse _ -> Ice.fail "Simplify.without_effect: reuse comes after this pass"
 
-(* [e] with `min` and `max` of Ints made dictionary-free. *)
+(* [e] with `min` and `max` of Ints and of Floats made dictionary-free. *)
 let rewrite reps x (e : Nir.expr) : Nir.expr =
   match (e, Nir.rep_of reps x) with
   | Prim { prim; args = [ _dictionary; a; b ]; site }, Int when prim.name = "min(_:_:)" ->
       Prim { prim = Prim_table.int_min; args = [ a; b ]; site }
   | Prim { prim; args = [ _dictionary; a; b ]; site }, Int when prim.name = "max(_:_:)" ->
       Prim { prim = Prim_table.int_max; args = [ a; b ]; site }
+  | Prim { prim; args = [ _dictionary; a; b ]; site }, Float when prim.name = "min(_:_:)" ->
+      Prim { prim = Prim_table.float_min; args = [ a; b ]; site }
+  | Prim { prim; args = [ _dictionary; a; b ]; site }, Float when prim.name = "max(_:_:)" ->
+      Prim { prim = Prim_table.float_max; args = [ a; b ]; site }
   | ( ( Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
       | Global _ | Captured _ ),
-      (Boxed | Int | Immediate) ) ->
+      (Boxed | Int | Float | Immediate) ) ->
       e
-  | (Reset _ | Reuse _), (Boxed | Int | Immediate) ->
+  | (Reset _ | Reuse _), (Boxed | Int | Float | Immediate) ->
       Ice.fail "Simplify.rewrite: reuse comes after this pass"
 
 let ids vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)

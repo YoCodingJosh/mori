@@ -76,14 +76,14 @@ type body =
   | Inc of var * body
   | Dec of var * body
 
-(** What Core's types say about a variable's values, where Lower knows them: an `Int`, a value that
-    is never a block (a `Bool` or `()`), a `String`, or a list of one of these. *)
-type static = S_int | S_immediate | S_string | S_list of static | S_other
+(** What Core's types say about a variable's values, where Lower knows them: an `Int`, a `Float`, a
+    value that is never a block (a `Bool` or `()`), a `String`, or a list of one of these. *)
+type static = S_int | S_float | S_immediate | S_string | S_list of static | S_other
 
 (** How a variable holds its value (Rep, D0095): as a Mori value, counted when it is a block; as a
-    plain 64-bit integer, for a value known to be an `Int`; or as a Mori value that is never a
-    block, which needs no counting. *)
-type rep = Boxed | Int | Immediate
+    plain 64-bit integer, for a value known to be an `Int`; as a plain double, for a `Float`
+    (D0123); or as a Mori value that is never a block, which needs no counting. *)
+type rep = Boxed | Int | Float | Immediate
 
 type fn = {
   index : int;
@@ -207,6 +207,7 @@ let binder reps v =
   match rep_of reps v with
   | Boxed -> var_name v
   | Int -> var_name v ^ ":int"
+  | Float -> var_name v ^ ":float"
   | Immediate -> var_name v ^ ":imm"
 
 let binders reps vs = String.concat " " (List.map (binder reps) vs)
@@ -242,7 +243,13 @@ let rec body_text reps indent b =
 (* A borrowed parameter is marked `&`. *)
 let fn_text reps f =
   let self = match f.self with Some s -> Printf.sprintf "[%s] " (var_name s) | None -> "" in
-  let returns = match f.returns with Boxed -> "" | Int -> " -> int" | Immediate -> " -> imm" in
+  let returns =
+    match f.returns with
+    | Boxed -> ""
+    | Int -> " -> int"
+    | Float -> " -> float"
+    | Immediate -> " -> imm"
+  in
   let params =
     String.concat " "
       (List.mapi (fun i v -> (if borrows_param f i then "&" else "") ^ binder reps v) f.params)

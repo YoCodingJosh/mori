@@ -88,12 +88,13 @@ let fresh ctx name =
   ctx.next_var <- id + 1;
   { Nir.id; name }
 
-(* What a Core type says about its values, for Rep and Emit: whether they are `Int`s, never
-   blocks, `String`s, or lists of one of these. *)
+(* What a Core type says about its values, for Rep and Emit: whether they are `Int`s, `Float`s,
+   never blocks, `String`s, or lists of one of these. *)
 let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
   let prelude (d : Mori_resolve.Def.t) name = d.name = name && d.module_path = "std/prelude" in
   match Mori_types.Ty.repr t with
   | Con (d, []) when prelude d "Int" || prelude d "Int64" -> S_int
+  | Con (d, []) when prelude d "Float" -> S_float
   | Con (d, []) when prelude d "Bool" -> S_immediate
   | Con (d, []) when prelude d "String" -> S_string
   | Tuple [] -> S_immediate
@@ -105,9 +106,10 @@ let rec static_of_ty (t : Mori_types.Ty.t) : Nir.static =
 let note ctx (nv : Nir.var) (s : Nir.static) =
   match (s, Hashtbl.find_opt ctx.statics nv.id) with
   | S_other, _ -> ()
-  | (S_int | S_immediate | S_string | S_list _), (None | Some S_other) ->
+  | (S_int | S_float | S_immediate | S_string | S_list _), (None | Some S_other) ->
       Hashtbl.replace ctx.statics nv.id s
-  | (S_int | S_immediate | S_string | S_list _), Some (S_int | S_immediate | S_string | S_list _) ->
+  | ( (S_int | S_float | S_immediate | S_string | S_list _),
+      Some (S_int | S_float | S_immediate | S_string | S_list _) ) ->
       ()
 
 (* [copy] holds what [original] does, as a closure's slot holds what it captured. *)
@@ -341,7 +343,14 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
   | Construct { con; args } -> make ctx env (Nir.Con con.tag) args k
   | Record { fields; type_name = _ } -> make ctx env Nir.Record fields k
   | Tuple es -> make ctx env Nir.Tuple es k
-  | Field { target; index; name = _ } | Proj { target; index } ->
+  | Field { target; index; ty; name = _ } ->
+      conv ctx env target
+        (K
+           (fun env t ->
+             let v = fresh ctx "field" in
+             note ctx v (static_of_ty ty);
+             Nir.Let (v, Proj { target = t; index; borrow = false }, return_to env k v)))
+  | Proj { target; index } ->
       conv ctx env target
         (K (fun env t -> let_ ctx env "field" (Proj { target = t; index; borrow = false }) k))
   | Update { target; index; value; name = _ } ->

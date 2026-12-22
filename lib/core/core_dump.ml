@@ -56,7 +56,7 @@ let rec expr ~here (e : expr) =
   | Construct { con; args } -> S.List (atom con.con_name :: List.map expr args)
   | Record { type_name; fields } -> tagged "record" (atom type_name :: List.map expr fields)
   | Tuple es -> tagged "tuple" (List.map expr es)
-  | Field { target; name; index = _ } -> tagged ("." ^ name) [ expr target ]
+  | Field { target; name; index = _; ty = _ } -> tagged ("." ^ name) [ expr target ]
   | Update { target; name; value; index = _ } -> tagged ("with." ^ name) [ expr target; expr value ]
   | Proj { target; index } -> tagged (Printf.sprintf ".%d" index) [ expr target ]
   | Switch { scrutinee; cases; default } ->

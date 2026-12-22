@@ -9,6 +9,8 @@
    A variable Rep made an `Int` is an int64_t, and the arithmetic, comparisons and list reads
    on it are the runtime's unboxed ones. Where it meets a Mori value it is tagged, or the Mori
    value is untagged: at a call, a jump, a return, a block's field or a primitive's argument.
+   A `Float` is a double in the same way (D0123), and becomes a block of its own where a Mori
+   value must hold it.
 
    A loop Bounds has a plan for is written twice (D0097). Its label tests the plan's
    precondition, marked likely, and goes on to the fast copy, `L<n>f`, when it holds, or to
@@ -31,6 +33,9 @@ type ctx = {
   globals : (int, Nir.global) Hashtbl.t;
   reps : Nir.rep Nir.Ints.t;  (** from Rep *)
   statics_of : Nir.static Nir.Ints.t;  (** what Core's types say, from Lower *)
+  float_lits : (int, float) Hashtbl.t;
+      (** the doubles bound to a literal, whose Mori value is a static block rather than a new one
+      *)
   tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
   plans : (int, Bounds.plan) Hashtbl.t;  (** the current function's loops written twice, by label *)
 }
@@ -214,6 +219,13 @@ let regex_block block pattern flags =
         name name name name (c_string p.source) (String.length p.source) (Array.length p.code)
         p.groups p.loops)
 
+(* A Float as a C constant. *)
+let double f =
+  if Float.is_nan f then "NAN"
+  else if Float.is_finite f then Printf.sprintf "%h" f
+  else if f > 0.0 then "INFINITY"
+  else "-INFINITY"
+
 (* A literal's value as a C expression, defining a static block for it when it needs one. *)
 let lit ctx (l : Nir.lit) =
   let block decl =
@@ -233,14 +245,8 @@ let lit ctx (l : Nir.lit) =
           Printf.sprintf "static mori_int64 %s = {{0, MK_SIZED, %d, 0, 0, 0}, %s};" name
             (sized_index s) (int64 n))
   | Float f ->
-      let text =
-        if Float.is_nan f then "NAN"
-        else if Float.is_finite f then Printf.sprintf "%h" f
-        else if f > 0.0 then "INFINITY"
-        else "-INFINITY"
-      in
       block (fun name ->
-          Printf.sprintf "static mori_float %s = {{0, MK_FLOAT, 0, 0, 0, 0}, %s};" name text)
+          Printf.sprintf "static mori_float %s = {{0, MK_FLOAT, 0, 0, 0, 0}, %s};" name (double f))
   | String s ->
       block (fun name ->
           Printf.sprintf
@@ -262,35 +268,72 @@ let lit ctx (l : Nir.lit) =
 (** {1 Reps} *)
 
 let rep ctx v = Nir.rep_of ctx.reps v
-let ctype : Nir.rep -> string = function Int -> "int64_t" | Boxed | Immediate -> "mv"
-let is_int ctx v = match rep ctx v with Nir.Int -> true | Boxed | Immediate -> false
 
-(* [v] as a Mori value. An Int is tagged afresh, so whoever takes it owns it. *)
-let boxed ctx v = if is_int ctx v then Printf.sprintf "mori_box_int(%s)" (var v) else var v
+let ctype : Nir.rep -> string = function
+  | Int -> "int64_t"
+  | Float -> "double"
+  | Boxed | Immediate -> "mv"
 
-(* [v] as an int64_t, read without taking its reference. *)
+let is_int ctx v = match rep ctx v with Nir.Int -> true | Boxed | Float | Immediate -> false
+let is_float ctx v = match rep ctx v with Nir.Float -> true | Boxed | Int | Immediate -> false
+
+(* Whether [v] is a plain C number, so that a Mori value of it is one of its own. *)
+let is_plain ctx v = is_int ctx v || is_float ctx v
+
+(* [v] as a Mori value. A plain number becomes one afresh, so whoever takes it owns it. *)
+let boxed ctx (v : Nir.var) =
+  match rep ctx v with
+  | Int -> Printf.sprintf "mori_box_int(%s)" (var v)
+  | Float -> (
+      match Hashtbl.find_opt ctx.float_lits v.id with
+      | Some f -> lit ctx (Float f)
+      | None -> Printf.sprintf "mori_float_new(%s)" (var v))
+  | Boxed | Immediate -> var v
+
+(* [v] as an int64_t or a double, read without taking its reference. *)
 let as_int ctx v = if is_int ctx v then var v else Printf.sprintf "mori_unbox_int(%s)" (var v)
+let as_float ctx v = if is_float ctx v then var v else Printf.sprintf "mori_unbox_float(%s)" (var v)
 
-(* [v] handed over where [r] is expected: a Mori value untagged gives up its reference. *)
-let passed ctx (r : Nir.rep) v =
+(* Where an Int meets a Float, which no two values of one type do. *)
+let mixed v = Ice.fail "Emit: `%s` is an Int in one place and a Float in another" (var v)
+
+(* The C expression [s], a Mori value given up, as [r] holds it. *)
+let given (r : Nir.rep) s =
   match r with
-  | Int -> if is_int ctx v then var v else Printf.sprintf "mori_unbox_int_owned(%s)" (var v)
-  | Boxed | Immediate -> boxed ctx v
+  | Int -> Printf.sprintf "mori_unbox_int_owned(%s)" s
+  | Float -> Printf.sprintf "mori_unbox_float_owned(%s)" s
+  | Boxed | Immediate -> s
+
+(* [v] handed over where [r] is expected: a Mori value made plain gives up its reference. *)
+let passed ctx (r : Nir.rep) v =
+  match (r, rep ctx v) with
+  | Int, Int | Float, Float -> var v
+  | Int, Float | Float, Int -> mixed v
+  | (Int | Float), (Boxed | Immediate) -> given r (var v)
+  | (Boxed | Immediate), _ -> boxed ctx v
 
 (* What an expression gives, before its variable holds it. *)
 type value =
   | I64 of string  (** an int64_t *)
+  | F64 of string  (** a double *)
   | Owned of string  (** a Mori value with a reference of its own *)
   | Borrowed of string  (** a Mori value something else keeps alive *)
+
+(* What a call of a function that returns [r] gives. *)
+let returned (r : Nir.rep) call =
+  match r with Int -> I64 call | Float -> F64 call | Boxed | Immediate -> Owned call
 
 (* [x] set to [v], converted as [x]'s rep needs. *)
 let assign ctx x v =
   let source =
     match (rep ctx x, v) with
-    | Int, I64 s -> s
-    | Int, Owned s -> Printf.sprintf "mori_unbox_int_owned(%s)" s
+    | Int, I64 s | Float, F64 s -> s
+    | Int, F64 _ | Float, I64 _ -> mixed x
+    | ((Int | Float) as r), Owned s -> given r s
     | Int, Borrowed s -> Printf.sprintf "mori_unbox_int(%s)" s
+    | Float, Borrowed s -> Printf.sprintf "mori_unbox_float(%s)" s
     | (Boxed | Immediate), I64 s -> Printf.sprintf "mori_box_int(%s)" s
+    | (Boxed | Immediate), F64 s -> Printf.sprintf "mori_float_new(%s)" s
     | (Boxed | Immediate), (Owned s | Borrowed s) -> s
   in
   pr ctx "  %s = %s;\n" (var x) source
@@ -312,18 +355,12 @@ let fn_value ctx index =
   if not (Hashtbl.mem ctx.values index) then begin
     Hashtbl.replace ctx.values index ();
     let ps = List.mapi (fun i _ -> Printf.sprintf "mv a%d" i) f.params in
-    let pass =
-      List.mapi
-        (fun i p ->
-          match rep ctx p with
-          | Int -> Printf.sprintf "mori_unbox_int_owned(a%d)" i
-          | Boxed | Immediate -> Printf.sprintf "a%d" i)
-        f.params
-    in
+    let pass = List.mapi (fun i p -> given (rep ctx p) (Printf.sprintf "a%d" i)) f.params in
     let call = Printf.sprintf "%s(%s)" (fn_name f) (String.concat ", " pass) in
     let result =
       match f.returns with
       | Int -> Printf.sprintf "mori_box_int(%s)" call
+      | Float -> Printf.sprintf "mori_float_new(%s)" call
       | Boxed | Immediate -> call
     in
     (* `apply` gives the closure its arguments; the function keeps none it only borrows. *)
@@ -354,25 +391,67 @@ let int_arithmetic =
     ("%", "mori_irem");
   ]
 
-let comparisons = [ "=="; "!="; "<"; "<="; ">"; ">=" ]
+(* Each as C writes it on two doubles: `==` is IEEE 754's, and the orderings are its total
+   order, as the interpreter's Compare has them. *)
+let float_arithmetic a b = function
+  | "+" -> Some (Printf.sprintf "%s + %s" a b)
+  | "-" -> Some (Printf.sprintf "%s - %s" a b)
+  | "*" -> Some (Printf.sprintf "%s * %s" a b)
+  | "/" -> Some (Printf.sprintf "%s / %s" a b)
+  | "%" -> Some (Printf.sprintf "fmod(%s, %s)" a b)
+  | _ -> None
+
+let float_comparison a b = function
+  | "==" -> Printf.sprintf "%s == %s" a b
+  | "!=" -> Printf.sprintf "%s != %s" a b
+  | "<" -> Printf.sprintf "mori_float_before(%s, %s)" a b
+  | ">" -> Printf.sprintf "mori_float_before(%s, %s)" b a
+  | "<=" -> Printf.sprintf "!mori_float_before(%s, %s)" b a
+  | ">=" -> Printf.sprintf "!mori_float_before(%s, %s)" a b
+  | op -> Ice.fail "Emit.float_comparison: `%s` is not a comparison" op
 
 (* A primitive the runtime has an unboxed form of, given its operands' reps; [None] when the
    Mori-value form is needed. *)
 let unboxed ctx x (p : Prim_table.entry) vs at =
   let site () = site ctx at in
-  let is_string (v : Nir.var) =
-    match Nir.Ints.find_opt v.id ctx.statics_of with
-    | Some S_string -> true
-    | Some (S_int | S_immediate | S_list _ | S_other) | None -> false
+  let static (v : Nir.var) =
+    Option.value ~default:Nir.S_other (Nir.Ints.find_opt v.id ctx.statics_of)
   in
+  let is_string v = static v = Nir.S_string in
+  let is_list v =
+    match static v with
+    | S_list _ -> true
+    | S_int | S_float | S_immediate | S_string | S_other -> false
+  in
+  (* A Float, plain or, as a closure's parameter is, still a Mori value. *)
+  let floats v = is_float ctx v || static v = Nir.S_float in
   (* Rep made [x] an Int when the operation is on Ints, by the operands' reps or types. *)
   let on_ints =
     match Rep.deciding p.name vs with
     | Some ops -> is_int ctx x || List.exists (is_int ctx) ops
     | None -> false
   in
+  let on_floats =
+    match Rep.deciding p.name vs with
+    | Some ops -> is_float ctx x || List.exists floats ops
+    | None -> false
+  in
   let sprintf = Printf.sprintf in
   match (p.name, vs) with
+  | ("+" | "-" | "*" | "/" | "%"), [ a; b ] when on_floats ->
+      Option.map (fun c -> F64 c) (float_arithmetic (as_float ctx a) (as_float ctx b) p.name)
+  | "**", [ a; b ] when on_floats ->
+      Some (F64 (sprintf "pow(%s, (double)%s)" (as_float ctx a) (as_int ctx b)))
+  | "neg", [ a ] when on_floats -> Some (F64 (sprintf "-%s" (as_float ctx a)))
+  | ("min (Float)" | "max (Float)"), [ a; b ] ->
+      Some (F64 (sprintf "%s(%s, %s)" p.c (as_float ctx a) (as_float ctx b)))
+  | name, [ a; b ] when List.mem name Rep.orderings && (floats a || floats b) ->
+      Some
+        (Owned (sprintf "MORI_BOOL(%s)" (float_comparison (as_float ctx a) (as_float ctx b) name)))
+  | "Float.sqrt()", [ a ] -> Some (F64 (sprintf "sqrt(%s)" (as_float ctx a)))
+  | "Int.to_float()", [ n ] -> Some (F64 (sprintf "(double)%s" (as_int ctx n)))
+  | ("Float.show" | "Float.debug"), [ a ] when is_float ctx a ->
+      Some (Owned (sprintf "mori_show_float_value(%s)" (var a)))
   | name, [ a; b ] when on_ints && List.mem_assoc name int_arithmetic ->
       Some
         (I64
@@ -383,7 +462,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "neg", [ a ] when on_ints -> Some (I64 (sprintf "mori_ineg(%s, %s)" (as_int ctx a) (site ())))
   | ("min (Int)" | "max (Int)"), [ a; b ] ->
       Some (I64 (sprintf "%s(%s, %s)" p.c (as_int ctx a) (as_int ctx b)))
-  | name, [ a; b ] when List.mem name comparisons && (is_int ctx a || is_int ctx b) ->
+  | name, [ a; b ] when List.mem name Rep.orderings && (is_int ctx a || is_int ctx b) ->
       (* Both operands have one type, so one Int makes the other an Int too. *)
       Some (Owned (sprintf "MORI_BOOL(%s %s %s)" (as_int ctx a) name (as_int ctx b)))
   | ("==" | "!="), [ a; b ] when is_string a && is_string b ->
@@ -392,13 +471,29 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
            (sprintf "MORI_BOOL(%smori_strings_equal(%s, %s))"
               (if p.name = "!=" then "!" else "")
               (var a) (var b)))
+  (* A loop over a list steps through indexes it knows are inside it. *)
+  | "iter.empty", [ c ] when is_list c ->
+      Some (Owned (sprintf "MORI_BOOL(mori_length(%s) == 0)" (var c)))
+  | "iter.first", [ c ] when is_list c -> Some (I64 "0")
+  | "iter.last", [ c ] when is_list c -> Some (I64 (sprintf "(int64_t)mori_length(%s) - 1" (var c)))
+  | "iter.at", [ c; i ] when is_list c && is_plain ctx x ->
+      Some (Borrowed (sprintf "MORI_FIELDS(%s)[%s]" (var c) (as_int ctx i)))
+  | "iter.at", [ c; i ] when is_list c ->
+      Some (Owned (sprintf "mori_list_at(%s, %s)" (var c) (as_int ctx i)))
   | "iter.succ", [ i ] when is_int ctx i -> Some (I64 (sprintf "%s + 1" (var i)))
   | "List.index", [ xs; i ] when is_int ctx x ->
       Some (I64 (sprintf "mori_list_index_int(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
+  | "List.index", [ xs; i ] when is_float ctx x ->
+      Some
+        (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
   | "List.index", [ xs; i ] when is_int ctx i ->
       Some (Owned (sprintf "mori_list_index_i(%s, %s, %s)" (var xs) (var i) (site ())))
   | "List.index (borrowed)", [ xs; i ] when is_int ctx i ->
       Some (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (var i) (site ())))
+  | "List.set", [ xs; i; v ] when is_float ctx v ->
+      Some
+        (Owned
+           (sprintf "mori_list_set_float(%s, %s, %s, %s)" (var xs) (as_int ctx i) (var v) (site ())))
   | "List.set", [ xs; i; v ] when is_int ctx i ->
       Some
         (Owned (sprintf "mori_list_set_i(%s, %s, %s, %s)" (var xs) (var i) (boxed ctx v) (site ())))
@@ -407,13 +502,13 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
   | _ -> None
 
-(* A primitive on Mori values. An Int it consumes is tagged afresh for it; one it only borrows
-   is tagged into a temporary, which is dropped after the call. *)
+(* A primitive on Mori values. A plain number it consumes becomes one afresh for it; one it only
+   borrows becomes a temporary, which is dropped after the call. *)
 let generic ctx x (p : Prim_table.entry) vs at =
   let given, temps =
     List.fold_left
       (fun (given, temps) (i, v) ->
-        if is_int ctx v && not (Prim_table.consumed p i) then
+        if is_plain ctx v && not (Prim_table.consumed p i) then
           let t = Printf.sprintf "b%d" (List.length temps) in
           (t :: given, (t, v) :: temps)
         else (boxed ctx v :: given, temps))
@@ -438,7 +533,7 @@ let generic ctx x (p : Prim_table.entry) vs at =
   if temps = [] then assign ctx x value
   else begin
     pr ctx "  {\n";
-    List.iter (fun (t, v) -> pr ctx "  mv %s = mori_box_int(%s);\n" t (var v)) temps;
+    List.iter (fun (t, v) -> pr ctx "  mv %s = %s;\n" t (boxed ctx v)) temps;
     assign ctx x value;
     List.iter (fun (t, _) -> pr ctx "  mori_drop(%s);\n" t) temps;
     pr ctx "  }\n"
@@ -450,7 +545,7 @@ let generic ctx x (p : Prim_table.entry) vs at =
 let leaves ctx (e : Nir.expr) =
   match Bounds.prim_of e with
   | Some ("List.set", [ _; _; v ]) -> (
-      match rep ctx v with Int | Boxed -> true | Immediate -> false)
+      match rep ctx v with Int | Float | Boxed -> true | Immediate -> false)
   | Some _ | None -> false
 
 (* [x]'s let in the fast copy of [p], when it differs from the general copy: a read or write
@@ -464,6 +559,8 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
   | Some ("List.index", [ xs; i ]) when Nir.Vars.mem x.Nir.id p.unchecked ->
       assign ctx x
         (if is_int ctx x then int_read xs i
+         else if is_float ctx x then
+           Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i))
          else Owned (Printf.sprintf "mori_list_at(%s, %s)" (var xs) (as_int ctx i)));
       true
   | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
@@ -483,9 +580,9 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
           pr ctx "  if (MORI_UNLIKELY(!mori_fits(%s))) {\n" (var v);
           pr ctx "    %s = mori_int(%s);\n    MORI_BLOCK(%s)->aux = 0;\n" field (var v) (var xs);
           pr ctx "    goto A%d;\n  }\n" x.id
-      | Boxed ->
-          pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs);
-          pr ctx "  if (MORI_UNLIKELY(mori_is_ptr(%s))) {\n" (var v);
+      | Float | Boxed ->
+          pr ctx "  %s = %s;\n  %s = %s;\n" field (boxed ctx v) (var x) (var xs);
+          pr ctx "  if (MORI_UNLIKELY(mori_is_ptr(%s))) {\n" field;
           pr ctx "    MORI_BLOCK(%s)->aux = 0;\n    goto A%d;\n  }\n" (var xs) x.id
       | Immediate -> pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs));
       true
@@ -525,7 +622,7 @@ let kind_and_tag (shape : Nir.shape) =
 
 (* [x]'s variable for code that fills a block in place, which only a Mori value can be. *)
 let block_var ctx x =
-  if is_int ctx x then Ice.fail "Emit.expr: a block bound to the Int `%s`" (var x) else var x
+  if is_plain ctx x then Ice.fail "Emit.expr: a block bound to the number `%s`" (var x) else var x
 
 let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   let fields first vs =
@@ -535,6 +632,11 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   in
   match e with
   | Lit (Int n) when is_int ctx x -> assign ctx x (I64 (int64_decimal n))
+  | Lit (Float f) when is_float ctx x ->
+      Hashtbl.replace ctx.float_lits x.id f;
+      assign ctx x (F64 (double f));
+      (* Where a Mori value must hold it, its static block stands in for the variable. *)
+      pr ctx "  (void)%s;\n" (var x)
   | Lit l -> assign ctx x (Owned (lit ctx l))
   | Make { shape = Con tag; args = [] } ->
       assign ctx x (Owned (Printf.sprintf "mori_nullary(%d)" tag))
@@ -559,9 +661,12 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       fields 0 vs
   | Proj { target; index; borrow } ->
       let field = Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index in
-      (* An Int read out is copied, so it needs no reference of its own. *)
-      if borrow || is_int ctx x then assign ctx x (Borrowed field)
+      (* A number read out is copied, so it needs no reference of its own. *)
+      if borrow || is_plain ctx x then assign ctx x (Borrowed field)
       else assign ctx x (Owned (Printf.sprintf "mori_shared(%s)" field))
+  | Update { target; index; value } when is_float ctx value ->
+      assign ctx x
+        (Owned (Printf.sprintf "mori_update_float(%s, %d, %s)" (var target) index (var value)))
   | Update { target; index; value } ->
       assign ctx x
         (Owned (Printf.sprintf "mori_update(%s, %d, %s)" (var target) index (boxed ctx value)))
@@ -569,13 +674,13 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       let g = find_fn ctx fn in
       if List.length g.params <> List.length vs then
         Ice.fail "Emit.expr: a call to f%d with the wrong number of arguments" fn;
-      (* An Int passed to a parameter the callee only borrows is tagged into a temporary,
-         dropped after the call. *)
+      (* A plain number passed to a parameter the callee only borrows becomes a temporary Mori
+         value, dropped after the call. *)
       let temps = ref [] in
       let given =
         List.mapi
           (fun i (p, v) ->
-            if Nir.borrows_param g i && is_int ctx v then begin
+            if Nir.borrows_param g i && is_plain ctx v then begin
               let t = Printf.sprintf "b%d" (List.length !temps) in
               temps := (t, v) :: !temps;
               t
@@ -584,12 +689,12 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
           (List.combine g.params vs)
       in
       let call = Printf.sprintf "%s(%s)" (fn_name g) (String.concat ", " given) in
-      let value = match g.returns with Int -> I64 call | Boxed | Immediate -> Owned call in
+      let value = returned g.returns call in
       let temps = List.rev !temps in
       if temps = [] then assign ctx x value
       else begin
         pr ctx "  {\n";
-        List.iter (fun (t, v) -> pr ctx "  mv %s = mori_box_int(%s);\n" t (var v)) temps;
+        List.iter (fun (t, v) -> pr ctx "  mv %s = %s;\n" t (boxed ctx v)) temps;
         assign ctx x value;
         List.iter (fun (t, _) -> pr ctx "  mori_drop(%s);\n" t) temps;
         pr ctx "  }\n"
@@ -711,6 +816,7 @@ let lit_test ctx scrutinee (l : Nir.lit) =
   | Int n when is_int ctx scrutinee -> Printf.sprintf "%s == %s" s (int64_decimal n)
   | Int n when n >= small_min && n <= small_max -> Printf.sprintf "%s == %s" s (lit ctx l)
   | Unit -> Printf.sprintf "%s == %s" s (lit ctx l)
+  | Float f when is_float ctx scrutinee -> Printf.sprintf "%s == %s" s (double f)
   | Int _ | Sized _ | Float _ | Decimal _ | Big _ | Duration _ | String _ ->
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
   | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
@@ -1172,6 +1278,7 @@ let program ~file (p : Nir.program) =
       globals = Hashtbl.create 16;
       reps = p.reps;
       statics_of = p.statics;
+      float_lits = Hashtbl.create 16;
       tokens = Hashtbl.create 16;
       plans = Hashtbl.create 8;
     }

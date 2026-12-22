@@ -1,7 +1,7 @@
 (* Rep: how each variable holds its value (D0095). A value known to be an `Int` is a plain
    64-bit integer in C, so arithmetic on it needs no tags and no counting; a `Bool` or `()`
-   is a Mori value that is never a block, so it needs no counting either. Everything else is
-   a counted Mori value. Emit converts between them where one meets another: a list holds
+   is a Mori value that is never a block, so it needs no counting either. A `Float` that is
+   computed with is a plain double (D0123). Everything else is a counted Mori value. Emit converts between them where one meets another: a list holds
    Mori values, so an `Int` going into one is tagged, and one read out of it is untagged.
 
    What is known comes from two places. Core's types say what a variable bound to a Core
@@ -13,7 +13,13 @@
    function's result are found by iterating: each starts unknown, takes what every jump or
    return gives it, and the guesses grow until they hold. A guess never shrinks, so this
    ends. A value still unknown then, which only code that never runs can see, is a Mori
-   value. *)
+   value.
+
+   Making a Mori value of a double takes a new block, where one of an `Int` only tags it. So
+   a `Float` that is read out of a block, or passed in, and then only stored, passed on or
+   shown stays the block it was: it becomes a double only when the program computes with it,
+   here or in a function or loop it is passed to. [wanted] finds those. What arithmetic gives
+   is a double whatever becomes of it. *)
 
 open Mori_diag
 module Ints = Nir.Ints
@@ -30,18 +36,27 @@ type ctx = {
   statics : Nir.static Ints.t;
   returns : (int, guess) Hashtbl.t;  (** each function's result, by index *)
   joins : (int, guess) Hashtbl.t;  (** each join point parameter without a type, by id *)
+  wanted : (int, unit) Hashtbl.t;  (** the variables the program computes with as `Float`s *)
 }
 
 let static ctx (v : Nir.var) = Option.value ~default:Nir.S_other (Ints.find_opt v.id ctx.statics)
 
-let typed : Nir.static -> guess option = function
-  | S_int -> Some (Known Int)
-  | S_immediate -> Some (Known Immediate)
+(* What [v]'s type alone decides. *)
+let typed ctx (v : Nir.var) =
+  match static ctx v with
+  | S_int -> Some (Known Nir.Int)
+  | S_immediate -> Some (Known Nir.Immediate)
+  | S_float -> if Hashtbl.mem ctx.wanted v.id then Some (Known Nir.Float) else None
   | S_string | S_list _ | S_other -> None
 
+(* An element read out of a list. A `Float` stays the block it is; one the program computes with
+   has a type of its own (read_statics), which decides first. *)
 let element : Nir.static -> guess = function
-  | S_list s -> Option.value ~default:(Known Boxed) (typed s)
-  | S_int | S_immediate | S_string | S_other -> Known Boxed
+  | S_list S_int -> Known Int
+  | S_list S_immediate -> Known Immediate
+  | S_list (S_float | S_string | S_list _ | S_other)
+  | S_int | S_float | S_immediate | S_string | S_other ->
+      Known Boxed
 
 (** The operands that say whether arithmetic, `min` or `max` works on `Int`s: all of them, since
     they share one type, except that `*`, `/` and `**` go by the first alone, as a `Duration` times
@@ -53,13 +68,23 @@ let deciding name (args : 'a list) =
   | ("min(_:_:)" | "max(_:_:)"), _dict :: operands -> Some operands
   | _ -> None
 
-(* On `Int`s if any deciding operand is one. *)
+(* On `Int`s or `Float`s if any deciding operand is one. *)
 let numeric gs =
   if List.mem (Known Nir.Int) gs then Known Nir.Int
+  else if List.mem (Known Nir.Float) gs then Known Nir.Float
   else if List.mem Unknown gs then Unknown
   else Known Boxed
 
-let comparisons = [ "=="; "!="; "<"; "<="; ">"; ">="; "not"; "=~" ]
+let orderings = [ "=="; "!="; "<"; "<="; ">"; ">=" ]
+let comparisons = orderings @ [ "not"; "=~" ]
+
+(* Primitives whose result is a `Float` whatever their operands. *)
+let floats = [ "Float.sqrt()"; "Int.to_float()" ]
+
+(* Whether a primitive computes with its operands when they are `Float`s, in a form Emit writes
+   on doubles. *)
+let computes name args =
+  Option.is_some (deciding name args) || List.mem name orderings || name = "Float.sqrt()"
 
 (* Primitives whose result is an `Int` whatever their operands: counts, positions, and a
    sized integer widened. *)
@@ -79,17 +104,19 @@ let counts =
 
 let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
   let name = p.name in
-  (* An operand whose type says `Int` makes the operation an `Int`'s even when it is boxed,
-     as a closure's parameter is. *)
+  (* An operand whose type says `Int` or `Float` makes the operation one on them even when it is
+     boxed, as a closure's parameter is. *)
   let operand v =
     match static ctx v with
     | S_int -> Known Nir.Int
+    | S_float -> Known Nir.Float
     | S_immediate | S_string | S_list _ | S_other -> guess v
   in
   match (deciding name args, args) with
   | Some operands, _ -> numeric (List.map operand operands)
   | None, _ when List.mem name comparisons || name = "iter.empty" -> Known Immediate
   | None, _ when List.mem name counts -> Known Int
+  | None, _ when List.mem name floats -> Known Float
   | None, xs :: _ when name = "List.index" || name = "List.index (borrowed)" || name = "iter.at" ->
       element (static ctx xs)
   | None, _ -> Known Boxed
@@ -97,9 +124,9 @@ let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
 let expr ctx guess (e : Nir.expr) =
   match e with
   | Lit (Int _) -> Known Nir.Int
+  | Lit (Float _) -> Known Float
   | Lit (Bool _ | Unit) -> Known Immediate
-  | Lit (Sized _ | Float _ | Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) ->
-      Known Boxed
+  | Lit (Sized _ | Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) -> Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
   | Call { fn; _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
   | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
@@ -111,7 +138,7 @@ let through_closure (f : Nir.fn) = Option.is_some f.self
 
 let param_guess ctx (f : Nir.fn) v =
   if through_closure f then Known Nir.Boxed
-  else Option.value ~default:(Known Nir.Boxed) (typed (static ctx v))
+  else Option.value ~default:(Known Nir.Boxed) (typed ctx v)
 
 (* One pass over [f]: every variable's guess, given the current guesses for join points and
    results, and whether a jump made a join point's guess grow, when [learn] lets it. *)
@@ -125,14 +152,14 @@ let pass ctx ~learn (f : Nir.fn) =
   let returned = ref Unknown in
   let set (v : Nir.var) g = Hashtbl.replace guesses v.id g in
   let join_param (p : Nir.var) =
-    match typed (static ctx p) with
+    match typed ctx p with
     | Some g -> set p g
     | None -> set p (Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id))
   in
   let rec visit (b : Nir.body) =
     match b with
     | Let (x, e, rest) ->
-        set x (match typed (static ctx x) with Some g -> g | None -> expr ctx guess e);
+        set x (match typed ctx x with Some g -> g | None -> expr ctx guess e);
         visit rest
     | Join { label; params = ps; handler; body } ->
         Hashtbl.replace params label ps;
@@ -143,7 +170,7 @@ let pass ctx ~learn (f : Nir.fn) =
         if learn && label <> 0 then
           List.iter2
             (fun (p : Nir.var) a ->
-              if Option.is_none (typed (static ctx p)) then begin
+              if Option.is_none (typed ctx p) then begin
                 let old = Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id) in
                 let grown = join old (guess a) in
                 if grown <> old then begin
@@ -178,7 +205,7 @@ let read_statics (p : Nir.program) =
   let element statics (xs : Nir.var) =
     match Ints.find_opt xs.id statics with
     | Some (Nir.S_list s) -> Some s
-    | Some (S_int | S_immediate | S_string | S_other) | None -> None
+    | Some (S_int | S_float | S_immediate | S_string | S_other) | None -> None
   in
   let rec visit statics (b : Nir.body) =
     match b with
@@ -196,10 +223,70 @@ let read_statics (p : Nir.program) =
   in
   List.fold_left (fun statics (f : Nir.fn) -> visit statics f.body) p.statics p.fns
 
+(* The `Float` variables the program computes with, by id: the operands of arithmetic and
+   comparisons, and then whatever is passed to one of them, as a loop's running total is each
+   time around, until there are no more. *)
+let wanted (p : Nir.program) =
+  let found = Hashtbl.create 64 in
+  let is_float (v : Nir.var) = Ints.find_opt v.id p.statics = Some Nir.S_float in
+  let changed = ref false in
+  let want v =
+    if is_float v && not (Hashtbl.mem found v.id) then begin
+      Hashtbl.replace found v.id ();
+      changed := true
+    end
+  in
+  let pass_to params args =
+    List.iter2 (fun (p : Nir.var) a -> if Hashtbl.mem found p.id then want a) params args
+  in
+  let fns = Hashtbl.create 64 in
+  List.iter (fun (f : Nir.fn) -> Hashtbl.replace fns f.index f) p.fns;
+  let rec visit (f : Nir.fn) labels (b : Nir.body) =
+    let recur = visit f labels in
+    match b with
+    | Let (_, e, rest) ->
+        (match e with
+        | Prim { prim; args; site = _ } -> if computes prim.name args then List.iter want args
+        | Call { fn; args; site = _ } -> pass_to (Hashtbl.find fns fn : Nir.fn).params args
+        | Lit _ | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _
+        | Captured _ ->
+            ()
+        | Reset _ | Reuse _ -> Ice.fail "Rep.wanted: reuse comes after this pass");
+        recur rest
+    | Join { label; params; handler; body } ->
+        let labels = Ints.add label params labels in
+        visit f labels handler;
+        visit f labels body
+    | Jump { label = 0; args } -> pass_to f.params args
+    | Jump { label; args } -> pass_to (Ints.find label labels) args
+    | If { then_; else_; cond = _ } ->
+        recur then_;
+        recur else_
+    | Switch { cases; default; scrutinee = _ } ->
+        List.iter (fun (_, b) -> recur b) cases;
+        Option.iter recur default
+    | Return _ | Panic _ -> ()
+    | Inc _ | Dec _ -> Ice.fail "Rep.wanted: the body already counts references"
+  in
+  let rec settle () =
+    changed := false;
+    List.iter (fun (f : Nir.fn) -> visit f Ints.empty f.body) p.fns;
+    if !changed then settle ()
+  in
+  settle ();
+  found
+
 (** [p] with each variable's rep, and each function's result's. *)
 let program (p : Nir.program) =
   let p = { p with statics = read_statics p } in
-  let ctx = { statics = p.statics; returns = Hashtbl.create 64; joins = Hashtbl.create 64 } in
+  let ctx =
+    {
+      statics = p.statics;
+      returns = Hashtbl.create 64;
+      joins = Hashtbl.create 64;
+      wanted = wanted p;
+    }
+  in
   let fixed = p.entry :: List.map (fun (g : Nir.global) -> g.init) p.globals in
   List.iter
     (fun (f : Nir.fn) ->

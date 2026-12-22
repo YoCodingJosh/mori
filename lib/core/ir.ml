@@ -69,7 +69,8 @@ and expr_kind =
   | Construct of { con : con; args : expr list }
   | Record of { type_name : string; fields : expr list }  (** in declaration order *)
   | Tuple of expr list
-  | Field of { target : expr; index : int; name : string }  (** a record's field *)
+  | Field of { target : expr; index : int; name : string; ty : Ty.t }
+      (** a record's field; [ty] is its type, or [Error] where lowering does not know it *)
   | Update of { target : expr; index : int; name : string; value : expr }
       (** a copy of a record with one field changed *)
   | Proj of { target : expr; index : int }  (** a tuple's element or a constructor's argument *)

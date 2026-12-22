@@ -1,0 +1,39 @@
+// Bodies pulling on one another, each a record of `Float`s in a list. It measures reading
+// `Float`s out of records and writing changed ones back.
+
+module Nbody
+
+type Body = { x: Float, y: Float, z: Float, vx: Float, vy: Float, vz: Float, mass: Float }
+
+fn body(_ i: Int) -> Body {
+  let f = i.to_float()
+  Body { x: f * 1.5, y: f * 0.7 + 1.0, z: 0.3 * f, vx: 0.01 * f, vy: 0.02, vz: 0.0, mass: 1.0 + f }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(steps) = env.args.get(0)?.to_int() else { return Err("give the number of steps") }
+  var bodies = (0..<5).map(body)
+  let dt = 0.001
+  for _ in 0..<steps {
+    for i in 0..<5 {
+      for j in (i + 1)..<5 {
+        let a = bodies[i]
+        let b = bodies[j]
+        let dx = a.x - b.x
+        let dy = a.y - b.y
+        let dz = a.z - b.z
+        let square = dx * dx + dy * dy + dz * dz + 0.01
+        let pull = dt / (square * square.sqrt())
+        let (on_a, on_b) = (b.mass * pull, a.mass * pull)
+        bodies[i] = { ..a, vx: a.vx - dx * on_a, vy: a.vy - dy * on_a, vz: a.vz - dz * on_a }
+        bodies[j] = { ..b, vx: b.vx + dx * on_b, vy: b.vy + dy * on_b, vz: b.vz + dz * on_b }
+      }
+    }
+    for i in 0..<5 {
+      let b = bodies[i]
+      bodies[i] = { ..b, x: b.x + dt * b.vx, y: b.y + dt * b.vy, z: b.z + dt * b.vz }
+    }
+  }
+  env.stdio.print(bodies.map { "#{it.x.to_fixed(6)}" }.join(" "))
+  Ok(())
+}

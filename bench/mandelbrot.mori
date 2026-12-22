@@ -1,0 +1,32 @@
+// The Mandelbrot set on a square grid: how many steps its points take to escape, in all.
+// Every value in the inner loop is a `Float` the loop computes, so this measures arithmetic
+// and nothing else.
+
+module Mandelbrot
+
+/// How many steps the point takes to leave the circle of radius 2, up to `limit`.
+fn steps(cr: Float, ci: Float, limit: Int) -> Int {
+  var x = 0.0
+  var y = 0.0
+  for i in 0..<limit {
+    let xx = x * x
+    let yy = y * y
+    return i if xx + yy > 4.0
+    y = 2.0 * x * y + ci
+    x = xx - yy + cr
+  }
+  limit
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(size) = env.args.get(0)?.to_int() else { return Err("give the grid's size") }
+  let scale = 2.0 / size.to_float()
+  var total = 0
+  for i in 0..<size {
+    for j in 0..<size {
+      total += steps(i.to_float() * scale - 1.5, ci: j.to_float() * scale - 1.0, limit: 200)
+    }
+  }
+  env.stdio.print("#{total}")
+  Ok(())
+}

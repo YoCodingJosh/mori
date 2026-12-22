@@ -57,7 +57,7 @@ let rec place token (b : Nir.body) : Nir.body =
     | Join _ | Jump _ | Return _ | Panic _ -> Dec (token, b)
 
 let counted ctx (v : Nir.var) =
-  match Nir.rep_of ctx.reps v with Boxed -> true | Int | Immediate -> false
+  match Nir.rep_of ctx.reps v with Boxed -> true | Int | Float | Immediate -> false
 
 (* A body's straight run, one step at a time, before the branch or jump that ends it. *)
 type step = Let of Nir.var * Nir.expr | Inc of Nir.var | Dec of Nir.var

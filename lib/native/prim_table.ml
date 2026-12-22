@@ -356,3 +356,8 @@ let index_borrowed = prim ~site:true "List.index (borrowed)" "mori_list_index_bo
 let int_min = prim "min (Int)" "mori_imin"
 
 let int_max = prim "max (Int)" "mori_imax"
+
+(** The same of two Floats (D0123). *)
+let float_min = prim "min (Float)" "mori_fmin"
+
+let float_max = prim "max (Float)" "mori_fmax"

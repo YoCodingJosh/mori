@@ -3137,3 +3137,31 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   program whose output depends on a `blocking fn` letting other processes run is not
   promised the same output in both tiers. macOS's `dylib` and Windows are untested, since
   CI runs only on Ubuntu.
+
+## D0123 · Floats a program computes with are plain doubles in the C
+
+- **Status:** proposed (awaiting Josh); made in the performance pass after M19
+- **Context:** D0095 made `Int`s plain integers in the C, and left a `Float` a block of its
+  own. Each `+` or `*` on two of them called the runtime, which asked both kinds, allocated
+  a block for the result and later freed it. A loop that only computes with `Float`s ran
+  about thirty times slower than it needed to.
+- **Decision:**
+  - Rep gains a third plain rep: a C `double`, marked `:float` in `mori dump native`. A
+    literal, arithmetic, `sqrt`, `to_float` and a call that returns one give a double.
+  - A double becomes a new block where a Mori value must hold it, where an `Int` is only
+    tagged. So a `Float` read out of a block, or passed in, is a double only if the program
+    computes with it: with arithmetic or a comparison, or by passing it to a function or a
+    loop that does. One that is only moved stays the block it was. A literal put in a block
+    is still a static one.
+  - Writing a double to a field or an element that nothing else holds puts it in the old
+    `Float`'s block, when nothing else holds that either.
+  - `==` is C's, and `<` keeps IEEE 754's total order, as the interpreter's Compare has it.
+  - A field read in Core carries its type, so `p.x * p.y` is known to be on `Float`s, or
+    `Int`s, without a variable for each. The interpreter ignores it.
+  - `mori build` passes `-ffp-contract=off`, since gcc otherwise may round a `*` and a `+`
+    once, as on arm64, and `-ftrapping-math`, since clang otherwise folds `0.0 / 0.0` to a
+    NaN whose sign, which `<` sees, is not the one x86-64 computes.
+- **Consequences:** Both tiers print the same digits. Which sign a NaN has when two NaNs
+  of different signs are added is the processor's and the C compiler's choice, so an order
+  that rests on it is not promised. `Float`s in lists and records are still blocks: a list
+  of doubles laid out flat is left for later.

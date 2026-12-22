@@ -328,7 +328,8 @@ and reference (ctx : L.t) span ~evidence ?ty (d : Def.t) =
   | Local _ -> (
       match (L.actor_field ctx d, ctx.self) with
       | Some index, Some self ->
-          mk span (Ir.Field { target = L.var span self; index; name = d.name })
+          let ty = Option.value ty ~default:Ty.Error in
+          mk span (Ir.Field { target = L.var span self; index; name = d.name; ty })
       | Some _, None -> Ice.fail "Lexpr.reference: an actor's field outside its state"
       | None, _ -> L.var span (L.local ctx d))
   | Fn _ -> fn_value ctx span ~evidence ?fn_type:ty d
@@ -385,7 +386,8 @@ and read_field (ctx : L.t) span t target (field : name) =
   | Con (d, _) when Known.is d k.match_ ->
       L.prim span "Match.capture" [ target; L.string span field.text ]
   | Con (d, _) ->
-      mk span (Ir.Field { target; index = L.field_index ctx.st d field.text; name = field.text })
+      let index = L.field_index ctx.st d field.text and ty = field_type ctx t field in
+      mk span (Ir.Field { target; index; name = field.text; ty })
   | Tuple _ | Fn _ | Var _ | Param _ | Error ->
       Ice.fail "Lexpr.read_field: `.%s` on a value that is not a record" field.text
 
@@ -1142,8 +1144,9 @@ and access ctx (path : path) (k : read:Ir.expr -> write:(Ir.expr -> Ir.expr) -> 
         L.share ctx span "holder" t read (fun holder ->
             match part with
             | At_field { index; name } ->
+                let ty = field_type ctx t { text = name; span } in
                 go
-                  (mk span (Ir.Field { target = holder; index; name }))
+                  (mk span (Ir.Field { target = holder; index; name; ty }))
                   (fun value -> write (mk span (Ir.Update { target = holder; index; name; value })))
                   rest
             | At_key key ->

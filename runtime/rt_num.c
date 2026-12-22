@@ -261,6 +261,8 @@ static int total_float(double x, double y) {
   return (a > b) - (a < b);
 }
 
+bool mori_float_before_slow(double a, double b) { return total_float(a, b) < 0; }
+
 static int compare_ints(int64_t a, int64_t b) { return (a > b) - (a < b); }
 
 static int compare_text(mv a, mv b) {

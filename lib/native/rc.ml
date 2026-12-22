@@ -11,8 +11,8 @@
    borrowed variable is never decremented, and is incremented wherever it is consumed. A
    call does not consume what it passes to a borrowed parameter.
 
-   A variable that Rep made a plain `Int`, or a value that is never a block, is not counted at
-   all: Emit tags an `Int` afresh wherever a Mori value must hold it.
+   A variable that Rep made a plain `Int` or `Float`, or a value that is never a block, is not
+   counted at all: Emit makes a Mori value of a plain one afresh wherever one must hold it.
 
    The pass works bottom-up. Visiting a node gives back the node with its counting and
    the variables live at its start, each of which it owns (or borrows) on entry and
@@ -35,7 +35,7 @@ type ctx = {
 let borrowed ctx (v : Nir.var) = Hashtbl.mem ctx.borrowed v.id
 
 let counted ctx (v : Nir.var) =
-  match Nir.rep_of ctx.reps v with Boxed -> true | Int | Immediate -> false
+  match Nir.rep_of ctx.reps v with Boxed -> true | Int | Float | Immediate -> false
 
 let var ctx id = Hashtbl.find ctx.vars id
 let of_list vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)

@@ -66,8 +66,14 @@ let compile_c ~options ~output ~libraries ~actors c =
       let has = if options.release || actors then targets ~dir cc else fun _ -> false in
       let compiling, linking = if options.release then release_flags has else ([], []) in
       (* -O3 rather than -O2 (D0095): with overflow checked, gcc gets recursion like
-         fibonacci's fast only by inlining it into itself. *)
-      let flags = [ "-std=gnu11"; "-O3"; "-pthread" ] @ if actors then stack_flags has else [] in
+         fibonacci's fast only by inlining it into itself. Without -ffp-contract=off it may
+         fuse a Float's `*` and `+` into one rounding, which prints other digits than
+         `mori run`. Without -ftrapping-math, which gcc has by default, clang computes `0.0 /
+         0.0` itself, as a NaN of the other sign than x86-64's (D0123). *)
+      let flags =
+        [ "-std=gnu11"; "-O3"; "-ffp-contract=off"; "-ftrapping-math"; "-pthread" ]
+        @ if actors then stack_flags has else []
+      in
       let cflags = env_words "CFLAGS" [] in
       let command ~log args =
         Filename.quote_command (List.hd cc) ~stderr:(in_dir log) (List.tl cc @ flags @ args)

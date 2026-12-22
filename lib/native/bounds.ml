@@ -111,7 +111,7 @@ type loop = {
 }
 
 let is_int l (v : Nir.var) =
-  match Nir.rep_of l.reps v with Int -> true | Boxed | Immediate -> false
+  match Nir.rep_of l.reps v with Int -> true | Boxed | Float | Immediate -> false
 
 let outside l (v : Nir.var) = not (Nir.Vars.mem v.id l.inside)
 let def l (v : Nir.var) = Hashtbl.find_opt l.defs v.id
@@ -317,7 +317,7 @@ let comparisons ~statics l =
   let is_string (v : Nir.var) =
     match Nir.Ints.find_opt v.id statics with
     | Some Nir.S_string -> true
-    | Some (S_int | S_immediate | S_list _ | S_other) | None -> false
+    | Some (S_int | S_float | S_immediate | S_list _ | S_other) | None -> false
   in
   let found = ref Nir.Vars.empty in
   Hashtbl.iter

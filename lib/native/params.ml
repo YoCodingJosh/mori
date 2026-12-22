@@ -15,7 +15,7 @@
    parameter starts borrowed, and those that break this become owned until none does.
 
    A function called through a closure owns its parameters, as `apply` passes them. A
-   parameter Rep made an `Int`, or a value never a block, is not counted, so it stays owned,
+   parameter Rep made plain, or a value never a block, is not counted, so it stays owned,
    which costs nothing. *)
 
 open Mori_diag
@@ -26,7 +26,7 @@ let start (p : Nir.program) =
   List.iter
     (fun (f : Nir.fn) ->
       let counted (v : Nir.var) =
-        match Nir.rep_of p.reps v with Boxed -> true | Int | Immediate -> false
+        match Nir.rep_of p.reps v with Boxed -> true | Int | Float | Immediate -> false
       in
       Hashtbl.replace modes f.index
         (Array.of_list (List.map (fun v -> Option.is_none f.self && counted v) f.params)))

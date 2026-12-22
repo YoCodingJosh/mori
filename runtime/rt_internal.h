@@ -288,6 +288,5 @@ bool mori_sized_fits(uint8_t which, int64_t n);
 
 /* Text for an Int or a Float, as `show` writes it. */
 mv mori_show_int(mv n);
-mv mori_show_float_value(double f);
 
 #endif
