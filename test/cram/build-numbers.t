@@ -98,6 +98,97 @@ limbs, of either sign, agree with the interpreter's.
   $ grep -c true built.txt
   10
 
+Branching recursion preserves signed arguments and operand order. The sum in
+`total(2)` overflows after both children return. Its callers took two left
+branches and then a right branch. At the lower bound the first subtraction
+fails before either recursive call starts.
+
+  $ cat > branches.mori <<'MORI'
+  > fn delta(_ n: Int) -> Int {
+  >   return n if n <= 1
+  >   delta(n - 2) - delta(n - 1)
+  > }
+  > fn total(_ n: Int) -> Int {
+  >   return 9223372036854775807 if n == 0
+  >   return 1 if n == 1
+  >   total(n - 2) + total(n - 1)
+  > }
+  > let lo = -9223372036854775807 - 1
+  > print("#{delta(lo)} #{delta(-3)} #{delta(12)} #{total(0)}")
+  > let n = if env.args.length() == 0 { 7 } else { lo }
+  > print("#{total(n)}")
+  > MORI
+  $ mori build --release --check-leaks branches.mori
+  $ mori run branches.mori > run.txt 2>&1
+  [101]
+  $ ./branches > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ cat built.txt
+  -9223372036854775808 -3 -144 9223372036854775807
+  crash: integer overflow
+    at branches.mori:8:3 in total(_:)
+    at branches.mori:8:18 in total(_:)
+    at branches.mori:8:3 in total(_:) (2 times)
+    at branches.mori:13:10
+  $ mori run branches.mori low > run.txt 2>&1
+  [101]
+  $ ./branches low > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ tail -3 built.txt
+  crash: integer overflow
+    at branches.mori:8:9 in total(_:)
+    at branches.mori:13:10
+
+A match and two single-call recursions can all use the fast copy. The
+product fits through 20. The sum in the parentheses overflows at 5 even
+though subtracting the constant would bring it back into range.
+
+  $ cat > guard.mori <<'MORI'
+  > fn paths(_ n: Int) -> Int {
+  >   match n {
+  >     0 -> 2
+  >     1 -> 3
+  >     _ -> paths(n - 1) + paths(n - 2)
+  >   }
+  > }
+  > fn product(_ n: Int) -> Int {
+  >   return 1 if n <= 1
+  >   n * product(n - 1)
+  > }
+  > fn accumulate(_ n: Int) -> Int {
+  >   return 0 if n <= 0
+  >   accumulate(n - 1) + (n + 9223372036854775803 - 9223372036854775803)
+  > }
+  > print("#{paths(15)} #{product(20)} #{accumulate(4)}")
+  > if env.args.length() == 0 { print("#{product(21)}") }
+  > print("#{accumulate(6)}")
+  > MORI
+  $ mori build --release --emit-c guard.mori | grep -c 'return .*_recur('
+  3
+  $ mori build --release --check-leaks guard.mori
+  $ mori run guard.mori > run.txt 2>&1
+  [101]
+  $ ./guard > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ cat built.txt
+  2584 2432902008176640000 10
+  crash: integer overflow
+    at guard.mori:10:3 in product(_:)
+    at guard.mori:17:38
+  $ mori run guard.mori sum > run.txt 2>&1
+  [101]
+  $ ./guard sum > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ tail -4 built.txt
+  crash: integer overflow
+    at guard.mori:14:24 in accumulate(_:)
+    at guard.mori:14:3 in accumulate(_:)
+    at guard.mori:18:10
+
 Integer powers check the base's width. Decimal powers keep every place, and
 raising a value to zero produces one even when the base is zero.
 

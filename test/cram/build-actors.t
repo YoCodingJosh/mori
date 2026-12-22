@@ -27,6 +27,29 @@ them on one thread only.
   >   one=1; both "$1"; s=$?; one=; return $s
   > }
 
+An otherwise pure recursion still counts calls towards the process's slice.
+It must keep the scheduler ticks in both single- and multithreaded runs.
+
+  $ cat > scheduled.mori <<'MORI'
+  > fn ways(_ n: Int) -> Int {
+  >   if n <= 1 { n } else { ways(n - 1) + ways(n - 2) }
+  > }
+  > actor Worker {
+  >   on run(_ n: Int) -> Int { ways(n) }
+  > }
+  > let worker = spawn Worker()
+  > print("#{worker.run(12)}")
+  > MORI
+  $ mori build --release --emit-c scheduled.mori > scheduled.c
+  $ sed -n '/_ways(.*) {$/,/^}/p' scheduled.c | grep -c 'mori_tick()'
+  1
+  $ grep -c 'return .*_recur(' scheduled.c
+  0
+  [1]
+  $ both scheduled
+  144
+  [0]
+
 A handler takes the state, then the header's values and the message's, and gives back the
 state beside its result. A cast waits for nothing.
 

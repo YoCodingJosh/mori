@@ -1002,7 +1002,40 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       else pr ctx "  mori_drop(%s);\n" (var x);
       recur rest
 
+(* Inline one level of the proven-safe body. This exposes base cases and
+   overlapping subcalls to the C optimizer without expanding a whole tree. *)
+let recursion ctx f (p : Recursion.plan) =
+  let worker = fn_name f ^ "_recur" and step = fn_name f ^ "_step" in
+  let param = var p.param in
+  let rec emit callee (b : Recursion.body) =
+    match b with
+    | Let (x, e, rest) ->
+        let rhs =
+          match e with
+          | Literal n -> int64_decimal n
+          | Binary (op, a, b) -> Printf.sprintf "%s %s %s" (var a) op (var b)
+          | Self arg -> Printf.sprintf "%s(%s)" callee (var arg)
+        in
+        pr ctx "  int64_t %s = %s;\n" (var x) rhs;
+        emit callee rest
+    | If_equal (cond, value, yes, no) ->
+        pr ctx "  if (%s == %s) {\n" (var cond) (int64_decimal value);
+        emit callee yes;
+        pr ctx "  } else {\n";
+        emit callee no;
+        pr ctx "  }\n"
+    | Return x -> pr ctx "  return %s;\n" (var x)
+  in
+  pr ctx "\nstatic int64_t %s(int64_t %s);\n" worker param;
+  pr ctx "static inline int64_t %s(int64_t %s) {\n" step param;
+  emit worker p.body;
+  pr ctx "}\nstatic int64_t %s(int64_t %s) {\n" worker param;
+  emit step p.body;
+  pr ctx "}\n"
+
 let fn ctx (f : Nir.fn) =
+  let recursive = Recursion.plan ~reps:ctx.reps f in
+  Option.iter (recursion ctx f) recursive;
   pr ctx "\n%s {\n" (signature ctx f);
   let plans = Bounds.fn ~reps:ctx.reps ~statics:ctx.statics_of f in
   let const_comparisons =
@@ -1016,6 +1049,13 @@ let fn ctx (f : Nir.fn) =
   let locals = List.sort_uniq (fun (a : Nir.var) b -> compare a.id b.id) (bound [] f.body) in
   List.iter (fun v -> pr ctx "  %s %s;\n" (ctype (rep ctx v)) (var v)) locals;
   if traces f.body then pr ctx "  mori_trace *calls = &mori_calls;\n";
+  Option.iter
+    (fun (p : Recursion.plan) ->
+      let n = var p.param in
+      pr ctx "  if ((uint64_t)%s <= %d && calls->depth <= MORI_MAX_CALLS - (unsigned)%s)\n" n
+        p.limit n;
+      pr ctx "    return %s_recur(%s);\n" (fn_name f) n)
+    recursive;
   (* A closure's own value is not always used, nor is a parameter that is borrowed or not
      counted, and a C compiler run with -Werror must not fail on C we wrote. *)
   Option.iter (fun self -> pr ctx "  (void)%s;\n" (var self)) f.self;

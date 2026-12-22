@@ -34,6 +34,15 @@ def events(path, rows, *, reverse=False):
     return f"{count} {total}"
 
 
+def fibonacci_case(n):
+    # Both recursive programs sum F(i) for i below n. Check that sum iteratively.
+    a, b, total = 0, 1, 0
+    for _ in range(n):
+        total += a
+        a, b = b, a + b
+    return "fibonacci", str(n), 1, str(total)
+
+
 def map_cases(check):
     if check:
         yield "drain", "0", 1, "0"
@@ -86,14 +95,14 @@ def encode_cases(check, tmp, fixtures):
 def cases(check):
     # Name, arguments, thread setting, expected stdout.
     if check:
-        yield "fibonacci", "20", 1, "10945"
+        yield fibonacci_case(20)
         yield "mandelbrot", "20", 1, "33118"
         for threads in (1, 2):
             yield "parallel", "3 grid 20", threads, "33118"
         yield "bulk", "split 17 3 2", 1, "8"
         return
 
-    yield "fibonacci", "37", 1, "39088168"
+    yield fibonacci_case(37)
     yield "mandelbrot", "800", 1, "52651229"
     for threads in (1, 8):
         yield "parallel", "8 grid 800", threads, "52651229"
@@ -213,6 +222,7 @@ def main():
     parser.add_argument("--blood", default="blood", help="Blood executable (default: on PATH)")
     group = parser.add_mutually_exclusive_group()
     for name, workloads in [
+        ("fibonacci", "recursive Fibonacci at several sizes"),
         ("maps", "drain and churn"),
         ("events", "typed JSON in both field orders"),
         ("encode", "JSON string length and full output"),
@@ -247,6 +257,9 @@ def main():
         tmp = Path(directory)
         suite = [] if args.only else list(cases(args.check))
         fixtures = {}
+        if args.only == "fibonacci":
+            limits = (0, 1, 2, 3, 20) if args.check else (30, 34, 37, 38)
+            suite.extend(fibonacci_case(n) for n in limits)
         if args.only in (None, "encode"):
             suite.extend(encode_cases(args.check, tmp, fixtures))
         if args.only in (None, "hex"):

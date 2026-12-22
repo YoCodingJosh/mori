@@ -66,7 +66,8 @@ python3 bench/compare.py input.txt --blood   # time both suites
 ```
 
 The [Blood comparison](blood/README.md) runs first. It compares release binaries for
-Fibonacci, serial and parallel Mandelbrot, text scans, [hex encoding](blood/README.md#hex-encoding),
+[recursive Fibonacci](blood/README.md#recursive-fibonacci), serial and parallel Mandelbrot,
+text scans, [hex encoding](blood/README.md#hex-encoding),
 [JSON string encoding](blood/README.md#json-string-encoding),
 [typed JSON events](blood/README.md#typed-json) in two field orders and [ordered map
 deletion](blood/README.md#ordered-maps) at 5,000 through one million keys. It also
@@ -79,6 +80,7 @@ It also accepts `--blood /path/to/blood` and `--runs N`.
 
 ```sh
 python3 bench/blood/compare.py --check
+python3 bench/blood/compare.py --fibonacci --runs 21  # sums below 30, 34, 37 and 38
 python3 bench/blood/compare.py --hex      # count digits and compare complete hex strings
 python3 bench/blood/compare.py --encode   # check JSON quoting on ASCII and multilingual text
 python3 bench/blood/compare.py --events   # just typed JSON in both field orders
@@ -106,7 +108,8 @@ is ASCII, so comparing bytes in C gives the same distances as comparing characte
 Wall-clock seconds, best of three, on a Ryzen AI MAX+ 395 (32 threads) running x86-64
 Linux. Mori at `eae4a16` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1
 compiled Mori's output at `-O3` and the C programs at `-O2`. The other columns used
-CPython 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11.
+CPython 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11. These Linux results
+predate the [native recursion optimization](blood/README.md#recursive-fibonacci).
 
 | Benchmark   | Input               | `mori run` | Python |   Ruby | `mori build` |      C |     Go |
 | ----------- | ------------------- | ---------: | -----: | -----: | -----------: | -----: | -----: |
@@ -269,12 +272,11 @@ by a fifth, so it is the best of thirty, whose ratio over three such runs was 2.
 - **An `Int` is a plain integer in the C** (D0095), and a list of them is copied and freed
   without counting its elements; once a list is known to hold none, without even looking.
   Before that, fibonacci ran at 4.4× and levenshtein at 20×.
-- **fibonacci's C version is fast because its `+` may overflow.** gcc turns one of the two
-  recursive calls into a loop with an accumulator, which is sound only when `+` cannot
-  fail. Mori checks every `+`, as the interpreter does, so its recursion stays a recursion:
-  plain C recursion runs in about 0.12 s, and C built with `-ftrapv`, which checks `+` as
-  Mori does, in 0.176 s. At `-O3` gcc inlines the checked recursion into itself instead,
-  which is why `mori build` uses it.
+- **At M14, Mori checked every Fibonacci addition at runtime.** GCC could assume
+  signed addition in C never overflowed and turn one recursive call into a loop with
+  an accumulator. Plain C recursion took about 0.12 s, and C built with `-ftrapv`
+  took 0.176 s. At `-O3` GCC inlined Mori's checked recursion into itself, which
+  is why `mori build` uses it. Mori can now prove some inputs safe at compile time.
 - **levenshtein's inner loop checks its bounds once, as it starts** (D0097). Each cell
   reads `curr[j - 1]`, which the cell before wrote, and gcc keeps that value in a
   register only when nothing between the read and the write can leave the loop, or call
