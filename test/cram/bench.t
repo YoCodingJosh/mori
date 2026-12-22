@@ -13,6 +13,8 @@ working. With one outer iteration, `loops` adds no random offset.
   33118
   $ mori run nbody.mori 10
   0.000061 1.500161 3.000252 4.500324 6.000313
+  $ mori run matmul.mori 4
+  63.0
 
 `ring` casts tokens around a ring of actors. With more tokens than actors, several wait in
 one relay's mailbox.

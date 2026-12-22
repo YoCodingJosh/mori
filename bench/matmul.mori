@@ -1,0 +1,30 @@
+// Two square matrices multiplied the plain way, each a `List[List[Float]]`. It measures
+// reading `Float`s out of nested lists, one of them down its columns.
+
+module Matmul
+
+fn matrix(_ size: Int, _ cell: (Int, Int) -> Float) -> List[List[Float]] {
+  (0..<size).map { i -> (0..<size).map { j -> cell(i, j) } }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let Some(size) = env.args.get(0)?.to_int() else { return Err("give the matrices' size") }
+  let a = matrix(size) { i, j -> (i * j % 7).to_float() }
+  let b = matrix(size) { i, j -> (i + j).to_float() * 0.5 }
+  var c = matrix(size) { _, _ -> 0.0 }
+  for i in 0..<size {
+    for j in 0..<size {
+      var sum = 0.0
+      for k in 0..<size {
+        sum += a[i][k] * b[k][j]
+      }
+      c[i][j] = sum
+    }
+  }
+  var trace = 0.0
+  for i in 0..<size {
+    trace += c[i][i]
+  }
+  env.stdio.print(trace.to_fixed(1))
+  Ok(())
+}

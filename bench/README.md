@@ -34,7 +34,7 @@ dune build --profile release
 ## Comparing languages
 
 From the repository root, run the small checks or pass the 88-word file to time the six
-CPU inputs and the ring's three. The comparison uses `cc`, Python 3, Ruby 2.6+ and Go
+CPU inputs, the three `Float` ones and the ring's three. The comparison uses `cc`, Python 3, Ruby 2.6+ and Go
 1.21+. Only the comparison needs Ruby, Go and Python.
 
 ```sh
@@ -248,12 +248,24 @@ by a fifth, so it is the best of thirty, whose ratio over three such runs was 2.
 
 ## Floats, text and build times
 
-A performance pass after M19 measured what the benchmarks above leave out. Two programs
-joined them:
+A performance pass after M19 measured what the benchmarks above leave out. Three programs
+joined them, each with a C and a Go version of the same loops in `bench/c/` and `bench/go/`:
 
 - `mandelbrot.mori SIZE`: the steps that `SIZE` × `SIZE` points take to escape, which is
-  `Float` arithmetic alone. [Its C version](c/mandelbrot.c) has the same loops.
+  `Float` arithmetic alone.
 - `nbody.mori STEPS`: five bodies, each a record of `Float`s in a list.
+- `matmul.mori SIZE`: two matrices multiplied, each a `List[List[Float]]`.
+
+`compare.py` times the three against C and Go. Milliseconds, the best of thirteen or more
+on one core of the Linux machine above, C at `-O2`:
+
+| Program         | `mori build` |    C |   Go | To C | To Go |
+| --------------- | -----------: | ---: | ---: | ---: | ----: |
+| mandelbrot 400  |         24.1 | 22.7 | 24.6 | 1.1× |  1.0× |
+| nbody 1,000,000 |         62.8 | 40.9 | 55.2 | 1.5× |  1.1× |
+| matmul 400      |         62.1 | 25.8 | 37.9 | 2.4× |  1.6× |
+
+The same programs before and after the pass:
 
 Milliseconds built, the best of seven or more, on the Linux machine above with one
 scheduler thread. **Before** is `8b00ba1`. The last three rows are one-off programs.
@@ -261,8 +273,8 @@ scheduler thread. **Before** is `8b00ba1`. The last three rows are one-off progr
 | Program                                             | Before | After |  Ratio |
 | --------------------------------------------------- | -----: | ----: | -----: |
 | mandelbrot 400 (C at `-O2`: 23.1)                   |    840 |  24.8 |    34× |
-| nbody 200,000                                       |    559 |   197 |   2.8× |
-| Multiply two 200 × 200 `List[List[Float]]`s         |    137 |   7.5 |    18× |
+| nbody 200,000                                       |    559 |  13.0 |    43× |
+| Multiply two 200 × 200 `List[List[Float]]`s         |    137 |   5.7 |    24× |
 | Build a string of 200,000 characters, one at a time |    297 |   6.8 |    44× |
 | Split, scan and rewrite 300,000 lines of text       |    420 |   327 |   1.3× |
 
@@ -273,6 +285,9 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
 - **A list of `Float`s holds doubles rather than blocks** (D0126). Without this the matrices
   took 31.5 ms. It costs generic code over lists about 7%, and a chain of `map` and
   `filter` over `Int`s about 5%.
+- **A record holds its `Float` fields as doubles** (D0127), and **an element changed where
+  it is stored is changed in place** (D0128). `nbody` took 197 ms before them. Without the
+  second, `bodies[i] = { ..a, ... }` copied a body, and `c[i][j] = sum` a row of the matrix.
 - **Joining to a string nothing else holds grows it in place** (D0124), so building one in
   a loop no longer copies it each time.
 - **A regex search starts only at a byte some match can start with**, rather than starting

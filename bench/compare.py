@@ -1,4 +1,4 @@
-"""Check the CPU and messaging benchmarks, or time them with the legacy word list."""
+"""Check the CPU, Float and messaging benchmarks, or time them with the legacy word list."""
 
 import argparse
 import os
@@ -23,17 +23,20 @@ def build(name, out):
 
 def programs(name, out):
     """Each column's command and the environment it adds, for a CPU benchmark."""
-    native, go = build(name, out)
-    c = out / f"{name}-c"
-    subprocess.run(["cc", "-O2", "-o", c, BENCH / "c" / f"{name}.c"], check=True)
     return {
         "mori run": ([MORI, "run", BENCH / f"{name}.mori"], {}),
         "Python": ([sys.executable, BENCH / "python" / f"{name}.py"], {}),
         "Ruby": (["ruby", BENCH / "ruby" / f"{name}.rb"], {}),
-        "mori build": ([native], {}),
-        "C": ([c], {}),
-        "Go": ([go], {}),
+        **compiled(name, out),
     }
+
+
+def compiled(name, out):
+    """The columns that are binaries, which are all that the Float benchmarks have."""
+    native, go = build(name, out)
+    c = out / f"{name}-c"
+    subprocess.run(["cc", "-O2", "-o", c, BENCH / "c" / f"{name}.c", "-lm"], check=True)
+    return {"mori build": ([native], {}), "C": ([c], {}), "Go": ([go], {})}
 
 
 def messaging(out):
@@ -64,6 +67,17 @@ def cases(words):
         yield "loops", ["40", str(outer), str(inner)], range(base, base + outer)
     yield "levenshtein", words[:60], "times: 3540\nmin_distance: 7"
     yield "levenshtein", words, "times: 7656\nmin_distance: 7"
+
+
+def float_cases(timed):
+    if not timed:
+        yield "mandelbrot", "20", "33118"
+        yield "nbody", "10", "0.000061 1.500161 3.000252 4.500324 6.000313"
+        yield "matmul", "4", "63.0"
+        return
+    yield "mandelbrot", "400", "13162060"
+    yield "nbody", "1000000", "-2678.039848 76.974928 -893.807694 629.594611 629.426926"
+    yield "matmul", "400", "81670113.0"
 
 
 def ring_cases(timed):
@@ -119,6 +133,19 @@ def main():
             if words:
                 label = f"{len(inputs)} words" if name == "levenshtein" else " ".join(inputs)
                 print_row(f"{name} {label}", (f"{t:.4f}" for t in results))
+        floats = {
+            name: compiled(name, Path(tmp)) for name in ("mandelbrot", "nbody", "matmul")
+        }
+        if words:
+            print()
+            print_row("Floats (s)", floats["nbody"])
+        for name, size, expected in float_cases(bool(words)):
+            results = [
+                measure(command, [size], expected, 3 if words else 1)
+                for command in floats[name].values()
+            ]
+            if words:
+                print_row(f"{name} {size}", (f"{t:.4f}" for t in results))
         ring = messaging(Path(tmp))
         if words:
             print()
