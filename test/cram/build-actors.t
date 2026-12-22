@@ -593,3 +593,45 @@ the frees run on different ones. A reply the actor also keeps is shared too.
   84 [(0, 0, true), (0, 0, true), (0, 0, true)]
   70 true
   [0]
+
+A block built in a bigger one's memory has room for more than it holds (Reuse). Its copy in
+another actor's heap has room for what it holds alone, so building something bigger there
+takes new memory: it once wrote past the copy's end.
+
+  $ cat > smaller.mori <<'MORI'
+  > type Big = { a: Int, b: Int, c: Int, d: Int, e: Int }
+  > type Small =
+  >   | Keep(Int)
+  >   | Gone
+  >   derive(Show)
+  > 
+  > fn shrink(_ b: Big) -> Small { Keep(b.a + b.b) }
+  > fn turned(_ s: Small) -> Small {
+  >   match s {
+  >     Keep(n) -> shrink(Big { a: n, b: n + 1, c: n + 2, d: n + 3, e: n + 4 })
+  >     Gone -> Gone
+  >   }
+  > }
+  > 
+  > actor Taker {
+  >   state kept: List[Small] = []
+  >   on take(_ s: Small) { kept = [s] }
+  >   on turn() {
+  >     let s = kept.remove(at: 0)
+  >     kept = [turned(s)]
+  >   }
+  >   on show() -> String { "#{kept}" }
+  > }
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let n = env.args.length()
+  >   let t = spawn Taker()
+  >   let small = shrink(Big { a: n, b: 1, c: 2, d: 3, e: 4 })
+  >   send t.take(small)
+  >   send t.turn()
+  >   env.stdio.print("#{t.show()} #{small}")
+  >   Ok(())
+  > }
+  > MORI
+  $ mori build --check-leaks smaller.mori && ./smaller
+  [Keep(3)] Keep(1)
