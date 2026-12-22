@@ -212,9 +212,74 @@ invalid rows and strings on both sides of the temporary buffer sizes.
   mori_json_decode_local(
   mori_p_json_decode(
 
+Check the exact spelling of every escaped control byte. Force the output to
+grow with six-byte escapes, then append multibyte text to the encoded string.
+
+  $ cat > quote.mori <<'MORI'
+  > import std/json
+  > let bytes = (0..<32).fold(<<>>) { acc, i -> <<acc: bytes, i>> }
+  > let Some(controls) = String.from_utf8(bytes) else { panic("invalid controls") }
+  > print(json.encode(controls))
+  > var text = json.encode("\u{1a}".repeat(257))
+  > if text != "\"#{"\\u001a".repeat(257)}\"" { panic("wrong escapes") }
+  > print("#{text.length()}")
+  > text = "#{text}é森😀"
+  > print("#{text.length()}")
+  > let long = "x".repeat(65536)
+  > let mixed = "#{long}森#{long}\n"
+  > print("#{json.encode(long).length()} #{json.encode(mixed).length()}")
+  > for data in [%{ "森" => ["x"] }, %{ "k" => ["😀", "x"] }] {
+  >   let encoded = json.encode(data)
+  >   print("#{encoded} #{encoded.length()}")
+  > }
+  > MORI
+  $ mori run quote.mori > run.txt
+  $ mori build --check-leaks quote.mori && ./quote > built.txt && cat built.txt
+  "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f"
+  1544
+  1547
+  65538 131077
+  {"森":["x"]} 11
+  {"k":["😀","x"]} 15
+  $ diff run.txt built.txt
+
+A generic encoder can use the same frame buffer for a short result each
+time. Cross its 127-byte limit both before and during escaping, and keep
+other encodings beyond the loop. Numbers still need boxing at the call.
+
+  $ cat > local_encode.mori <<'MORI'
+  > import std/json
+  > fn same[T: Json](_ value: T, _ expected: String) -> Bool {
+  >   let actual = json.encode(value)
+  >   actual == expected && actual.length() == expected.length()
+  > }
+  > var saved: List[String] = []
+  > for n in [0, 118, 119, 120, 124, 125, 126, 1] {
+  >   let prefix = "x".repeat(n)
+  >   let input = "#{prefix}\u{0}"
+  >   let want = "\"#{prefix}\\u0000\""
+  >   if !same(input, want) || json.decode[String](want) != Ok(input) { panic("escape at #{n}") }
+  >   saved.append(json.encode("#{n}"))
+  > }
+  > if !same(["森", "😀"], "[\"森\",\"😀\"]") { panic("array") }
+  > print("#{saved} #{json.decode[String]("42")}")
+  > fn int_len(_ n: Int) -> Int { json.encode(n).length() }
+  > fn float_ok(_ n: Float) -> Bool { json.encode(n) == "1.5" }
+  > print("#{int_len(42)} #{int_len(9223372036854775807)} #{float_ok(1.5)}")
+  > MORI
+  $ mori run local_encode.mori > run.txt
+  $ mori build --check-leaks local_encode.mori && ./local_encode > built.txt && cat built.txt
+  ["\"0\"", "\"118\"", "\"119\"", "\"120\"", "\"124\"", "\"125\"", "\"126\"", "\"1\""] Err(expected a string, found an integer)
+  2 19 true
+  $ diff run.txt built.txt
+  $ mori build --emit-c local_encode.mori | grep -oE 'mori_(p_json_encode|json_encode_local)\(' | sort -u
+  mori_json_encode_local(
+  mori_p_json_encode(
+
 A quote, backslash or control byte at every position in a scanning block, in both keys
 and values. Include escaped and literal non-ASCII, a short tail, and a malformed escape
-after a long unescaped span. The encoder must leave DEL and all multibyte scalars intact.
+after a long unescaped span. Compare the encoded bytes and Unicode scalar counts
+for standalone strings and nested records.
 
   $ cat > spans.mori <<'MORI'
   > import std/json
@@ -222,7 +287,7 @@ after a long unescaped span. The encoder must leave DEL and all multibyte scalar
   > type Entry = { id: Int, label: String, ok: Bool, note: String } derive(Json, Eq)
   > for n in 0..=65 {
   >   let prefix = "a".repeat(n)
-  >   for suffix in ["", "\"", "\\", "\n", "\u{0}", "\u{1f}", "\u{7f}", "森", "😀", "\\\""] {
+  >   for suffix in ["", "\"", "\\", "\n", "\u{0}", "\u{1f}", "\u{7f}", "森", "😀", "\\\"", "\n森\\é"] {
   >     let s = "#{prefix}#{suffix}#{prefix}"
   >     let entry = Entry { id: n, label: s, ok: n % 2 == 0, note: "#{s}!" }
   >     if json.decode[Entry](json.encode(entry)) != Ok(entry) { panic("entry at #{n}") }
@@ -230,7 +295,8 @@ after a long unescaped span. The encoder must leave DEL and all multibyte scalar
   >     let data = %{ s => rows }
   >     let text = json.encode(data)
   >     if json.decode[Map[String, List[Row]]](text) != Ok(data) { panic("round trip at #{n}") }
-  >     print(text)
+  >     let quoted = json.encode(s)
+  >     print("#{quoted} #{quoted.length()} #{text} #{text.length()}")
   >   }
   >   print("#{json.parse("\"#{prefix}\\u00e9\\ud834\\udd1e\"")}")
   >   print("#{json.parse("\"#{prefix}\\q\"")}")

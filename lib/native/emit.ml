@@ -529,7 +529,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
 
 (* A primitive on Mori values. A plain number it consumes becomes one afresh for it; one it only
    borrows becomes a temporary, which is dropped after the call. *)
-let generic ctx x (p : Prim_table.entry) vs at =
+let generic ctx (x : Nir.var) (p : Prim_table.entry) vs at =
   let given, temps =
     List.fold_left
       (fun (given, temps) (i, v) ->
@@ -553,7 +553,19 @@ let generic ctx x (p : Prim_table.entry) vs at =
     else given
   in
   let given = if p.site then given @ [ site ctx at ] else given in
-  let call = Printf.sprintf "%s(%s)" p.c (String.concat ", " given) in
+  (* A local result still needs ordinary argument handling, in particular
+     boxing and dropping a number passed to json.encode. *)
+  let callee, given =
+    match p.name with
+    | "json.encode(_:)" when ctx.local_text = Some x.id ->
+        ("mori_json_encode_local", given @ [ "&text_space" ])
+    | "Bytes.to_hex()" when ctx.local_text = Some x.id ->
+        ("mori_bytes_to_hex_local", given @ [ "&text_space" ])
+    | "json.decode(_:)" when ctx.local_json = Some x.id ->
+        ("mori_json_decode_local", given @ [ "&json_space" ])
+    | _ -> (p.c, given)
+  in
+  let call = Printf.sprintf "%s(%s)" callee (String.concat ", " given) in
   let value = if p.name = Prim_table.index_borrowed.name then Borrowed call else Owned call in
   if temps = [] then assign ctx x value
   else begin
@@ -779,11 +791,6 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
         (Owned
            (Printf.sprintf "mori_line_at(%s, %s, %s, %s)" (var s) (as_int ctx i) (as_int ctx stop)
               buffer))
-  | Prim { args = [ b ]; _ } when ctx.local_text = Some x.id ->
-      assign ctx x (Owned (Printf.sprintf "mori_bytes_to_hex_local(%s, &text_space)" (var b)))
-  | Prim { args = [ dict; text ]; _ } when ctx.local_json = Some x.id ->
-      assign ctx x
-        (Owned (Printf.sprintf "mori_json_decode_local(%s, %s, &json_space)" (var dict) (var text)))
   | Prim { prim; args = vs; site = at } -> (
       match unboxed ctx x prim vs at with
       | Some v -> assign ctx x v

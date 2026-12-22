@@ -63,6 +63,26 @@ def hex_cases(check, tmp, fixtures):
         yield "hex", inputs, 1, str(reps)
 
 
+def encode_cases(check, tmp, fixtures):
+    if check:
+        yield "bulk", "encode 17 3 2", 1, "112"
+    else:
+        yield "bulk", "encode 256 256 3000", 1, str((65536 + 256 + 2) * 3000)
+
+    # Match the bulk input, then exercise multibyte text and more frequent escapes.
+    for kind, text, reps in [
+        ("short", 'tool "Mori" reading C:\\logs\\app\n', 400_000),
+        ("ascii", ("x" * 255 + "\n") * (1 if check else 256), 3000),
+        ("mixed", ("森é😀" * 6 + ' Mori "\\\n\t') * (1 if check else 1024), 3000),
+    ]:
+        path = tmp / f"encode-{kind}.json"
+        path.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+        count = str(3 if check else reps)
+        inputs = f"{kind} {count}"
+        fixtures["encode", inputs] = path
+        yield "encode", inputs, 1, count
+
+
 def cases(check):
     # Name, arguments, thread setting, expected stdout.
     if check:
@@ -71,7 +91,6 @@ def cases(check):
         for threads in (1, 2):
             yield "parallel", "3 grid 20", threads, "33118"
         yield "bulk", "split 17 3 2", 1, "8"
-        yield "bulk", "encode 17 3 2", 1, "112"
         return
 
     yield "fibonacci", "37", 1, "39088168"
@@ -79,7 +98,6 @@ def cases(check):
     for threads in (1, 8):
         yield "parallel", "8 grid 800", threads, "52651229"
     yield "bulk", "split 256 256 5000", 1, str(257 * 5000)
-    yield "bulk", "encode 256 256 3000", 1, str((65536 + 256 + 2) * 3000)
 
 
 def package(path):
@@ -197,6 +215,7 @@ def main():
     for name, workloads in [
         ("maps", "drain and churn"),
         ("events", "typed JSON in both field orders"),
+        ("encode", "JSON string length and full output"),
         ("hex", "hex length and full output"),
     ]:
         group.add_argument(f"--{name}", dest="only", action="store_const", const=name,
@@ -228,6 +247,8 @@ def main():
         tmp = Path(directory)
         suite = [] if args.only else list(cases(args.check))
         fixtures = {}
+        if args.only in (None, "encode"):
+            suite.extend(encode_cases(args.check, tmp, fixtures))
         if args.only in (None, "hex"):
             suite.extend(hex_cases(args.check, tmp, fixtures))
         if args.only in (None, "events"):
@@ -245,7 +266,8 @@ def main():
         for name, inputs, threads, expected in suite:
             label = f"{name} {inputs}".rstrip() + f" ({threads}T)"
             stdin = fixtures.get((name, inputs), Path(os.devnull))
-            args_text = "" if name == "events" else inputs
+            # JSON fixture labels stay in the report. Pass only the repeat count.
+            args_text = inputs.partition(" ")[2] if name in ("events", "encode") else inputs
             trial = run_programs(binaries[name], args_text, threads, expected, stdin)
             results[label] = measure(label, runs, rng, trial)
         if not args.only:

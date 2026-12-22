@@ -50,8 +50,9 @@ The compact object below has a 24-byte or 4,096-byte note.
 separator, field count and repeat count. These runs use 256 fields of 256 bytes.
 `encode` quotes a single string with embedded newlines. `replace` changes each LF to
 a space. Both include counting the output's scalar values, as does `hex`.
-These results predate the [hex encoder update](blood/README.md#hex-encoding),
-which also measures the cost of comparing every output digit.
+These results predate the [hex](blood/README.md#hex-encoding) and
+[JSON string](blood/README.md#json-string-encoding) encoder updates.
+The newer measurements also include comparisons of complete outputs.
 
 | Native workload | Before | Now, explicit SIMD off | Now, default |
 |---|---:|---:|---:|

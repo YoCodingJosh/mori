@@ -1,0 +1,15 @@
+namespace kernels
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    let reps = std.num.parse_u64(args[0]) ?? 0
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
+    let expected = input.to_str()?
+    let text = std.json.decode<str>(expected)?
+    let matches = 0u64
+    for i in 0u64..reps {
+        if std.json.encode(text) == expected { matches += 1 }
+    }
+    std.sys.Stdio.write_out("$matches\n")?
+}

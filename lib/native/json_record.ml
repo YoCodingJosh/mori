@@ -29,7 +29,18 @@ let layout span (methods : Ir.expr list) =
         | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None)
     | _ -> None
   in
+  let forwards name (method_ : Ir.expr) =
+    match method_.e with
+    | Lam { params = [ x ]; body = { e = Prim { prim; args = [ { e = Var v; _ } ] }; _ }; _ } ->
+        prim = name && x.id = v.id
+    | _ -> false
+  in
   match methods with
+  | [ encode; decode ] when forwards "String.to_json" encode && forwards "String.from_json" decode
+    ->
+      (* Unit identifies the built-in string conversion. Its encoder can
+         quote the argument directly, even through a generic call. *)
+      Some (Ir.mk span (Ir.Lit Unit))
   | [
    { e = Lam { body = { e = Prim { prim = "json.object"; args }; _ }; _ }; _ };
    { e = Lam { body = { e = Prim { prim = "json.record"; _ }; _ }; _ }; _ };

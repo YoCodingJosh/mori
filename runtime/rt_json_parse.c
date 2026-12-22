@@ -173,7 +173,7 @@ static mv read_string(reader *r) {
   mori_buffer buf = {0};
   for (;;) {
     size_t start = r->pos;
-    size_t n = mori_json_span(r->s + start, r->len - start, false);
+    size_t n = mori_json_span(r->s + start, r->len - start);
     r->pos += n;
     /* Most keys and values need no unescaping or temporary buffer. */
     if (take(r, '"')) {
@@ -351,7 +351,7 @@ static mv record_string(reader *r, mori_short_string *local) {
   size_t used = 0;
   for (;;) {
     const char *s = r->s + r->pos;
-    size_t n = mori_json_span(s, r->len - r->pos, false);
+    size_t n = mori_json_span(s, r->len - r->pos);
     r->pos += n;
     if (take(r, '"')) {
       if (!local && !used) return mori_string_new(s, n);
@@ -472,8 +472,9 @@ fallback:
 mv mori_json_try_record(mv text, mv layout) { return try_record(text, layout, NULL); }
 
 mv mori_json_decode_local(mv dict, mv text, mori_json_space *local) {
-  if (MORI_BLOCK(dict)->n == 3) {
-    mv result = try_record(text, MORI_FIELDS(dict)[2], local);
+  mv layout = mori_json_layout(dict);
+  if (layout && layout != MORI_UNIT) {
+    mv result = try_record(text, layout, local);
     if (result) return result;
   }
   return mori_p_json_decode(dict, text);

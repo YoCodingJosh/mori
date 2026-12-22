@@ -236,6 +236,7 @@ mv mori_p_http_post_body(mv client, mv url, mv body);
 /* JSON and the Json and JsonKey dictionaries (rt_json.c, rt_json_parse.c). */
 mv mori_p_json_parse(mv text);
 mv mori_p_json_encode(mv dict, mv value);
+mv mori_json_encode_local(mv dict, mv value, mori_short_string *local);
 mv mori_p_json_decode(mv dict, mv text);
 int64_t mori_line_last(mv s);
 int64_t mori_line_stop(mv s, int64_t start);

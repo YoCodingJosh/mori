@@ -67,8 +67,8 @@ python3 bench/compare.py input.txt --blood   # time both suites
 
 The [Blood comparison](blood/README.md) runs first. It compares release binaries for
 Fibonacci, serial and parallel Mandelbrot, text scans, [hex encoding](blood/README.md#hex-encoding),
-[typed JSON events](blood/README.md#typed-json)
-in two field orders and [ordered map
+[JSON string encoding](blood/README.md#json-string-encoding),
+[typed JSON events](blood/README.md#typed-json) in two field orders and [ordered map
 deletion](blood/README.md#ordered-maps) at 5,000 through one million keys. It also
 measures a moving window of 4,096 keys and checks the edit and test loop. Its
 table reports median milliseconds across 11 shuffled pairs after a warm-up. The
@@ -80,6 +80,7 @@ It also accepts `--blood /path/to/blood` and `--runs N`.
 ```sh
 python3 bench/blood/compare.py --check
 python3 bench/blood/compare.py --hex      # count digits and compare complete hex strings
+python3 bench/blood/compare.py --encode   # check JSON quoting on ASCII and multilingual text
 python3 bench/blood/compare.py --events   # just typed JSON in both field orders
 python3 bench/blood/compare.py --maps     # just ordered map deletion and churn
 python3 bench/blood/compare.py --samples /tmp/mori-blood.json

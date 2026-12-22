@@ -1035,19 +1035,9 @@ mv mori_p_http_get_timeout(mv client, mv url, mv timeout) {
 
 /* Posts the map's strings as a JSON object. */
 mv mori_p_http_post_json(mv client, mv url, mv map) {
-  mori_buffer b = {0};
-  add(&b, "{");
-  uint32_t cursor = 0;
-  for (uint32_t i = 0; i < mori_map_length(map); i++) {
-    const mv *pair = mori_map_next(map, &cursor);
-    if (i > 0) add(&b, ",");
-    mori_json_quote(&b, pair[0]);
-    add(&b, ":");
-    mori_json_quote(&b, pair[1]);
-  }
-  add(&b, "}");
-  mv r = fetch(client, "POST", url, JSON_TYPE, b.data, b.len, -1);
-  free(b.data);
+  mv body = mori_json_string_map(map);
+  mv r = fetch(client, "POST", url, JSON_TYPE, mori_text(body), mori_text_len(body), -1);
+  mori_drop(body);
   return r;
 }
 

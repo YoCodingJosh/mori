@@ -29,7 +29,9 @@ let select ~reps ~const_comparisons body =
         | Prim { prim; args = [ dict; _ ]; _ } when prim.name = "json.decode(_:)" ->
             keep dict;
             if not retained then json := Some x.id
-        | Prim { prim; args; _ } when prim == Prim_table.line_at || prim.name = "Bytes.to_hex()" ->
+        | Prim { prim; args; _ }
+          when prim == Prim_table.line_at || prim.name = "Bytes.to_hex()"
+               || prim.name = "json.encode(_:)" ->
             List.iter keep args;
             if not retained then text := Some x.id
         | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _

@@ -1,0 +1,11 @@
+// Decode the reference once, then compare every encoded string in full.
+import std/json
+
+let Some(reps) = env.args.get(0)?.to_int() else { panic("give a repeat count") }
+let expected = stdin.read_all()
+let Ok(text) = json.decode[String](expected) else { panic("invalid JSON string") }
+var matches = 0
+for _ in 0..<reps {
+  if json.encode(text) == expected { matches += 1 }
+}
+print("#{matches}")
