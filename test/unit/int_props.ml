@@ -121,3 +121,35 @@ let%test_unit "what wraps, and the shifts, agree with whole numbers at every wid
       QCheck.Test.make ~count:3000 ~name:"wrapping" pairs wraps;
       QCheck.Test.make ~count:3000 ~name:"shifts" shifted shifts;
     ]
+
+(* The checked operators: a result the type holds, or a crash when it holds none. *)
+let checks (a, b) =
+  List.for_all
+    (fun (s : Mori_core.Ir.sized) ->
+      let kind = Some s in
+      let a = wrap kind a and b = wrap kind b in
+      let fits z = Z.equal (left_over kind z) z in
+      let same reference op =
+        let expected =
+          match reference (whole kind a) (whole kind b) with
+          | z -> if fits z then Some z else None
+          | exception Division_by_zero -> None
+        in
+        let given =
+          match outcome (fun () -> op (V.Sized (s, a)) (V.Sized (s, b))) with
+          | Some (V.Sized (_, n)) -> Some (whole kind n)
+          | Some v -> V.wrong "a sized integer" v
+          | None -> None
+        in
+        Option.equal Z.equal expected given
+      in
+      same Z.add (Prims.add at)
+      && same Z.sub (Prims.sub at)
+      && same Z.mul (Prims.mul at)
+      && same Z.div (Prims.arith at `Div)
+      && same Z.rem (Prims.arith at `Rem)
+      && same (fun a _ -> Z.neg a) (fun a _ -> Prims.neg at a))
+    [ I8; I16; I32; U8; U16; U32; U64 ]
+
+let%test_unit "checked arithmetic agrees with whole numbers at every width" =
+  QCheck.Test.check_exn (QCheck.Test.make ~count:3000 ~name:"checked" pairs checks)

@@ -324,7 +324,7 @@ let less_equal a b =
 let neg at (v : V.t) : V.t =
   match v with
   | Int _ | Wide _ -> V.int64 (Num.neg at (V.to_int v))
-  | Sized (s, n) -> Sized (s, Num.check at s (Int64.neg n))
+  | Sized (s, n) -> Sized (s, Num.sized at s `Sub 0L n)
   | Float f -> Float (Float.neg f)
   | Decimal d -> Decimal (Decimal.neg d)
   | Big n -> Big (Z.neg n)
