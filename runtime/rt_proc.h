@@ -81,17 +81,14 @@ struct mori_proc {
   bool inited;    /* its life has its state, so a fresh stack goes straight to its mail */
   bool idle;      /* between messages, so its stack holds nothing */
   bool pinned;    /* an actor kept on the main thread, with its C calls (D0115) */
-  /* Its stack, while its life has one: an actor between messages may lose it (rt_sched.c), and
-     is given a fresh one when it next runs. */
+  /* Its stack, while it has one: from when it first runs, but for an actor between messages,
+     which goes on on another when it next runs (rt_sched.c). */
   mori_stack *stack;
   void *sp;               /* where it stopped, while it is not running */
   struct mori_worker *on; /* the thread running it, if one is: atomic */
   /* Its thread is switching away from it, and no other thread may run it until that is
      done: atomic. A process sets it before anything can make it ready without the lock. */
   bool switching;
-  bool parking;     /* it stops between messages, so its stack may be taken once it has */
-  bool parked_idle; /* among the idle actors whose stacks can be taken: atomic */
-  struct mori_proc *idle_next, *idle_prev; /* among those, oldest first */
   /* Tasks whose last reference went in another process while their replies were in its heap,
      for it to free (rt_proc.c). */
   struct mori_block *orphans;
@@ -133,12 +130,12 @@ void *mori_record(size_t size);
 _Noreturn void mori_sched_start(mori_proc *main);
 /* Life `gen` of `p` runs once those ready before it have. */
 void mori_ready(mori_proc *p, uint32_t gen);
-/* The process numbered `pid`, or NULL past the last; the caller holds the lock. */
-mori_proc *mori_proc_numbered(uint32_t pid);
-/* Lets the others run until something makes the running process ready. An actor waiting
-   between messages sets `parking` first: while it waits, its stack may be taken, and then it
-   starts again from mori_proc_run on a fresh one. */
+/* Lets the others run until something makes the running process ready. */
 void mori_suspend(void);
+/* The running actor waits for its next message, and gives up its stack, which holds nothing it
+   needs: it has set `switching` and can be found by whoever sends to it. Returns with another
+   actor running on the stack, or the same one again, holding the lock if this one did. */
+void mori_give_way(void);
 
 /* {2 Without the lock}
 
@@ -147,11 +144,11 @@ void mori_suspend(void);
    says it may also wait so, since no timer is due, no socket waits and the run goes on. */
 bool mori_sending(void);
 bool mori_waiting(void);
+/* Whether a process may start a life of another so, which takes the lock until every scheduler
+   thread runs. */
+bool mori_spawning(void);
 /* As mori_ready, without the lock, for a process that is not kept on the main thread. */
 void mori_ready_unlocked(mori_proc *p, uint32_t gen);
-/* As mori_suspend, without the lock: the process has set `switching` and made itself
-   findable, and comes back without the lock. */
-void mori_suspend_unlocked(void);
 
 static inline void mori_begin_switch(mori_proc *p) {
   __atomic_store_n(&p->switching, true, __ATOMIC_RELAXED);
@@ -167,8 +164,9 @@ _Noreturn void mori_leave_life(void);
    code runs anywhere else until this thread lets go of the lock. With `ending`, the threads
    never go on, since the run ends. */
 void mori_halt_others(bool ending);
-/* Starts a life of `p`: it gets a fresh stack when it first runs. */
-void mori_start_stack(mori_proc *p);
+/* Starts a life of `p`, which gets a stack when it first runs, and with the first of them the
+   other threads. */
+void mori_start_life(mori_proc *p);
 /* `p`'s life has ended, and its stack goes: now, or once another process runs if `p` is the
    one running. */
 void mori_drop_stack(mori_proc *p);

@@ -3460,3 +3460,29 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   fifth of the time, a little less than Rust's stable sort, and sorting by a `Float` or a name
   about a third. A sort of a long list now takes room for a copy of its numbers, where it took
   half of one.
+
+## D0138 · An actor between messages has no stack
+
+- **Status:** proposed (awaiting Josh). It changes D0107 and D0111, which gave each life of an
+  actor a stack of its own, and D0117, which left spawns under the runtime's lock.
+- **Context:** An actor waiting for its next message holds nothing on its stack, but kept it
+  until 8,192 were mapped, when the oldest such actor's was taken. So each actor cost two pages
+  and four system calls, each hop switched to a stack that had left the processor's caches, and
+  8,000 actors passing messages took twice as long as Go's goroutines on one thread. Each spawn
+  took the runtime's one lock, which the threads woken to run the new actors wanted too.
+- **Decision:**
+  - An actor gives up its stack when it waits for its next message. If the next process to run
+    is an actor that has no stack either, it goes on on the same one, with no switch.
+  - A process that waits inside its code, for a reply or a sleep, keeps its stack, as does the
+    main process. A stack nobody uses is kept by the thread that left it, for the next process
+    there that needs one. The list of idle actors whose stacks could be taken is gone.
+  - A spawn takes no lock while no thread stops the others, as a cast does not, once every
+    scheduler thread has started and unless the actor is kept on the main thread. Numbers are
+    given in the order spawns ask for them, as before.
+  - A thread with nothing left to run looks at the queues for a few microseconds before it
+    rests, one thread at a time, and while it looks no other is woken.
+- **Consequences:** What a program prints does not change, and on one thread processes run in the
+  same order. A million hops around 1,000 actors take a third of the time on one thread, and
+  around 100,000 as well, less than half of what Go takes, in half the memory. On four threads
+  spawning 100,000 actors that do nearly nothing is still slower than on one: the threads pass
+  the queue and the actors' records between their caches.

@@ -66,8 +66,6 @@ typedef struct sleeper {
 
 /* The run's processes, and what ties them. */
 static struct {
-  mori_proc **procs; /* by number; the main process is 0 */
-  uint32_t count, cap;
   sleeper *sleepers, *last_sleeper; /* in the order they slept */
   bool stuck;      /* the main process can never go on */
   bool main_ended; /* a link ended the main process's life, and so the run */
@@ -101,25 +99,48 @@ void *mori_record(size_t size) {
 
 static mori_proc *running(void) { return mori_running(); }
 
+/* The processes by number, the main one 0, in chunks that never move, each twice as large as the
+   one before, so that one thread reads them while another adds to them. */
+#define FIRST_CHUNK 16
+static struct {
+  mori_spin lock;
+  mori_proc **chunks[28];
+  uint32_t count; /* atomic */
+} procs;
+
+static mori_proc **place_of(uint32_t pid) {
+  uint32_t at = pid + FIRST_CHUNK;
+  int chunk = __builtin_clz(FIRST_CHUNK) - __builtin_clz(at);
+  return &procs.chunks[chunk][at - ((uint32_t)FIRST_CHUNK << chunk)];
+}
+
+static uint32_t proc_count(void) { return __atomic_load_n(&procs.count, __ATOMIC_ACQUIRE); }
+
+/* The process numbered `pid`, of those there are. */
+static mori_proc *numbered(uint32_t pid) { return *place_of(pid); }
+
+/* A process with no life yet. Its number is the next, whichever thread asks. */
 static mori_proc *new_proc(const char *name) {
-  if (run.count == run.cap) {
-    run.cap = run.cap ? 2 * run.cap : 16;
-    run.procs = realloc(run.procs, run.cap * sizeof *run.procs);
-    if (run.procs == NULL) mori_crash(NULL, "out of memory");
-  }
   mori_proc *p = record(sizeof *p);
   p->ref.kind = MK_REF;
-  p->pid = run.count;
   p->kind = P_ACTOR;
   p->name = name;
   p->header = MORI_UNIT;
-  run.procs[run.count++] = p;
+  mori_spin_lock(&procs.lock);
+  p->pid = procs.count;
+  uint32_t at = p->pid + FIRST_CHUNK;
+  if ((at & (at - 1)) == 0) {
+    int chunk = __builtin_clz(FIRST_CHUNK) - __builtin_clz(at);
+    procs.chunks[chunk] = record(at * sizeof *procs.chunks[chunk]);
+  }
+  *place_of(p->pid) = p;
+  __atomic_store_n(&procs.count, p->pid + 1, __ATOMIC_RELEASE);
+  mori_spin_unlock(&procs.lock);
   return p;
 }
 
 uint32_t mori_proc_pid(const mori_proc *p) { return p->pid; }
 
-mori_proc *mori_proc_numbered(uint32_t pid) { return pid < run.count ? run.procs[pid] : NULL; }
 mori_socket **mori_proc_sockets(mori_proc *p) { return &p->sockets; }
 
 void mori_life(uint32_t *pid, uint32_t *gen) {
@@ -130,7 +151,7 @@ void mori_life(uint32_t *pid, uint32_t *gen) {
 
 bool mori_life_goes_on(uint32_t pid, uint32_t gen) {
   mori_lock();
-  bool on = pid < run.count && run.procs[pid]->gen == gen && run.procs[pid]->alive;
+  bool on = pid < proc_count() && numbered(pid)->gen == gen && numbered(pid)->alive;
   mori_unlock();
   return on;
 }
@@ -359,38 +380,19 @@ static envelope *take_or_wait(mori_proc *p) {
   return e;
 }
 
-/* The next message, waiting for one between messages, when the actor's stack may be taken. */
-static envelope *receive(mori_proc *p) {
+/* `p`'s next message, or NULL once it waits for one and the stack is another actor's, or its
+   own again. It waits without the lock while it may (D0117), and `locked` says whether this has
+   the lock. */
+static envelope *receive(mori_proc *p, bool *locked) {
   p->idle = true;
-  envelope *e;
-  while ((e = take_or_wait(p)) == NULL) {
-    p->parking = true;
-    mori_suspend();
-    p->parking = false;
+  if (!*locked && !mori_waiting()) {
+    mori_lock();
+    *locked = true;
   }
-  p->idle = false;
+  envelope *e = take_or_wait(p);
+  if (e != NULL) p->idle = false;
+  else mori_give_way();
   return e;
-}
-
-/* As receive, without the lock while the process may wait so (D0117); `locked` says whether it
-   took the lock, as it does once it may not. */
-static envelope *receive_unlocked(mori_proc *p, bool *locked) {
-  p->idle = true;
-  for (;;) {
-    if (!mori_waiting()) {
-      mori_lock();
-      *locked = true;
-      return receive(p);
-    }
-    envelope *e = take_or_wait(p);
-    if (e != NULL) {
-      p->idle = false;
-      return e;
-    }
-    p->parking = true;
-    mori_suspend_unlocked();
-    p->parking = false;
-  }
 }
 
 /* A call waiting in `e` fails because the actor ended with `reason`. */
@@ -832,41 +834,57 @@ static void take_pair(mv pair, mv *first, mv *second) {
   }
 }
 
-/* An actor's process: its state, unless it is made already, then each message in turn, each
-   to completion (Life.serve). It holds the lock but while its own code runs. A fresh stack
-   given to an actor between messages starts here again, with its state made. */
-_Noreturn static void serve(mori_proc *p) {
-  if (!p->inited) {
-    if (p->made) p->state = MORI_UNIT;
-    else {
-      mv init = MORI_FIELDS(p->behavior)[B_INIT], header = mori_shared(p->header);
-      mori_unlock();
-      mv state = mori_apply1(init, header);
-      mori_lock();
-      p->state = state;
-    }
-    p->inited = true;
+/* After an actor's own code: whether it needs the lock, which it then takes. The lock is a safe
+   point, where another process may end the actor's life. Without it, nothing can until the
+   next one. */
+static bool lock_after_code(bool needed) {
+  bool locked = needed || !mori_sending();
+  if (locked) mori_lock();
+  return locked;
+}
+
+/* A new life's state, unless it is made already. */
+static void make_state(mori_proc *p, bool *locked) {
+  if (p->made) p->state = MORI_UNIT;
+  else {
+    mv init = MORI_FIELDS(p->behavior)[B_INIT], header = mori_shared(p->header);
+    if (*locked) mori_unlock();
+    mv state = mori_apply1(init, header);
+    *locked = lock_after_code(false);
+    p->state = state;
   }
-  /* After a cast, it waits for the next message without the lock when it may. */
+  p->inited = true;
+}
+
+/* Runs `p`'s handler for the message `e`, to completion, and answers it. A life ended where it
+   takes the lock still has the message, so its call fails. */
+static void handle(mori_proc *p, envelope *e, bool *locked) {
+  p->handling = e;
+  mv code = handler_of(p, e->message);
+  mv state = p->state, args = e->args, header = mori_shared(p->header), result;
+  p->state = 0;
+  e->args = MORI_UNIT;
+  if (*locked) mori_unlock();
+  mv pair = mori_apply3(code, state, header, args);
+  take_pair(pair, &state, &result);
+  *locked = lock_after_code(e->reply != 0);
+  p->state = state;
+  p->handling = NULL;
+  answer(e->reply, REPLIED, result);
+  free_envelope(e);
+}
+
+/* The actors that run on this stack, one after another (Life.serve). Each makes its state when
+   its life begins, handles its messages in turn, and gives way to the next when it has none
+   (D0138). */
+_Noreturn static void serve(void) {
   bool locked = true;
   for (;;) {
-    envelope *e = locked ? receive(p) : receive_unlocked(p, &locked);
-    p->handling = e;
-    mv code = handler_of(p, e->message);
-    mv state = p->state, args = e->args, header = mori_shared(p->header), result;
-    p->state = 0;
-    e->args = MORI_UNIT;
-    if (locked) mori_unlock();
-    mv pair = mori_apply3(code, state, header, args);
-    take_pair(pair, &state, &result);
-    /* The lock is a safe point: a life ended there still has the message it handled, so its
-       call fails. Without the lock, nothing can end the life until the next one. */
-    locked = e->reply != 0 || !mori_sending();
-    if (locked) mori_lock();
-    p->state = state;
-    p->handling = NULL;
-    answer(e->reply, REPLIED, result);
-    free_envelope(e);
+    mori_proc *p = running();
+    p->started = true;
+    if (!p->inited) make_state(p, &locked);
+    envelope *e = receive(p, &locked);
+    if (e != NULL) handle(p, e, &locked);
   }
 }
 
@@ -889,7 +907,7 @@ _Noreturn void mori_proc_run(mori_proc *p) {
   case P_JOB:
     run_job(p);
   default:
-    serve(p);
+    serve();
   }
 }
 
@@ -909,15 +927,19 @@ void mori_job_go(mori_proc *p) {
   mori_unlock_if(took);
 }
 
-/* Starts a life of `p`, which runs once those ready before it have. */
-static void start_life(mori_proc *p) {
+static void begin_life(mori_proc *p) {
   mori_spin_lock(&p->mail_lock);
   p->alive = true;
   mori_spin_unlock(&p->mail_lock);
   p->started = false;
   p->idle = false;
   p->inited = false;
-  mori_start_stack(p);
+}
+
+/* Starts a life of `p`, which runs once those ready before it have. */
+static void start_life(mori_proc *p) {
+  begin_life(p);
+  mori_start_life(p);
 }
 
 /* {1 Crashes} */
@@ -962,7 +984,7 @@ bool mori_main_ended(void) { return __atomic_load_n(&run.main_ended, __ATOMIC_AC
 
 /* A link ended the main process's life, and so the run: it crashes where the link was made. */
 _Noreturn void mori_main_linked(void) {
-  mori_proc *main = run.procs[0];
+  mori_proc *main = numbered(0);
   fflush(stdout);
   fprintf(stderr, "crash: %s\n", main->cause != NULL ? main->cause : "linked to an actor");
   if (main->cause_site != NULL) fprintf(stderr, "  at %s\n", main->cause_site);
@@ -972,14 +994,21 @@ _Noreturn void mori_main_linked(void) {
 
 /* {1 Spawning and sending} */
 
+/* A spawn needs no lock while no thread stops the others, as a cast does not: nothing knows of
+   the process before it is ready (D0138). */
 mv mori_p_spawn(mv behavior, mv header) {
-  mori_lock();
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(behavior)[B_NAME]));
   p->behavior = mori_shared(behavior);
   p->pinned = MORI_FIELDS(behavior)[B_MAIN_THREAD] == MORI_TRUE;
   p->header = mori_move(header, p->pid);
-  start_life(p);
-  mori_unlock();
+  if (!p->pinned && mori_spawning()) {
+    begin_life(p);
+    mori_ready_unlocked(p, p->gen);
+  } else {
+    mori_lock();
+    start_life(p);
+    mori_unlock();
+  }
   return MORI_VALUE(&p->ref);
 }
 
@@ -1171,7 +1200,7 @@ mv mori_p_demonitor(mv mon) {
     }
     m->watched = NULL;
   }
-  mori_proc *w = run.procs[MONITOR(mon)->watcher];
+  mori_proc *w = numbered(MONITOR(mon)->watcher);
   envelope *taken = NULL;
   mori_spin_lock(&w->mail_lock);
   w->mail_last = NULL;
@@ -1396,8 +1425,8 @@ bool mori_procs_finish(void) {
   if (!mori_locked()) mori_lock();
   mori_halt_others(true);
   mori_owner = MORI_RUNTIME;
-  for (uint32_t i = 0; i < run.count; i++) {
-    mori_proc *p = run.procs[i];
+  for (uint32_t i = 0; i < proc_count(); i++) {
+    mori_proc *p = numbered(i);
     if (holds_frames(p)) abandoned_frames = p->abandoned = true;
 #ifdef MORI_ASAN
     void *from;
@@ -1430,17 +1459,17 @@ bool mori_procs_finish(void) {
     free(z);
   }
   /* Last, since what the processes held may have held tasks. */
-  for (uint32_t i = 0; i < run.count; i++) free_orphans(run.procs[i]);
+  for (uint32_t i = 0; i < proc_count(); i++) free_orphans(numbered(i));
 #endif
   return abandoned_frames;
 }
 
-bool mori_proc_excused(uint32_t pid) { return pid < run.count && run.procs[pid]->abandoned; }
+bool mori_proc_excused(uint32_t pid) { return pid < proc_count() && numbered(pid)->abandoned; }
 
 void mori_proc_label(uint32_t pid, char *out, size_t size) {
   if (pid == MORI_RUNTIME) snprintf(out, size, "the runtime");
-  else if (pid >= run.count) snprintf(out, size, "process %u", pid);
+  else if (pid >= proc_count()) snprintf(out, size, "process %u", pid);
   else if (pid == MORI_SHARED) snprintf(out, size, "the shared heap");
   else if (pid == 0) snprintf(out, size, "the main program");
-  else snprintf(out, size, "%s#%u", run.procs[pid]->name, pid);
+  else snprintf(out, size, "%s#%u", numbered(pid)->name, pid);
 }

@@ -1,11 +1,11 @@
 Many actors on many threads (M18). A built program runs a scheduler thread for each core, or
-MORI_THREADS of them (D0111). Here 100,000 relays pass tokens down a chain, each casting to
-the next, and a token crosses to another thread whenever an idle one takes the next relay
-from a busy one's queue. A relay keeps no stack between messages once 8192 are mapped: the
-next process that needs one takes it. Each token carries a payload the script keeps, a
+MORI_THREADS of them (D0111). Here 100,000 relays pass tokens down a chain, each casting to the
+next, and a token crosses to another thread whenever an idle one takes the next relay from a
+busy one's queue. A relay keeps no stack between messages: the next one goes on on the stack it
+used (D0138), so a few stacks serve them all. Each token carries a payload the script keeps, a
 String long enough to be shared, so every relay that forwards it counts it atomically, on
-whichever thread it runs (D0112). The output is the same on one thread and on eight, and
-every block is freed. CI runs this file again under ThreadSanitizer, which reports nothing.
+whichever thread it runs (D0112). The output is the same on one thread and on eight, and every
+block is freed. CI runs this file again under ThreadSanitizer, which reports nothing.
 
   $ cat > relay.mori <<'MORI'
   > actor Sink {
@@ -194,3 +194,100 @@ can also race the start of the sleep.
   16 replies
   $ grep -c "^crash in Worker" crashes
   16
+
+An actor gives up its stack between messages, and keeps it while it waits inside a handler
+(D0138). Here chains of messages pass through workers that cast, call, sleep, spawn actors and
+have some of them crash, in an order that differs from run to run, so stacks change hands between
+actors that wait in each way. Each chain ends, and what no crash abandoned is freed.
+
+  $ cat > mix.mori <<'MORI'
+  > // Actors that cast, call, sleep, spawn, monitor and crash, at random.
+  > 
+  > actor Tally {
+  >   state done: Int = 0
+  >   state sum: Int = 0
+  > 
+  >   on add(_ n: Int) {
+  >     done += 1
+  >     sum += n
+  >   }
+  > 
+  >   on seen() -> (Int, Int) { (done, sum) }
+  > }
+  > 
+  > actor Leaf(name: String, tally: Ref[Tally]) {
+  >   state log: List[String] = ["start #{name}"]
+  > 
+  >   on note(_ text: String) {
+  >     log.append(text)
+  >     tally.add(1)
+  >   }
+  > 
+  >   on ask(_ n: Int) -> String {
+  >     log.append("asked #{n}")
+  >     "#{name} #{log.length()} #{n * 2}"
+  >   }
+  > 
+  >   on fail(_ n: Int) {
+  >     let few = [1, 2]
+  >     tally.add(1)
+  >     log.append("#{few[n]}")
+  >   }
+  > }
+  > 
+  > actor Worker(id: Int, tally: Ref[Tally], clock: Clock) {
+  >   state leaves: List[Ref[Leaf]] = [spawn Leaf(name: "own#{id}", tally: tally)]
+  >   state seed: Int = id * 7919 + 13
+  > 
+  >   on step(_ left: Int, peers: List[Ref[Worker]]) {
+  >     seed = (seed * 1103515245 + 12345) % 2147483648
+  >     let pick = seed / 65536 % 10
+  >     let leaf = leaves[seed / 7 % leaves.length()]
+  >     if pick < 3 {
+  >       leaf.note("step #{left} of #{id}")
+  >     } else if pick < 5 {
+  >       let said = leaf.ask(left)
+  >       tally.add(said.length() - said.length())
+  >     } else if pick < 7 {
+  >       let made = spawn Leaf(name: "leaf#{id}.#{left}", tally: tally)
+  >       made.note("new")
+  >       leaves.append(made)
+  >     } else if pick == 7 {
+  >       clock.sleep(for: 1ms)
+  >       tally.add(0)
+  >     } else if pick == 8 {
+  >       let doomed = spawn Leaf(name: "doomed", tally: tally)
+  >       doomed.fail(seed % 3)
+  >       doomed.note("still here")
+  >     } else {
+  >       tally.add(0)
+  >     }
+  >     if left == 0 { tally.add(1000000) } else { peers[seed / 3 % peers.length()].step(left - 1, peers: peers) }
+  >   }
+  > }
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let workers = env.args.get(0).map({ it.to_int() ?? 20 }) ?? 20
+  >   let steps = env.args.get(1).map({ it.to_int() ?? 50 }) ?? 50
+  >   let tally = spawn Tally()
+  >   let all = (0..<workers).map { i -> spawn Worker(id: i, tally: tally, clock: env.clock) }
+  >   for w in all { w.step(steps, peers: all) }
+  >   for _ in 0..<100000 {
+  >     let (_, sum) = tally.seen()
+  >     break if sum / 1000000 >= workers
+  >     env.clock.sleep(for: 1ms)
+  >   }
+  >   env.clock.sleep(for: 5ms)
+  >   let (_, sum) = tally.seen()
+  >   env.stdio.print("#{sum / 1000000} chains")
+  >   Ok(())
+  > }
+  > MORI
+  $ mori build --check-leaks mix.mori
+  $ for threads in 1 2 4 8; do MORI_THREADS=$threads ./mix 40 100 2> crashes.txt; done
+  40 chains
+  40 chains
+  40 chains
+  40 chains
+  $ grep 'crash in' crashes.txt | sed 's/#[0-9]*/#N/' | sort -u
+  crash in Leaf#N handling fail(_:): index 2 is out of bounds for a list of length 2
