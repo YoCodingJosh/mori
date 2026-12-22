@@ -3140,7 +3140,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0123 · Floats a program computes with are plain doubles in the C
 
-- **Status:** proposed (awaiting Josh); made in the performance pass after M19
+- **Status:** accepted; Josh approved it after the performance pass that followed M19
 - **Context:** D0095 made `Int`s plain integers in the C, and left a `Float` a block of its
   own. Each `+` or `*` on two of them called the runtime, which asked both kinds, allocated
   a block for the result and later freed it. A loop that only computes with `Float`s ran
@@ -3168,7 +3168,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0124 · Joining strings grows the first in place
 
-- **Status:** proposed (awaiting Josh); made in the performance pass after M19
+- **Status:** accepted; Josh approved it after the performance pass that followed M19
 - **Context:** `s = "#{s}#{x}"` in a loop copied all of `s` each time, so building a string
   of n pieces took time in n squared. A list that nothing else holds already grows in place.
 - **Decision:** In a built program, `String.concat` consumes its first piece. When nothing
