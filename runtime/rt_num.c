@@ -285,6 +285,8 @@ static int compare_fields(mv a, mv b, bool keys) {
 /* As Compare.order: with [keys], two Floats equal by `==` are the same, so a map's index
    agrees with equality on 0.0 and -0.0. */
 static int compare(mv a, mv b, bool keys) {
+  /* Two small Ints order as their tagged words do. */
+  if (a & b & 1) return compare_ints((int64_t)a, (int64_t)b);
   if (is_int(a) && is_int(b)) return compare_ints(mori_int_value(a), mori_int_value(b));
   if (!mori_is_ptr(a) || !mori_is_ptr(b)) {
     /* Unit, or Bools: false orders first, as OCaml's Bool.compare. */

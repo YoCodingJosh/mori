@@ -463,34 +463,74 @@ mv mori_p_list_remove_at(mv xs, mv i, const char *site) {
 
 /* {1 Sorting} */
 
-/* Merge sort of positions by their keys: stable, as the interpreter's List.stable_sort. */
-static void merge_sort(uint32_t *at, uint32_t *tmp, uint32_t n, const mv *keys) {
-  if (n < 2) return;
-  uint32_t half = n / 2;
-  merge_sort(at, tmp, half, keys);
-  merge_sort(at + half, tmp, n - half, keys);
+/* An element's key and position. The key sits beside the position so that comparing two
+   reads no other memory. */
+typedef struct { mv key; uint32_t at; } keyed;
+
+/* Whether [b]'s key comes before [a]'s. With [small], every key is a small Int, whose tagged
+   words order as the Ints do. */
+static inline __attribute__((always_inline)) bool before(mv b, mv a, bool small) {
+  return small ? (int64_t)b < (int64_t)a : mori_compare(b, a) < 0;
+}
+
+#define SORT_RUN 8
+
+/* Merge sort by key: stable, as the interpreter's List.stable_sort. Short runs are sorted by
+   insertion, and two halves already in order are left alone. Inlined into a sort for small
+   Ints and one for the rest. */
+static inline __attribute__((always_inline)) void merge(keyed *xs, keyed *tmp, uint32_t half,
+                                                        uint32_t n, bool small) {
+  if (!before(xs[half].key, xs[half - 1].key, small)) return;
+  memcpy(tmp, xs, half * sizeof *xs);
   uint32_t i = 0, j = half, k = 0;
-  while (i < half && j < n) tmp[k++] = mori_compare(keys[at[j]], keys[at[i]]) < 0 ? at[j++] : at[i++];
-  while (i < half) tmp[k++] = at[i++];
-  while (j < n) tmp[k++] = at[j++];
-  memcpy(at, tmp, n * sizeof *at);
+  while (i < half && j < n) xs[k++] = before(xs[j].key, tmp[i].key, small) ? xs[j++] : tmp[i++];
+  memcpy(&xs[k], &tmp[i], (half - i) * sizeof *xs);
+}
+static inline __attribute__((always_inline)) void insertion_sort(keyed *xs, uint32_t n, bool small) {
+  for (uint32_t i = 1; i < n; i++) {
+    keyed x = xs[i];
+    uint32_t j = i;
+    for (; j > 0 && before(x.key, xs[j - 1].key, small); j--) xs[j] = xs[j - 1];
+    xs[j] = x;
+  }
+}
+static void sort_small(keyed *xs, keyed *tmp, uint32_t n) {
+  if (n <= SORT_RUN) {
+    insertion_sort(xs, n, true);
+    return;
+  }
+  sort_small(xs, tmp, n / 2);
+  sort_small(xs + n / 2, tmp, n - n / 2);
+  merge(xs, tmp, n / 2, n, true);
+}
+static void sort_any(keyed *xs, keyed *tmp, uint32_t n) {
+  if (n <= SORT_RUN) {
+    insertion_sort(xs, n, false);
+    return;
+  }
+  sort_any(xs, tmp, n / 2);
+  sort_any(xs + n / 2, tmp, n - n / 2);
+  merge(xs, tmp, n / 2, n, false);
 }
 
 mv mori_p_list_sorted_by(mv dict, mv xs, mv key) {
   (void)dict;
   uint32_t n = mori_length(xs);
-  mv *keys = mori_grow(NULL, (n ? n : 1) * sizeof(mv));
-  uint32_t *at = mori_grow(NULL, (n ? n : 1) * sizeof *at), *tmp = mori_grow(NULL, (n ? n : 1) * sizeof *tmp);
+  keyed *ks = mori_grow(NULL, (n ? n : 1) * sizeof *ks);
+  mv small = 1;
   for (uint32_t i = 0; i < n; i++) {
-    keys[i] = mori_apply1(key, mori_shared(MORI_FIELDS(xs)[i]));
-    at[i] = i;
+    mv k = mori_apply1(key, mori_shared(MORI_FIELDS(xs)[i]));
+    ks[i] = (keyed){k, i};
+    small &= k;
   }
-  merge_sort(at, tmp, n, keys);
+  keyed *tmp = mori_grow(NULL, (n / 2 + 1) * sizeof *tmp);
+  if (small & 1) sort_small(ks, tmp, n);
+  else sort_any(ks, tmp, n);
   mv out = mori_list_alloc(n);
-  for (uint32_t i = 0; i < n; i++) MORI_FIELDS(out)[i] = mori_shared(MORI_FIELDS(xs)[at[i]]);
-  for (uint32_t i = 0; i < n; i++) mori_drop(keys[i]);
-  free(keys);
-  free(at);
+  for (uint32_t i = 0; i < n; i++) MORI_FIELDS(out)[i] = mori_shared(MORI_FIELDS(xs)[ks[i].at]);
+  if (!(small & 1))
+    for (uint32_t i = 0; i < n; i++) mori_drop(ks[i].key);
+  free(ks);
   free(tmp);
   return inherit_flat(xs, out);
 }

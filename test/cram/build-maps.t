@@ -124,3 +124,46 @@ A missing compound key crashes at the lookup without needing a Show implementati
   crash: key is not in the map
     at missing.mori:2:7
   [101]
+
+`sorted_by` keeps the order of equal keys, with small Ints as keys and with others, on
+lists shorter and longer than the runs it sorts by insertion.
+
+  $ cat > sorting.mori <<'MORI'
+  > let pairs = (0..<100).map { i -> (i, (i * 37 + 11) % 16) }
+  > fn ordered(xs: List[(Int, Int)]) -> Bool {
+  >   xs.zip(xs.drop(1)).all { (a, b) ->
+  >     let (i, x) = a
+  >     let (j, y) = b
+  >     x < y || (x == y && i < j)
+  >   }
+  > }
+  > for n in [0, 1, 2, 7, 8, 9, 15, 16, 17, 18, 33, 100] {
+  >   let some = pairs.take(n)
+  >   let by_int = some.sorted_by { (_, x) -> x }
+  >   let by_text = some.sorted_by { (_, x) -> "#{100 + x}" }
+  >   let by_pair = some.reversed().sorted_by { (i, x) -> (x, i) }
+  >   let again = by_int.sorted_by { (_, x) -> x }
+  >   print("#{n} #{ordered(by_int)} #{by_int == by_text} #{by_int == by_pair} #{by_int == again}")
+  > }
+  > let wide = [3, 9223372036854775807, -1, -9223372036854775807, 0, 4611686018427387904, 3]
+  > print("#{wide.sorted_by { it }}")
+  > print("#{wide.sorted_by { -it }}")
+  > MORI
+  $ mori run sorting.mori > run.txt
+  $ mori build --check-leaks sorting.mori && ./sorting > built.txt
+  $ cat built.txt
+  0 true true true true
+  1 true true true true
+  2 true true true true
+  7 true true true true
+  8 true true true true
+  9 true true true true
+  15 true true true true
+  16 true true true true
+  17 true true true true
+  18 true true true true
+  33 true true true true
+  100 true true true true
+  [-9223372036854775807, -1, 0, 3, 3, 4611686018427387904, 9223372036854775807]
+  [9223372036854775807, 4611686018427387904, 3, 3, 0, -1, -9223372036854775807]
+  $ diff run.txt built.txt
