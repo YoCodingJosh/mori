@@ -1,6 +1,7 @@
 /* Memory, crashes, globals and start-up.
 
-   Blocks come from malloc. Freeing one drops the values inside it, which may free
+   Blocks come from malloc, and each thread keeps the small ones it frees to give out again
+   (D0133). Freeing one drops the values inside it, which may free
    more: a pending stack rather than recursion keeps a long chain of blocks from
    overflowing the C stack. A build with MORI_CHECK_LEAKS counts each process's live blocks,
    so it can say whether every one was freed (M13's gate), but for what a process that
@@ -117,16 +118,99 @@ static int64_t leaked(bool abandoned) {
   return n;
 }
 #else
+/* Most blocks are small and soon dropped, and malloc and free took over half the time of a
+   program that makes many. So a thread keeps the small blocks it frees, by size, and hands
+   them out again before it asks malloc. It touches no other thread's, so it needs no lock.
+   Every block is still malloc's, and one freed on another thread than made it, as a message
+   is, stays with the thread that freed it; a thread that has KEPT_BYTES of a size gives the
+   rest back, so none piles up where messages all go one way. With AddressSanitizer or
+   ThreadSanitizer nothing is kept, so they see each block's life. */
+#define SMALL 128
+#define STEP 16
+#define KEPT_BYTES (128 * 1024)
+#if defined(MORI_ASAN) || defined(MORI_TSAN)
+#define KEEP false
+#else
+#define KEEP true
+#endif
+
+typedef struct kept { struct kept *next; } kept;
+static _Thread_local struct { kept *first; size_t bytes; } keeps[SMALL / STEP + 1];
+
+/* A small size as malloc is asked for it, so that any block in a place fits all of it. */
+static size_t rounded(size_t size) {
+  return size <= SMALL ? (size + STEP - 1) / STEP * STEP : size;
+}
+
 void *mori_alloc(size_t size) {
-  void *p = malloc(size);
+  if (size <= SMALL) {
+    kept *k = keeps[(size + STEP - 1) / STEP].first;
+    if (MORI_LIKELY(k != NULL)) {
+      keeps[(size + STEP - 1) / STEP].first = k->next;
+      keeps[(size + STEP - 1) / STEP].bytes -= rounded(size);
+      return k;
+    }
+  }
+  void *p = malloc(rounded(size));
   if (p == NULL) mori_crash(NULL, "out of memory");
   return p;
 }
 
-static void free_block(mori_block *b) { free(b); }
+/* The bytes that `b` is known to have, or 0 for a kind that is made too rarely to keep. */
+static size_t room_of(const mori_block *b) {
+  switch ((enum mori_kind)b->kind) {
+  case MK_CON:
+  case MK_RECORD:
+  case MK_TUPLE:
+  case MK_LIST:
+  case MK_CLOSURE:
+    return sizeof(mori_block) + (size_t)b->cap * sizeof(mv);
+  case MK_STRING:
+  case MK_BYTES: {
+    /* A string that never grew has room for what it holds. */
+    size_t len = ((const mori_string *)b)->len;
+    return sizeof(mori_string) + (b->cap != 0 ? b->cap : len) + 1;
+  }
+  case MK_FLOAT:
+    return sizeof(mori_float);
+  case MK_WIDE:
+  case MK_SIZED:
+  case MK_DURATION:
+  case MK_INSTANT:
+    return sizeof(mori_int64);
+  case MK_RANGE:
+    return sizeof(mori_range);
+  case MK_MAP:
+  case MK_BIG:
+  case MK_DECIMAL:
+  case MK_HANDLE:
+  case MK_REGEX:
+  case MK_LAYOUT:
+  case MK_REF:
+  case MK_TASK:
+  case MK_MONITOR:
+    return 0;
+  }
+  return 0;
+}
+
+static void free_block(mori_block *b) {
+  size_t room = KEEP ? room_of(b) : 0;
+  if (room != 0 && room <= SMALL) {
+    size_t size = rounded(room), place = size / STEP;
+    if (MORI_LIKELY(keeps[place].bytes < KEPT_BYTES)) {
+      kept *k = (kept *)b;
+      k->next = keeps[place].first;
+      keeps[place].first = k;
+      keeps[place].bytes += size;
+      return;
+    }
+  }
+  free(b);
+}
 
 mori_block *mori_grow_block(mori_block *b, size_t size) {
-  mori_block *q = realloc(b, size);
+  mori_block *q = realloc(b, rounded(size));
   if (q == NULL) mori_crash(NULL, "out of memory");
   return q;
 }

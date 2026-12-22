@@ -3356,3 +3356,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A `filter`, `map` and `fold` over half a million `UInt64`s takes a ninth
   of the time, and twice what Rust's lazy iterators take. `sorted_by`, `group_by` and what the
   prelude writes in Mori, such as `Option.map`, still call a closure.
+
+## D0133 · A thread keeps the small blocks it frees
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** Every block came from malloc and went back to free, which took more than
+  half the time of a program that makes many: one that returns a `Result` from each of eight
+  nested calls, or joins strings. glibc's own cache keeps seven blocks of a size.
+- **Decision:**
+  - A thread keeps the blocks of up to 128 bytes that it frees, in a list for each 16 bytes
+    of size, and gives them out before it asks malloc. It touches no other thread's lists,
+    so it takes no lock.
+  - Every block is still one of malloc's own. A thread keeps at most 128 KiB of each size and
+    frees the rest, so a thread that only receives what others make does not hoard it, and
+    memory that a program is done with can still go back to the system.
+  - A block's size is read from its header, and one whose size is not there is freed.
+  - `--check-leaks`, AddressSanitizer and ThreadSanitizer builds keep nothing, so they see
+    each block's life as it is.
+- **Consequences:** Programs that mostly make and drop small values run a fifth to two
+  fifths faster, and a ring of actors about a tenth. A thread holds at most 1 MiB it is not using.
