@@ -470,6 +470,19 @@ and primitive ctx env (e : Ir.expr) prim args k =
   | "dbg(_:)", [ _show; value; _where ] when ctx.release ->
       (* A release build strips `dbg`, keeping the value it passes on (D0105). *)
       conv ctx env value k
+  | "List.append(_:)", [ xs; x ] ->
+      (* It gives the new list beside its result, `()`, as every method on a `var` does. Made
+         here, that tuple is one Forward and Simplify leave out, so an append in a loop takes no
+         memory but the list's. *)
+      conv_list ctx env [ xs; x ] (fun env vs ->
+          let_ ctx env "appended"
+            (Prim { prim = Prim_table.appended; args = vs; site = None })
+            (K
+               (fun env list ->
+                 let_ ctx env "unit" (Lit Unit)
+                   (K
+                      (fun env unit ->
+                        let_ ctx env "made" (Make { shape = Tuple; args = [ list; unit ] }) k)))))
   | _ -> table_primitive ctx env e prim args k
 
 and table_primitive ctx env (e : Ir.expr) prim args k =

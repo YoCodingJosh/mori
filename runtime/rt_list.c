@@ -54,8 +54,8 @@ static mv lengthened(mv xs) {
   return xs;
 }
 
-/* Consumes `xs`. An empty list becomes one of doubles. */
-static mv push_double(mv xs, double d) {
+/* An empty list becomes one of doubles. */
+mv mori_list_push_double(mv xs, double d) {
   uint32_t n = mori_length(xs);
   xs = lengthened(xs);
   if (n == 0) MORI_BLOCK(xs)->aux = MORI_DOUBLES;
@@ -67,8 +67,9 @@ mv mori_list_push(mv xs, mv x) {
   uint32_t n = mori_length(xs);
   /* Nearly every push is of something else to a list that is not empty. */
   if (MORI_UNLIKELY(n == 0 || mori_is_ptr(x)) && (mori_doubles(xs) || (n == 0 && mori_is_float(x))))
-    return push_double(xs, mori_unbox_float_owned(x));
+    return mori_list_push_double(xs, mori_unbox_float_owned(x));
   xs = lengthened(xs);
+  if (n == 0) MORI_BLOCK(xs)->aux = MORI_FLAT;
   MORI_FIELDS(xs)[n] = x;
   mori_list_wrote(xs, x);
   return xs;
@@ -137,11 +138,6 @@ mv mori_list_of_doubles(uint32_t n, const double *items) {
   MORI_BLOCK(xs)->aux = MORI_DOUBLES;
   return xs;
 }
-
-/* `xs.append(x)` changes `var` self, so it gives the new list beside its result, `()`
-   (D0029). Consumes `xs` and `x`. */
-mv mori_p_list_append(mv xs, mv x) { return mori_tuple2(mori_list_push(xs, x), MORI_UNIT); }
-mv mori_list_append_float(mv xs, double d) { return mori_tuple2(push_double(xs, d), MORI_UNIT); }
 
 /* A list as `show` writes it: each element by its `Show` dictionary's `debug`, the second of
    its methods (D0071), in brackets. */
@@ -376,10 +372,6 @@ mv mori_p_list_last(mv xs) {
   if (n == 0) return mori_none();
   return mori_some(mori_element(xs, n - 1));
 }
-
-/* Consumes `xs` and `x`, so a list nothing else holds grows in place. */
-mv mori_p_list_appended(mv xs, mv x) { return mori_list_push(xs, x); }
-mv mori_list_appended_float(mv xs, double d) { return push_double(xs, d); }
 
 /* Whether [f] says true of element [i]. */
 static bool holds(mv f, mv xs, uint32_t i) {

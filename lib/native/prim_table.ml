@@ -87,6 +87,9 @@ let integer_json =
       ])
     ("Int" :: "BigInt" :: sized_types)
 
+(* What Lower also makes of `List.append`, which gives `()` beside the list. *)
+let appended = prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_list_appended"
+
 let entries =
   shows @ sized_methods @ c_integers @ sigils
   @ [
@@ -221,7 +224,6 @@ let entries =
       prim ~callback:true "List.debug" "mori_p_list_show";
       prim "Option.is_some" "mori_p_option_is_some";
       prim "List.length()" "mori_p_list_length";
-      prim "List.append(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_p_list_append";
       prim ~callback:true "List.map(_:)" "mori_p_list_map";
       prim ~callback:true "List.count(_:)" "mori_p_list_count";
       prim ~callback:true "List.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_list_fold";
@@ -234,7 +236,7 @@ let entries =
       prim "List.drop_last(_:)" "mori_p_list_drop_last";
       prim "List.reversed()" "mori_p_list_reversed";
       prim "List.last()" "mori_p_list_last";
-      prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_p_list_appended";
+      appended;
       prim ~callback:true "List.filter(_:)" "mori_p_list_filter";
       prim ~callback:true "List.filter_map(_:)" "mori_p_list_filter_map";
       prim ~callback:true "List.find(_:)" "mori_p_list_find";

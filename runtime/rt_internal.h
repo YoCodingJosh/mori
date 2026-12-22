@@ -243,7 +243,6 @@ void mori_manual_sleep(mv clock, int64_t ns, const char *site);
 mv mori_list_new(uint32_t n);
 
 /* Appends `x` to `xs`, which it consumes, growing it in place when it is unique. */
-mv mori_list_push(mv xs, mv x);
 /* Element [i] of a list being filled in order from 0, given up by the caller. */
 static inline void mori_list_fill(mv xs, uint32_t i, mv x) {
   if (mori_is_ptr(x)) {

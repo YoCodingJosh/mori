@@ -763,6 +763,65 @@ list gives it up first, when nothing else holds either.
   $ mori build nested.mori && ./nested
   [[1], [7]] [7]
 
+An append makes no tuple of the list and `()`, and a list nothing else holds grows where it
+is. One that something else holds is copied first, whatever it is a list of.
+
+  $ cat > append.mori <<'MORI'
+  > fn squares(_ n: Int) -> List[Int] {
+  >   var out: List[Int] = []
+  >   for i in 0..<n { out.append(i * i) }
+  >   out
+  > }
+  > fn twice[T](_ xs: List[T], _ x: T) -> List[List[T]] {
+  >   var a = xs
+  >   a.append(x)
+  >   var b = a
+  >   b.append(x)
+  >   a.append(x)
+  >   a.append(x)
+  >   [xs, a, b]
+  > }
+  > print("#{squares(6)}")
+  > print("#{twice([], 1)} #{twice([1], 9223372036854775807)}")
+  > print("#{twice([], 1.5)} #{twice([0.5], 1.5)}")
+  > print("#{twice([], "a")} #{twice([["a"]], ["b", "c"])}")
+  > MORI
+  $ mori dump native append.mori | sed -n '/squares/,/^$/p'
+  f1 squares(n/0:int):
+    let p/1 = (%List.of)
+    let lit/4:int = 0
+    let empty/5:imm = (%>= lit/4 n/0)
+    if empty/5:
+      jump L1(p/1)
+    else:
+      let one/6:int = 1
+      let last/7:int = (%- n/0 one/6)
+      jump L2(lit/4 p/1)
+      join L2(i/8:int out/9):
+        let p/13:int = (%* i/8 i/8)
+        let appended/14 = (%List.appended(_:) out/9 p/13)
+        jump L3(appended/14)
+        join L3(out/10):
+          let at_end/11:imm = (%== i/8 last/7)
+          if at_end/11:
+            jump L1(out/10)
+          else:
+            let succ/12:int = (%iter.succ i/8)
+            jump L2(succ/12 out/10)
+    join L1(out/2):
+      return out/2
+  
+  $ mori run append.mori
+  [0, 1, 4, 9, 16, 25]
+  [[], [1, 1, 1], [1, 1]] [[1], [1, 9223372036854775807, 9223372036854775807, 9223372036854775807], [1, 9223372036854775807, 9223372036854775807]]
+  [[], [1.5, 1.5, 1.5], [1.5, 1.5]] [[0.5], [0.5, 1.5, 1.5, 1.5], [0.5, 1.5, 1.5]]
+  [[], ["a", "a", "a"], ["a", "a"]] [[["a"]], [["a"], ["b", "c"], ["b", "c"], ["b", "c"]], [["a"], ["b", "c"], ["b", "c"]]]
+  $ mori build --check-leaks append.mori && ./append
+  [0, 1, 4, 9, 16, 25]
+  [[], [1, 1, 1], [1, 1]] [[1], [1, 9223372036854775807, 9223372036854775807, 9223372036854775807], [1, 9223372036854775807, 9223372036854775807]]
+  [[], [1.5, 1.5, 1.5], [1.5, 1.5]] [[0.5], [0.5, 1.5, 1.5, 1.5], [0.5, 1.5, 1.5]]
+  [[], ["a", "a", "a"], ["a", "a"]] [[["a"]], [["a"], ["b", "c"], ["b", "c"], ["b", "c"]], [["a"], ["b", "c"], ["b", "c"]]]
+
 Whatever does hold it still sees what it had: two variables for one element, one element in
 several places, and a list or record kept from before the change.
 

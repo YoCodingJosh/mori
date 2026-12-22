@@ -767,6 +767,35 @@ static inline void mori_list_put(mv xs, uint32_t k, mv x) {
   }
 }
 
+/* `xs` with `x` at its end, consuming both: in place when nothing else holds `xs`, which grows
+   by doubling. */
+mv mori_list_push(mv xs, mv x);
+mv mori_list_push_double(mv xs, double d);
+
+/* The same for generated code, which mostly appends in a loop to a list with room: only its
+   length and the new place are then written. A list with an element already knows what it is:
+   one of doubles is never given anything but a Float, which is a block. */
+static inline mv mori_list_appended(mv xs, mv x) {
+  mori_block *b = MORI_BLOCK(xs);
+  uint32_t n = b->n;
+  if (MORI_LIKELY(n != 0 && n < b->cap && !mori_is_ptr(x) && mori_unique(xs))) {
+    MORI_FIELDS(xs)[n] = x;
+    b->n = n + 1;
+    return xs;
+  }
+  return mori_list_push(xs, x);
+}
+static inline mv mori_list_appended_float(mv xs, double d) {
+  mori_block *b = MORI_BLOCK(xs);
+  uint32_t n = b->n;
+  if (MORI_LIKELY(n < b->cap && mori_doubles(xs) && mori_unique(xs))) {
+    MORI_FIELDS(xs)[n] = mori_double_bits(d);
+    b->n = n + 1;
+    return xs;
+  }
+  return mori_list_push_double(xs, d);
+}
+
 mv mori_list_index(mv xs, mv i, const char *site);
 
 static inline mv mori_list_index_fast(mv xs, mv i, const char *site) {

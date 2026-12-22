@@ -516,8 +516,6 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "List.of", _ :: _ when List.for_all (is_float ctx) vs ->
       let items = String.concat ", " (List.map var vs) in
       Some (Owned (sprintf "mori_list_of_doubles(%d, (const double[]){%s})" (List.length vs) items))
-  | "List.append(_:)", [ xs; v ] when is_float ctx v ->
-      Some (Owned (sprintf "mori_list_append_float(%s, %s)" (var xs) (var v)))
   | "List.appended(_:)", [ xs; v ] when is_float ctx v ->
       Some (Owned (sprintf "mori_list_appended_float(%s, %s)" (var xs) (var v)))
   | "List.length()", [ xs ] -> Some (I64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
