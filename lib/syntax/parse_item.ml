@@ -522,7 +522,15 @@ let const p : item_kind =
         Some { text = type_name; span = t.span }
     | _ -> None
   in
-  match C.lower_name p ~what:"a constant's name" with
+  let name =
+    match P.kind p with
+    | Upper text ->
+        let name : Ast.name = { text; span = (P.advance p).span } in
+        p.P.capitalized <- name :: p.P.capitalized;
+        Some name
+    | _ -> C.lower_name p ~what:"a constant's name"
+  in
+  match name with
   | None -> I_error
   | Some const_name ->
       let annot = if P.eat p Colon then Some (T.type_ p) else None in

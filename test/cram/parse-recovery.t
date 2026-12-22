@@ -371,3 +371,50 @@ A long line in the head of an `if` is only a long line.
   $ { printf 'if f { x -> x'; for i in $(seq 6000); do printf ' + x'; done; echo ' } { }'; } > long.mori
   $ mori check long.mori 2>&1 | grep -c '^error\[E0107\]'
   1
+
+A constant's capitalized name is one error, however often the file uses it, and its fix
+renames every use, those in strings too. There is none when the new name is already
+something else's.
+
+  $ cat > constants.mori <<'MORI'
+  > const MAX_SIZE: Int = 10
+  > const DefaultName = "x"
+  > const TYPE = 4
+  > const twice: Int = MAX_SIZE * 2
+  > 
+  > fn fits(_ n: Int) -> Bool { n < MAX_SIZE && n < twice }
+  > 
+  > print("#{fits(TYPE)} #{MAX_SIZE} #{DefaultName}")
+  > MORI
+  $ mori check constants.mori
+  error[E0017]: a constant's name starts with a lowercase letter, found `MAX_SIZE`
+   --> constants.mori:1:7
+    |
+  1 | const MAX_SIZE: Int = 10
+    |       ^^^^^^^^
+    = note: a capitalized name is a type or a constructor
+    = help: name it `max_size`
+  
+  error[E0017]: a constant's name starts with a lowercase letter, found `DefaultName`
+   --> constants.mori:2:7
+    |
+  2 | const DefaultName = "x"
+    |       ^^^^^^^^^^^
+    = note: a capitalized name is a type or a constructor
+    = help: name it `default_name`
+  
+  error[E0017]: a constant's name starts with a lowercase letter, found `TYPE`
+   --> constants.mori:3:7
+    |
+  3 | const TYPE = 4
+    |       ^^^^
+    = note: a capitalized name is a type or a constructor
+  
+  [1]
+  $ mori check --json constants.mori | grep replacement
+              "replacement": "max_size"
+              "replacement": "max_size"
+              "replacement": "max_size"
+              "replacement": "max_size"
+              "replacement": "default_name"
+              "replacement": "default_name"

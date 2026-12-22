@@ -123,11 +123,52 @@ let file_of p =
     end_comments = eof.comments;
   }
 
+(* `MAX_SIZE` and `MaxSize` as Mori writes a value's name: `max_size`. *)
+let in_lowercase name =
+  let is_lower c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') in
+  let word i c =
+    let starts = i > 0 && Char.lowercase_ascii c <> c && is_lower name.[i - 1] in
+    (if starts then "_" else "") ^ String.make 1 (Char.lowercase_ascii c)
+  in
+  String.concat "" (List.mapi word (List.of_seq (String.to_seq name)))
+
+(* `const MAX = 3`, as most languages write it. Every use needs the new name too, so this waits
+   for the whole file: one fix then renames them all, and Resolve takes the uses as they are. *)
+let capitalized_constant p (tokens : Token.t list) (name : name) =
+  let lower = in_lowercase name.text in
+  let uses =
+    List.filter_map
+      (fun (t : Token.t) ->
+        match t.kind with Upper text when text = name.text -> Some t.span | _ -> None)
+      tokens
+  in
+  let taken =
+    List.exists
+      (fun (t : Token.t) -> match t.kind with Lower text -> text = lower | _ -> false)
+      tokens
+    || Option.is_some (Token.keyword_of_string lower)
+  in
+  let fixes =
+    if taken then []
+    else
+      [
+        Diagnostic.fix
+          (Printf.sprintf "name it `%s`" lower)
+          (List.map (fun span -> Diagnostic.replace span lower) uses);
+      ]
+  in
+  P.report p
+    (Diagnostic.error Codes.unexpected_token name.span
+       (Printf.sprintf "a constant's name starts with a lowercase letter, found `%s`" name.text)
+       ~notes:[ "a capitalized name is a type or a constructor" ]
+       ~fixes)
+
 (** Parses [src]. *)
 let parse (src : Source.t) =
   let p = P.make src in
   let file = file_of p in
   let tokens, lex_diagnostics = P.tokens p in
+  List.iter (capitalized_constant p tokens) p.capitalized;
   { file; tokens; lex_diagnostics; parse_diagnostics = P.diagnostics p; next_id = p.next_id }
 
 (** Every diagnostic, lexical and syntactic, in file order. *)

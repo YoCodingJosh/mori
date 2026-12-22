@@ -135,6 +135,7 @@ let%expect_test "habits of other languages become Mori" =
       "match x {\n  Some(n) -> n,\n  None -> 0,\n}\n";
       "match x { A -> 1, B(n) -> n  C -> 3 }\n";
       "actor A {\n  pub fn go(n: Int) { }\n}\n";
+      "const MAX_SIZE = 3\nlet s = \"#{MAX_SIZE + 1}\"\nlet t = MAX_SIZE\n";
     ];
   [%expect
     {|
@@ -157,4 +158,7 @@ let%expect_test "habits of other languages become Mori" =
     E0035 -> actor A {
       on go(n: Int) { }
     }
+    E0017 -> const max_size = 3
+    let s = "#{max_size + 1}"
+    let t = max_size
     |}]

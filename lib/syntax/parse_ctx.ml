@@ -39,6 +39,8 @@ type t = {
   mutable keyword_names : string list;
       (** the keywords already reported as names, which later uses take as the names they were meant
           to be *)
+  mutable capitalized : Ast.name list;
+      (** the constants with capitalized names, reported once every use of them is known *)
   mutable looks : int;  (** tokens looked at since the cursor last moved *)
   mutable statement_pos : int;
       (** where the current statement, arm or member began, so that a newline before its first token
@@ -60,6 +62,7 @@ let make src =
     angle_edits = None;
     pending_gt = 0;
     keyword_names = [];
+    capitalized = [];
     looks = 0;
     statement_pos = 0;
   }

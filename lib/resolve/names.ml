@@ -79,6 +79,8 @@ let constructor (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
   match q.qualifier with
   | None -> (
       match Scope.find_value ctx.scope q.name.text with
+      (* The parser reported this constant's capitalized name, with a fix that renames its uses. *)
+      | Some (_, { kind = Const; _ } :: _) -> None
       | Some (_, d :: _) -> found d
       | Some (_, []) | None ->
           Hints.unknown_constructor ctx q.name.text q.name.span;
