@@ -138,27 +138,44 @@ and drops `ys` once it has been shown. An `Int`, such as the length, is a plain 
     let lit/0 = "a"
     let lit/1 = "b"
     let p/2 = (%List.of lit/0 lit/1)
-    let closure/7 = (closure f1)
-    let p/8 = (%List.map(_:) p/2 closure/7)
-    dec closure/7
-    let p/9:int = (%List.length() p/2)
-    dec p/2
-    let p/10 = (%Int.show p/9)
-    let lit/11 = " "
-    let lit/12:int = 0
-    let p/13 = (%List.index (borrowed) p/8 lit/12)
-    let p/14 = (%String.concat p/10 lit/11 p/13)
-    dec p/8
-    dec lit/11
-    let p/15 = (%script.print(_:) p/14)
-    dec p/14
-    return p/15
-  
-  f1 block([self/3] it/4):
-    let lit/5 = "!"
-    let p/6 = (%String.concat it/4 lit/5)
-    dec lit/5
-    return p/6
+    let depth/16:int = (%trace.enter)
+    let out/17 = (%List.room_for p/2)
+    let empty/21:imm = (%iter.empty p/2)
+    if empty/21:
+      jump L1(out/17)
+    else:
+      let first/22:int = (%iter.first p/2)
+      let last/23:int = (%iter.last p/2)
+      jump L2(first/22 out/17)
+      join L2(i/18:int out/19):
+        let x/24 = (%iter.at p/2 i/18)
+        let lit/5 = "!"
+        let p/6 = (%String.concat x/24 lit/5)
+        dec lit/5
+        let out/25 = (%List.appended(_:) out/19 p/6)
+        jump L3(out/25)
+        join L3(out/20):
+          let at_end/26:imm = (%== i/18 last/23)
+          if at_end/26:
+            jump L1(out/20)
+          else:
+            let succ/27:int = (%iter.succ i/18)
+            jump L2(succ/27 out/20)
+    join L1(p/8):
+      let left/28 = (%trace.leave depth/16)
+      dec left/28
+      let p/9:int = (%List.length() p/2)
+      dec p/2
+      let p/10 = (%Int.show p/9)
+      let lit/11 = " "
+      let lit/12:int = 0
+      let p/13 = (%List.index (borrowed) p/8 lit/12)
+      let p/14 = (%String.concat p/10 lit/11 p/13)
+      dec p/8
+      dec lit/11
+      let p/15 = (%script.print(_:) p/14)
+      dec p/14
+      return p/15
 
 A value read out of a list or a record without counting it is still there when it is used,
 even when the container is read out of another one, is updated, or is let go (Borrow).

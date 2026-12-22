@@ -3335,3 +3335,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** Adding up those four million takes a sixth of the time, probing an open
   addressing table a quarter, and sorting a little over half. As with `Float`s, an element handed to a
   closure or to generic code now takes a new block.
+
+## D0132 · A list's method given a block is a loop
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `xs.map { x -> x + 1 }` called the block through a closure for each element,
+  which takes and gives Mori values. A `for` loop did the same work with plain numbers, so
+  the way Mori asks you to write it was the slow one, and D0126 and D0131 widened the gap: an
+  element of a raw list took a new block for every call.
+- **Decision:**
+  - A pass before the others (Walk) writes the loop that `map`, `filter`, `filter_map`,
+    `fold`, `count`, `find`, `all` and `any` stand for, on a list or a range, when their
+    block is written in place. The block's code moves into the function around it.
+  - A block goes only where it is used once, so no code is copied. One held in a variable and
+    used twice, or passed on, is still a closure. A function given by name is called
+    directly.
+  - The program cannot tell. Elements are taken in the same order, `xs.map { .. }.filter
+    { .. }` still finishes the first list before it starts the second, each call of a block
+    counts its reduction, and a crash's trace has the same lines.
+- **Consequences:** A `filter`, `map` and `fold` over half a million `UInt64`s takes a ninth
+  of the time, and twice what Rust's lazy iterators take. `sorted_by`, `group_by` and what the
+  prelude writes in Mori, such as `Option.map`, still call a closure.

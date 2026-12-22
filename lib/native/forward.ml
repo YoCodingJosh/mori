@@ -14,21 +14,6 @@ type known = {
 
 let rename known (v : Nir.var) = Option.value ~default:v (Ints.find_opt v.id known.same)
 
-(* [e] with its variables renamed. *)
-let expr known (e : Nir.expr) : Nir.expr =
-  let v = rename known in
-  let vs = List.map v in
-  match e with
-  | Lit _ | Fn_value _ | Global _ | Captured _ -> e
-  | Make m -> Make { m with args = vs m.args }
-  | Proj p -> Proj { p with target = v p.target }
-  | Update u -> Update { u with target = v u.target; value = v u.value }
-  | Call c -> Call { c with args = vs c.args }
-  | Apply a -> Apply { a with closure = v a.closure; args = vs a.args }
-  | Closure c -> Closure { c with captured = vs c.captured }
-  | Prim p -> Prim { p with args = vs p.args }
-  | Vacate _ | Reset _ | Reuse _ -> Mori_diag.Ice.fail "Forward.expr: reuse comes after this pass"
-
 (* The variable that [e] reads out of something in [known]. *)
 let field known (e : Nir.expr) =
   match e with
@@ -50,7 +35,7 @@ let program (p : Nir.program) =
     let v = rename known in
     match b with
     | Let (x, e, rest) -> (
-        let e = expr known e in
+        let e = Nir.rename_expr v e in
         match field known e with
         | Some y ->
             note x y;

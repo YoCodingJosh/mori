@@ -1,12 +1,12 @@
-(* `mori build`'s compiler: a Core program to C, through Nir (Lower), fields read back from what
-   was just made (Forward), how each variable holds
+(* `mori build`'s compiler: a Core program to C, through Nir (Lower), blocks given to a list's
+   methods made loops (Walk), fields read back from what was just made (Forward), how each variable holds
    its value (Rep), small rewrites (Simplify), the parameters each function only borrows
    (Params), reference counting (Rc), elements changed in place (Vacate), borrowed reads (Borrow), memory reuse (Reuse) and C
-   (Emit). The C links against the runtime in runtime/ (D0093 to D0096, D0128). *)
+   (Emit). The C links against the runtime in runtime/ (D0093 to D0096, D0128, D0132). *)
 
 let counted nir =
-  Forward.program nir |> Rep.program |> Simplify.program |> Params.program |> Rc.program
-  |> Vacate.program |> Borrow.program |> Reuse.program
+  Walk.program nir |> Forward.program |> Rep.program |> Simplify.program |> Params.program
+  |> Rc.program |> Vacate.program |> Borrow.program |> Reuse.program
 
 (** The C for [program], whose source is [file], or why it cannot be compiled yet (E0108).
     [position] writes a span as a crash shows it, [file.mori:3:5], and [written] says whether a span

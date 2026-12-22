@@ -269,15 +269,29 @@ static mv range_new(mv a, mv b, bool inclusive) {
 mv mori_p_range_exclusive(mv a, mv b) { return range_new(a, b, false); }
 mv mori_p_range_inclusive(mv a, mv b) { return range_new(a, b, true); }
 
-/* A full-width range has 2^64 elements. Check its distance before adding one. */
-static mv range_list(mv r, mv f, const char *site) {
-  int64_t first, last;
-  if (!mori_range_ends(r, &first, &last)) return mori_list_alloc(0);
-  uint64_t distance = (uint64_t)last - (uint64_t)first;
-  if (distance >= UINT32_MAX) mori_crash(site, "out of memory");
-  uint32_t count = (uint32_t)distance + 1;
+/* An empty list with room for each element of the list or range `c`. A full-width range has
+   2^64 of them, so its distance is checked before adding one. */
+mv mori_list_room_for(mv c, const char *site) {
+  uint32_t count;
+  if (MORI_BLOCK(c)->kind == MK_RANGE) {
+    int64_t first, last;
+    if (!mori_range_ends(c, &first, &last)) return mori_list_alloc(0);
+    uint64_t distance = (uint64_t)last - (uint64_t)first;
+    if (distance >= UINT32_MAX) mori_crash(site, "out of memory");
+    count = (uint32_t)distance + 1;
+  } else {
+    count = mori_length(c);
+  }
   mv out = mori_list_alloc(count);
   MORI_BLOCK(out)->n = 0;
+  return out;
+}
+
+static mv range_list(mv r, mv f, const char *site) {
+  int64_t first, last;
+  mv out = mori_list_room_for(r, site);
+  if (!mori_range_ends(r, &first, &last)) return out;
+  uint32_t count = MORI_BLOCK(out)->cap;
   mv flat = 1;
   for (uint32_t i = 0; i < count; i++) {
     mv x = mori_int(first + i);

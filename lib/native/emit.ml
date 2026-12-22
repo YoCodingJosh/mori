@@ -650,6 +650,9 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "List.appended(_:)", [ xs; v ] when Option.is_some (sized_rep ctx v) ->
       let s = Option.get (sized_rep ctx v) in
       Some (Owned (sprintf "mori_list_appended_sized(%s, %s, %s)" (which s) (var xs) (var v)))
+  | "trace.enter", [] -> Some (i64 (sprintf "mori_enter(calls, %s)" (site ())))
+  | "trace.leave", [ depth ] ->
+      Some (Owned (sprintf "(mori_leave(calls, (unsigned)%s), MORI_UNIT)" (as_int ctx depth)))
   | "List.length()", [ xs ] -> Some (i64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
   | ("Int.show" | "Int.debug"), [ n ] when is_int ctx n ->
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
@@ -951,6 +954,7 @@ let traced_site (e : Nir.expr) =
 (* Whether [b] keeps any call's site, and so needs the function's [calls]. *)
 let rec traces (b : Nir.body) =
   match b with
+  | Let (_, Prim { prim = { name = "trace.enter"; _ }; _ }, _) -> true
   | Let (_, e, rest) -> Option.is_some (traced_site e) || traces rest
   | Join { handler; body; params = _; label = _ } -> traces handler || traces body
   | If { then_; else_; cond = _ } -> traces then_ || traces else_

@@ -104,6 +104,7 @@ let counts =
     "Match.start()";
     "List.count(_:)";
     "List[Int].sum()";
+    "trace.enter";
     "iter.succ";
     "iter.first";
     "iter.last";

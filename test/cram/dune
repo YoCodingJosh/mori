@@ -51,4 +51,5 @@
   (alias build-text)
   (alias build-threads)
   (alias build-time)
-  (alias build-trace)))
+  (alias build-trace)
+  (alias build-walks)))

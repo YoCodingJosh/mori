@@ -201,6 +201,21 @@ let expr_vars (e : expr) =
   | Closure { captured; _ } -> captured
   | Fn_value _ | Global _ | Captured _ -> []
 
+(** [e] with its variables renamed by [v], before anything counts references. *)
+let rename_expr v (e : expr) : expr =
+  let vs = List.map v in
+  match e with
+  | Lit _ | Fn_value _ | Global _ | Captured _ -> e
+  | Make m -> Make { m with args = vs m.args }
+  | Proj p -> Proj { p with target = v p.target }
+  | Update u -> Update { u with target = v u.target; value = v u.value }
+  | Call c -> Call { c with args = vs c.args }
+  | Apply a -> Apply { a with closure = v a.closure; args = vs a.args }
+  | Closure c -> Closure { c with captured = vs c.captured }
+  | Prim p -> Prim { p with args = vs p.args }
+  | Vacate _ | Reset _ | Reuse _ ->
+      Mori_diag.Ice.fail "Nir.rename_expr: reuse comes after the passes that rename"
+
 (** {1 Printing}
 
     For `mori dump native` and its golden tests. *)

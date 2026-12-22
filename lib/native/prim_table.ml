@@ -119,6 +119,13 @@ let integer_json =
 (* What Lower also makes of `List.append`, which gives `()` beside the list. *)
 let appended = prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_list_appended"
 
+(* What Walk makes of a list's method given a block: an empty list with room for an element for
+   each that a list or range has, and the method's call kept in a crash's trace while its loop
+   runs, whose depth [trace_enter] gives for [trace_leave] to go back to. *)
+let room_for = prim ~site:true "List.room_for" "mori_list_room_for"
+let trace_enter = prim ~site:true "trace.enter" "mori_enter"
+let trace_leave = prim "trace.leave" "mori_leave"
+
 let entries =
   shows @ integers @ sigils
   @ [
