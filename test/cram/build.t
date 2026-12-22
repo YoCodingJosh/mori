@@ -921,13 +921,16 @@ several places, and a list or record kept from before the change.
   [P { x: 0.5, n: 0, tags: ["a", "b"] }, P { x: 1.5, n: 1, tags: ["a", "b"] }, P { x: 2.5, n: 2, tags: ["a", "b"] }, P { x: 3.5, n: 3, tags: ["a", "b"] }]
 
 A block built right before it is stored in a list takes the memory of the element it replaces
-(D0134), when nothing else holds the list or that element.
+(D0134), when nothing else holds the list or that element. One of up to four fields is not
+built at all: its fields are written over that element's (D0136), here by a `_set`.
 
   $ cat > elements.mori <<'MORI'
   > const width: Int = 10
   > const scale: Float = 0.5
   > 
   > type Item = { id: Int, name: String, weight: Float } derive(Show)
+  > 
+  > type Row = { a: Int, b: String, c: Float, d: Int, e: Int } derive(Show)
   > 
   > type Shape =
   >   | Dot
@@ -1005,12 +1008,22 @@ A block built right before it is stored in a list takes the memory of the elemen
   >   send board.put(second)
   >   out.print("#{board.bump(2)} #{board.bump(2)} #{second[2]}")
   > 
+  >   // More fields than are held outside a block (D0135).
+  >   var rows = (0..<3).map { i -> Row { a: i, b: "r#{i}", c: 1.0, d: i, e: i } }
+  >   let row = rows[1]
+  >   for i in 0..<3 {
+  >     rows[i] = Row { a: rows[i].e, b: "#{rows[i].b}#{row.b}", c: 2.0, d: i * i, e: rows[i].a }
+  >   }
+  >   out.print("#{rows} #{row}")
+  > 
   >   mine[9] = Item { id: 0, name: "none", weight: 0.0 }
   >   Ok(())
   > }
   > MORI
   $ mori dump native elements.mori | grep -c take_room
-  5
+  1
+  $ mori build --emit-c elements.mori | grep -cE '= loose[0-9]+_set\('
+  9
   $ mori run elements.mori > run.txt 2>&1
   [101]
   $ mori build --check-leaks elements.mori
@@ -1024,5 +1037,6 @@ A block built right before it is stored in a list takes the memory of the elemen
   [("b", 3), ("b", 2)]
   [[Item { id: 0, name: "1", weight: 0.5 }, Item { id: 1, name: "1", weight: 0.5 }], [Item { id: 10, name: "1", weight: 0.5 }, Item { id: 11, name: "1", weight: 0.5 }]]
   Item { id: 24, name: "n2!2", weight: 1.0 } Item { id: 48, name: "n2!22", weight: 1.0 } Item { id: 12, name: "n2!", weight: 1.0 }
+  [Row { a: 0, b: "r0r1", c: 2.0, d: 0, e: 0 }, Row { a: 1, b: "r1r1", c: 2.0, d: 1, e: 1 }, Row { a: 2, b: "r2r1", c: 2.0, d: 4, e: 2 }] Row { a: 1, b: "r1", c: 1.0, d: 1, e: 1 }
   crash: index 9 is out of bounds for a list of length 4
-    at elements.mori:82:3 in main(_:)
+    at elements.mori:92:3 in main(_:)

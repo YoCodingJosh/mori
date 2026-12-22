@@ -1078,6 +1078,28 @@ static inline mv mori_list_set_i(mv xs, int64_t k, mv x, const char *site) {
   return mori_list_set_slow(xs, mori_small(k), x, site);
 }
 
+/* Whether [v] is a block of this [kind] and [tag] that is the caller's alone: one comparison, as a
+   block's header starts with all three. */
+static inline bool mori_own_form(mv v, uint8_t kind, uint16_t tag) {
+  const mori_block own = {.rc = 1, .kind = kind, .tag = tag};
+  uint64_t start;
+  _Static_assert(offsetof(mori_block, n) == sizeof start, "a header starts with what is compared");
+  memcpy(&start, &own, sizeof start);
+  return mori_is_ptr(v) && __atomic_load_n((const uint64_t *)(uintptr_t)v, __ATOMIC_RELAXED) == start;
+}
+/* The record at [k] in [xs], where another like it may be written over it field by field, or 0
+   when anything else holds the list or the record (D0136). */
+static inline mv mori_list_own_element(mv xs, int64_t k, uint8_t kind, uint16_t tag) {
+  mv old = MORI_FIELDS(xs)[k];
+  return MORI_LIKELY(mori_unique(xs) && mori_own_form(old, kind, tag)) ? old : 0;
+}
+/* Field [i] of a block the caller may change, set to [x], which it consumes. */
+static inline void mori_replace_field(mv block, uint32_t i, mv x) {
+  mv old = MORI_FIELDS(block)[i];
+  MORI_FIELDS(block)[i] = x;
+  mori_drop(old);
+}
+
 /* `xs[k] = d` with a double. Consumes `xs`. */
 static inline mv mori_list_set_float(mv xs, int64_t k, double d, const char *site) {
   mori_list_check(xs, k, site);

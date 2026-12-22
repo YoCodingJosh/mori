@@ -3421,3 +3421,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   function that returns a pair of numbers a tenth, and arithmetic on records of three `Float`s a
   seventh. A struct of two words comes back in registers and a larger one in the caller's
   frame. One caller that has a block is enough to make a function take blocks from all.
+
+## D0136 · A small value stored in a list is written over the one there
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `ps[i] = P { x, y, vx, vy }` built its record in the memory of the one it replaced
+  (D0134). To do so it first emptied that record, put `()` in its place in the list, filled in
+  a new header and then stored it back, which was half the time of a loop that moves particles.
+- **Decision:**
+  - A record, a tuple or a constructor's value held as its fields (D0135) stays so when it is
+    stored with `xs[i] = value`. Where the element there has the same constructor, and nothing
+    else holds it or the list, its fields are written over that element's one by one.
+  - Anywhere else a block is made for it as before, in the memory of the element if that is
+    the list's alone.
+  - A loop that stores such values gets no fast copy (D0097), which it would leave at the
+    first one.
+- **Consequences:** A loop that moves 4,096 particles takes a little over half the time. The
+  list still holds a reference to each record: keeping records side by side in the list itself
+  is another change, to every list built-in.

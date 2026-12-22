@@ -252,6 +252,8 @@ let param ctx (p : Nir.var) =
   | Some g -> g
   | None -> in_block ctx p (Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id))
 
+let one_form = function Parts [ (_, _ :: _) ] -> true | Parts _ | Unknown | Known _ -> false
+
 (* One pass over [f]: every variable's guess, given the current guesses for join points and
    results, and whether a jump made a join point's guess grow, or something needed a block of
    what was held as fields, when [learn] lets it. *)
@@ -263,6 +265,7 @@ let pass ctx ~learn (f : Nir.fn) =
   Option.iter (fun s -> set s (Known Nir.Boxed)) f.self;
   let params = Hashtbl.create 8 in
   let called = Hashtbl.create 8 in
+  let bound = Hashtbl.create 64 in
   let grew = ref false in
   let returned = ref Unknown in
   (* [v] is used where only a block will do. *)
@@ -319,9 +322,15 @@ let pass ctx ~learn (f : Nir.fn) =
         | Call { fn; args; site = _ } ->
             Hashtbl.replace called x.id ();
             give fn args
+        | Prim { prim = { name = "List.set"; _ }; args = [ xs; i; v ]; site = _ }
+          when Hashtbl.mem bound v.id && one_form (guess v) ->
+            (* Its fields can be written over those of the element there. *)
+            List.iter need [ xs; i ];
+            apart v
         | Lit _ | Make _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _ ->
             List.iter need (Nir.expr_vars e)
         | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rep.pass: reuse comes after this pass");
+        Hashtbl.replace bound x.id ();
         visit tags rest
     | Join { label; params = ps; handler; body } ->
         Hashtbl.replace params label ps;

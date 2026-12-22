@@ -442,6 +442,13 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
         | Some r -> Raw r
         | None -> Values
       in
+      (* A value held as its fields leaves its list holding a block, so the fast copy would end
+         at the first such write. *)
+      let stores_block a =
+        match prim_of (Hashtbl.find defs a.x.id) with
+        | Some ("List.set", [ _; _; v ]) -> Nir.held_as_fields reps v
+        | Some _ | None -> false
+      in
       let classes = List.sort_uniq compare (List.map (fun a -> class_of a.list) all) in
       let usable =
         List.filter_map
@@ -450,7 +457,7 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
             let writes = List.exists (fun a -> a.name = "List.set") mine in
             match root c with
             | Some (r, is_param)
-              when List.for_all (fun a -> Option.is_some a.at) mine
+              when List.for_all (fun a -> Option.is_some a.at && not (stores_block a)) mine
                    && (not (Hashtbl.mem escaping c))
                    && ((not writes) || (is_param && not (Hashtbl.mem shared c))) ->
                 Some ((r, elements c), writes, mine)

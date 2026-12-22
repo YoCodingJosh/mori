@@ -676,6 +676,10 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
         (Owned
            (sprintf "mori_list_set_sized(%s, %s, %s, %s, %s)" (which s) (var xs) (as_int ctx i)
               (var v) (site ())))
+  | "List.set", [ xs; i; v ] when Option.is_some (forms ctx v) ->
+      let forms = Option.get (forms ctx v) in
+      Some
+        (Owned (Loose.set ctx.loose forms ~xs:(var xs) ~k:(as_int ctx i) ~site:(site ()) (var v)))
   | "List.set", [ xs; i; v ] when is_int ctx i ->
       Some
         (Owned (sprintf "mori_list_set_i(%s, %s, %s, %s)" (var xs) (var i) (boxed ctx v) (site ())))

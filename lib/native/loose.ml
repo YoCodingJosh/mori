@@ -135,6 +135,17 @@ let kind_and_tag : Nir.shape -> string * int = function
 
 let doubles : Nir.shape -> int list = function Record ds -> ds | Con _ | Tuple -> []
 
+(* What field [i] of the struct [v] is as a block of this form keeps it: a double's bits, or a Mori
+   value. *)
+let kept forms (f : Nir.form) v i r =
+  let s = field forms f v i in
+  if List.mem i (doubles f.shape) then sprintf "mori_double_bits(%s)" s else value r s
+
+(* The fields of the new block [b], from the struct [v]. *)
+let filled forms (f : Nir.form) v =
+  String.concat ""
+    (List.mapi (fun i r -> sprintf " MORI_FIELDS(b)[%d] = %s;" i (kept forms f v i r)) f.held)
+
 (** The struct [v], given up, as a block. *)
 let block t forms v =
   let name = ctype t forms in
@@ -143,13 +154,8 @@ let block t forms v =
     match f.held with
     | [] -> sprintf "return mori_nullary(%d);" tag
     | held ->
-        let set i r =
-          let s = field forms f "v" i in
-          sprintf " MORI_FIELDS(b)[%d] = %s;" i
-            (if List.mem i (doubles f.shape) then sprintf "mori_double_bits(%s)" s else value r s)
-        in
         sprintf "{ mv b = mori_make(%s, %d, %d);%s return b; }" kind tag (List.length held)
-          (String.concat "" (List.mapi set held))
+          (filled forms f "v")
   in
   let f = name ^ "_block" in
   sprintf "%s(%s)"
@@ -174,6 +180,35 @@ let of_block t forms b =
   sprintf "%s(%s)"
     (func t f ~signature:(sprintf "%s %s(mv b)" name f) ~forms ~switch:"MORI_BLOCK(b)->tag" each)
     b
+
+(** The list [xs] with the struct [v], which has one form, at [k]: written over the fields of the
+    block there, when nothing else holds the list or that block, so no block is made (D0136). Where
+    another constructor stands there, its memory is taken if it fits (D0134). Consumes both. *)
+let set t forms ~xs ~k ~site v =
+  let name = ctype t forms in
+  let each (f : Nir.form) =
+    let kind, tag = kind_and_tag f.shape in
+    let write i r =
+      let s = kept forms f "v" i r in
+      if List.mem i (doubles f.shape) then sprintf "    MORI_FIELDS(b)[%d] = %s;\n" i s
+      else sprintf "    mori_replace_field(b, %d, %s);\n" i s
+    in
+    sprintf
+      "mori_list_check(xs, k, site);\n\
+      \  mv b = mori_list_own_element(xs, k, %s, %d);\n\
+      \  if (b != 0) {\n\
+       %s    return xs;\n\
+      \  }\n\
+      \  b = mori_reuse(mori_list_take_room(xs, k), %s, %d, %d);\n\
+      \ %s\n\
+      \  return mori_list_set_i(xs, k, b, site);"
+      kind tag
+      (String.concat "" (List.mapi write f.held))
+      kind tag (List.length f.held) (filled forms f "v")
+  in
+  let f = name ^ "_set" in
+  let signature = sprintf "mv %s(mv xs, int64_t k, %s v, const char *site)" f name in
+  sprintf "%s(%s, %s, %s, %s)" (func t f ~signature ~forms ~switch:"v.tag" each) xs k v site
 
 (** The struct [v], for [from], as one for [forms], which have them all and may hold a field as a
     Mori value that [from] holds plain. *)
