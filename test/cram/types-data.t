@@ -186,3 +186,72 @@ is, so the function must return the same kind, with the same error type.
     = help: remove the `??` and its default
   
   [1]
+
+`+` joins neither strings nor lists (D0045). A sum of several is one error, whose fix rewrites
+all of it as Mori writes it.
+
+  $ cat > joins.mori <<'MORI'
+  > fn joins(name: String, ages: List[Int]) -> String {
+  >   let greeting = "Hello, " + name + "!"
+  >   let counted = ages.length() + " of " + (name + "s")
+  >   let more = ages + [1, 2] + ages
+  >   var text = ""
+  >   text += name + ": " + ages[0]
+  >   var kept = [1]
+  >   kept += more
+  >   let total = ages[0] + 1 + ages[1]
+  >   let shown = """
+  >     #{name}
+  >     """ + name
+  >   text
+  > }
+  > MORI
+  $ mori check joins.mori
+  error[E0075]: `+` adds numbers and does not join strings
+   --> joins.mori:2:35
+    |
+  2 |   let greeting = "Hello, " + name + "!"
+    |                                   ^ `+` calls `Add` (D0045)
+    = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
+    = help: write `"Hello, #{name}!"`
+  
+  error[E0075]: `+` adds numbers and does not join strings
+   --> joins.mori:3:40
+    |
+  3 |   let counted = ages.length() + " of " + (name + "s")
+    |                                        ^ `+` calls `Add` (D0045)
+    = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
+    = help: write `"#{ages.length()} of #{name}s"`
+  
+  error[E0075]: `+` adds numbers and does not join lists
+   --> joins.mori:4:28
+    |
+  4 |   let more = ages + [1, 2] + ages
+    |                            ^ `+` calls `Add` (D0045)
+    = note: lists are joined by flattening a list of them: `[a, b].flatten()`
+    = help: write `[ages, [1, 2], ages].flatten()`
+  
+  error[E0075]: `+` adds numbers and does not join strings
+   --> joins.mori:6:3
+    |
+  6 |   text += name + ": " + ages[0]
+    |   ^^^^ `+` calls `Add` (D0045)
+    = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
+    = help: write `text = "#{text}#{name}: #{ages[0]}"`
+  
+  error[E0075]: `+` adds numbers and does not join lists
+   --> joins.mori:8:3
+    |
+  8 |   kept += more
+    |   ^^^^ `+` calls `Add` (D0045)
+    = note: lists are joined by flattening a list of them: `[a, b].flatten()`
+    = help: write `kept = [kept, more].flatten()`
+  
+  error[E0075]: `+` adds numbers and does not join strings
+    --> joins.mori:12:9
+     |
+  12 |     """ + name
+     |         ^ `+` calls `Add` (D0045)
+     = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
+  
+  [1]

@@ -148,6 +148,11 @@ let power (ctx : Ctx.t) (left : expr) (right : right) =
 let right_of ctx (e : expr) =
   { check = (fun t -> Ctx.check ctx e t); infer = (fun () -> Ctx.infer ctx e); span = e.span }
 
+let is_number ctx t =
+  match Ty.repr t with
+  | Con (d, []) -> Known.is_number (Ctx.known ctx) d
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
 (* `a == b` needs `Eq` of their type, and `a < b` needs `Ord`. *)
 let compare ctx ~span op left right =
   let k = Ctx.known ctx in
@@ -169,11 +174,59 @@ let compare ctx ~span op left right =
     ~because:(Printf.sprintf "`%s` compares with `%s` (D0045)" symbol protocol.name);
   Ctx.bool ctx
 
+(* What a sum is: of a type, or strings or lists put together. That is an error, reported once
+   its operands are all known (Joins), however many `+`s join them. *)
+type sum = Of of Ty.t | Joined of { left : Ty.t; operands : expr list }
+
+(* The operands of [e], when it is a sum, in parentheses or not. *)
+let rec addends (e : expr) =
+  match e.expr with
+  | E_binary { op = Add; op_span; left; right } -> Some (op_span, left, right)
+  | E_paren inner -> addends inner
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_tuple _
+  | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
+  | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
+  | E_binary _ | E_error ->
+      None
+
+let rec sum (ctx : Ctx.t) ~span (left : expr) (right : expr) =
+  match side ctx left with
+  | Joined j -> Joined { j with operands = j.operands @ operands ctx right }
+  | Of t when Joins.joinable ctx t || (Joins.is_text right && is_number ctx t) ->
+      Joined { left = t; operands = left :: operands ctx right }
+  | Of t -> Of (arithmetic ctx Add ~span ~left:t (right_of ctx right))
+
+(* The left side of a `+`, which may be a sum too. *)
+and side (ctx : Ctx.t) (e : expr) =
+  match addends e with
+  | None -> Of (Ctx.infer ctx e)
+  | Some (span, left, right) ->
+      let s = sum ctx ~span left right in
+      Env.record ctx.env e.span e.id (match s with Of t -> t | Joined _ -> Error);
+      s
+
+(* What [e] adds to strings or lists that are joined: each of its operands, if it joins some. *)
+and operands ctx (e : expr) = match side ctx e with Joined j -> j.operands | Of _ -> [ e ]
+
+(* `a + b`, and every sum that is a side of it. *)
+let add ctx ~span (left : expr) (right : expr) =
+  match sum ctx ~span left right with
+  | Of t -> t
+  | Joined { left = t; operands } ->
+      let whole = { left.span with stop = right.span.stop } in
+      Joins.report ctx ~span ~whole ~left:t operands;
+      if List.exists Joins.is_text operands then Ctx.string ctx else t
+
+(** `place += value`, whose place is a string or a list, of type [left]. *)
+let join_onto ctx (place : expr) ~left (value : expr) =
+  let whole = { place.span with stop = value.span.stop } in
+  Joins.report ctx ~span:place.span ~whole ~left ~into:place.span (place :: operands ctx value)
+
 let binary ctx ~span op left right =
   let k = Ctx.known ctx in
   match op with
-  | Add | Sub | Mul | Div | Rem ->
-      arithmetic ctx op ~span ~left:(Ctx.infer ctx left) (right_of ctx right)
+  | Add -> add ctx ~span left right
+  | Sub | Mul | Div | Rem -> arithmetic ctx op ~span ~left:(Ctx.infer ctx left) (right_of ctx right)
   | Pow -> power ctx left (right_of ctx right)
   | Eq | Not_eq | Lt | Le | Gt | Ge -> compare ctx ~span op left right
   | Matches ->

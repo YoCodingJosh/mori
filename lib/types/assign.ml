@@ -21,6 +21,7 @@ let check (ctx : Ctx.t) (place : expr) (op : assign_op) (value : expr)
   in
   match op with
   | Assign -> check ctx value t
+  | Add_assign when Joins.joinable ctx t -> Ops.join_onto ctx place ~left:t value
   | Add_assign -> arithmetic Add
   | Sub_assign -> arithmetic Sub
   | Mul_assign -> arithmetic Mul
