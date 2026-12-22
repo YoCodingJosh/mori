@@ -18,4 +18,43 @@ let with_temp_dir f =
       Sys.rmdir dir)
     (fun () -> f dir)
 
+(* How many compilers run at once: each takes a core and tens of megabytes, and several builds
+   may run beside each other, as the tests' do. *)
+let max_jobs = 8
+
+(** Runs each of [commands], shell command lines, several at once, and gives their exit statuses in
+    order. *)
+let run_all commands =
+  let commands = Array.of_list commands in
+  let statuses = Array.make (Array.length commands) 0 in
+  let running = Hashtbl.create max_jobs in
+  let start i =
+    let pid =
+      Unix.create_process "/bin/sh"
+        [| "sh"; "-c"; commands.(i) |]
+        Unix.stdin Unix.stdout Unix.stderr
+    in
+    Hashtbl.replace running pid i
+  in
+  let rec wait_one () =
+    match Unix.wait () with
+    | exception Unix.Unix_error (EINTR, _, _) -> wait_one ()
+    | pid, status -> (
+        match Hashtbl.find_opt running pid with
+        | None -> wait_one ()
+        | Some i ->
+            Hashtbl.remove running pid;
+            statuses.(i) <- (match status with WEXITED n -> n | WSIGNALED _ | WSTOPPED _ -> 255))
+  in
+  let jobs = max 1 (min max_jobs (Domain.recommended_domain_count ())) in
+  Array.iteri
+    (fun i _ ->
+      if Hashtbl.length running >= jobs then wait_one ();
+      start i)
+    commands;
+  while Hashtbl.length running > 0 do
+    wait_one ()
+  done;
+  Array.to_list statuses
+
 let write path text = Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)

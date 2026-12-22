@@ -33,14 +33,14 @@ let targets ~dir cc =
     let rec at i = i + n <= String.length target && (String.sub target i n = part || at (i + 1)) in
     at 0
 
-(* What a release build adds to the C compiler's flags (D0105): it drops the runtime code
-   the program never calls, and the symbol table, which only a debugger or a profiler reads.
-   A binary of 145 KiB becomes about 25, and runs as fast; crash traces need neither.
-   Apple's linker removes dead code its own way, and strips with its own tool, so there
-   only the first applies. *)
+(* What a release build adds to the C compiler's flags as it compiles, and as it links (D0105):
+   it drops the runtime code the program never calls, and the symbol table, which only a
+   debugger or a profiler reads. A binary of 145 KiB becomes about 25, and runs as fast; crash
+   traces need neither. Apple's linker removes dead code its own way, and strips with its own
+   tool, so there only the first applies. *)
 let release_flags has =
-  if has "darwin" || has "apple" then [ "-Wl,-dead_strip" ]
-  else [ "-ffunction-sections"; "-fdata-sections"; "-Wl,--gc-sections"; "-s" ]
+  if has "darwin" || has "apple" then ([], [ "-Wl,-dead_strip" ])
+  else ([ "-ffunction-sections"; "-fdata-sections" ], [ "-Wl,--gc-sections"; "-s" ])
 
 (* What a program with actors adds on x86-64 (D0107): the runtime switches stacks, which the
    processor's shadow stack would take for an attack, so the binary is not marked as keeping
@@ -48,42 +48,57 @@ let release_flags has =
 let stack_flags has = if has "x86_64" || has "amd64" then [ "-fcf-protection=branch" ] else []
 
 (* Runs the C compiler on the runtime and [program]'s C, making [output] and linking
-   [libraries]. The command's own messages go to standard error only when it fails. *)
+   [libraries]. Each file is compiled by a compiler of its own, several at once, since the
+   runtime's twenty files take ten times as long one after another. The compiler's own
+   messages go to standard error only when it fails. *)
 let compile_c ~options ~output ~libraries ~actors c =
   with_temp_dir (fun dir ->
-      List.iter (fun (name, text) -> write (Filename.concat dir name) text) Runtime_files.all;
-      write (Filename.concat dir "program.c") c;
+      let in_dir = Filename.concat dir in
+      List.iter (fun (name, text) -> write (in_dir name) text) Runtime_files.all;
+      write (in_dir "program.c") c;
       let sources =
-        List.filter_map
-          (fun (name, _) ->
-            if Filename.check_suffix name ".c" then Some (Filename.concat dir name) else None)
-          Runtime_files.all
-        @ [ Filename.concat dir "program.c" ]
+        "program.c"
+        :: List.filter
+             (fun name -> Filename.check_suffix name ".c")
+             (List.map fst Runtime_files.all)
       in
       let cc = cc () in
+      let has = if options.release || actors then targets ~dir cc else fun _ -> false in
+      let compiling, linking = if options.release then release_flags has else ([], []) in
       (* -O3 rather than -O2 (D0095): with overflow checked, gcc gets recursion like
          fibonacci's fast only by inlining it into itself. *)
-      let has = if options.release || actors then targets ~dir cc else fun _ -> false in
-      let flags =
-        [ "-std=gnu11"; "-O3"; "-pthread"; "-I"; dir ]
-        @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
-        @ (if options.release then release_flags has else [])
-        @ (if actors then stack_flags has else [])
-        @ env_words "CFLAGS" []
+      let flags = [ "-std=gnu11"; "-O3"; "-pthread" ] @ if actors then stack_flags has else [] in
+      let cflags = env_words "CFLAGS" [] in
+      let command ~log args =
+        Filename.quote_command (List.hd cc) ~stderr:(in_dir log) (List.tl cc @ flags @ args)
       in
-      let errors = Filename.concat dir "cc.log" in
-      let command =
-        Filename.quote_command (List.hd cc) ~stderr:errors
-          (List.tl cc @ flags @ sources @ [ "-o"; output ]
+      let log name = name ^ ".log" and obj name = in_dir (name ^ ".o") in
+      let compile name =
+        command ~log:(log name)
+          ([ "-I"; dir ]
+          @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
+          @ compiling @ cflags
+          @ [ "-c"; in_dir name; "-o"; obj name ])
+      in
+      let link =
+        command ~log:"link.log"
+          (linking @ cflags @ List.map obj sources @ [ "-o"; output ]
           @ List.map (fun l -> "-l" ^ l) libraries
           @ [ "-lm" ])
       in
-      match Sys.command command with
-      | 0 -> 0
-      | status ->
-          prerr_string (In_channel.with_open_bin errors In_channel.input_all);
-          Printf.eprintf "mori build: `%s` failed with status %d\n%!" (String.concat " " cc) status;
-          1)
+      let failed log status =
+        prerr_string (In_channel.with_open_bin (in_dir log) In_channel.input_all);
+        Printf.eprintf "mori build: `%s` failed with status %d\n%!" (String.concat " " cc) status;
+        1
+      in
+      (* The first failure is enough: a compiler that fails on one file often does on all. *)
+      match
+        List.find_opt
+          (fun (_, status) -> status <> 0)
+          (List.combine sources (run_all (List.map compile sources)))
+      with
+      | Some (name, status) -> failed (log name) status
+      | None -> ( match Sys.command link with 0 -> 0 | status -> failed "link.log" status))
 
 (* The files of the standard library, and the derive copies made from them: code the program
    did not write, so E0108 points at where the program reached it instead (D0094). *)
