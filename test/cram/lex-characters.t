@@ -1,5 +1,5 @@
 Characters that start no token are errors with their own code, and lexing carries on
-after them. A `;` comes with a fix that removes it.
+after them. A `;` at the end of a line comes with a fix that removes it.
 
   $ cat > chars.mori <<'MORI'
   > let total = price $ 2;
@@ -36,6 +36,62 @@ after them. A `;` comes with a fix that removes it.
   2 | let café = 1
     |        ^
     = note: identifiers and operators are ASCII
+  
+  [1]
+
+Between two statements on a line, a `;` is where a newline goes. It ends the statement, so what
+follows it is no error of its own.
+
+  $ cat > semicolons.mori <<'MORI'
+  > let x = 1; var y = 2;
+  > if x < y { y = 3; print("less"); }
+  > print("#{x; y}")
+  > MORI
+  $ mori check semicolons.mori
+  error[E0001]: unexpected character `;`
+   --> semicolons.mori:1:10
+    |
+  1 | let x = 1; var y = 2;
+    |          ^
+    = note: a newline ends a statement in Mori, so no `;` is needed
+    = help: put the next statement on its own line
+  
+  error[E0001]: unexpected character `;`
+   --> semicolons.mori:1:21
+    |
+  1 | let x = 1; var y = 2;
+    |                     ^
+    = note: a newline ends a statement in Mori, so no `;` is needed
+    = help: remove the `;`
+  
+  error[E0001]: unexpected character `;`
+   --> semicolons.mori:2:17
+    |
+  2 | if x < y { y = 3; print("less"); }
+    |                 ^
+    = note: a newline ends a statement in Mori, so no `;` is needed
+    = help: put the next statement on its own line
+  
+  error[E0001]: unexpected character `;`
+   --> semicolons.mori:2:32
+    |
+  2 | if x < y { y = 3; print("less"); }
+    |                                ^
+    = note: a newline ends a statement in Mori, so no `;` is needed
+    = help: remove the `;`
+  
+  error[E0001]: unexpected character `;`
+   --> semicolons.mori:3:11
+    |
+  3 | print("#{x; y}")
+    |           ^
+    = note: a newline ends a statement in Mori, so no `;` is needed
+  
+  error[E0017]: expected `}` to end the interpolation, found `y`
+   --> semicolons.mori:3:13
+    |
+  3 | print("#{x; y}")
+    |             ^
   
   [1]
 

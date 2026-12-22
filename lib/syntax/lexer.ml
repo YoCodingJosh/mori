@@ -45,9 +45,40 @@ let identifier text start =
   in
   (kind, stop)
 
+(* What to write for the `;` at [pos]: nothing where its line or block ends, and otherwise the
+   newline that ends a statement, which starts the next one as far in as this line. With
+   [one_line], inside a double-quoted string's `#{...}`, a newline would end the string. *)
+let semicolon_fixes (ctx : Lex_ctx.t) ~one_line pos =
+  let text = ctx.text in
+  let length = String.length text in
+  let rec past_blanks i =
+    if i < length && Chars.is_blank text.[i] then past_blanks (i + 1) else i
+  in
+  let next = past_blanks (pos + 1) in
+  let ends =
+    next >= length
+    || List.mem text.[next] [ '\n'; '}'; ';' ]
+    || (text.[next] = '/' && Chars.at text (next + 1) = '/')
+  in
+  if ends then
+    [
+      Diagnostic.fix "remove the `;`"
+        [ Diagnostic.replace (Lex_ctx.span ctx ~start:pos ~stop:(pos + 1)) "" ];
+    ]
+  else if one_line then []
+  else
+    let line =
+      match String.rindex_from_opt text pos '\n' with Some newline -> newline + 1 | None -> 0
+    in
+    let indent = String.sub text line (past_blanks line - line) in
+    [
+      Diagnostic.fix "put the next statement on its own line"
+        [ Diagnostic.replace (Lex_ctx.span ctx ~start:pos ~stop:next) ("\n" ^ indent) ];
+    ]
+
 (* Reports the character at [pos], which no token can start, and returns where the
    next one may begin. *)
-let unexpected (ctx : Lex_ctx.t) pos =
+let unexpected (ctx : Lex_ctx.t) ~one_line pos =
   match Chars.utf8_at ctx.text pos with
   | Error n ->
       Lex_ctx.error ctx Codes.invalid_utf8 ~start:pos ~stop:(pos + n)
@@ -58,10 +89,7 @@ let unexpected (ctx : Lex_ctx.t) pos =
         match Uchar.to_int u with
         | 0x3B ->
             ( [ "a newline ends a statement in Mori, so no `;` is needed" ],
-              [
-                Diagnostic.fix "remove the `;`"
-                  [ Diagnostic.replace (Lex_ctx.span ctx ~start:pos ~stop:(pos + n)) "" ];
-              ] )
+              semicolon_fixes ctx ~one_line pos )
         | code when code >= 0x80 -> ([ "identifiers and operators are ASCII" ], [])
         | _ -> ([], [])
       in
@@ -234,7 +262,12 @@ let rec scan (ctx : Lex_ctx.t) ~regex (trivia : Lex_trivia.t) interpolations =
                 in
                 finish ~interpolations (Token.Punct p) stop
             | None when c = '&' || c = '^' -> finish (Token.Foreign c) (pos + 1)
-            | None -> rescan (unexpected ctx pos)))
+            | None ->
+                (* A `;` ends a statement as the newline that belongs there does, so what follows
+                   it is no error of its own. *)
+                let newline = trivia.newline || (c = ';' && not stop_at_newline) in
+                let stop = unexpected ctx ~one_line:stop_at_newline pos in
+                scan ctx ~regex { trivia with pos = stop; newline } interpolations))
 
 (** Lexes the token at [state]. [~regex] says whether the parser expects an operand there, so that
     `/` starts a regex rather than dividing. *)
