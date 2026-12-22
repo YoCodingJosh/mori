@@ -5,17 +5,18 @@ Mori already has fast checks, typed holes, supervised actors and reproducible sc
 Blood makes a larger system easier to explore from a terminal. The opportunity is to put
 Mori's compiler, simulator and tests behind one consistent set of tools for editors and agents.
 
-**Mori led on recursive Fibonacci, JSON string encoding, hex, typed JSON events
-and large ordered maps.** In the full suite, summing Fibonacci numbers below
-index 37 took 5.09 ms in Mori and 79.52 ms in Blood. Blood led on both serial
-and parallel Mandelbrot.
+**Mori had the lower median in 21 of 22 native workloads.** In the full suite
+the 800² Mandelbrot grid took 24.95 ms in Mori and 93.50 ms in Blood serially,
+or 6.33 ms and 15.78 ms on eight threads. Blood led on draining 10,000 map
+keys and on rerunning an unchanged test.
 
-These are [local measurements](m4-pro-fibonacci.json) of Mori after the recursion change and
+These are [local measurements](m4-pro-mandelbrot.json) of Mori after the loop and scheduler changes and
 [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) on one Mac.
 The [baseline](m4-pro.json) used Mori `f46bdc4`. The [map update](m4-pro-after.json)
 used the runtime in `aed9654`. Blood describes this release as
 [pre-alpha](https://github.com/anomalyco/blood/blob/v0.0.19/README.md).
-See [recursive Fibonacci](#recursive-fibonacci), [JSON string encoding](#json-string-encoding),
+See [Mandelbrot](#mandelbrot), [recursive Fibonacci](#recursive-fibonacci),
+[JSON string encoding](#json-string-encoding),
 [hex encoding](#hex-encoding),
 [typed JSON](#typed-json), [ordered maps](#ordered-maps) and
 [how to run the comparison](#reproduce).
@@ -43,10 +44,10 @@ a fresh constant in the last function before each run. No daemon was requested.
 
 | Task | Mori | Blood |
 |---|---:|---:|
-| `check --json`, one function | 6.69 | 16.46 |
-| `check --json`, 1,000 independent functions in one file | 16.64 | 59.89 |
-| Default `test`, one passing assertion after editing its callee | 9.25 | 191.29 |
-| Same test, no edit | 6.49 | 4.57 |
+| `check --json`, one function | 6.52 | 16.34 |
+| `check --json`, 1,000 independent functions in one file | 16.73 | 59.70 |
+| Default `test`, one passing assertion after editing its callee | 9.35 | 195.74 |
+| Same test, no edit | 6.47 | 4.56 |
 
 Mori interprets tests. Blood used native execution for the small test and reused the
 verdict on the unchanged run. The harness checks execution versus cache hits. Blood
@@ -82,23 +83,72 @@ by Blood's median using unrounded measurements. Each row measures a whole proces
 
 | Workload | Mori ms | Blood ms | Mori / Blood |
 |---|---:|---:|---:|
-| [Fibonacci](../fibonacci.mori), sum below 37 | 5.09 | 79.52 | 0.06× |
-| [Mandelbrot](../mandelbrot.mori), 800² serial | 104.90 | 93.98 | 1.12× |
-| [Same grid](../parallel.mori), 8 lanes, 1 thread | 104.95 | 93.76 | 1.12× |
-| Same grid, 8 lanes, 8 threads | 25.42 | 15.91 | 1.60× |
-| [Split](../bulk.mori) 64 KiB × 5,000, count fields | 41.32 | 44.89 | 0.92× |
-| Hex 64 KiB × 4,000, count output length | 9.66 | 13.11 | 0.74× |
-| Hex 32 B × 400,000, compare every digit | 4.53 | 6.66 | 0.68× |
-| Hex 64 KiB × 4,000, compare every digit | 20.71 | 23.71 | 0.87× |
-| JSON quote 64 KiB × 3,000, count output length | 12.70 | 30.03 | 0.42× |
-| JSON quote 32 B × 400,000, compare full output | 12.18 | 17.53 | 0.69× |
-| JSON quote 64 KiB ASCII × 3,000, compare full output | 16.99 | 34.76 | 0.49× |
-| JSON quote 64 KiB mixed × 3,000, compare full output | 33.23 | 78.23 | 0.42× |
-| [Read and aggregate](events.mori) 100,000 JSON lines | 10.44 | 12.71 | 0.82× |
-| Same rows, reversed keys | 12.27 | 15.71 | 0.78× |
+| [Fibonacci](../fibonacci.mori), sum below 37 | 5.06 | 82.54 | 0.06× |
+| [Mandelbrot](../mandelbrot.mori), 800² serial | 24.95 | 93.50 | 0.27× |
+| [Same grid](../parallel.mori), 8 lanes, 1 thread | 27.47 | 93.52 | 0.29× |
+| Same grid, 8 lanes, 8 threads | 6.33 | 15.78 | 0.40× |
+| [Split](../bulk.mori) 64 KiB × 5,000, count fields | 41.50 | 45.35 | 0.92× |
+| Hex 64 KiB × 4,000, count output length | 9.55 | 13.41 | 0.71× |
+| Hex 32 B × 400,000, compare every digit | 4.47 | 6.72 | 0.66× |
+| Hex 64 KiB × 4,000, compare every digit | 21.05 | 24.04 | 0.88× |
+| JSON quote 64 KiB × 3,000, count output length | 12.91 | 30.68 | 0.42× |
+| JSON quote 32 B × 400,000, compare full output | 12.27 | 17.82 | 0.69× |
+| JSON quote 64 KiB ASCII × 3,000, compare full output | 17.12 | 35.34 | 0.48× |
+| JSON quote 64 KiB mixed × 3,000, compare full output | 33.12 | 79.46 | 0.42× |
+| [Read and aggregate](events.mori) 100,000 JSON lines | 10.39 | 12.83 | 0.81× |
+| Same rows, reversed keys | 12.31 | 16.07 | 0.77× |
 
-Mori produced smaller on-disk binaries for all nine pairs, about 90–147 KiB versus
+Mori produced smaller on-disk binaries for all nine pairs, about 90–163 KiB versus
 165–360 KiB with the default release settings. File size says little about peak memory.
+
+### Mandelbrot
+
+The [Mori](../mandelbrot.mori) and [Blood](mandelbrot.blood) programs sum
+the first escape index for every point, up to 200 steps. The parallel versions
+assign every eighth row to the same [Mori actor](../parallel.mori) or
+[Blood worker](parallel.blood). The [C reference](../c/mandelbrot.c), built
+with `-ffp-contract=off`, gives 13,162,060, 52,651,229 and 118,655,270 steps
+for the three sizes. The 1201² grid leaves an uneven split across workers.
+
+The [focused comparison](m4-pro-mandelbrot.json) used `--mandelbrot --runs 15`
+with Mori at `ef30645` and again with the new compiler and runtime. The source
+programs stayed the same. Times are median milliseconds including startup.
+Blood's column is from the runs paired with the new Mori. Mori finished first
+in all 135 pairs after the change.
+
+| Grid | Mode | Mori before | Mori now | Blood | Mori speedup | Blood / Mori now |
+|---|---|---:|---:|---:|---:|---:|
+| 400² | Serial | 28.98 | 7.99 | 25.06 | 3.62× | 3.13× |
+| 400² | 8 lanes, 1 thread | 29.64 | 8.62 | 25.17 | 3.44× | 2.92× |
+| 400² | 8 lanes, 8 threads | 9.08 | 3.84 | 5.84 | 2.37× | 1.52× |
+| 800² | Serial | 105.67 | 24.77 | 93.08 | 4.27× | 3.76× |
+| 800² | 8 lanes, 1 thread | 108.22 | 27.21 | 93.34 | 3.98× | 3.43× |
+| 800² | 8 lanes, 8 threads | 26.01 | 6.30 | 15.89 | 4.13× | 2.52× |
+| 1201² | Serial | 232.63 | 53.98 | 207.11 | 4.31× | 3.84× |
+| 1201² | 8 lanes, 1 thread | 237.50 | 58.64 | 207.56 | 4.05× | 3.54× |
+| 1201² | 8 lanes, 8 threads | 53.99 | 10.15 | 32.35 | 5.32× | 3.19× |
+
+The [compiler](../../lib/native/float_search.ml) recognizes a loop that sums
+independent calls to a pure search with a literal limit from 1 through 256.
+Each search updates a small set of doubles and returns the first matching
+index or the limit. The [generated C](../../lib/native/emit.ml) evaluates
+eight searches together. Each point stops counting at its first hit. Products
+and sums still round separately. The checked integer additions run in order.
+Short tails, dependent sums and programs that call foreign code use the scalar
+loop. Build with `CFLAGS=-DMORI_NO_SIMD` to disable explicit vector operations.
+
+The [runtime](../../runtime/mori.h) charges the same loop steps and calls
+before each result is added, including the test that succeeded. At the end
+of a slice the [scheduler](../../runtime/rt_sched.c) can skip the shared lock
+when no work is waiting locally, no deadline is due and no other runtime
+event needs attention. The tests compare [rounding, special values and
+overflow locations](../../test/cram/build-numbers.t), [actor progress on one
+thread](../../test/cram/build-threads.t) and [restarts while a worker is
+busy](../../test/cram/build-stress.t).
+
+The parallel Mori binary grew from 147 to 163 KiB. Speedups depend on the
+target and on how often neighboring points escape together. One long search
+can keep a whole group busy.
 
 ### Recursive Fibonacci
 
@@ -108,7 +158,7 @@ results. The [runner](compare.py) checks every sum with an independent iterative
 calculation. At N = 37 the expected sum is 39,088,168.
 
 These [separate runs](m4-pro-fibonacci.json) used `--fibonacci --runs 21` with
-Mori at `cb566a8` and again with the new compiler. The Blood column shows the
+Mori at `cb566a8` and again at `ef30645`. The Blood column shows the
 runs paired with the new compiler. Times are median milliseconds including
 startup, which accounts for much of the time at N = 30. Mori finished first
 in all 21 pairs at each size after the change.
@@ -248,17 +298,17 @@ Each time includes startup, inserts, deletes, checksum and exit.
 
 | Workload | Mori ms | Blood ms | Mori / Blood |
 |---|---:|---:|---:|
-| Drain 5,000 | 2.95 | 2.88 | 1.02× |
-| Drain 10,000 | 2.35 | 2.34 | 1.01× |
-| Drain 20,000 | 2.51 | 2.51 | 1.00× |
-| Drain 100,000 | 3.73 | 4.66 | 0.80× |
-| Drain 200,000 | 5.16 | 7.31 | 0.71× |
-| Drain 400,000 | 8.43 | 13.06 | 0.65× |
-| Drain 1,000,000 | 17.20 | 31.15 | 0.55× |
-| Churn 1,000,000 | 12.49 | 26.71 | 0.47× |
+| Drain 5,000 | 2.87 | 2.98 | 0.96× |
+| Drain 10,000 | 2.41 | 2.31 | 1.05× |
+| Drain 20,000 | 2.47 | 2.54 | 0.97× |
+| Drain 100,000 | 3.75 | 4.71 | 0.80× |
+| Drain 200,000 | 5.29 | 7.35 | 0.72× |
+| Drain 400,000 | 8.46 | 13.31 | 0.64× |
+| Drain 1,000,000 | 17.21 | 31.12 | 0.55× |
+| Churn 1,000,000 | 12.48 | 26.50 | 0.47× |
 
 Before the change, Mori took 24.67, 80.37 and 291.55 ms at 5,000, 10,000 and 20,000
-keys. Startup dominates short runs. The medians were within 0.07 ms through 20,000 keys.
+keys. Startup dominates short runs. The medians were within 0.12 ms through 20,000 keys.
 Mori won all 11 pairs at each size from 100,000 up and all 11 on churn.
 
 The old runtime shifted entries and rebuilt the hash index on every removal.
@@ -285,8 +335,8 @@ results for collisions, snapshots, actor messages, JSON and maps used as keys.
    Measure the cost of building intermediate JSON objects for derived records with
    many fields. Include nested arrays, exact numbers and ordered maps. Compare the
    complete output and peak memory when the caller keeps multiple results.
-3. **Measure responsiveness before tuning scheduling.** Eight threads sped up the same
-   eight lanes by 4.13× in Mori and 5.89× in Blood. These are actor calls versus
+3. **Measure scheduler responsiveness.** Eight threads sped up the same
+   eight lanes by 4.34× in Mori and 5.92× in Blood. These are actor calls versus
    [pooled tasks](parallel.blood), with equal striped rows and 52,651,229 steps. They do
    not isolate scheduling overhead. Port the server bursts and deadline probes from
    [Blood's scheduler suite](https://github.com/anomalyco/blood/blob/v0.0.19/bench/scheduler-eval/README.md#workloads).
@@ -325,7 +375,8 @@ The timings above establish command latency only. No human or model success rate
 
 From the Mori root with the local opam switch, C compiler, Python 3.9+ and Blood 0.0.19
 available, run the following. Omit `--blood /path/to/blood` if Blood is on PATH.
-For small checks, use `python3 bench/blood/compare.py --check`. To compare the four
+For small checks, use `python3 bench/blood/compare.py --check`. For serial and parallel
+grids, use `python3 bench/blood/compare.py --mandelbrot --runs 15`. To compare the four
 Fibonacci sizes, use `python3 bench/blood/compare.py --fibonacci --runs 21`. To time just the
 ordered maps, use `python3 bench/blood/compare.py --maps`. For JSON string encoding,
 use `python3 bench/blood/compare.py --encode --runs 31`. For typed JSON decoding,
@@ -339,7 +390,8 @@ opam exec --switch=. -- dune build --profile release bin/main.exe
 python3 bench/blood/compare.py --blood /path/to/blood --runs 11 --samples /tmp/mori-blood.json
 ```
 
-[Runner](compare.py) · [Raw samples and binary sizes](m4-pro-fibonacci.json) ·
+[Runner](compare.py) · [Raw samples and binary sizes](m4-pro-mandelbrot.json) ·
+[After recursion changes](m4-pro-fibonacci.json) ·
 [After JSON encoding changes](m4-pro-encode.json) ·
 [After hex changes](m4-pro-hex.json) ·
 [After typed JSON changes](m4-pro-typed.json) ·

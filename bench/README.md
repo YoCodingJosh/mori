@@ -66,7 +66,8 @@ python3 bench/compare.py input.txt --blood   # time both suites
 ```
 
 The [Blood comparison](blood/README.md) runs first. It compares release binaries for
-[recursive Fibonacci](blood/README.md#recursive-fibonacci), serial and parallel Mandelbrot,
+[recursive Fibonacci](blood/README.md#recursive-fibonacci),
+[serial and parallel Mandelbrot](blood/README.md#mandelbrot),
 text scans, [hex encoding](blood/README.md#hex-encoding),
 [JSON string encoding](blood/README.md#json-string-encoding),
 [typed JSON events](blood/README.md#typed-json) in two field orders and [ordered map
@@ -81,6 +82,7 @@ It also accepts `--blood /path/to/blood` and `--runs N`.
 ```sh
 python3 bench/blood/compare.py --check
 python3 bench/blood/compare.py --fibonacci --runs 21  # sums below 30, 34, 37 and 38
+python3 bench/blood/compare.py --mandelbrot --runs 15 # serial and 8 lanes at 400, 800 and 1201
 python3 bench/blood/compare.py --hex      # count digits and compare complete hex strings
 python3 bench/blood/compare.py --encode   # check JSON quoting on ASCII and multilingual text
 python3 bench/blood/compare.py --events   # just typed JSON in both field orders
@@ -300,8 +302,9 @@ joined them, each with a C and a Go version of the same loops in `bench/c/` and 
 - `nbody.mori STEPS`: five bodies, each a record of `Float`s in a list.
 - `matmul.mori SIZE`: two matrices multiplied, each a `List[List[Float]]`.
 
-`compare.py` times the three against C and Go. Milliseconds, the best of thirteen or more
-on one core of the Linux machine above, C at `-O2`:
+`compare.py` times the three against C and Go. The following Linux measurements predate
+the [vectorized search loop](blood/README.md#mandelbrot). Times are milliseconds,
+the best of thirteen or more on one core of the Linux machine above, with C at `-O2`.
 
 | Program         | `mori build` |    C |   Go | To C | To Go |
 | --------------- | -----------: | ---: | ---: | ---: | ----: |

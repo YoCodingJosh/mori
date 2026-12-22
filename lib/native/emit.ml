@@ -38,6 +38,7 @@ type ctx = {
       *)
   tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
   plans : (int, Bounds.plan) Hashtbl.t;  (** the current function's loops written twice, by label *)
+  can_speculate_floats : bool;  (** foreign code can observe FP exception flags or enable traps *)
   mutable local_json : int option;  (** the decode whose result can use this frame *)
   mutable local_text : int option;  (** the string whose text can use this frame *)
 }
@@ -901,6 +902,76 @@ let lit_test ctx scrutinee (l : Nir.lit) =
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
   | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
 
+(* A mask lane is -1 until the first hit. Subtracting it counts exactly
+   the unsuccessful tests, including all of them when the limit is reached.
+   A stopped lane never reenters, whatever its subsequent arithmetic does. *)
+let float_search ctx (p : Float_search.plan) =
+  let q = p.search and i = var p.counter and last = var p.last in
+  let width = 8 in
+  let write fmt = pr ctx fmt in
+  let expression vector (op : Float_search.op) =
+    match op with
+    | Constant f ->
+        let s = double f in
+        if vector then "{" ^ String.concat ", " (List.init width (fun _ -> s)) ^ "}" else s
+    | Convert v ->
+        if v = p.counter then Printf.sprintf "(double)(%s + lane)" i else "(double)" ^ var v
+    | Negate v -> "-" ^ var v
+    | Binary (op, a, b) -> Printf.sprintf "%s %s %s" (var a) op (var b)
+  in
+  let vectors code =
+    List.iter (fun (x, op) -> write "    vf %s = %s;\n" (var x) (expression true op)) code
+  in
+  let mask (op, a, b) =
+    let a = var a and b = var b in
+    match op with
+    | "==" | "!=" -> write "    vi hit = (vi)(%s %s %s);\n" a op b
+    | _ ->
+        (* IEEE total order, as in rt_num.c: reverse signed bit order
+           exactly when both doubles have their sign bit set. *)
+        let x, y = if op = "<" || op = ">=" then (a, b) else (b, a) in
+        write "    vi a = (vi)%s, b = (vi)%s;\n" x y;
+        write "    vi reverse = (a & b) < 0;\n";
+        write "    vi hit = %s((reverse & (a > b)) | (~reverse & (a < b)));\n"
+          (if op = ">=" || op = "<=" then "~" else "")
+  in
+  write "#if !defined(MORI_NO_SIMD) && (defined(__GNUC__) || defined(__clang__))\n";
+  (* Unsigned distance avoids overflow even for a range spanning both signs.
+     Leave its last iteration to the original loop, so i + width always fits. *)
+  write
+    "  while (%s < %s && (uint64_t)%s - (uint64_t)%s >= %d && calls->depth < MORI_MAX_CALLS) {\n" i
+    last last i width;
+  write "    typedef double vf __attribute__((vector_size(%d)));\n" (8 * width);
+  write "    typedef int64_t vi __attribute__((vector_size(%d)));\n" (8 * width);
+  List.iter (fun (param, _) -> write "    vf %s;\n" (var param)) q.inputs;
+  write "    for (int lane = 0; lane < %d; lane++) {\n" width;
+  List.iter (fun (x, op) -> write "      %s = %s;\n" (var x) (expression false op)) p.prepare;
+  List.iter (fun (param, v) -> write "      %s[lane] = %s;\n" (var param) (var v)) q.inputs;
+  write "    }\n";
+  vectors q.init;
+  List.iter (fun (x, v, _) -> write "    vf %s = %s;\n" (var x) (var v)) q.state;
+  write "    vi count = {0}, live = ~count;\n";
+  write "    for (int step = 0; step < %d; step++) {\n" p.limit;
+  vectors q.test;
+  mask q.comparison;
+  write "    live &= ~hit;\n    count -= live;\n";
+  write "    if (!(%s)) break;\n"
+    (String.concat " | " (List.init width (Printf.sprintf "live[%d]")));
+  vectors q.update;
+  List.iter (fun (x, _, v) -> write "    vf next_%s = %s;\n" (var x) (var v)) q.state;
+  List.iter (fun (x, _, _) -> write "    %s = next_%s;\n" (var x) (var x)) q.state;
+  write "    }\n    for (int lane = 0; lane < %d; lane++) {\n" width;
+  if p.ticks then (
+    (* Retire the outer loop step, then the function entry and one tick per
+       test, successful test included, with the call on the trace. *)
+    write "      mori_tick();\n";
+    write "      unsigned depth = mori_enter(calls, %s);\n" (site ctx (Some p.call_site));
+    write "      mori_ticks(1 + count[lane] + (count[lane] < %d));\n" p.limit;
+    write "      mori_leave(calls, depth);\n");
+  write "      %s = mori_iadd(%s, count[lane], %s);\n" (var p.total) (var p.total) (site ctx p.site);
+  write "      ++%s;\n    }\n" i;
+  write "  }\n#endif\n"
+
 let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   let recur = body ctx f targets copy in
   match b with
@@ -912,7 +983,7 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       | Fast p -> if not (fast ctx p x e) then traced_expr ctx f x e
       | Plain -> traced_expr ctx f x e);
       recur rest
-  | Join { label; body = first; handler; params = _ } -> (
+  | Join { label; body = first; handler; params } -> (
       recur first;
       match (copy, Hashtbl.find_opt ctx.plans label) with
       | Plain, Some p ->
@@ -926,6 +997,11 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           body ctx f targets (Fast p) handler
       | (Plain | General _ | Fast _), _ ->
           pr ctx " %s:;\n" (label_name copy label);
+          (match copy with
+          | Plain when ctx.can_speculate_floats ->
+              Option.iter (float_search ctx)
+                (Float_search.plan ~reps:ctx.reps ~find:(find_fn ctx) label params handler)
+          | Plain | General _ | Fast _ -> ());
           recur handler)
   | Jump { label; args = vs } ->
       let targets_of =
@@ -1414,6 +1490,7 @@ let program ~file (p : Nir.program) =
       float_lits = Hashtbl.create 16;
       tokens = Hashtbl.create 16;
       plans = Hashtbl.create 8;
+      can_speculate_floats = p.externs = [] && p.pointer_fns = [];
       local_json = None;
       local_text = None;
     }

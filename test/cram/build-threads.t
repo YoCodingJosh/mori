@@ -201,7 +201,7 @@ thread, and nothing would tick until it ended.
   the nap ran on the main thread: true
 
 Independent batches give the same answers as the serial kernels (bench.t) with one
-or several threads. Keep a loopback socket waiting while a ring passes messages too.
+or several threads.
 
   $ cp ../../bench/*.mori .
   $ doc='{"id":2,"name":"Mori","active":true,"note":"森"}'
@@ -219,6 +219,54 @@ or several threads. Keep a loopback socket waiting while a ring passes messages 
   min_distance: 0
   33118
   14
+
+Compare odd widths with the serial interpreter, including a row shorter than
+the worker count and a grid that distributes unevenly across the workers.
+
+  $ mori build --release --check-leaks mandelbrot.mori
+  $ check_grid() {
+  >   mori run mandelbrot.mori "$1" > run.txt || return 1
+  >   ./mandelbrot "$1" > built.txt && diff run.txt built.txt || return 1
+  >   for t in 1 4; do
+  >     MORI_THREADS=$t ./parallel 8 grid "$1" > built.txt && diff run.txt built.txt || return 1
+  >   done
+  > }
+  $ check_grid 1 && check_grid 7 && check_grid 9 && check_grid 17 && check_grid 31
+
+Two actors print their progress at the end of each row. On one thread
+the order must match the interpreter across slices, including searches
+that hit on the last test and those that use the full limit.
+
+  $ cat > progress.mori <<'MORI'
+  > import mandelbrot.{steps}
+  > actor Probe(out: Stdio) {
+  >   on run(_ id: String) -> Int {
+  >     var total = 0
+  >     for row in 0..<100 {
+  >       for j in 0..<33 {
+  >         total += steps(row.to_float() * 0.02 - 1.5, ci: j.to_float() * 0.0625 - 1.0, limit: 99)
+  >       }
+  >       out.print("#{id} #{row} #{total}")
+  >     }
+  >     total
+  >   }
+  > }
+  > let a = spawn Probe(out: env.stdio)
+  > let b = spawn Probe(out: env.stdio)
+  > let jobs = [async a.run("a"), async b.run("b")]
+  > print("#{Task.await_all(jobs)}")
+  > MORI
+  $ mori build --release --emit-c progress.mori | grep -c 'mori_ticks('
+  1
+  $ mori run progress.mori > run.txt
+  $ mori build --release --check-leaks progress.mori
+  $ MORI_THREADS=1 ./progress > built.txt
+  $ diff run.txt built.txt
+  $ tail -1 built.txt
+  [140893, 140893]
+
+Keep a loopback socket waiting while a ring passes messages.
+
   $ mori build --check-leaks ring.mori
   $ MORI_THREADS=1 ./ring 4 2 10 listen
   2 tokens made 20 hops around 4 actors

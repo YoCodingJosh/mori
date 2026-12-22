@@ -43,6 +43,19 @@ def fibonacci_case(n):
     return "fibonacci", str(n), 1, str(total)
 
 
+def mandelbrot_cases(size, check):
+    # Escape totals from bench/c/mandelbrot.c with -ffp-contract=off (D0123).
+    totals = {
+        1: 2, 7: 4533, 20: 33118, 33: 90434,
+        400: 13_162_060, 800: 52_651_229, 1201: 118_655_270,
+    }
+    expected = str(totals[size])
+    yield "mandelbrot", str(size), 1, expected
+    lanes = min(3, size) if check else 8
+    for threads in (1, 2 if check else 8):
+        yield "parallel", f"{lanes} grid {size}", threads, expected
+
+
 def map_cases(check):
     if check:
         yield "drain", "0", 1, "0"
@@ -96,16 +109,12 @@ def cases(check):
     # Name, arguments, thread setting, expected stdout.
     if check:
         yield fibonacci_case(20)
-        yield "mandelbrot", "20", 1, "33118"
-        for threads in (1, 2):
-            yield "parallel", "3 grid 20", threads, "33118"
+        yield from mandelbrot_cases(20, check)
         yield "bulk", "split 17 3 2", 1, "8"
         return
 
     yield fibonacci_case(37)
-    yield "mandelbrot", "800", 1, "52651229"
-    for threads in (1, 8):
-        yield "parallel", "8 grid 800", threads, "52651229"
+    yield from mandelbrot_cases(800, check)
     yield "bulk", "split 256 256 5000", 1, str(257 * 5000)
 
 
@@ -223,6 +232,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     for name, workloads in [
         ("fibonacci", "recursive Fibonacci at several sizes"),
+        ("mandelbrot", "serial and parallel Mandelbrot at several grid sizes"),
         ("maps", "drain and churn"),
         ("events", "typed JSON in both field orders"),
         ("encode", "JSON string length and full output"),
@@ -260,6 +270,9 @@ def main():
         if args.only == "fibonacci":
             limits = (0, 1, 2, 3, 20) if args.check else (30, 34, 37, 38)
             suite.extend(fibonacci_case(n) for n in limits)
+        if args.only == "mandelbrot":
+            for size in ((1, 7, 20, 33) if args.check else (400, 800, 1201)):
+                suite.extend(mandelbrot_cases(size, args.check))
         if args.only in (None, "encode"):
             suite.extend(encode_cases(args.check, tmp, fixtures))
         if args.only in (None, "hex"):

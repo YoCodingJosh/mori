@@ -454,6 +454,17 @@ static inline mv mori_tick(void) {
   return MORI_UNIT;
 }
 
+/* A bounded run of pure arithmetic has no observable work between ticks.
+   Charge the exact number before using the result, yielding at each boundary. */
+static inline void mori_ticks(int32_t ticks) {
+  mori_here_t *here = mori_here();
+  while (MORI_UNLIKELY(ticks >= here->reductions)) {
+    ticks -= here->reductions;
+    mori_yield();
+  }
+  here->reductions -= ticks;
+}
+
 /* {1 Globals}
 
    A constant or a protocol's dictionary is computed the first time it is read, as the

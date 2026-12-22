@@ -305,6 +305,121 @@ The first rows order NaNs, whose sign the processor picks, so they are only comp
   Some(7.0) 1.3100000000000003 7.999999999999999
   $ diff run.txt built.txt
 
+Each point in a row can escape on a different iteration. The first two points
+below would escape at 2 and 3, respectively, if the multiply and add in the
+update of y were fused. At exactly radius 2 the search must continue.
+The second search uses Float's total order, including both zeros and NaNs.
+In the third a hit becomes a miss on the next step. It must stay finished,
+even in a range whose final index is the largest Int.
+The last sum reads its own previous result, so only its first call adds 7.
+Its iterations must stay sequential.
+
+  $ cp ../../bench/mandelbrot.mori .
+  $ cat > searches.mori <<'MORI'
+  > import mandelbrot.{steps}
+  > fn row(_ cr: Float, _ width: Int) -> Int {
+  >   var total = 0
+  >   for j in 0..<width {
+  >     total += steps(cr, ci: j.to_float() * 0.125 - 0.993009555593394, limit: 7)
+  >   }
+  >   total
+  > }
+  > fn cross(_ start: Float, _ rate: Float, _ limit: Int) -> Int {
+  >   var x = start
+  >   for i in 0..<limit {
+  >     return i if x > -0.0
+  >     x += rate
+  >   }
+  >   limit
+  > }
+  > fn crossings(_ start: Float, _ width: Int) -> Int {
+  >   var total = 0
+  >   for j in 0..<width {
+  >     total += cross(start, j.to_float() * 0.125 - 1.0, 7)
+  >   }
+  >   total
+  > }
+  > fn flip(_ start: Float, _ limit: Int) -> Int {
+  >   var x = start
+  >   for i in 0..<limit {
+  >     return i if x < 0.0
+  >     x = -x
+  >   }
+  >   limit
+  > }
+  > fn flips(_ lo: Int, _ hi: Int) -> Int {
+  >   var total = 0
+  >   for j in lo..=hi {
+  >     total += flip(j.to_float(), 5)
+  >   }
+  >   total
+  > }
+  > fn dependent(_ width: Int) -> Int {
+  >   var total = 0
+  >   for j in 0..<width {
+  >     total += cross(total.to_float() - 1.0, j.to_float() * 0.125, 7)
+  >   }
+  >   total
+  > }
+  > let left = steps(-1.5, ci: 0.993009555593394, limit: 7)
+  > let right = steps(0.9, ci: 0.4809481501645897, limit: 7)
+  > print("#{left} #{right}")
+  > for limit in [-1, 0, 1, 2, 3, 7] {
+  >   print("#{steps(-2.0, ci: 0.0, limit: limit)} #{steps(2.0, ci: 0.0, limit: limit)}")
+  > }
+  > let nan = 0.0 / 0.0
+  > let high = if nan > 0.0 { nan } else { -nan }
+  > for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31] {
+  >   let zeros = "#{crossings(-0.0, width)} #{crossings(0.0, width)}"
+  >   let nans = "#{crossings(-high, width)} #{crossings(high, width)}"
+  >   print("#{row(-1.5, width)} #{crossings(-0.5, width)} #{zeros} #{nans}")
+  > }
+  > print("#{flips(-4, 12)} #{flips(9223372036854775791, 9223372036854775807)} #{dependent(17)}")
+  > MORI
+  $ mori build --release --emit-c searches.mori | grep -c 'vi count'
+  3
+  $ mori run searches.mori > run.txt
+  $ mori build --release --check-leaks searches.mori && ./searches > built.txt
+  $ diff run.txt built.txt
+  $ head -7 built.txt
+  3 2
+  -1 -1
+  0 0
+  1 1
+  2 2
+  3 2
+  7 2
+  $ tail -2 built.txt
+  83 90 79 0 217 0
+  13 17 7
+
+The first three points each take three steps. The first two additions fit,
+then the third must overflow at the addition in the row and keep its caller.
+
+  $ cat > row-overflow.mori <<'MORI'
+  > import mandelbrot.{steps}
+  > fn row(_ cr: Float, _ width: Int) -> Int {
+  >   var total = 9223372036854775800
+  >   for j in 0..<width {
+  >     total += steps(cr, ci: j.to_float() * 0.125 - 0.993009555593394, limit: 7)
+  >   }
+  >   total
+  > }
+  > print("#{row(-1.5, 2)}")
+  > print("#{row(-1.5, 17)}")
+  > MORI
+  $ mori run row-overflow.mori > run.txt 2>&1
+  [101]
+  $ mori build --release --check-leaks row-overflow.mori
+  $ ./row-overflow > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ cat built.txt
+  9223372036854775806
+  crash: integer overflow
+    at row-overflow.mori:5:5 in row(_:_:)
+    at row-overflow.mori:10:10
+
 A record's Float is a double in its field (D0127), so `swap` moves doubles, as `area`
 computes with them. Each is marked `:float`.
 

@@ -1,5 +1,8 @@
 # Scans and parallel work
 
+For newer measurements with vectorized searches and fewer scheduler lock acquisitions,
+see [Mandelbrot on the M4 Pro](blood/README.md#mandelbrot).
+
 On Apple silicon, eight actors running on eight native threads cut the 800 × 800
 Mandelbrot benchmark from **107 to 27 ms**. On one thread the same actors added
 2 ms. For text, the useful change depends on the input. Splitting a string gained
