@@ -565,6 +565,10 @@ let rec drain (st : L.state) =
               drain st
           | None -> ()))
 
+let unstartable (d : Def.t) =
+  Ice.fail "Litems.run_main: `main` in `%s` returns no `Result`, which E0121 rules out"
+    d.module_path
+
 (* A module program runs `main` with the root capabilities; an error it returns is
    written as `error: ` and its `show`, and the program exits with status 1 (D0027). *)
 let run_main (ctx : L.t) (d : Def.t) =
@@ -578,8 +582,8 @@ let run_main (ctx : L.t) (d : Def.t) =
     | Fn (_, r) -> (
         match Ty.repr r with
         | Con (_, [ _; e ]) -> e
-        | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> Ty.Error)
-    | Con _ | Tuple _ | Var _ | Param _ | Error -> Ty.Error
+        | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> unstartable d)
+    | Con _ | Tuple _ | Var _ | Param _ | Error -> unstartable d
   in
   L.share ctx span "outcome" Ty.Error result (fun outcome ->
       mk span

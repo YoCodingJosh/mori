@@ -183,6 +183,9 @@ let overlapping_var = { id = "E0118"; title = "two `var` arguments that overlap"
 let var_param = { id = "E0119"; title = "a `var` parameter on a Mori function" }
 let blocking_callback = { id = "E0120"; title = "a `blocking fn` that takes a function" }
 
+(* Where a module program starts (D0027). *)
+let main_signature = { id = "E0121"; title = "a `main` that a program cannot start at" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -316,6 +319,7 @@ let all =
     overlapping_var;
     var_param;
     blocking_callback;
+    main_signature;
     plain_string_braces;
     unreachable_arm;
     catch_all;

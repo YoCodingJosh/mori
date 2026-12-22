@@ -21,6 +21,7 @@ let check ?returns (r : Mori_resolve.Resolver.result) =
   List.iter (Derives.check env) modules;
   List.iter (Actors.check env) modules;
   List.iter (Items.bodies env) modules;
+  if Option.is_none returns then Entry.check env r.main;
   List.iter (Holes.report env) modules;
   { env; diagnostics = Diagnostic.sort env.diagnostics }
 

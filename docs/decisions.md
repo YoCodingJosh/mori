@@ -377,7 +377,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   `e.show()` to standard error and exits with status 1. Code that `main` does not hand a
   capability cannot do IO.
 - **Consequences:** A program's failure path is typed like any other. The exit status after
-  a crash waits for M7.
+  a crash waits for M7. A `main` of another shape is E0121, reported for the file being
+  checked and not for a module it imports.
 
 ## D0028 · Operators on your own types wait for a program that needs them
 
