@@ -39,7 +39,7 @@ type ctx = {
   tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
   plans : (int, Bounds.plan) Hashtbl.t;  (** the current function's loops written twice, by label *)
   mutable local_json : int option;  (** the decode whose result can use this frame *)
-  mutable local_line : int option;  (** the line whose text can use this frame *)
+  mutable local_text : int option;  (** the string whose text can use this frame *)
 }
 
 (* Which copy of a loop is being written, if any. *)
@@ -774,11 +774,13 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   | Prim { prim; args = [ s; i ]; _ } when prim == Prim_table.line_stop ->
       assign ctx x (I64 (Printf.sprintf "mori_line_stop(%s, %s)" (var s) (as_int ctx i)))
   | Prim { prim; args = [ s; i; stop ]; _ } when prim == Prim_table.line_at ->
-      let buffer = if ctx.local_line = Some x.id then "&line_space" else "NULL" in
+      let buffer = if ctx.local_text = Some x.id then "&text_space" else "NULL" in
       assign ctx x
         (Owned
            (Printf.sprintf "mori_line_at(%s, %s, %s, %s)" (var s) (as_int ctx i) (as_int ctx stop)
               buffer))
+  | Prim { args = [ b ]; _ } when ctx.local_text = Some x.id ->
+      assign ctx x (Owned (Printf.sprintf "mori_bytes_to_hex_local(%s, &text_space)" (var b)))
   | Prim { args = [ dict; text ]; _ } when ctx.local_json = Some x.id ->
       assign ctx x
         (Owned (Printf.sprintf "mori_json_decode_local(%s, %s, &json_space)" (var dict) (var text)))
@@ -995,10 +997,14 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
 
 let fn ctx (f : Nir.fn) =
   pr ctx "\n%s {\n" (signature ctx f);
-  let json, line = Json_record.local ~reps:ctx.reps f.body in
+  let plans = Bounds.fn ~reps:ctx.reps ~statics:ctx.statics_of f in
+  let const_comparisons =
+    List.fold_left (fun ids (p : Bounds.plan) -> Nir.Vars.union ids p.strings) Nir.Vars.empty plans
+  in
+  let json, text = Local_storage.select ~reps:ctx.reps ~const_comparisons f.body in
   ctx.local_json <- json;
-  ctx.local_line <- line;
-  if Option.is_some line then pr ctx "  mori_short_string line_space;\n";
+  ctx.local_text <- text;
+  if Option.is_some text then pr ctx "  mori_short_string text_space;\n";
   if Option.is_some ctx.local_json then pr ctx "  mori_json_space json_space;\n";
   let locals = List.sort_uniq (fun (a : Nir.var) b -> compare a.id b.id) (bound [] f.body) in
   List.iter (fun v -> pr ctx "  %s %s;\n" (ctype (rep ctx v)) (var v)) locals;
@@ -1009,9 +1015,7 @@ let fn ctx (f : Nir.fn) =
   List.iter (fun v -> if not (mentions v f.body) then pr ctx "  (void)%s;\n" (var v)) f.params;
   if restarts f.body then pr ctx " L0:;\n";
   Hashtbl.reset ctx.plans;
-  List.iter
-    (fun (p : Bounds.plan) -> Hashtbl.replace ctx.plans p.label p)
-    (Bounds.fn ~reps:ctx.reps ~statics:ctx.statics_of f);
+  List.iter (fun (p : Bounds.plan) -> Hashtbl.replace ctx.plans p.label p) plans;
   body ctx f (labels [] f.body) Plain f.body;
   pr ctx "}\n"
 
@@ -1364,7 +1368,7 @@ let program ~file (p : Nir.program) =
       tokens = Hashtbl.create 16;
       plans = Hashtbl.create 8;
       local_json = None;
-      local_line = None;
+      local_text = None;
     }
   in
   List.iter (fun (g : Nir.global) -> Hashtbl.replace ctx.globals g.gindex g) p.globals;

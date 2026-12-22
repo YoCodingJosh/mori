@@ -110,6 +110,9 @@ mv mori_p_url_from_json(mv value);
 mv mori_p_version_from_json(mv value);
 mv mori_p_date_from_json(mv value);
 
+/* A temporary string that stays within one call frame. */
+typedef struct { mori_block h; size_t len; char data[128]; } mori_short_string;
+
 /* Bytes and sized integers (rt_bytes.c). */
 mv mori_p_bytes_build(uint32_t n, const mv *args, const char *site);
 mv mori_p_bytes_match(mv bytes, mv layout);
@@ -117,6 +120,7 @@ mv mori_p_bytes_length(mv b);
 mv mori_p_bytes_take(mv b, mv count);
 mv mori_p_bytes_zeroed(mv count, const char *site);
 mv mori_p_bytes_to_hex(mv b);
+mv mori_bytes_to_hex_local(mv b, mori_short_string *local);
 mv mori_p_bytes_from_hex(mv text);
 mv mori_p_bytes_show(mv b);
 mv mori_p_sized_to_float(mv v);
@@ -233,13 +237,11 @@ mv mori_p_http_post_body(mv client, mv url, mv body);
 mv mori_p_json_parse(mv text);
 mv mori_p_json_encode(mv dict, mv value);
 mv mori_p_json_decode(mv dict, mv text);
-/* A temporary string that stays within one call frame. */
-typedef struct { mori_block h; size_t len; char data[128]; } mori_short_string;
 int64_t mori_line_last(mv s);
 int64_t mori_line_stop(mv s, int64_t start);
 mv mori_line_at(mv s, int64_t start, int64_t stop, mori_short_string *local);
 
-/* Bounded storage for a decode that cannot escape (Json_record.local). */
+/* Bounded storage for a decode that cannot escape (Local_storage). */
 typedef struct {
   mori_block result;
   mv value;

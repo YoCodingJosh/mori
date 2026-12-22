@@ -52,7 +52,8 @@ standard error.
 
 Search past NULs, skip overlapping separators and keep empty fields. A replacement with
 no match can share the input until one of them grows. Try every alignment of a UTF-8
-sequence after an ASCII prefix and every tail length of a 16-byte hex conversion.
+sequence after an ASCII prefix. Check lowercase hex for every prefix of the byte
+range, then grow unique and shared hex strings with Unicode text.
 
   $ cat > scans.mori <<'MORI'
   > let s = "a\u{0}b\u{0}\u{0}森\u{0}"
@@ -78,11 +79,22 @@ sequence after an ASCII prefix and every tail length of a 16-byte hex conversion
   >       print("accepted embedded #{bad} at #{n}")
   >     }
   >   }
-  >   let raw = <<bytes: bytes, 0x00, 0x9A, 0xBC, 0xDE, 0xFF>>
-  >   if raw.to_hex() != "#{"61".repeat(n)}009abcdeff" { print("wrong hex at #{n}") }
   > }
   > let all = (0..<256).fold(<<>>) { acc, i -> <<acc: bytes, i>> }
+  > let digits = "0123456789abcdef".chars()
+  > let expected = digits.map { hi -> digits.map { lo -> "#{hi}#{lo}" }.join("") }.join("")
+  > for n in 0..=256 {
+  >   let hex = all.take(n).to_hex()
+  >   if hex != expected.take(2 * n) || hex.length() != 2 * n { print("wrong hex at #{n}") }
+  > }
   > print("#{Bytes.from_hex(all.to_hex()) == Some(all)}")
+  > var grown = <<0xAB, 0x00>>.to_hex()
+  > grown = "#{grown}é森😀"
+  > let kept = <<0xFF>>.to_hex()
+  > let joined = "#{kept}#{grown}"
+  > print("#{grown} #{grown.length()} #{joined} #{joined.length()} #{kept} #{kept.length()}")
+  > let by_hex = %{kept => all.to_hex()}
+  > print("#{by_hex["ff"].length()} #{by_hex["ff"] == expected}")
   > MORI
   $ printf 'one\r\n\nx\000y\n\r' > input
   $ mori run scans.mori < input > run.txt
@@ -95,6 +107,45 @@ sequence after an ASCII prefix and every tail length of a 16-byte hex conversion
   ["a\u{0}b\u{0}\u{0}森\u{0}"] 8
   ["one", "", "x\u{0}y"] ["one", "", "x\u{0}y"]
   true
+  ab00é森😀 7 ffab00é森😀 9 ff 2
+  512 true
+
+Hex used only for length and comparison can use temporary storage. Cross the
+64-byte input boundary in both directions and keep other results past the loop.
+
+  $ cat > local_hex.mori <<'MORI'
+  > var saved: List[String] = []
+  > for n in [0, 63, 64, 65, 1] {
+  >   let hex = "z".repeat(n).to_utf8().to_hex()
+  >   if hex.length() == 2 * n && hex == "7a".repeat(n) { saved.append(<<n>>.to_hex()) }
+  > }
+  > print("#{saved}")
+  > MORI
+  $ mori run local_hex.mori > run.txt
+  $ mori build --check-leaks local_hex.mori && ./local_hex > built.txt && cat built.txt
+  ["00", "3f", "40", "41", "01"]
+  $ diff run.txt built.txt
+  $ mori build --emit-c local_hex.mori | grep -oE 'mori_(p_bytes_to_hex|bytes_to_hex_local)\('
+  mori_bytes_to_hex_local(
+  mori_p_bytes_to_hex(
+
+A fast loop can compare strings by a function that assumes their addresses
+identify unchanging bytes. Keep its changing operand out of the frame buffer.
+
+  $ cat > indexed_hex.mori <<'MORI'
+  > let inputs = [<<1>>, <<2>>, <<1>>, <<3>>, <<1>>]
+  > var matches = 0
+  > for i in 0..<inputs.length() {
+  >   let text: String = inputs[i].to_hex()
+  >   let target: String = "01"
+  >   if text == target { matches += 1 }
+  > }
+  > print("#{matches}")
+  > MORI
+  $ mori build --release indexed_hex.mori && ./indexed_hex
+  3
+  $ mori build --emit-c indexed_hex.mori | grep -oE 'mori_(strings_equal_in_loop|bytes_to_hex_local)\('
+  mori_strings_equal_in_loop(
 
 Iterating directly over `lines()` keeps empty lines between separators and drops
 a final empty line after stripping CR. Reassigning the source cannot change the

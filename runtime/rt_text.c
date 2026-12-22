@@ -94,6 +94,7 @@ mv mori_p_string_concat(uint32_t n, const mv *parts) {
   mv s;
   if (mori_unique(parts[0])) {
     s = string_room(parts[0], len);
+    MORI_BLOCK(s)->aux = 0; /* The appended pieces may contain multibyte text. */
     MORI_STRING(s)->len = len;
     MORI_STRING(s)->data[len] = '\0';
   } else {
@@ -110,6 +111,7 @@ mv mori_p_string_concat(uint32_t n, const mv *parts) {
 }
 
 mv mori_p_string_length(mv s) {
+  if (MORI_BLOCK(s)->aux == MORI_ASCII) return mori_int((int64_t)mori_text_len(s));
   int64_t n = 0;
   const char *t = mori_text(s);
   for (size_t i = 0; i < mori_text_len(s); i++) n += scalar_start(t[i]);
@@ -338,12 +340,9 @@ static size_t line_stop(const char *text, size_t start, size_t len) {
 static mv line_at(const char *text, size_t start, size_t stop, mori_short_string *local) {
   if (stop > start && text[stop - 1] == '\r') stop--;
   size_t len = stop - start;
-  if (!local || len >= sizeof local->data) return mori_string_new(text + start, len);
-  local->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
-  local->len = len;
-  memcpy(local->data, text + start, len);
-  local->data[len] = 0;
-  return MORI_VALUE(local);
+  mv s = mori_text_alloc(len, local);
+  memcpy(MORI_STRING(s)->data, text + start, len);
+  return s;
 }
 
 int64_t mori_line_last(mv s) {

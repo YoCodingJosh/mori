@@ -81,6 +81,10 @@ drain exercises repeated compaction. Its immediate `??` needs neither a result t
 nor an Option allocation in the loop.
 
   $ cp ../../bench/blood/*.mori .
+  $ printf 0009abff | mori run hex.mori 4 3
+  3
+  $ printf 0009ABFF | mori run hex.mori 4 3
+  0
   $ echo "$doc" | mori run events.mori
   1 7
   $ mori run churn.mori 1000 17

@@ -40,7 +40,7 @@ enum mori_kind {
                    is MORI_FLAT when it is known that no element is a block, or MORI_DOUBLES
                    when its elements are doubles rather than values */
   MK_CLOSURE,   /* fields[0] is the code, the rest are the values it captured */
-  MK_STRING,    /* UTF-8 text */
+  MK_STRING,    /* UTF-8 text; `aux` is MORI_ASCII when known to contain only ASCII */
   MK_BYTES,     /* bytes */
   MK_FLOAT,     /* a Float */
   MK_WIDE,      /* an Int that does not fit in 63 bits */

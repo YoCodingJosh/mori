@@ -5,17 +5,16 @@ Mori already has fast checks, typed holes, supervised actors and reproducible sc
 Blood makes a larger system easier to explore from a terminal. The opportunity is to put
 Mori's compiler, simulator and tests behind one consistent set of tools for editors and agents.
 
-**Mori led on typed JSON events and large ordered maps.** Reading and aggregating
-100,000 JSON lines took 12.86 ms in Mori and 15.88 ms in Blood. Inserting and removing
-a million integer keys took 21.95 ms in Mori and 40.40 ms in Blood. Hex encoding
-still took over five times as long in Mori.
+**Mori led on all three hex workloads, typed JSON events and large ordered maps.**
+Encoding 64 KiB 4,000 times and checking every digit took 21.48 ms in Mori and
+24.63 ms in Blood. Blood led on Fibonacci, Mandelbrot and JSON quoting.
 
-These are [local measurements](m4-pro-typed.json) of Mori after the decoder change and
+These are [local measurements](m4-pro-hex.json) of Mori after the hex change and
 [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) on one Mac.
 The [baseline](m4-pro.json) used Mori `f46bdc4`. The [map update](m4-pro-after.json)
 used the runtime in `aed9654`. Blood describes this release as
 [pre-alpha](https://github.com/anomalyco/blood/blob/v0.0.19/README.md).
-See [typed JSON](#typed-json), [ordered maps](#ordered-maps) and
+See [hex encoding](#hex-encoding), [typed JSON](#typed-json), [ordered maps](#ordered-maps) and
 [how to run the comparison](#reproduce).
 
 ## What changes for a programmer
@@ -41,10 +40,10 @@ a fresh constant in the last function before each run. No daemon was requested.
 
 | Task | Mori | Blood |
 |---|---:|---:|
-| `check --json`, one function | 7.53 | 17.68 |
-| `check --json`, 1,000 independent functions in one file | 18.08 | 62.38 |
-| Default `test`, one passing assertion after editing its callee | 9.39 | 187.00 |
-| Same test, no edit | 7.33 | 5.34 |
+| `check --json`, one function | 7.08 | 16.86 |
+| `check --json`, 1,000 independent functions in one file | 18.61 | 61.00 |
+| Default `test`, one passing assertion after editing its callee | 9.43 | 184.13 |
+| Same test, no edit | 6.77 | 4.69 |
 
 Mori interprets tests. Blood used native execution for the small test and reused the
 verdict on the unchanged run. The harness checks execution versus cache hits. Blood
@@ -80,18 +79,54 @@ by Blood's median using unrounded measurements. Each row measures a whole proces
 
 | Workload | Mori ms | Blood ms | Mori / Blood |
 |---|---:|---:|---:|
-| [Fibonacci](../fibonacci.mori), sum below 37 | 196.20 | 85.01 | 2.31× |
-| [Mandelbrot](../mandelbrot.mori), 800² serial | 105.23 | 95.92 | 1.10× |
-| [Same grid](../parallel.mori), 8 lanes, 1 thread | 108.23 | 96.30 | 1.12× |
-| Same grid, 8 lanes, 8 threads | 26.21 | 16.55 | 1.58× |
-| [Split](../bulk.mori) 64 KiB × 5,000, count fields | 44.06 | 47.52 | 0.93× |
-| Hex 64 KiB × 4,000, count output length | 79.34 | 15.16 | 5.23× |
-| JSON quote 64 KiB × 3,000, count output length | 45.36 | 34.55 | 1.31× |
-| [Read and aggregate](events.mori) 100,000 JSON lines | 12.86 | 15.88 | 0.81× |
-| Same rows, reversed keys | 14.62 | 19.12 | 0.76× |
+| [Fibonacci](../fibonacci.mori), sum below 37 | 193.09 | 83.66 | 2.31× |
+| [Mandelbrot](../mandelbrot.mori), 800² serial | 104.99 | 95.52 | 1.10× |
+| [Same grid](../parallel.mori), 8 lanes, 1 thread | 107.29 | 95.29 | 1.13× |
+| Same grid, 8 lanes, 8 threads | 25.35 | 16.10 | 1.57× |
+| [Split](../bulk.mori) 64 KiB × 5,000, count fields | 42.63 | 46.76 | 0.91× |
+| Hex 64 KiB × 4,000, count output length | 10.04 | 13.86 | 0.72× |
+| Hex 32 B × 400,000, compare every digit | 4.41 | 6.92 | 0.64× |
+| Hex 64 KiB × 4,000, compare every digit | 21.48 | 24.63 | 0.87× |
+| JSON quote 64 KiB × 3,000, count output length | 44.82 | 31.83 | 1.41× |
+| [Read and aggregate](events.mori) 100,000 JSON lines | 11.01 | 13.70 | 0.80× |
+| Same rows, reversed keys | 13.16 | 17.15 | 0.77× |
 
-Mori produced smaller on-disk binaries for all seven pairs, about 90–147 KiB versus
-181–360 KiB with the default release settings. File size says little about peak memory.
+Mori produced smaller on-disk binaries for all eight pairs, about 90–147 KiB versus
+165–360 KiB with the default release settings. File size says little about peak memory.
+
+### Hex encoding
+
+The original [bulk workload](../bulk.mori) encodes 64 KiB of ASCII and sums the
+lengths of the resulting strings. Mori counts Unicode scalars. Blood
+[counts bytes](https://github.com/anomalyco/blood/blob/v0.0.19/std/text.blood#L29).
+Those counts agree for hexadecimal digits. Mori now marks the result as ASCII
+when it [writes the digits](../../runtime/rt_bytes.c), so [length](../../runtime/rt_text.c)
+can return the byte count immediately. Growing a string in place clears the mark.
+The ARM64 encoder also interleaves the nibbles before looking up the digits.
+
+The new [Mori](hex.mori) and [Blood](hex.blood) pair compares every result with
+Python's lowercase hex for bytes counting from 0 through 255 and wrapping. Each
+process reads the reference from stdin and decodes it once. Times include that
+setup, encoding, comparison and the final count of matches. The short case uses
+the first 32 bytes. Mori can put the 64 output digits in a temporary buffer when
+the [compiler](../../lib/native/local_storage.ml) proves they stay in the call.
+Inputs of 64 bytes or more and retained results use the heap.
+
+In [separate runs](m4-pro-hex.json) with `--hex --runs 31`, the updated Mori
+finished first in all 31 pairs on each workload. The same runner also measured
+the previous compiler at `47c24a9`. Times are medians in milliseconds. The Blood
+column shows the runs paired with the updated Mori.
+
+| Workload | Mori before | Mori now | Blood | Mori speedup |
+|---|---:|---:|---:|---:|
+| 64 KiB × 4,000, count digits | 74.94 | 10.46 | 13.89 | 7.16× |
+| 32 B × 400,000, compare every digit | 12.31 | 4.34 | 6.69 | 2.84× |
+| 64 KiB × 4,000, compare every digit | 22.00 | 21.56 | 24.65 | 1.02× |
+
+Most of the 7.16× improvement came from eliminating the second scan. On the
+large full-output check, Mori already led Blood and the change was only about 2%.
+The [regressions](../../test/cram/build-text.t) check every prefix of the byte
+range, retained strings, comparisons and Unicode concatenation.
 
 ### Typed JSON
 
@@ -101,7 +136,7 @@ Both runs below use the same 100,000 rows. Reversing the field order leaves each
 value, line length and checksum unchanged. The times include startup, input, decoding,
 aggregation and exit. They measure the whole program, including changes to line handling.
 
-The table above uses 11 pairs per case. In a [separate run](m4-pro-typed.json)
+The native measurements use 11 pairs per case. In an [earlier run](m4-pro-typed.json)
 with `--events --runs 31`, Mori finished first in all 31 pairs for each field order.
 
 | JSON only, whole process | Mori ms | Blood ms | Mori / Blood |
@@ -110,7 +145,7 @@ with `--events --runs 31`, Mori finished first in all 31 pairs for each field or
 | Reversed keys | 13.32 | 17.74 | 0.75× |
 
 Before the decoder change, the original declaration-order benchmark took
-[77.18 ms in Mori](m4-pro-after.json). The new 11-pair median is about **6× faster**.
+[77.18 ms in Mori](m4-pro-after.json). The current 11-pair median is about **7× faster**.
 The [native compiler](../../lib/native/json_record.ml) describes flat derived records
 of `Int`, `Int64`, `Float`, `String` and `Bool`. The [reader](../../runtime/rt_json_parse.c)
 can fill the record directly and handles reordered fields in records up to 32 fields.
@@ -137,18 +172,18 @@ Each time includes startup, inserts, deletes, checksum and exit.
 
 | Workload | Mori ms | Blood ms | Mori / Blood |
 |---|---:|---:|---:|
-| Drain 5,000 | 3.77 | 3.57 | 1.06× |
-| Drain 10,000 | 3.72 | 3.62 | 1.03× |
-| Drain 20,000 | 3.77 | 3.93 | 0.96× |
-| Drain 100,000 | 5.27 | 6.37 | 0.83× |
-| Drain 200,000 | 7.13 | 9.31 | 0.77× |
-| Drain 400,000 | 10.12 | 15.53 | 0.65× |
-| Drain 1,000,000 | 21.95 | 40.40 | 0.54× |
-| Churn 1,000,000 | 14.15 | 28.20 | 0.50× |
+| Drain 5,000 | 2.88 | 2.85 | 1.01× |
+| Drain 10,000 | 2.73 | 2.70 | 1.01× |
+| Drain 20,000 | 2.73 | 2.75 | 0.99× |
+| Drain 100,000 | 4.25 | 5.18 | 0.82× |
+| Drain 200,000 | 5.98 | 8.22 | 0.73× |
+| Drain 400,000 | 9.18 | 14.09 | 0.65× |
+| Drain 1,000,000 | 17.92 | 32.70 | 0.55× |
+| Churn 1,000,000 | 12.83 | 26.94 | 0.48× |
 
 Before the change, Mori took 24.67, 80.37 and 291.55 ms at 5,000, 10,000 and 20,000
-keys. Startup dominates short runs. Mori won 7 of the 11 pairs at 20,000. It won
-all 11 at each size from 100,000 up, and all 11 on churn.
+keys. Startup dominates short runs. Through 20,000 keys both medians were within
+0.04 ms. Mori won all 11 pairs at each size from 100,000 up and all 11 on churn.
 
 The old runtime shifted entries and rebuilt the hash index on every removal.
 [Native maps](../../runtime/rt_map.c) now compact when gaps outnumber live entries
@@ -170,15 +205,13 @@ results for collisions, snapshots, actor messages, JSON and maps used as keys.
    strings and malformed rows. For multilingual inputs match Unicode scalar counts on
    both sides or sum UTF-8 byte lengths on both sides. Check allocation counts and peak
    memory alongside time before extending direct decoding.
-2. **Avoid counting known ASCII twice.** Mori [scans Unicode scalars](../../runtime/rt_text.c#L112).
-   Blood [reads a byte length](https://github.com/anomalyco/blood/blob/v0.0.19/std/text.blood#L29).
-   On this ASCII input both counts agree. In a separate control, replacing the final
-   `.length()` with `.to_utf8().length()` reduced Mori's hex time from **75.67 to 26.99 ms**
-   and JSON quoting from **43.24 to 23.86 ms**. Blood took 14.41 and 31.09 ms respectively.
-   The alternative even [copies the bytes](../../runtime/rt_text.c#L180). Try propagating
-   known ASCII or a scalar count from the producer. Keep general Unicode semantics intact.
+2. **Measure JSON quoting separately from counting.** In a [baseline control](m4-pro.json),
+   replacing `.length()` with `.to_utf8().length()` reduced Mori's JSON quoting time
+   from **43.24 to 23.86 ms**, even with the extra byte copy. Blood took 31.09 ms.
+   Check whether the encoder can track ASCII during escaping without slowing down
+   multilingual strings. Validate the quoted output as well as its length.
 3. **Measure responsiveness before tuning scheduling.** Eight threads sped up the same
-   eight lanes by 4.13× in Mori and 5.82× in Blood. These are actor calls versus
+   eight lanes by 4.23× in Mori and 5.92× in Blood. These are actor calls versus
    [pooled tasks](parallel.blood), with equal striped rows and 52,651,229 steps. They do
    not isolate scheduling overhead. Port the server bursts and deadline probes from
    [Blood's scheduler suite](https://github.com/anomalyco/blood/blob/v0.0.19/bench/scheduler-eval/README.md#workloads).
@@ -217,7 +250,8 @@ From the Mori root with the local opam switch, C compiler, Python 3.9+ and Blood
 available, run the following. Omit `--blood /path/to/blood` if Blood is on PATH.
 For small checks, use `python3 bench/blood/compare.py --check`. To time just the
 ordered maps, use `python3 bench/blood/compare.py --maps`. For the two JSON workloads,
-use `python3 bench/blood/compare.py --events --runs 31`. To include these
+use `python3 bench/blood/compare.py --events --runs 31`. To measure hex length
+and full output, use `python3 bench/blood/compare.py --hex --runs 31`. To include these
 pairs in the [normal comparison](../README.md#including-blood), add `--blood` to
 `python3 bench/compare.py` for checks or `python3 bench/compare.py input.txt` for timings.
 
@@ -226,7 +260,8 @@ opam exec --switch=. -- dune build --profile release bin/main.exe
 python3 bench/blood/compare.py --blood /path/to/blood --runs 11 --samples /tmp/mori-blood.json
 ```
 
-[Runner](compare.py) · [Raw samples and binary sizes](m4-pro-typed.json) ·
+[Runner](compare.py) · [Raw samples and binary sizes](m4-pro-hex.json) ·
+[After typed JSON changes](m4-pro-typed.json) ·
 [After map changes](m4-pro-after.json) ·
 [Baseline and controls](m4-pro.json).
 Apple M4 Pro, arm64 macOS 27.2.1, Apple Clang 21.0.0, OCaml 5.5.2 and Blood
@@ -237,8 +272,10 @@ edits. Thread settings are 1 except for the eight-thread grid. There is no CPU p
 
 Each invocation must succeed and return its expected answer. Each 8,961,402-byte ASCII
 event file includes escaped newlines and quotes. Both must print `66666 3335959415`.
-Bulk checks verify counts only. Short runs include significant startup.
+The `bulk` programs verify counts. The separate `hex` pair checks every digit.
+Short runs include significant startup.
 The baseline controls were separate 11-pair map and 11-triple length runs, using the same inputs
 and one warm-up. To repeat them, compare `mori run drain.mori N` with its built binary
-from this directory, and make the two length substitutions above in a temporary copy
-of [bulk.mori](../bulk.mori). The runner itself measures the unmodified programs.
+from this directory, and replace `.length()` with `.to_utf8().length()` in the hex and
+JSON quoting arms of a temporary copy of [bulk.mori](../bulk.mori) at `f46bdc4`.
+The runner itself measures the unmodified programs.

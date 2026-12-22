@@ -78,9 +78,21 @@ static inline mv mori_con1(uint16_t tag, mv x) {
 static inline mv mori_ok(mv x) { return mori_con1(0, x); }
 static inline mv mori_err(mv x) { return mori_con1(1, x); }
 
+/* Set only when the producer already knows the scalar count equals the byte count. */
+#define MORI_ASCII 1
+
 /* A string's text, or the text a crash shows for a value that should have been one. */
 static inline const char *mori_text(mv s) { return MORI_STRING(s)->data; }
 static inline size_t mori_text_len(mv s) { return MORI_STRING(s)->len; }
+
+/* A short result that cannot escape its frame can have a literal's count of zero. */
+static inline mv mori_text_alloc(size_t len, mori_short_string *local) {
+  if (!local || len >= sizeof local->data) return mori_string_alloc(len);
+  local->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
+  local->len = len;
+  local->data[len] = 0;
+  return MORI_VALUE(local);
+}
 
 /* Says, as a crash, that a primitive met a value of a kind it does not take. The checker
    rules this out, so reaching it is a bug in the compiler. */
