@@ -50,12 +50,33 @@ let expect_keyword p kw =
     false
   end
 
+(** Consumes the keyword at the cursor where a name belongs, reports that it cannot be one, and
+    returns its text. The caller goes on with it as the name, so what uses it is no further mistake.
+*)
+let keyword_as_name p ~code ~what keyword =
+  let text = Token.keyword_text keyword in
+  let t = P.advance p in
+  if not (List.mem text p.P.keyword_names) then begin
+    p.P.keyword_names <- text :: p.P.keyword_names;
+    P.report p
+      (Diagnostic.error code t.span
+         (Printf.sprintf "`%s` is a keyword, so it cannot be %s" text what)
+         ~notes:[ "choose another name; only a label may be a keyword (D0056)" ])
+  end;
+  text
+
+(** Whether [keyword] was reported as a name already. *)
+let names_already p keyword = List.mem (Token.keyword_text keyword) p.P.keyword_names
+
 (** A lowercase name, or a report that one is missing. *)
 let lower_name p ~what : Ast.name option =
   match P.kind p with
   | Lower text ->
       let t = P.advance p in
       Some { text; span = t.span }
+  | Keyword k when (P.peek_nth p 1).kind = Punct Colon || not (P.peek p).newline_before ->
+      let span = (P.peek p).span in
+      Some { text = keyword_as_name p ~code:Codes.unexpected_token ~what k; span }
   | _ ->
       expected p what;
       None
@@ -234,6 +255,35 @@ let list_stops p ~close =
   || (closes_bracket t.kind && not (P.at p close))
   || (t.newline_before && starts_statement_only t.kind)
 
+(* Whether the current token starts a line and could start a list's element. *)
+let starts_element p =
+  (P.peek p).newline_before
+  &&
+  match P.kind p with
+  | Lower _ | Upper _ | Underscore | Keyword _ | Int _ | Float _ | Decimal _ | Duration _
+  | String { piece = Whole | Head; _ }
+  | Raw_string _ | Sigil _ | Regex _
+  | Punct (Lparen | Lbracket | Lbrace | Map_open | Binary_open | Minus | Bang) ->
+      true
+  | String { piece = Middle | Tail; _ } | Punct _ | Foreign _ | Eof -> false
+
+(* Reports that the element that just ended has no comma after it. When the next one starts on a
+   line of its own, all that is missing is the comma. *)
+let missing_comma p ~close ~forgotten =
+  let fixes =
+    if forgotten then
+      let at = Span.point ~file:(P.file p) p.P.last_stop in
+      [ Diagnostic.fix "add a `,`" [ Diagnostic.replace at "," ] ]
+    else []
+  in
+  (* `{ x: Int -> x + 1 }` reads as a record up to its arrow. *)
+  let notes =
+    if close = Token.Rbrace && P.at p Arrow then
+      [ "a block's parameters are written without types, as in `{ x -> x + 1 }`" ]
+    else []
+  in
+  expected p ~notes ~fixes (Printf.sprintf "`,` or `%s`" (close_text close))
+
 (** Parses [item]s separated by commas, with an optional trailing comma, up to and including
     [close]. The opening bracket, at [opener], is already consumed. Returns the items and the span
     of [close], if it was found. *)
@@ -250,6 +300,7 @@ let delimited p ~(opener : Span.t) ~close item =
           finish acc None
         end
         else
+          let before = p.P.pos in
           let x = item p in
           if P.eat p Comma then begin
             P.synced p;
@@ -257,9 +308,11 @@ let delimited p ~(opener : Span.t) ~close item =
           end
           else if P.at p close || list_stops p ~close then loop (x :: acc)
           else begin
-            expected p (Printf.sprintf "`,` or `%s`" (close_text close));
-            skip p ~stop:(fun p -> P.at p Comma || list_stops p ~close);
-            if P.eat p Comma then P.synced p;
+            (* An element that read nothing was no element, so no comma is missing after it. *)
+            let forgotten = p.P.pos > before && starts_element p in
+            missing_comma p ~close ~forgotten;
+            if not forgotten then skip p ~stop:(fun p -> P.at p Comma || list_stops p ~close);
+            if forgotten || P.eat p Comma then P.synced p;
             loop (x :: acc)
           end
       in

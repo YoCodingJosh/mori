@@ -126,3 +126,35 @@ let%expect_test "an operator on bits becomes a method on the operand it was on" 
     a & ~b -> a.bit_and(b.bit_not())
     f(a&1, b|2) -> f(a.bit_and(1), b.bit_or(2))
     |}]
+
+let%expect_test "habits of other languages become Mori" =
+  List.iter check
+    [
+      "let xs = [\n  1\n  f(2)\n  -3,\n]\n";
+      "f(\n  a\n  b: 2\n)\n";
+      "match x {\n  Some(n) -> n,\n  None -> 0,\n}\n";
+      "match x { A -> 1, B(n) -> n  C -> 3 }\n";
+      "actor A {\n  pub fn go(n: Int) { }\n}\n";
+    ];
+  [%expect
+    {|
+    E0017 -> let xs = [
+      1,
+      f(2)
+      -3,
+    ]
+    E0017 -> f(
+      a,
+      b: 2
+    )
+    E0022,E0022 -> match x {
+      Some(n) -> n
+      None -> 0
+    }
+    E0022,E0022 -> match x { A -> 1
+    B(n) -> n
+    C -> 3 }
+    E0035 -> actor A {
+      on go(n: Int) { }
+    }
+    |}]

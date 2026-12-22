@@ -165,3 +165,24 @@ is, so the function must return the same kind, with the same error type.
     = help: remove the `??` and its default
   
   [1]
+
+`m[key]` is always a value, so a default for it means `m.get(key)`.
+
+  $ cat > counts.mori <<'MORI'
+  > var counts: Map[String, Int] = %{}
+  > for word in ["a", "b", "a"] {
+  >   counts[word] = (counts[word] ?? 0) + 1
+  > }
+  > MORI
+  $ mori check counts.mori
+  error[E0071]: `??` needs an optional value, found `Int`
+   --> counts.mori:3:19
+    |
+  3 |   counts[word] = (counts[word] ?? 0) + 1
+    |                   ^^^^^^^^^^^^
+    = note: a value of type `T?` may be `None`; other values are always there
+    = note: `m[key]` is always a value, and crashes when `m` has no such key
+    = help: use `.get(...)`, which gives an optional
+    = help: remove the `??` and its default
+  
+  [1]

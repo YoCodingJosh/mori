@@ -26,6 +26,24 @@ let param p : param option =
     | Keyword Var, _ -> Some (P.advance p).span
     | _ -> None
   in
+  (* Whether the token [n] ahead, a [kind], is the parameter's name. A keyword before a `:` was
+     meant as one. *)
+  let a_name n : Token.kind -> bool = function
+    | Lower _ -> true
+    | Keyword _ -> next_is p (n + 1) (Punct Colon)
+    | _ -> false
+  in
+  (* The name at the cursor. *)
+  let name () : name =
+    match P.kind p with
+    | Keyword k ->
+        let start = P.start_of p in
+        let text = C.keyword_as_name p ~code:Codes.expected_pattern ~what:"a value's name" k in
+        { text; span = P.span_from p start }
+    | _ ->
+        let t = P.advance p in
+        { text = E.text_of p t.span; span = t.span }
+  in
   let typed label name =
     ignore (C.expect p Colon);
     let annot = T.type_ p in
@@ -39,17 +57,13 @@ let param p : param option =
       ignore (P.advance p);
       ignore (P.advance p);
       finish (Self_param { var_ = true })
-  | Underscore, _, Lower name ->
+  | Underscore, _, kind when a_name 1 kind ->
       let underscore = P.advance p in
-      let t = P.advance p in
-      typed (Some (No_label underscore.span)) { text = name; span = t.span }
-  | _, Some label, Lower name ->
+      typed (Some (No_label underscore.span)) (name ())
+  | _, Some label, kind when a_name 1 kind ->
       let l = P.advance p in
-      let t = P.advance p in
-      typed (Some (Label { text = label; span = l.span })) { text = name; span = t.span }
-  | Lower name, _, _ ->
-      let t = P.advance p in
-      typed None { text = name; span = t.span }
+      typed (Some (Label { text = label; span = l.span })) (name ())
+  | kind, _, _ when a_name 0 kind -> typed None (name ())
   | _ ->
       C.expected p "a parameter, such as `name: Type`";
       None
@@ -336,11 +350,26 @@ let state p ~container start : member_kind =
       M_state { state_name; annot; init }
 
 (* [notes] add to the usual one where `pub` belongs nearby. *)
-let misplaced_pub ?(notes = []) p span =
+let misplaced_pub ?(notes = []) ?fix p span =
+  let remove = Diagnostic.fix "remove `pub`" [ Diagnostic.replace span "" ] in
   P.report p
     (Diagnostic.error Codes.misplaced_pub span "`pub` does not apply here"
        ~notes:("`pub` marks items, and methods in an `extend` block" :: notes)
-       ~fixes:[ Diagnostic.fix "remove `pub`" [ Diagnostic.replace span "" ] ])
+       ~fixes:[ Option.value ~default:remove fix ])
+
+(* `pub fn` in an actor, where what other code calls is a handler. *)
+let pub_in_actor p (pub : Span.t) =
+  match P.kind p with
+  | Keyword Fn ->
+      let through = P.span p pub.start (P.peek p).span.stop in
+      misplaced_pub p pub
+        ~notes:
+          [
+            "other code sends an actor messages, which its `on` handlers take; its `fn`s are its \
+             own";
+          ]
+        ~fix:(Diagnostic.fix "make it a handler, `on`" [ Diagnostic.replace through "on" ])
+  | _ -> misplaced_pub p pub
 
 let member p ~container : member =
   let start = P.start_of p in
@@ -353,7 +382,8 @@ let member p ~container : member =
       | In_extern ->
           misplaced_pub p span
             ~notes:[ "`pub extern \"C\" { ... }` makes each of a block's functions public (D0109)" ]
-      | In_protocol | In_impl | In_derive | In_actor -> misplaced_pub p span);
+      | In_actor -> pub_in_actor p span
+      | In_protocol | In_impl | In_derive -> misplaced_pub p span);
       Some span
     end
     else None

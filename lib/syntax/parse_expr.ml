@@ -441,6 +441,9 @@ and primary p =
       | kind -> (
           match C.literal kind with
           | Some lit -> simple (E_literal lit)
+          | None when match kind with Keyword k -> C.names_already p k | _ -> false ->
+              let t = P.advance p in
+              make p (E_name (text_of p t.span)) start
           | None ->
               C.expected ~code:Codes.expected_expression p "an expression";
               make p E_error start))
@@ -765,12 +768,37 @@ and arms p ~opener =
       let before = p.P.pos and first = P.peek p in
       P.begin_statement p;
       let a = arm p in
-      end_statement p ~first;
+      end_arm p ~first;
       if p.P.pos = before then skip_stray p;
       loop (a :: acc)
     end
   in
   loop []
+
+(* After an arm. Other languages end one with a comma, or write several on a line, so those two
+   say what to write, and the arms after them are read. *)
+and end_arm p ~first =
+  let next = P.peek p in
+  let ended (t : Token.t) = t.newline_before || t.kind = Punct Rbrace || t.kind = Eof in
+  let report ~what label (edit : Diagnostic.edit) =
+    P.report p
+      (Diagnostic.error Codes.statement_end next.span what
+         ~notes:[ "each match arm is on a line of its own, with nothing after it" ]
+         ~fixes:[ Diagnostic.fix label [ edit ] ])
+  in
+  let new_line (from : int) (upto : int) = Diagnostic.replace (P.span p from upto) "\n" in
+  if ended next then P.synced p
+  else if P.at p Comma then begin
+    ignore (P.advance p);
+    let what = "a match arm does not end with a `,`" in
+    if ended (P.peek p) then report ~what "remove the `,`" (Diagnostic.replace next.span "")
+    else report ~what "start a new line" (new_line next.span.start (P.start_of p));
+    P.synced p
+  end
+  else if P.arm_on_line p then
+    report ~what:"this match arm is on the same line as the last" "start a new line"
+      (new_line p.P.last_stop next.span.start)
+  else end_statement p ~first
 
 and arm p : arm =
   let start = P.start_of p in

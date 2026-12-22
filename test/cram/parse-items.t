@@ -231,3 +231,36 @@ A constant may live in a type's namespace, as a function may (D0070).
   $ mori parse owned.mori
   (const Money.zero Money (record Money (cents 0)))
   (const pub Int.max Int)
+
+What `pub fn` means in an actor is a handler.
+
+  $ cat > handler.mori <<'MORI'
+  > actor Counter {
+  >   state n: Int = 0
+  >   pub fn add(_ by: Int) { n = n + by }
+  >   pub on total() -> Int { n }
+  > }
+  > MORI
+  $ mori parse handler.mori
+  (actor Counter
+    (state n Int 0)
+    (fn pub add (params (_ by Int)) (body (= n (+ n by))))
+    (on pub total (params) (-> Int) (body n)))
+  error[E0035]: `pub` does not apply here
+   --> handler.mori:3:3
+    |
+  3 |   pub fn add(_ by: Int) { n = n + by }
+    |   ^^^
+    = note: `pub` marks items, and methods in an `extend` block
+    = note: other code sends an actor messages, which its `on` handlers take; its `fn`s are its own
+    = help: make it a handler, `on`
+  
+  error[E0035]: `pub` does not apply here
+   --> handler.mori:4:3
+    |
+  4 |   pub on total() -> Int { n }
+    |   ^^^
+    = note: `pub` marks items, and methods in an `extend` block
+    = help: remove `pub`
+  
+  [1]

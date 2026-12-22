@@ -43,9 +43,19 @@ let rec pattern p : pattern =
           make p P_error start
       | Punct Lparen -> tuple p start
       | Punct Binary_open -> binary p start
+      | Keyword k when names_value (P.peek_nth p 1).kind ->
+          make p
+            (P_bind (C.keyword_as_name p ~code:Codes.expected_pattern ~what:"a value's name" k))
+            start
       | _ ->
           C.expected ~code:Codes.expected_pattern p "a pattern";
           make p P_error start)
+
+(* Whether a pattern's keyword was meant as a name, by what follows it: `let state = 1`, `for type
+   in types`, `(on, off)`, `{ match -> match + 1 }`. *)
+and names_value : Token.kind -> bool = function
+  | Punct (Assign | Colon | Comma | Rparen | Arrow) | Keyword In -> true
+  | _ -> false
 
 and is_number : Token.kind -> bool = function Int _ | Float _ -> true | _ -> false
 

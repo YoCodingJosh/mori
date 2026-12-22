@@ -231,7 +231,10 @@ let actor_signature (env : Env.t) (a : Def.t) ~header (members : member list) =
         | M_fn f ->
             sign env ~self:Ty.Error f;
             Option.iter
-              (fun (d : Def.t) -> Hashtbl.replace env.actor_fns d.id a)
+              (fun (d : Def.t) ->
+                Hashtbl.replace env.actor_fns d.id a;
+                let keyword = { mem.span with stop = mem.span.start + String.length "fn" } in
+                Hashtbl.replace env.actor_fn_keywords (a.id, d.name) keyword)
               (Env.def_at env (fn_name f).span);
             None
         | M_handler _ | M_type _ | M_error -> None)

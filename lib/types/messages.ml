@@ -47,11 +47,25 @@ let signature (h : Proto.handler) =
 
 let unknown (ctx : Ctx.t) (d : Def.t) (field : Ast.name) hs =
   let names = List.map (fun (h : Proto.handler) -> h.name) hs in
+  let own = Hashtbl.find_opt ctx.env.actor_fn_keywords (d.id, field.text) in
   let label, fixes =
-    Mori_resolve.Hints.did_you_mean field.span (Mori_resolve.Suggest.closest field.text names)
+    match own with
+    | Some keyword ->
+        ( None,
+          [
+            Diagnostic.fix
+              (Printf.sprintf "make `%s` a handler, `on %s(...)`" field.text field.text)
+              [ Diagnostic.replace keyword "on" ];
+          ] )
+    | None ->
+        Mori_resolve.Hints.did_you_mean field.span (Mori_resolve.Suggest.closest field.text names)
   in
   let notes =
-    if Known.is d (Ctx.known ctx).actor then
+    if Option.is_some own then
+      [
+        Printf.sprintf "`fn %s` is the actor's own, which only its code can call (D0041)" field.text;
+      ]
+    else if Known.is d (Ctx.known ctx).actor then
       [ "a `Ref[Actor]` takes no messages; it can be linked, monitored and supervised (D0047)" ]
     else if field.text = "upgrade" then
       [ "only the runtime sends `upgrade`, during hot reload (D0053)" ]

@@ -256,3 +256,118 @@ everything else parses.
      = note: a newline ends a statement; there are no `;` separators
   
   [1]
+
+What other languages write out of habit gets the edit that makes it Mori: elements with no
+commas between their lines, and match arms that end with one or share a line.
+
+  $ cat > habits.mori <<'MORI'
+  > let sizes = [
+  >   1
+  >   2,
+  >   (3)
+  > ]
+  > fn first(_ xs: List[Int]) -> Int {
+  >   match xs.get(0) {
+  >     Some(x) -> x,
+  >     None -> 0,
+  >   }
+  > }
+  > fn second(_ x: Int?) -> Int {
+  >   match x { Some(n) -> n  None -> 0 }
+  > }
+  > let add = { x: Int -> x + 1 }
+  > MORI
+  $ mori parse habits.mori
+  (let sizes (list 1 2 (paren 3)))
+  (fn first
+    (params (_ xs (List Int)))
+    (-> Int)
+    (body (match (call (. xs get) 0) (arm (Some x) x) (arm None 0))))
+  (fn second (params (_ x (? Int))) (-> Int) (body (match x (arm (Some n) n) (arm None 0))))
+  (let add (record (x Int)))
+  error[E0017]: expected `,` or `]`, found `2`
+   --> habits.mori:2:4
+    |
+  2 |   1
+    |    ^
+    = help: add a `,`
+  
+  error[E0022]: a match arm does not end with a `,`
+   --> habits.mori:8:17
+    |
+  8 |     Some(x) -> x,
+    |                 ^
+    = note: each match arm is on a line of its own, with nothing after it
+    = help: remove the `,`
+  
+  error[E0022]: a match arm does not end with a `,`
+   --> habits.mori:9:14
+    |
+  9 |     None -> 0,
+    |              ^
+    = note: each match arm is on a line of its own, with nothing after it
+    = help: remove the `,`
+  
+  error[E0022]: this match arm is on the same line as the last
+    --> habits.mori:13:27
+     |
+  13 |   match x { Some(n) -> n  None -> 0 }
+     |                           ^^^^
+     = note: each match arm is on a line of its own, with nothing after it
+     = help: start a new line
+  
+  error[E0017]: expected `,` or `}`, found `->`
+    --> habits.mori:15:20
+     |
+  15 | let add = { x: Int -> x + 1 }
+     |                    ^^
+     = note: a block's parameters are written without types, as in `{ x -> x + 1 }`
+  
+  [1]
+
+A keyword used as a name is reported once, where the name is made. What uses it is no further
+mistake.
+
+  $ cat > keywords.mori <<'MORI'
+  > type Event = { type: String, on: Bool }
+  > var state = 1
+  > state = state + 1
+  > fn show(_ type: Event) -> String { type.type }
+  > for test in [1, 2] { print("#{state + test}") }
+  > MORI
+  $ mori check keywords.mori
+  error[E0017]: `type` is a keyword, so it cannot be a field name
+   --> keywords.mori:1:16
+    |
+  1 | type Event = { type: String, on: Bool }
+    |                ^^^^
+    = note: choose another name; only a label may be a keyword (D0056)
+  
+  error[E0017]: `on` is a keyword, so it cannot be a field name
+   --> keywords.mori:1:30
+    |
+  1 | type Event = { type: String, on: Bool }
+    |                              ^^
+    = note: choose another name; only a label may be a keyword (D0056)
+  
+  error[E0020]: `state` is a keyword, so it cannot be a value's name
+   --> keywords.mori:2:5
+    |
+  2 | var state = 1
+    |     ^^^^^
+    = note: choose another name; only a label may be a keyword (D0056)
+  
+  error[E0020]: `test` is a keyword, so it cannot be a value's name
+   --> keywords.mori:5:5
+    |
+  5 | for test in [1, 2] { print("#{state + test}") }
+    |     ^^^^
+    = note: choose another name; only a label may be a keyword (D0056)
+  
+  [1]
+
+A long line in the head of an `if` is only a long line.
+
+  $ { printf 'if f { x -> x'; for i in $(seq 6000); do printf ' + x'; done; echo ' } { }'; } > long.mori
+  $ mori check long.mori 2>&1 | grep -c '^error\[E0107\]'
+  1

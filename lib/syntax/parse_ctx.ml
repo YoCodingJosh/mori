@@ -36,6 +36,9 @@ type t = {
   mutable angle_edits : Diagnostic.edit list option;
       (** while parsing [<...>] type arguments, the edits that turn them into [[...]] *)
   mutable pending_gt : int;  (** a [>>] closed this many [<] lists besides its own *)
+  mutable keyword_names : string list;
+      (** the keywords already reported as names, which later uses take as the names they were meant
+          to be *)
   mutable looks : int;  (** tokens looked at since the cursor last moved *)
   mutable statement_pos : int;
       (** where the current statement, arm or member began, so that a newline before its first token
@@ -56,6 +59,7 @@ let make src =
     recovering = false;
     angle_edits = None;
     pending_gt = 0;
+    keyword_names = [];
     looks = 0;
     statement_pos = 0;
   }
@@ -224,8 +228,13 @@ let in_head p f = with_flags p ~newlines:p.newlines ~head:true f
     looks no further than the line, so it costs no more than the line does, and it leaves the cursor
     where it was. *)
 let block_then_brace p =
-  let brace i punct = match (entry_at p i).token.kind with Punct q -> q = punct | _ -> false in
   let saved_looks = p.looks in
+  (* Each step looks further along the line, however long, so the parser is not stuck. *)
+  let entry_at p i =
+    p.looks <- saved_looks;
+    entry_at p i
+  in
+  let brace i punct = match (entry_at p i).token.kind with Punct q -> q = punct | _ -> false in
   let rec scan i depth =
     let t = (entry_at p i).token in
     if i > p.pos && t.newline_before then false
@@ -241,6 +250,22 @@ let block_then_brace p =
   let found = at p Lbrace && scan p.pos 0 in
   p.looks <- saved_looks;
   found
+
+(** Whether what follows on this line reads as a match arm: a few tokens and then a [->], outside
+    brackets. It looks no further than any pattern goes, so a long line costs no more. *)
+let arm_on_line p =
+  let furthest = p.pos + 40 in
+  let rec scan i depth =
+    let entry = entry_at p i in
+    if i > furthest || is_eof entry || (i > p.pos && entry.token.newline_before) then false
+    else
+      match entry.token.kind with
+      | Punct (Lparen | Lbracket | Lbrace | Map_open | Binary_open) -> scan (i + 1) (depth + 1)
+      | Punct (Rparen | Rbracket | Rbrace | Binary_close) -> depth > 0 && scan (i + 1) (depth - 1)
+      | Punct Arrow when depth = 0 -> i > p.pos
+      | _ -> scan (i + 1) depth
+  in
+  scan p.pos 0
 
 (** {1 Speculation} *)
 

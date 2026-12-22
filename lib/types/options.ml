@@ -137,11 +137,11 @@ let try_ (ctx : Ctx.t) (e : expr) inner =
 
 (** {1 [?.] and [??]} *)
 
-let not_optional (ctx : Ctx.t) span found ~what ~fixes =
+let not_optional ?(notes = []) (ctx : Ctx.t) span found ~what ~fixes =
   Ctx.report ctx
     (Diagnostic.error Codes.not_optional span
        (Printf.sprintf "%s needs an optional value, found %s" what (Ctx.quoted ctx found))
-       ~notes:[ "a value of type `T?` may be `None`; other values are always there" ]
+       ~notes:("a value of type `T?` may be `None`; other values are always there" :: notes)
        ~fixes)
 
 (** What [a?.f] and [a?.f(...)] reach through: the value inside the option [t], which [target] has,
@@ -176,6 +176,29 @@ let chain (ctx : Ctx.t) (target : expr) (field : name) =
   let inner, wrap = through ctx target field (Ctx.infer ctx target) in
   wrap (Records.read ctx inner field)
 
+let is_map (ctx : Ctx.t) t =
+  match Ty.repr t with
+  | Con (d, _) -> Known.is d (Ctx.known ctx).map
+  | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
+(* The fix that makes [m[key]] the optional [m.get(key)], when [e] indexes a map. *)
+let of_index (ctx : Ctx.t) (e : expr) =
+  match e.expr with
+  | E_index { target; args = [ { label = None; value; _ } ] } -> (
+      match Hashtbl.find_opt ctx.env.nodes (target.span.file, target.id) with
+      | Some (_, t) when is_map ctx t ->
+          let opener = { e.span with start = target.span.stop; stop = value.span.start } in
+          let closer = { e.span with start = value.span.stop } in
+          Some
+            (Diagnostic.fix "use `.get(...)`, which gives an optional"
+               [ Diagnostic.replace opener ".get("; Diagnostic.replace closer ")" ])
+      | Some _ | None -> None)
+  | E_index _ | E_literal _ | E_string _ | E_name _ | E_self | E_constructor _ | E_todo | E_unit
+  | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_unary _ | E_message _ | E_binary _ | E_field _
+  | E_call _ | E_try _ | E_error ->
+      None
+
 (** [left ?? right]: the value in [left], or [right] when [left] is [None]. *)
 let coalesce (ctx : Ctx.t) left right =
   let k = Ctx.known ctx in
@@ -194,7 +217,15 @@ let coalesce (ctx : Ctx.t) left right =
       inner
   | Result _ | Neither ->
       let drop = Span.make ~file:left.span.file ~start:left.span.stop ~stop:right.span.stop in
-      not_optional ctx left.span l ~what:"`??`"
-        ~fixes:[ Diagnostic.fix "remove the `??` and its default" [ Diagnostic.replace drop "" ] ];
+      let remove =
+        Diagnostic.fix "remove the `??` and its default" [ Diagnostic.replace drop "" ]
+      in
+      let notes, fixes =
+        match of_index ctx left with
+        | Some get ->
+            ([ "`m[key]` is always a value, and crashes when `m` has no such key" ], [ get; remove ])
+        | None -> ([], [ remove ])
+      in
+      not_optional ctx left.span l ~what:"`??`" ~notes ~fixes;
       ignore (Ctx.infer ctx right);
       l

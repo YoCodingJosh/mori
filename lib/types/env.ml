@@ -59,6 +59,8 @@ type t = {
   actor_fns : (int, Def.t) Hashtbl.t;
       (** each actor's private functions, by id, with their actor: only called, outside any block
           (D0077) *)
+  actor_fn_keywords : (int * string, Span.t) Hashtbl.t;
+      (** the `fn` that starts each of those, by the actor and the function's name *)
   nodes : (int * int, Span.t * Ty.t) Hashtbl.t;
       (** each expression's and pattern's type, by file and node id *)
   mutable literals : (Span.t * string * Ty.t) list;
@@ -111,6 +113,7 @@ let create prog =
     depths = Hashtbl.create 1024;
     hole_depths = Hashtbl.create 8;
     actor_fns = Hashtbl.create 16;
+    actor_fn_keywords = Hashtbl.create 16;
     nodes = Hashtbl.create 4096;
     literals = [];
     var_self = Hashtbl.create 64;

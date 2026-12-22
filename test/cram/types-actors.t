@@ -213,3 +213,25 @@ the last statement draws no warning (D0091).
   $ mori run waits.mori
   first
   done
+
+A message to an actor's own function gets the fix that makes it a handler.
+
+  $ cat > own.mori <<'MORI'
+  > actor Counter {
+  >   state n: Int = 0
+  >   fn add(_ by: Int) { n = n + by }
+  >   on total() -> Int { n }
+  > }
+  > let counter = spawn Counter()
+  > send counter.add(1)
+  > MORI
+  $ mori check own.mori
+  error[E0083]: `Counter` has no handler `add`
+   --> own.mori:7:14
+    |
+  7 | send counter.add(1)
+    |              ^^^
+    = note: `fn add` is the actor's own, which only its code can call (D0041)
+    = help: make `add` a handler, `on add(...)`
+  
+  [1]
