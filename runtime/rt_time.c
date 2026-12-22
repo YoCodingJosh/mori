@@ -82,12 +82,12 @@ mv mori_p_string_to_duration(mv s) {
   char amount[64];
   size_t n = 0;
   bool point = false;
-  if (len == 0 || !digit(text[0])) return mori_none();
+  if (len == 0 || !digit(text[0])) return MORI_NOTHING;
   for (; i < len; i++) {
     char c = text[i];
     if (digit(c) || c == '_') {
       if (c != '_') {
-        if (n + 1 >= sizeof amount) return mori_none();
+        if (n + 1 >= sizeof amount) return MORI_NOTHING;
         amount[n++] = c;
       }
     } else if (c == '.' && !point && i + 1 < len && digit(text[i + 1])) {
@@ -102,9 +102,9 @@ mv mori_p_string_to_duration(mv s) {
   for (size_t u = 0; u < sizeof units / sizeof units[0]; u++) {
     size_t ulen = strlen(units[u].name);
     if (len - i == ulen && memcmp(text + i, units[u].name, ulen) == 0)
-      return mori_some(mori_duration(nanoseconds(amount, units[u].scale, u == 0 && !point)));
+      return mori_duration(nanoseconds(amount, units[u].scale, u == 0 && !point));
   }
-  return mori_none();
+  return MORI_NOTHING;
 }
 
 /* {1 Clocks} */

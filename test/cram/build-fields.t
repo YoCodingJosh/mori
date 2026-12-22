@@ -417,3 +417,258 @@ A list in a record held so is still changed in place: the record gives it up fir
         jump L3(updated)
         join L3(seen:(record value int)):
           let at_end:imm = (%== i last)
+
+A function takes such a value as its fields too, when all its callers have it so, and a
+built-in that gives an `Option` makes no block for it: `ages.get(k)` gives the value or nothing.
+A function used as a value, and one that shows or stores what it takes, still takes a block.
+
+  $ cat > passed.mori <<'MORI'
+  > type Vec = { x: Float, y: Float } derive(Show)
+  > type Name = { first: String, last: String, age: Int } derive(Show)
+  > type Shape =
+  >   | Circle(Float)
+  >   | Rect(Float, Float)
+  >   | Dot
+  >   derive(Show)
+  > 
+  > fn plus(_ a: Vec, _ b: Vec) -> Vec { Vec { x: a.x + b.x, y: a.y + b.y } }
+  > fn times(_ a: Vec, _ k: Float) -> Vec { Vec { x: a.x * k, y: a.y * k } }
+  > fn size(_ a: Vec) -> Float { (a.x * a.x + a.y * a.y).sqrt() }
+  > 
+  > fn area(_ s: Shape) -> Float {
+  >   match s {
+  >     Circle(r) -> r * r * 3.0
+  >     Rect(w, h) -> w * h
+  >     Dot -> 0.0
+  >   }
+  > }
+  > 
+  > fn full(_ n: Name) -> String { "#{n.first} #{n.last}" }
+  > fn older(_ n: Name, _ by: Int) -> Name { { ..n, age: n.age + by } }
+  > fn name(_ i: Int) -> Name { Name { first: "f#{i}", last: "l#{i}", age: i } }
+  > 
+  > fn both(_ i: Int) -> String {
+  >   let n = name(i)
+  >   let a = full(n)
+  >   let m = older(n, 3)
+  >   "#{a} #{full(n)} #{m.age} #{n.last} #{full(m)}"
+  > }
+  > 
+  > fn drain(_ s: (Int, String), _ left: Int) -> String {
+  >   let (n, t) = s
+  >   if left == 0 { return "#{n} #{t}" }
+  >   drain((n + left, "#{t}#{left}"), left - 1)
+  > }
+  > 
+  > fn swap(_ p: (String, String), _ left: Int) -> String {
+  >   let (a, b) = p
+  >   if left == 0 { return "#{a}|#{b}" }
+  >   swap((b, a), left - 1)
+  > }
+  > 
+  > fn orElse(_ o: Option[Int], _ d: Int) -> Int {
+  >   match o {
+  >     Some(n) -> n
+  >     None -> d
+  >   }
+  > }
+  > 
+  > fn describe(_ r: Result[Int, String]) -> String {
+  >   match r {
+  >     Ok(n) -> "got #{n}"
+  >     Err(e) -> "no: #{e}"
+  >   }
+  > }
+  > 
+  > fn parse(_ t: String) -> Result[Int, String] {
+  >   let n = t.to_int().ok_or("bad #{t}")?
+  >   if n > 100 { return Err("big") }
+  >   Ok(n)
+  > }
+  > 
+  > fn sum(_ ts: List[String]) -> Result[Int, String] {
+  >   var total = 0
+  >   for t in ts { total = total + parse(t)? }
+  >   Ok(total)
+  > }
+  > 
+  > fn show(_ o: Option[Int]) -> String { "#{o}" }
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   env.stdio.print("#{size(plus(times(Vec { x: 1.0, y: 2.0 }, 2.0), Vec { x: 1.0, y: -4.0 }))}")
+  >   let v = plus(Vec { x: 1.0, y: 2.0 }, Vec { x: 0.5, y: 0.5 })
+  >   env.stdio.print("#{v} #{size(v)}")
+  >   env.stdio.print("#{area(Circle(2.0))} #{area(Rect(2.0, 3.5))} #{area(Dot)}")
+  >   let shapes = [Circle(1.0), Dot, Rect(1.0, 1.0)]
+  >   env.stdio.print("#{shapes.map(area)} #{shapes.map({ s -> area(s) })}")
+  >   env.stdio.print(both(4))
+  >   env.stdio.print(drain((0, "a"), 5))
+  >   env.stdio.print(swap(("left", "right"), 3))
+  >   let ages = %{"ann" => 31, "bob" => 42}
+  >   let words = %{"a" => "apple", "b" => "bear"}
+  >   for k in ["ann", "bob", "cat"] {
+  >     match ages.get(k) {
+  >       Some(n) -> env.stdio.print("#{k} #{n + 1}")
+  >       None -> env.stdio.print("no #{k}")
+  >     }
+  >   }
+  >   match words.get("b") {
+  >     Some(w) -> env.stdio.print(w)
+  >     None -> env.stdio.print("?")
+  >   }
+  >   match words.get("z") {
+  >     Some(w) -> env.stdio.print(w)
+  >     None -> env.stdio.print("?")
+  >   }
+  >   env.stdio.print("#{words.get("a")} #{orElse(ages.get("ann"), 0)} #{orElse(ages.get("x"), -1)}")
+  >   let ints = [5, 3, 9]
+  >   let floats = [1.5, 0.5]
+  >   let bytes: List[UInt8] = [7, 200]
+  >   let texts = ["one", "three"]
+  >   let empty: List[Float] = []
+  >   for i in [-1, 0, 1, 2, 3] {
+  >     match ints.get(i) { Some(n) -> env.stdio.print("i#{n}")
+  >       None -> env.stdio.print("i-")
+  >     }
+  >     match floats.get(i) { Some(n) -> env.stdio.print("f#{n + 0.25}")
+  >       None -> env.stdio.print("f-")
+  >     }
+  >     match bytes.get(i) { Some(n) -> env.stdio.print("b#{n.wrapping_add(100)}")
+  >       None -> env.stdio.print("b-")
+  >     }
+  >     match texts.get(i) { Some(n) -> env.stdio.print("t#{n}")
+  >       None -> env.stdio.print("t-")
+  >     }
+  >   }
+  >   match empty.last() { Some(n) -> env.stdio.print("#{n}")
+  >     None -> env.stdio.print("empty")
+  >   }
+  >   match floats.last() { Some(n) -> env.stdio.print("#{n * 2.0}")
+  >     None -> env.stdio.print("empty")
+  >   }
+  >   match texts.last() { Some(n) -> env.stdio.print(n)
+  >     None -> env.stdio.print("empty")
+  >   }
+  >   match bytes.max() { Some(n) -> env.stdio.print("max #{n}")
+  >     None -> env.stdio.print("none")
+  >   }
+  >   match floats.min() { Some(n) -> env.stdio.print("min #{n + 1.0}")
+  >     None -> env.stdio.print("none")
+  >   }
+  >   match ints.index_of(9) { Some(n) -> env.stdio.print("at #{n}")
+  >     None -> env.stdio.print("none")
+  >   }
+  >   match ints.find({ n -> n > 100 }) { Some(n) -> env.stdio.print("found #{n}")
+  >     None -> env.stdio.print("none")
+  >   }
+  >   match "2.5".to_float() { Some(x) -> env.stdio.print("#{x * 2.0}")
+  >     None -> env.stdio.print("none")
+  >   }
+  >   match "x9".to_int() { Some(x) -> env.stdio.print("#{x * 2}")
+  >     None -> env.stdio.print("not a number")
+  >   }
+  >   match "4611686018427387905".to_int() { Some(x) -> env.stdio.print("wide #{x}")
+  >     None -> env.stdio.print("none")
+  >   }
+  >   match /\w\d+/.find("ab12") { Some(m) -> env.stdio.print(m.text())
+  >     None -> env.stdio.print("none")
+  >   }
+  >   env.stdio.print("#{describe(sum(["1", "2", "39"]))} #{describe(sum(["1", "x"]))} #{describe(sum(["101"]))}")
+  >   env.stdio.print("#{ints.get(1)} #{floats.get(1)} #{bytes.get(1)} #{ints.last()} #{"7".to_int()} #{show("8".to_int())}")
+  >   env.stdio.print("#{ints.get(0).map({ n -> n * 2 })} #{ints.get(7).map({ n -> n * 2 })}")
+  >   let kept = [ints.get(0), ints.get(9)]
+  >   env.stdio.print("#{kept}")
+  >   Ok(())
+  > }
+  > MORI
+  $ mori run passed.mori > run.txt
+  $ mori build --check-leaks passed.mori && ./passed > built.txt
+  $ diff run.txt built.txt
+  $ cat built.txt
+  3.0
+  Vec { x: 1.5, y: 2.5 } 2.9154759474226504
+  12.0 7.0 0.0
+  [3.0, 0.0, 1.0] [3.0, 0.0, 1.0]
+  f4 l4 f4 l4 7 l4 f4 l4
+  15 a54321
+  right|left
+  ann 32
+  bob 43
+  no cat
+  bear
+  ?
+  Some("apple") 31 -1
+  i-
+  f-
+  b-
+  t-
+  i5
+  f1.75
+  b107
+  tone
+  i3
+  f0.75
+  b44
+  tthree
+  i9
+  f-
+  b-
+  t-
+  i-
+  f-
+  b-
+  t-
+  empty
+  1.0
+  three
+  max 200
+  min 1.5
+  at 2
+  none
+  5.0
+  not a number
+  wide 4611686018427387905
+  b12
+  got 42 no: bad x no: big
+  Some(3) Some(0.5) Some(200) Some(9) Some(7) Some(8)
+  Some(10) None
+  [Some(5), None]
+
+One that only reads its parameter borrows the fields, marked `&`, as it would a block.
+
+  $ mori dump native passed.mori | grep -E '^f[0-9]+ (plus|times|area|drain|swap|orElse|show|describe|full|older|parse|name)\(' | grep -v self |
+  > sed -E 's#/[0-9]+##g; s/^f[0-9]+ //'
+  times(a:(record float float) k:float) -> (record float float):
+  plus(a:(record float float) b:(record float float)):
+  area(&s) -> float:
+  drain(s:(tuple int value) left:int):
+  swap(p:(tuple value value) left:int):
+  orElse(&o:(con#0 value)|(con#1) d:int) -> int:
+  describe(&r:(con#0 int)|(con#1 value)):
+  show(o):
+  name(i:int) -> (record value value int):
+  full(&n:(record value value int)):
+  older(n:(record value value int) by:int) -> (record value value int):
+  parse(&t) -> (con#0 int)|(con#1 value):
+
+What two callers hold in different ways, here a plain `Int` and one read from a map, meets as a
+Mori value. Then the function owns it, so that the number made one for the call is dropped.
+
+  $ cat > mixed.mori <<'MORI'
+  > fn turn(_ a: Int?, _ b: Int?, _ left: Int) -> Int {
+  >   if left == 0 {
+  >     return match a {
+  >       Some(n) -> n
+  >       None -> -1
+  >     }
+  >   }
+  >   turn(b, a, left - 1)
+  > }
+  > 
+  > let wide = %{"a" => 4611686018427387905}
+  > print("#{turn("4611686018427387906".to_int(), wide.get("a"), 3)} #{turn(None, wide.get("b"), 4)}")
+  > MORI
+  $ mori build --check-leaks mixed.mori && ./mixed
+  4611686018427387905 -1
+  $ mori dump native mixed.mori | grep ' turn(' | sed -E 's#/[0-9]+##g'
+  f1 turn(a:(con#0 value)|(con#1) b:(con#0 value)|(con#1) left:int) -> int:

@@ -224,14 +224,13 @@ computes with them. Each is marked `:float`.
   > print("#{area(swap(P { x: 2.0, y: 3.0 }))}")
   > MORI
   $ mori dump native rep.mori | grep -A 9 -E 'swap|area'
-  f1 swap(p/0):
+  f1 swap(p/0:(record float float)) -> (record float float):
     let field/1:float = p/0.1
     let field/2:float = p/0.0
-    let token/15 = (reset p/0)
-    let made/3 = (reuse token/15 record field/1 field/2)
+    let made/3:(record float float) = (record field/1 field/2)
     return made/3
   
-  f2 area(&p/4) -> float:
+  f2 area(p/4:(record float float)) -> float:
     let field/5:float = p/4.0
     let field/6:float = p/4.1
     let p/7:float = (%* field/5 field/6)

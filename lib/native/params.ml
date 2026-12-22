@@ -16,19 +16,58 @@
 
    A function called through a closure owns its parameters, as `apply` passes them. A
    parameter Rep made plain, or a value never a block, is not counted, so it stays owned,
-   which costs nothing. *)
+   which costs nothing. One held as its fields (D0135) is borrowed as a block is, unless a
+   caller holds a field some other way: the value it makes of that field for the call is one
+   that only an owner would drop. *)
 
 open Mori_diag
+
+(* Whether passing what is held as [from] where [to_] is expected makes a field a new value. *)
+let remakes (from : Nir.rep) (to_ : Nir.rep) =
+  match (from, to_) with
+  | Fields from, Fields to_ ->
+      let kept (f : Nir.form) =
+        List.exists (fun (g : Nir.form) -> f.shape = g.shape && f.held = g.held) to_
+      in
+      not (List.for_all kept from)
+  | Fields _, (Boxed | Int | Sized _ | Float | Immediate)
+  | (Boxed | Int | Sized _ | Float | Immediate), Fields _ ->
+      true
+  | (Boxed | Int | Sized _ | Float | Immediate), (Boxed | Int | Sized _ | Float | Immediate) ->
+      false
 
 (* For each function, by index, whether each parameter is still thought borrowed. *)
 let start (p : Nir.program) =
   let modes = Hashtbl.create 64 in
+  let rep v = Nir.rep_of p.reps v in
   List.iter
     (fun (f : Nir.fn) ->
-      let counted v = Nir.counted (Nir.rep_of p.reps v) in
       Hashtbl.replace modes f.index
-        (Array.of_list (List.map (fun v -> Option.is_none f.self && counted v) f.params)))
+        (Array.of_list (List.map (fun v -> Option.is_none f.self && Nir.counted (rep v)) f.params)))
     p.fns;
+  let params = Hashtbl.create 64 in
+  List.iter (fun (f : Nir.fn) -> Hashtbl.replace params f.index f.params) p.fns;
+  let rec visit (b : Nir.body) =
+    match b with
+    | Let (_, Call { fn; args; site = _ }, rest) ->
+        let mine = Hashtbl.find modes fn in
+        List.iteri
+          (fun i (a, p) -> if remakes (rep a) (rep p) then mine.(i) <- false)
+          (List.combine args (Hashtbl.find params fn));
+        visit rest
+    | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> visit rest
+    | Join { handler; body; label = _; params = _ } ->
+        visit handler;
+        visit body
+    | If { then_; else_; cond = _ } ->
+        visit then_;
+        visit else_
+    | Switch { cases; default; scrutinee = _ } ->
+        List.iter (fun (_, b) -> visit b) cases;
+        Option.iter visit default
+    | Jump _ | Return _ | Panic _ -> ()
+  in
+  List.iter (fun (f : Nir.fn) -> visit f.body) p.fns;
   modes
 
 (* Makes owned each parameter of [f] that [f] consumes, under the current [modes]; says
@@ -67,8 +106,11 @@ let check reps modes (f : Nir.fn) =
         walk body
     | Jump { label = 0; args } ->
         List.iteri
-          (fun i v -> if mine.(i) then (if not (borrowed_param v) then own i) else consumed v)
-          args
+          (fun i (v, p) ->
+            if not mine.(i) then consumed v
+            else if remakes (Nir.rep_of reps v) (Nir.rep_of reps p) || not (borrowed_param v) then
+              own i)
+          (List.combine args f.params)
     | Jump { args; label = _ } -> List.iter consumed args
     | If { then_; else_; cond = _ } ->
         walk then_;

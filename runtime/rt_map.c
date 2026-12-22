@@ -289,7 +289,7 @@ mv mori_p_map_length(mv m) { return mori_small(mori_map_length(m)); }
 
 mv mori_p_map_get(mv m, mv k) {
   mv x = mori_map_find(m, k);
-  return x == 0 ? mori_none() : mori_some(mori_shared(x));
+  return x == 0 ? MORI_NOTHING : mori_shared(x);
 }
 
 /* A list of each entry's key, value, or both, in the map's order. */

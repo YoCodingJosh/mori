@@ -620,7 +620,7 @@ mv mori_p_string_to_decimal(mv s) {
   while (from < to && (t[from] == ' ' || t[from] == '\t' || t[from] == '\n' || t[from] == '\r' || t[from] == '\f')) from++;
   while (to > from && (t[to - 1] == ' ' || t[to - 1] == '\t' || t[to - 1] == '\n' || t[to - 1] == '\r' || t[to - 1] == '\f')) to--;
   mv d = mori_number_parse(t + from, to - from, MK_DECIMAL, 0);
-  return d == 0 ? mori_none() : mori_some(d);
+  return d == 0 ? MORI_NOTHING : d;
 }
 
 mv mori_p_list_sum_decimal(mv xs) {

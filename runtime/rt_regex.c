@@ -371,8 +371,8 @@ mv mori_p_match_start(mv match) { return mori_small(slot(match, 0)); }
 
 mv mori_p_match_optional_capture(mv match, mv name) {
   uint32_t g = group_of(match, name);
-  if (slot(match, 2 * g) < 0) return mori_none();
-  return mori_some(slice(MORI_FIELDS(match)[1], slot(match, 2 * g), slot(match, 2 * g + 1)));
+  if (slot(match, 2 * g) < 0) return MORI_NOTHING;
+  return slice(MORI_FIELDS(match)[1], slot(match, 2 * g), slot(match, 2 * g + 1));
 }
 
 mv mori_p_match_capture(mv match, mv name) {
@@ -397,9 +397,9 @@ mv mori_p_regex_matches(mv text, mv r) {
 
 mv mori_p_regex_find(mv r, mv text) {
   vm m;
-  if (!vm_init(&m, r, text)) return mori_none();
+  if (!vm_init(&m, r, text)) return MORI_NOTHING;
   int64_t *slots = m.slots;
-  mv result = search(&m, m.start, slots) ? mori_some(make_match(&m, r, text, slots)) : mori_none();
+  mv result = search(&m, m.start, slots) ? make_match(&m, r, text, slots) : MORI_NOTHING;
   vm_free(&m);
   return result;
 }
@@ -471,11 +471,11 @@ mv mori_p_string_replace_matches(mv text, mv r, mv f) {
    `optional` has a '1' and the text or "" where it has a '0', or None. */
 mv mori_p_regex_match_pattern(mv r, mv text, mv optional) {
   vm m;
-  if (!vm_init(&m, r, text)) return mori_none();
+  if (!vm_init(&m, r, text)) return MORI_NOTHING;
   int64_t *slots = m.slots;
   if (!search(&m, m.start, slots)) {
     vm_free(&m);
-    return mori_none();
+    return MORI_NOTHING;
   }
   uint32_t n = m.re->ngroups;
   mv captures = mori_make(MK_TUPLE, 0, n);
@@ -491,5 +491,5 @@ mv mori_p_regex_match_pattern(mv r, mv text, mv optional) {
     MORI_FIELDS(captures)[g - 1] = piece;
   }
   vm_free(&m);
-  return mori_some(captures);
+  return captures;
 }

@@ -25,10 +25,11 @@
 
    A small constructor's value, record or tuple is held as its fields, with no block, wherever
    nothing needs the block (D0135): it is made here or given by a call, and only taken apart,
-   changed, passed around a loop or returned. So `Ok(n)` returned to a caller that matches on
-   it allocates nothing. Being stored, passed as an argument or given to a primitive needs a
-   block, and what needs one is made one from the start, so that no value is made twice. A
-   function gives its result as fields only when some caller takes it apart. *)
+   changed, passed around a loop, returned, or passed to a function that does no more with it.
+   So `Ok(n)` returned to a caller that matches on it allocates nothing. Being stored, or given
+   to a primitive or a closure, needs a block, and what needs one is made one from the start,
+   so that no value is made twice. A function gives its result as fields only when some caller
+   takes it apart, and takes a parameter so only when every caller has it so. *)
 
 open Mori_diag
 module Ints = Nir.Ints
@@ -62,7 +63,10 @@ let max_fields = 4
 type ctx = {
   statics : Nir.static Ints.t;
   returns : (int, guess) Hashtbl.t;  (** each function's result, by index *)
-  joins : (int, guess) Hashtbl.t;  (** each join point parameter without a type, by id *)
+  joins : (int, guess) Hashtbl.t;
+      (** each parameter without a type, of a join point or a function, by id *)
+  params : (int, Nir.var list) Hashtbl.t;
+      (** the parameters of each function that is only called directly or as a value, by index *)
   wanted : (int, unit) Hashtbl.t;
       (** the variables the program computes with as `Float`s or sized integers *)
   blocks : (int, unit) Hashtbl.t;
@@ -148,6 +152,16 @@ let computes name args =
   || List.mem name (sized_to ".to_int()")
   || Option.is_some (Prim_table.on_integer name)
 
+(* What is in the Option that primitive [name] gives. *)
+let inside ctx name (args : Nir.var list) =
+  match (name, args) with
+  | ("String.to_int()" | "List.index_of(_:)"), _ -> Known Nir.Int
+  | "String.to_float()", _ -> Known Nir.Float
+  | ("List.get(_:)" | "List.last()" | "List.find(_:)"), xs :: _
+  | ("List.max()" | "List.min()"), _ :: xs :: _ ->
+      element (static ctx xs)
+  | _ -> Known Nir.Boxed
+
 let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
   let name = p.name in
   (* An operand whose type says what number it is makes the operation one on them even when it
@@ -160,6 +174,7 @@ let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
     | S_immediate | S_string | S_list _ | S_compound | S_other -> guess v
   in
   match (deciding name args, args) with
+  | _ when p.option -> Parts [ (Con 0, [ inside ctx name args ]); (Con 1, []) ]
   | Some operands, _ -> numeric (List.map operand operands)
   | None, _ when Option.is_some (Prim_table.on_integer name) -> (
       match Prim_table.on_integer name with
@@ -225,9 +240,17 @@ let expr ctx guess ~tag (e : Nir.expr) =
 (* A function called through a closure takes and gives Mori values, as `apply` passes them. *)
 let through_closure (f : Nir.fn) = Option.is_some f.self
 
-let param_guess ctx (f : Nir.fn) v =
-  if through_closure f then Known Nir.Boxed
-  else Option.value ~default:(Known Nir.Boxed) (typed ctx v)
+(* [g] as [v] holds it: as a block, where something needs one. *)
+let in_block ctx (v : Nir.var) g =
+  match g with
+  | Parts _ when Hashtbl.mem ctx.blocks v.id -> Known Nir.Boxed
+  | Parts _ | Unknown | Known _ -> g
+
+(* How a parameter, of a join point or a function called directly, is held so far. *)
+let param ctx (p : Nir.var) =
+  match typed ctx p with
+  | Some g -> g
+  | None -> in_block ctx p (Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id))
 
 (* One pass over [f]: every variable's guess, given the current guesses for join points and
    results, and whether a jump made a join point's guess grow, or something needed a block of
@@ -235,23 +258,13 @@ let param_guess ctx (f : Nir.fn) v =
 let pass ctx ~learn (f : Nir.fn) =
   let guesses = Hashtbl.create 64 in
   let guess (v : Nir.var) = Option.value ~default:Unknown (Hashtbl.find_opt guesses v.id) in
-  let set (v : Nir.var) g =
-    let in_block =
-      match g with Parts _ -> Hashtbl.mem ctx.blocks v.id | Unknown | Known _ -> false
-    in
-    Hashtbl.replace guesses v.id (if in_block then Known Nir.Boxed else g)
-  in
-  List.iter (fun v -> set v (param_guess ctx f v)) f.params;
+  let set (v : Nir.var) g = Hashtbl.replace guesses v.id (in_block ctx v g) in
+  List.iter (fun v -> set v (if through_closure f then Known Nir.Boxed else param ctx v)) f.params;
   Option.iter (fun s -> set s (Known Nir.Boxed)) f.self;
   let params = Hashtbl.create 8 in
   let called = Hashtbl.create 8 in
   let grew = ref false in
   let returned = ref Unknown in
-  let join_param (p : Nir.var) =
-    match typed ctx p with
-    | Some g -> set p g
-    | None -> set p (Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id))
-  in
   (* [v] is used where only a block will do. *)
   let need (v : Nir.var) =
     match guess v with
@@ -266,16 +279,28 @@ let pass ctx ~learn (f : Nir.fn) =
   in
   (* [v] goes where what is held as [to_] is expected. *)
   let flow to_ v = match to_ with Known _ -> need v | Parts _ | Unknown -> apart v in
-  let grow (p : Nir.var) a =
+  let grow (p : Nir.var) g =
     if learn && Option.is_none (typed ctx p) then begin
       let old = Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id) in
-      let grown = join old (guess a) in
+      let grown = join old g in
       if grown <> old then begin
         Hashtbl.replace ctx.joins p.id grown;
-        join_param p;
+        set p (param ctx p);
         grew := true
       end
     end
+  in
+  (* [args] go to the parameters of function [index]. One that no type says is a number is a
+     Mori value, whatever number a caller has for it: generic code would box it at each use. *)
+  let give index args =
+    match Hashtbl.find_opt ctx.params index with
+    | None -> List.iter need args
+    | Some ps ->
+        List.iter2
+          (fun p a ->
+            grow p (match guess a with Known _ -> Known Nir.Boxed | (Unknown | Parts _) as g -> g);
+            flow (param ctx p) a)
+          ps args
   in
   (* [tags] says which constructor each variable switched on so far has. *)
   let rec visit tags (b : Nir.body) =
@@ -291,23 +316,23 @@ let pass ctx ~learn (f : Nir.fn) =
         | Update { target; value; _ } ->
             apart target;
             need value
-        | Call _ ->
+        | Call { fn; args; site = _ } ->
             Hashtbl.replace called x.id ();
-            List.iter need (Nir.expr_vars e)
+            give fn args
         | Lit _ | Make _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _ ->
             List.iter need (Nir.expr_vars e)
         | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rep.pass: reuse comes after this pass");
         visit tags rest
     | Join { label; params = ps; handler; body } ->
         Hashtbl.replace params label ps;
-        List.iter join_param ps;
+        List.iter (fun p -> set p (param ctx p)) ps;
         visit tags body;
         visit tags handler
-    | Jump { label = 0; args } -> List.iter need args
+    | Jump { label = 0; args } -> give f.index args
     | Jump { label; args } ->
         List.iter2
           (fun p a ->
-            grow p a;
+            grow p (guess a);
             flow (guess p) a)
           (match Hashtbl.find_opt params label with
           | Some ps -> ps
@@ -455,13 +480,17 @@ let wanted (p : Nir.program) =
   settle ();
   found
 
-(* The variables that each function's callers give its result to, by the function's index. *)
-let results (p : Nir.program) =
-  let found = Hashtbl.create 64 in
+(* The variables that each function's callers give its result to, by the function's index, and
+   whether each function is used as a value. *)
+let uses (p : Nir.program) =
+  let results = Hashtbl.create 64 and values = Hashtbl.create 16 in
   let rec visit (b : Nir.body) =
     match b with
     | Let (x, Call { fn; _ }, rest) ->
-        Hashtbl.add found fn x;
+        Hashtbl.add results fn x;
+        visit rest
+    | Let (_, Fn_value fn, rest) ->
+        Hashtbl.replace values fn ();
         visit rest
     | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> visit rest
     | Join { handler; body; label = _; params = _ } ->
@@ -476,7 +505,7 @@ let results (p : Nir.program) =
     | Jump _ | Return _ | Panic _ -> ()
   in
   List.iter (fun (f : Nir.fn) -> visit f.body) p.fns;
-  Hashtbl.find_all found
+  (Hashtbl.find_all results, Hashtbl.mem values)
 
 (* Whether a function whose result could be fields gives it as a block after all: when none of
    the [results] is taken apart, or one is needed as a block and has several fields. A block
@@ -496,6 +525,7 @@ let program (p : Nir.program) =
       statics = p.statics;
       returns = Hashtbl.create 64;
       joins = Hashtbl.create 64;
+      params = Hashtbl.create 64;
       wanted = wanted p;
       blocks = Hashtbl.create 64;
       apart = Hashtbl.create 64;
@@ -506,7 +536,16 @@ let program (p : Nir.program) =
     (fun (f : Nir.fn) ->
       Hashtbl.replace ctx.returns f.index (if decides ~fixed f then Unknown else Known Boxed))
     p.fns;
-  let results = results p in
+  let results, used_as_value = uses p in
+  List.iter
+    (fun (f : Nir.fn) ->
+      if not (through_closure f) then begin
+        Hashtbl.replace ctx.params f.index f.params;
+        (* A closure passes Mori values. *)
+        if used_as_value f.index || results f.index = [] then
+          List.iter (fun (p : Nir.var) -> Hashtbl.replace ctx.joins p.id (Known Nir.Boxed)) f.params
+      end)
+    p.fns;
   let rec settle () =
     Hashtbl.reset ctx.apart;
     let changed =

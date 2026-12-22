@@ -93,14 +93,14 @@ mv mori_p_bytes_from_hex(mv text) {
     int hi = hex_digit(c), lo = i + 1 < n ? hex_digit(t[i + 1]) : -1;
     if (hi < 0 || lo < 0) {
       free(out);
-      return mori_none();
+      return MORI_NOTHING;
     }
     out[len++] = (char)(hi * 16 + lo);
     i += 2;
   }
   mv b = mori_bytes_new(out, len);
   free(out);
-  return mori_some(b);
+  return b;
 }
 
 /* Bytes show as the literal that builds them, `<<1, 2>>` (D0082). */
@@ -223,11 +223,11 @@ mv mori_p_bytes_match(mv bytes, mv spec) {
     p += width;
     left -= width;
   }
-  if (left == 0) return mori_some(tuple);
+  if (left == 0) return tuple;
 
 mismatch:
   /* Only the fields bound before the first mismatch hold references. */
   MORI_BLOCK(tuple)->n = bound;
   mori_drop(tuple);
-  return mori_none();
+  return MORI_NOTHING;
 }

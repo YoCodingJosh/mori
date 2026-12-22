@@ -13,12 +13,16 @@ type entry = {
   site : bool;  (** whether it takes the call's site, after its arguments *)
   callback : bool;  (** whether it may call into Mori, so the trace keeps the call's site *)
   variadic : bool;  (** whether it takes its arguments as a count and an array *)
+  option : bool;
+      (** whether it gives an Option, which its C function gives as what is in it, or MORI_NOTHING
+          (D0135) *)
 }
 
 let consumed entry i = match entry.consumes with All -> true | Positions ps -> List.mem i ps
 
-let prim ?(consumes = Positions []) ?(site = false) ?(callback = false) ?(variadic = false) name c =
-  { name; c; consumes; site; callback; variadic }
+let prim ?(consumes = Positions []) ?(site = false) ?(callback = false) ?(variadic = false)
+    ?(option = false) name c =
+  { name; c; consumes; site; callback; variadic; option }
 
 (* The integer types of fixed width, with [None] for an Int64, which is an Int at run time. *)
 let widths : (string * Mori_core.Ir.sized option) list =
@@ -150,7 +154,7 @@ let entries =
       (* Numbers. *)
       prim "Float.sqrt()" "mori_p_float_sqrt";
       (* Time: a Duration's arithmetic is the operators' (rt_time.c). *)
-      prim "String.to_duration()" "mori_p_string_to_duration";
+      prim ~option:true "String.to_duration()" "mori_p_string_to_duration";
       prim "Clock.now()" "mori_p_clock_now";
       prim ~site:true "Clock.sleep(for:)" "mori_p_clock_sleep";
       (* Actors (rt_proc.c). Sends and spawns are Lower's, below. *)
@@ -177,19 +181,19 @@ let entries =
       prim "Int.to_big_int()" "mori_p_int_to_big_int";
       prim "Decimal.places()" "mori_p_decimal_places";
       prim ~site:true "Decimal.to_fixed(_:)" "mori_p_decimal_to_fixed";
-      prim "String.to_decimal()" "mori_p_string_to_decimal";
+      prim ~option:true "String.to_decimal()" "mori_p_string_to_decimal";
       prim "List[Decimal].sum()" "mori_p_list_sum_decimal";
       (* Regexes and matches. *)
       prim "Regex.show" "mori_p_regex_show";
       prim "Regex.debug" "mori_p_regex_show";
       prim "=~" "mori_p_regex_matches";
-      prim "Regex.find(_:)" "mori_p_regex_find";
+      prim ~option:true "Regex.find(_:)" "mori_p_regex_find";
       prim "Regex.find_all(_:)" "mori_p_regex_find_all";
-      prim "Regex.match_pattern" "mori_p_regex_match_pattern";
+      prim ~option:true "Regex.match_pattern" "mori_p_regex_match_pattern";
       prim "Match.text()" "mori_p_match_text";
       prim "Match.start()" "mori_p_match_start";
       prim "Match.capture" "mori_p_match_capture";
-      prim "Match.optional_capture" "mori_p_match_optional_capture";
+      prim ~option:true "Match.optional_capture" "mori_p_match_optional_capture";
       prim "String.scan(_:)" "mori_p_string_scan";
       prim ~callback:true "String.replace(matches:with:)" "mori_p_string_replace_matches";
       (* Text. *)
@@ -199,7 +203,7 @@ let entries =
       prim "String.concat" ~consumes:(Positions [ 0 ]) ~variadic:true "mori_p_string_concat";
       prim "String.length()" "mori_p_string_length";
       prim "String.chars()" "mori_p_string_chars";
-      prim "String.to_int()" "mori_p_string_to_int";
+      prim ~option:true "String.to_int()" "mori_p_string_to_int";
       prim "String.to_utf8()" "mori_p_string_to_utf8";
       prim "Bytes.to_list()" "mori_p_bytes_to_list";
       prim "Bytes.ptr()" "mori_p_bytes_ptr";
@@ -218,18 +222,18 @@ let entries =
       prim "String.split(_:)" "mori_p_string_split";
       prim "String.replace(_:with:)" "mori_p_string_replace";
       prim "String.lines()" "mori_p_string_lines";
-      prim "String.to_float()" "mori_p_string_to_float";
-      prim "String.from_utf8(_:)" "mori_p_string_from_utf8";
+      prim ~option:true "String.to_float()" "mori_p_string_to_float";
+      prim ~option:true "String.from_utf8(_:)" "mori_p_string_from_utf8";
       (* Bytes. *)
       (* Reify embeds comptime Bytes in a length-delimited string, including any NULs. *)
       prim "Bytes.raw" "mori_p_string_to_utf8";
       prim "Bytes.build" ~variadic:true ~site:true "mori_p_bytes_build";
-      prim "Bytes.match" "mori_p_bytes_match";
+      prim ~option:true "Bytes.match" "mori_p_bytes_match";
       prim "Bytes.length()" "mori_p_bytes_length";
       prim "Bytes.take(_:)" "mori_p_bytes_take";
       prim ~site:true "Bytes.zeroed(_:)" "mori_p_bytes_zeroed";
       prim "Bytes.to_hex()" "mori_p_bytes_to_hex";
-      prim "Bytes.from_hex(_:)" "mori_p_bytes_from_hex";
+      prim ~option:true "Bytes.from_hex(_:)" "mori_p_bytes_from_hex";
       prim "Bytes.show" "mori_p_bytes_show";
       prim "Bytes.debug" "mori_p_bytes_show";
       (* Showing. *)
@@ -244,7 +248,7 @@ let entries =
       prim "Stdio.lines()" "mori_p_stdio_lines";
       prim "Stdio.read_all()" "mori_p_stdio_read_all";
       prim "main.failed" "mori_p_main_failed";
-      prim "Vars.get(_:)" "mori_p_vars_get";
+      prim ~option:true "Vars.get(_:)" "mori_p_vars_get";
       prim "Fs.dir(_:)" "mori_p_fs_dir";
       prim "fs.Dir.read_only()" "mori_p_dir_read_only";
       prim "fs.Dir.read(_:)" "mori_p_dir_read";
@@ -255,7 +259,7 @@ let entries =
       prim "List.of" ~consumes:All ~variadic:true "mori_p_list_of";
       prim "List.index" ~site:true "mori_list_index_fast";
       prim "List.set" ~consumes:(Positions [ 0; 2 ]) ~site:true "mori_list_set";
-      prim "List.get(_:)" "mori_p_list_get";
+      prim ~option:true "List.get(_:)" "mori_p_list_get";
       prim ~callback:true "List.show" "mori_p_list_show";
       prim ~callback:true "List.debug" "mori_p_list_show";
       prim "Option.is_some" "mori_p_option_is_some";
@@ -264,24 +268,24 @@ let entries =
       prim ~callback:true "List.count(_:)" "mori_p_list_count";
       prim ~callback:true "List.fold(_:_:)" ~consumes:(Positions [ 1 ]) "mori_p_list_fold";
       prim "List.enumerate()" "mori_p_list_enumerate";
-      prim "List.index_of(_:)" "mori_p_list_index_of";
+      prim ~option:true "List.index_of(_:)" "mori_p_list_index_of";
       prim "List[Int].sum()" ~site:true "mori_p_list_sum_int";
       prim "List[Float].sum()" "mori_p_list_sum_float";
       prim "List.take(_:)" "mori_p_list_take";
       prim "List.drop(_:)" "mori_p_list_drop";
       prim "List.drop_last(_:)" "mori_p_list_drop_last";
       prim "List.reversed()" "mori_p_list_reversed";
-      prim "List.last()" "mori_p_list_last";
+      prim ~option:true "List.last()" "mori_p_list_last";
       appended;
       prim ~callback:true "List.filter(_:)" "mori_p_list_filter";
       prim ~callback:true "List.filter_map(_:)" "mori_p_list_filter_map";
-      prim ~callback:true "List.find(_:)" "mori_p_list_find";
+      prim ~callback:true ~option:true "List.find(_:)" "mori_p_list_find";
       prim ~callback:true "List.all(_:)" "mori_p_list_all";
       prim ~callback:true "List.any(_:)" "mori_p_list_any";
       prim "List.zip(_:)" "mori_p_list_zip";
       prim "List.contains(_:)" "mori_p_list_contains";
-      prim "List.max()" "mori_p_list_max";
-      prim "List.min()" "mori_p_list_min";
+      prim ~option:true "List.max()" "mori_p_list_max";
+      prim ~option:true "List.min()" "mori_p_list_min";
       prim "List[List[T]].flatten()" "mori_p_list_flatten";
       prim "List.remove(at:)" ~consumes:(Positions [ 0 ]) ~site:true "mori_p_list_remove_at";
       prim ~callback:true "List.sorted_by(_:)" "mori_p_list_sorted_by";
@@ -292,7 +296,7 @@ let entries =
       prim "Map.set" ~consumes:All "mori_p_map_set";
       prim "Map.from_list(_:)" "mori_p_map_from_list";
       prim "Map.length()" "mori_p_map_length";
-      prim "Map.get(_:)" "mori_p_map_get";
+      prim ~option:true "Map.get(_:)" "mori_p_map_get";
       prim "Map.keys()" "mori_p_map_keys";
       prim "Map.values()" "mori_p_map_values";
       prim "Map.entries()" "mori_p_map_entries";

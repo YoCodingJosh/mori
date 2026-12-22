@@ -113,8 +113,8 @@ mv mori_list_set_slow(mv xs, mv i, mv x, const char *site) {
 
 mv mori_p_list_get(mv xs, mv i) {
   int64_t k = position(xs, i);
-  if (k < 0) return mori_none();
-  return mori_some(mori_element(xs, k));
+  if (k < 0) return MORI_NOTHING;
+  return mori_element(xs, k);
 }
 
 mv mori_p_list_length(mv xs) { return mori_small(mori_length(xs)); }
@@ -237,7 +237,7 @@ static int64_t index_of(mv xs, mv x) {
 mv mori_p_list_index_of(mv dict, mv xs, mv x) {
   (void)dict;
   int64_t i = index_of(xs, x);
-  return i < 0 ? mori_none() : mori_some(mori_small(i));
+  return i < 0 ? MORI_NOTHING : mori_small(i);
 }
 
 mv mori_p_list_sum_int(mv xs, const char *site) {
@@ -397,8 +397,8 @@ mv mori_p_list_reversed(mv xs) {
 
 mv mori_p_list_last(mv xs) {
   uint32_t n = mori_length(xs);
-  if (n == 0) return mori_none();
-  return mori_some(mori_element(xs, n - 1));
+  if (n == 0) return MORI_NOTHING;
+  return mori_element(xs, n - 1);
 }
 
 /* Whether [f] says true of element [i]. */
@@ -430,8 +430,8 @@ mv mori_p_list_filter_map(mv xs, mv f) {
 
 mv mori_p_list_find(mv xs, mv f) {
   for (uint32_t i = 0; i < mori_length(xs); i++)
-    if (holds(f, xs, i)) return mori_some(mori_element(xs, i));
-  return mori_none();
+    if (holds(f, xs, i)) return mori_element(xs, i);
+  return MORI_NOTHING;
 }
 
 mv mori_p_list_all(mv xs, mv f) {
@@ -467,14 +467,14 @@ static mv sized_key(uint8_t which, int64_t n) {
 /* The first of the largest or the smallest, as Prims' folds keep it. */
 static mv extreme(mv xs, int sign) {
   uint32_t n = mori_length(xs);
-  if (n == 0) return mori_none();
+  if (n == 0) return MORI_NOTHING;
   if (mori_doubles(xs)) {
     double best = mori_double_at(xs, 0);
     for (uint32_t i = 1; i < n; i++) {
       double d = mori_double_at(xs, i);
       if (sign > 0 ? mori_float_before(best, d) : mori_float_before(d, best)) best = d;
     }
-    return mori_some(mori_float_new(best));
+    return mori_float_new(best);
   }
   if (mori_raw(xs)) {
     /* As signed numbers, whose order sized_key gives them. */
@@ -485,7 +485,7 @@ static mv extreme(mv xs, int sign) {
       int64_t p = (int64_t)sized_key(which, (int64_t)x), q = (int64_t)sized_key(which, (int64_t)best);
       if (sign > 0 ? p > q : p < q) best = x;
     }
-    return mori_some(mori_raw_value(aux, best));
+    return mori_raw_value(aux, best);
   }
   mv best = MORI_FIELDS(xs)[0];
   /* A flat list whose first element is an Int holds only tagged Ints. Their signed
@@ -496,11 +496,11 @@ static mv extreme(mv xs, int sign) {
       int64_t x = (int64_t)MORI_FIELDS(xs)[i];
       if (sign > 0 ? x > value : x < value) value = x;
     }
-    return mori_some((mv)value);
+    return (mv)value;
   }
   for (uint32_t i = 1; i < n; i++)
     if (mori_compare(MORI_FIELDS(xs)[i], best) * sign > 0) best = MORI_FIELDS(xs)[i];
-  return mori_some(mori_shared(best));
+  return mori_shared(best);
 }
 
 mv mori_p_list_max(mv dict, mv xs) {

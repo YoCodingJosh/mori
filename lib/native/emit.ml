@@ -349,6 +349,8 @@ type value =
   | Loose of Nir.form list * string  (** a struct of fields, with their references *)
   | Owned of string  (** a Mori value with a reference of its own *)
   | Borrowed of string  (** a Mori value something else keeps alive *)
+  | Option of string
+      (** what is in an Option, a Mori value with a reference of its own, or MORI_NOTHING *)
 
 let i64 s = Number (Whole, s)
 let f64 s = Number (Double, s)
@@ -367,23 +369,36 @@ let owned ctx = function
   | Loose (forms, s) -> Loose.block ctx.loose forms s
   | Owned s -> s
   | Borrowed s -> Printf.sprintf "mori_shared(%s)" s
+  | Option s -> Printf.sprintf "mori_option(%s)" s
 
-(* [x] set to [v], converted as [x]'s rep needs. *)
-let assign ctx x v =
-  let source =
-    match (rep ctx x, v) with
-    | Fields to_, Loose (from, s) -> Loose.widened ctx.loose ~from to_ s
-    | Fields to_, (Number _ | Owned _ | Borrowed _) -> Loose.of_block ctx.loose to_ (owned ctx v)
-    | ((Int | Sized _ | Float | Boxed | Immediate) as r), _ -> (
-        match (Number.of_rep r, v) with
-        | Some n, Number (m, s) -> if n = m then s else mixed x
-        | Some n, Owned s -> Number.unbox_owned n s
-        | Some n, Borrowed s -> Number.unbox n s
-        | Some _, Loose _ -> mixed x
-        | None, (Number _ | Loose _) -> owned ctx v
-        | None, (Owned s | Borrowed s) -> s)
+(* An Option of [forms]: the C expression [inside] of a form that holds [r], where [test] holds. *)
+let option ctx forms ~test ~inside =
+  let make tag given =
+    match Nir.form_of forms ~tag:(Some tag) with
+    | Some f -> Loose.make ctx.loose forms f (List.map given f.held)
+    | None -> Ice.fail "Emit.option: an Option without both of its forms"
   in
-  pr ctx "  %s = %s;\n" (var x) source
+  let none _ = Ice.fail "Emit.option: a `None` that holds something" in
+  Printf.sprintf "%s ? %s : %s" test (make 0 inside) (make 1 none)
+
+(* [v] as the C expression for [x], or a part of it, held as [r]. *)
+let converted ctx x (r : Nir.rep) v =
+  match (r, v) with
+  | Fields to_, Loose (from, s) -> Loose.widened ctx.loose ~from to_ s
+  | Fields to_, Option s ->
+      Printf.sprintf "({ mv o = %s; %s; })" s
+        (option ctx to_ ~test:"o != MORI_NOTHING" ~inside:(fun r -> given ctx r "o"))
+  | Fields to_, (Number _ | Owned _ | Borrowed _) -> Loose.of_block ctx.loose to_ (owned ctx v)
+  | ((Int | Sized _ | Float | Boxed | Immediate) as r), _ -> (
+      match (Number.of_rep r, v) with
+      | Some n, Number (m, s) -> if n = m then s else mixed x
+      | Some n, Owned s -> Number.unbox_owned n s
+      | Some n, Borrowed s -> Number.unbox n s
+      | Some _, (Loose _ | Option _) -> mixed x
+      | None, (Number _ | Loose _ | Option _) -> owned ctx v
+      | None, (Owned s | Borrowed s) -> s)
+
+let assign ctx x v = pr ctx "  %s = %s;\n" (var x) (converted ctx x (rep ctx x) v)
 
 (* A function's C parameter list: a closure's own value first. *)
 let params ctx (f : Nir.fn) =
@@ -463,10 +478,10 @@ let all_sized ctx vs =
       | Some s when List.for_all (fun w -> sized_rep ctx w = Some s) rest -> Some s
       | Some _ | None -> None)
 
-(* Element [i], known to be inside it, of the list [xs], for [x]. *)
-let element ctx x xs i =
+(* Element [i], known to be inside it, of the list [xs], for what holds it as [r]. *)
+let element ctx (r : Nir.rep) xs i =
   let of_kind f = Printf.sprintf "%s(%s, %s)" f (var xs) i in
-  match rep ctx x with
+  match r with
   | Int -> Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) i)
   | Sized s -> Number (Whole_sized s, of_kind "mori_sized_at")
   | Float -> f64 (of_kind "mori_float_at")
@@ -621,7 +636,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "iter.empty", [ c ] when is_list c -> Some (boolean (sprintf "mori_length(%s) == 0" (var c)))
   | "iter.first", [ c ] when is_list c -> Some (i64 "0")
   | "iter.last", [ c ] when is_list c -> Some (i64 (sprintf "(int64_t)mori_length(%s) - 1" (var c)))
-  | "iter.at", [ c; i ] when is_list c -> Some (element ctx x c (as_int ctx i))
+  | "iter.at", [ c; i ] when is_list c -> Some (element ctx (rep ctx x) c (as_int ctx i))
   | "iter.succ", [ i ] when is_int ctx i -> Some (i64 (sprintf "%s + 1" (var i)))
   | "List.index", [ xs; i ] when is_int ctx x ->
       Some (i64 (sprintf "mori_list_index_int(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
@@ -637,6 +652,18 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       Some (Owned (sprintf "%s(%s, %s, %s)" read (var xs) (var i) (site ())))
   | "List.index (borrowed)", [ xs; i ] when is_int ctx i ->
       Some (Borrowed (sprintf "mori_list_index_borrow_i(%s, %s, %s)" (var xs) (var i) (site ())))
+  | ("List.get(_:)" | "List.last()"), xs :: at when Option.is_some (forms ctx x) ->
+      let place =
+        match at with
+        | i :: _ -> sprintf "mori_list_place(%s, %s)" (var xs) (as_int ctx i)
+        | [] -> sprintf "(int64_t)mori_length(%s) - 1" (var xs)
+      in
+      let forms = Option.get (forms ctx x) in
+      let inside r = converted ctx x r (element ctx r xs "k") in
+      Some
+        (Loose
+           ( forms,
+             sprintf "({ int64_t k = %s; %s; })" place (option ctx forms ~test:"k >= 0" ~inside) ))
   | "List.take_room", [ xs; i ] ->
       Some (Owned (sprintf "mori_list_take_room(%s, %s)" (var xs) (as_int ctx i)))
   | "List.set", [ xs; i; v ] when is_float ctx v ->
@@ -707,7 +734,11 @@ let generic ctx x (p : Prim_table.entry) vs at =
   in
   let given = if p.site then given @ [ site ctx at ] else given in
   let call = Printf.sprintf "%s(%s)" p.c (String.concat ", " given) in
-  let value = if p.name = Prim_table.index_borrowed.name then Borrowed call else Owned call in
+  let value =
+    if p.name = Prim_table.index_borrowed.name then Borrowed call
+    else if p.option then Option call
+    else Owned call
+  in
   if temps = [] then assign ctx x value
   else begin
     pr ctx "  {\n";
@@ -751,7 +782,7 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
                    Printf.sprintf "(int64_t)MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i) )
            | ( (Some (Doubles | Sized _) | None),
                (Boxed | Int | Sized _ | Float | Immediate | Fields _) ) ->
-               element ctx x xs (as_int ctx i));
+               element ctx (rep ctx x) xs (as_int ctx i));
       true
   | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
       assign ctx x

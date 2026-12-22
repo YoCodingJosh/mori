@@ -362,6 +362,14 @@ mv mori_tuple2(mv a, mv b);
 mv mori_some(mv v);
 mv mori_none(void);
 
+/* A primitive that gives an Option gives what is in it, with a reference of its own, or
+   MORI_NOTHING, which is no value, so the compiled code need not make a block that it would only
+   take apart (D0135). mori_option makes the block where one is needed. */
+#define MORI_NOTHING ((mv)0)
+static inline mv mori_option(mv found) {
+  return found == MORI_NOTHING ? mori_none() : mori_some(found);
+}
+
 /* A record, tuple or constructor with one field changed. Consumes `target` and `value`. */
 mv mori_update(mv target, uint32_t index, mv value);
 
@@ -1027,6 +1035,10 @@ static inline double mori_list_index_float(mv xs, int64_t k, const char *site) {
 static inline int64_t mori_list_index_sized(mv xs, int64_t k, const char *site) {
   mori_list_check(xs, k, site);
   return mori_sized_at(xs, k);
+}
+/* The place of index [k] in [xs], or -1 when it is outside. */
+static inline int64_t mori_list_place(mv xs, int64_t k) {
+  return (uint64_t)k < mori_length(xs) ? k : -1;
 }
 /* For a list known not to be raw. */
 static inline mv mori_list_index_i(mv xs, int64_t k, const char *site) {

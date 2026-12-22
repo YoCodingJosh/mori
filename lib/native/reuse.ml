@@ -31,15 +31,10 @@ let fresh ctx name =
   ctx.next <- id + 1;
   { Nir.id; name }
 
-let as_fields reps v =
-  match Nir.rep_of reps v with
-  | Fields _ -> true
-  | Boxed | Int | Sized _ | Float | Immediate -> false
-
 (* Whether some path through [b] builds a block with fields before it leaves [b]'s run. *)
 let rec builds reps (b : Nir.body) =
   match b with
-  | Let (x, Make { args = _ :: _; shape = _ }, _) when not (as_fields reps x) -> true
+  | Let (x, Make { args = _ :: _; shape = _ }, _) when not (Nir.held_as_fields reps x) -> true
   | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> builds reps rest
   | If { then_; else_; cond = _ } -> builds reps then_ || builds reps else_
   | Switch { cases; default; scrutinee = _ } ->
@@ -54,7 +49,7 @@ let rec place reps token (b : Nir.body) : Nir.body =
   if not (builds reps b) then Dec (token, b)
   else
     match b with
-    | Let (y, Make { shape; args = _ :: _ as args }, rest) when not (as_fields reps y) ->
+    | Let (y, Make { shape; args = _ :: _ as args }, rest) when not (Nir.held_as_fields reps y) ->
         Let (y, Reuse { token; shape; args }, rest)
     | Let (y, e, rest) -> Let (y, e, place token rest)
     | Inc (v, rest) -> Inc (v, place token rest)
@@ -148,7 +143,7 @@ let rec body ctx ~taken (b : Nir.body) : Nir.body =
           let read = Hashtbl.find resets i in
           let token = fresh ctx "token" in
           let after =
-            if as_fields ctx.reps x then Nir.Dec (token, !rebuilt)
+            if Nir.held_as_fields ctx.reps x then Nir.Dec (token, !rebuilt)
             else place ctx.reps token !rebuilt
           in
           Nir.Let (token, Reset { target = x; read }, after)
@@ -168,7 +163,7 @@ let rec over_element ctx (b : Nir.body) : Nir.body =
         Make { shape; args = _ :: _ as args },
         (Let (_, Prim { prim = { name = "List.set"; _ }; args = [ xs; i; stored ]; _ }, _) as rest)
       )
-    when stored.id = x.id && not (as_fields ctx.reps x) ->
+    when stored.id = x.id && not (Nir.held_as_fields ctx.reps x) ->
       let token = fresh ctx "room" in
       let room = Nir.Prim { prim = Prim_table.take_room; args = [ xs; i ]; site = None } in
       Let (token, room, Let (x, Reuse { token; shape; args }, recur rest))

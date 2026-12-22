@@ -776,7 +776,7 @@ list gives it up first, when nothing else holds either.
   > MORI
   $ mori dump native nested.mori | grep vacate
     let grid/62 = (vacate grid/0 r/1 p/3)
-    let p/63 = (vacate p/8.1 field/9)
+    let p/63:(record int value) = (vacate p/8.1 field/9)
   $ mori build nested.mori && ./nested
   [[1], [7]] [7]
 

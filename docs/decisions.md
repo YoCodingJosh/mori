@@ -3405,13 +3405,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Decision:**
   - The backend holds a constructor's value, a record or a tuple of up to four fields as its
     fields, in a C struct, when nothing needs the block (Rep). It may be made, taken apart,
-    changed, carried around a loop and returned that way, and its numbers are plain ones.
+    changed, carried around a loop, returned, and passed to a function that does no more with
+    it. Its numbers are plain ones.
   - What is stored, passed to a primitive or a closure, or captured is a block, and is one from
     the start, so no value is ever made twice.
   - A function gives its result as fields when one of its callers takes the result apart. One
     whose result has several fields does so only when all of them do, since a block it makes
     could take the memory of one it took apart, as each node of a tree it changes does (D0096).
+    It takes a parameter as fields when all of its callers have them.
+  - A built-in that gives an `Option`, such as `map.get(key)` or `text.to_int()`, gives the
+    compiled code what is in it, or nothing. The code makes the `Some` only where one is needed.
   - Nothing in the language says which it is. The runtime, C functions and closures still
     see blocks alone.
-- **Consequences:** Returning a `Result` through eight calls takes a fifth of the time it did.
-  A struct of two words comes back in registers and a larger one in the caller's frame.
+- **Consequences:** Returning a `Result` through eight calls takes a fifth of the time it did, a
+  function that returns a pair of numbers a tenth, and arithmetic on records of three `Float`s a
+  seventh. A struct of two words comes back in registers and a larger one in the caller's
+  frame. One caller that has a block is enough to make a function take blocks from all.

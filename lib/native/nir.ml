@@ -203,6 +203,9 @@ let reachable ~shapes cases default =
 
 let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
 
+let held_as_fields reps v =
+  match rep_of reps v with Fields _ -> true | Boxed | Int | Sized _ | Float | Immediate -> false
+
 (** Whether [f] borrows its parameter at position [i]. *)
 let borrows_param (f : fn) i = Option.value ~default:false (List.nth_opt f.borrowed i)
 

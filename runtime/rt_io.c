@@ -14,7 +14,7 @@ static bool has_nul(mv s) { return memchr(mori_text(s), 0, mori_text_len(s)) != 
 mv mori_p_vars_get(mv vars, mv name) {
   (void)vars;
   const char *value = has_nul(name) ? NULL : getenv(mori_text(name));
-  return value ? mori_some(mori_string_new(value, strlen(value))) : mori_none();
+  return value ? mori_string_new(value, strlen(value)) : MORI_NOTHING;
 }
 
 static mv directory(mv path, bool writable) {

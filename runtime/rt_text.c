@@ -158,23 +158,23 @@ mv mori_p_string_chars(mv s) {
 mv mori_p_string_to_int(mv s) {
   const char *t = mori_text(s);
   size_t len = mori_text_len(s), i = 0;
-  if (len == 0) return mori_none();
+  if (len == 0) return MORI_NOTHING;
   bool negative = false;
   if (t[0] == '-' || t[0] == '+') {
     negative = t[0] == '-';
     i = 1;
   }
-  if (i == len) return mori_none();
+  if (i == len) return MORI_NOTHING;
   uint64_t magnitude = 0;
   for (; i < len; i++) {
-    if (t[i] < '0' || t[i] > '9') return mori_none();
-    if (magnitude > (UINT64_MAX - 9) / 10) return mori_none();
+    if (t[i] < '0' || t[i] > '9') return MORI_NOTHING;
+    if (magnitude > (UINT64_MAX - 9) / 10) return MORI_NOTHING;
     magnitude = magnitude * 10 + (uint64_t)(t[i] - '0');
   }
   if (negative ? magnitude > (uint64_t)INT64_MAX + 1 : magnitude > (uint64_t)INT64_MAX)
-    return mori_none();
+    return MORI_NOTHING;
   int64_t n = negative ? (int64_t)(0 - magnitude) : (int64_t)magnitude;
-  return mori_some(mori_int(n));
+  return mori_int(n);
 }
 
 mv mori_p_string_to_utf8(mv s) { return mori_bytes_new(mori_text(s), mori_text_len(s)); }
@@ -348,16 +348,16 @@ mv mori_p_string_lines(mv s) { return lines_of(mori_text(s), mori_text_len(s)); 
 mv mori_p_string_to_float(mv s) {
   const char *t = mori_text(s);
   size_t len = mori_text_len(s);
-  if (len == 0) return mori_none();
+  if (len == 0) return MORI_NOTHING;
   for (size_t i = 0; i < len; i++) {
     char c = t[i];
     if (!((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'))
-      return mori_none();
+      return MORI_NOTHING;
   }
   char *end;
   double d = strtod(t, &end);
-  if (end != t + len) return mori_none();
-  return mori_some(mori_float_new(d));
+  if (end != t + len) return MORI_NOTHING;
+  return mori_float_new(d);
 }
 
 /* Whether [t] is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF. */
@@ -393,8 +393,8 @@ static bool valid_utf8(const unsigned char *t, size_t len) {
 }
 
 mv mori_p_string_from_utf8(mv b) {
-  if (!valid_utf8((const unsigned char *)mori_text(b), mori_text_len(b))) return mori_none();
-  return mori_some(mori_string_new(mori_text(b), mori_text_len(b)));
+  if (!valid_utf8((const unsigned char *)mori_text(b), mori_text_len(b))) return MORI_NOTHING;
+  return mori_string_new(mori_text(b), mori_text_len(b));
 }
 
 mv mori_p_bytes_to_list(mv b) {
