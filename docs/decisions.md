@@ -3255,7 +3255,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0128 · An element changed where it is stored is changed in place
 
-- **Status:** proposed (awaiting Josh); made with D0127
+- **Status:** accepted; made with D0127, and Josh approved it after
 - **Context:** `bodies[i] = { ..bodies[i], x: 1.0 }` copied the record, and
   `grid[r][c] = v` the whole row. The list still held the element while it was changed, so
   the element was never the program's alone, though the list was about to lose it.
