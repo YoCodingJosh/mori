@@ -392,8 +392,9 @@ let result_static statics (p : Prim_table.entry) (args : Nir.var list) : Nir.sta
   | ("String.chars()" | "String.lines()" | "String.split(_:)"), _ -> S_list S_string
   | "Range.to_list()", _ -> S_list S_int
   | ( ( "List.filter(_:)" | "List.take(_:)" | "List.drop(_:)" | "List.drop_last(_:)"
-      | "List.reversed()" | "List.sorted_by(_:)" ),
-      xs :: _ ) -> (
+      | "List.reversed()" | "List.sorted_by_keys" ),
+      xs :: _ )
+  | "List.sorted_by(_:)", _ :: xs :: _ -> (
       match like xs with
       | S_list _ as s -> s
       | S_int | S_sized _ | S_float | S_immediate | S_string | S_compound | S_other ->

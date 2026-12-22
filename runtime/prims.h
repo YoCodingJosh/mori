@@ -175,6 +175,7 @@ mv mori_p_list_min(mv dict, mv xs);
 mv mori_p_list_flatten(mv xss);
 mv mori_p_list_remove_at(mv xs, mv i, const char *site);
 mv mori_p_list_sorted_by(mv dict, mv xs, mv key);
+mv mori_p_list_sorted_by_keys(mv xs, mv keys);
 mv mori_p_range_filter(mv r, mv f);
 mv mori_p_range_fold(mv r, mv init, mv f);
 mv mori_p_range_to_list(mv r, const char *site);

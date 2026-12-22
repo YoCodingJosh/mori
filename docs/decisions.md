@@ -3439,3 +3439,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A loop that moves 4,096 particles takes a little over half the time. The
   list still holds a reference to each record: keeping records side by side in the list itself
   is another change, to every list built-in.
+
+## D0137 · A list is sorted by numbers that stand for its keys
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `sorted_by` called its block through a closure for each element, which D0132 left
+  for later, and a `UInt64` or `Float` key took a block for that call. It then merged, and on
+  keys in no order the processor guessed about half of the comparisons wrong. Sorting 4,096
+  `UInt64`s took four times what Rust takes.
+- **Decision:**
+  - A block written in place becomes a loop that makes the list of keys, as `map` does (Walk).
+  - The runtime reads each key once, into a 64-bit number that orders as the keys do: a
+    number's own, a string's first eight bytes, a constructor's place in its type, or that of a
+    tuple's or a record's first field. Anything else, a list or a `BigInt`, has none.
+  - 64 numbers or more are sorted a byte at a time (a radix sort), and fewer by merging. A list
+    already in order, in the opposite order, or in order but for what was added at its end is
+    found first and takes one pass.
+  - Different keys with one number are then sorted among themselves by comparing the keys.
+- **Consequences:** The order is the same, and equal keys keep theirs. Sorting `UInt64`s takes a
+  fifth of the time, a little less than Rust's stable sort, and sorting by a `Float` or a name
+  about a third. A sort of a long list now takes room for a copy of its numbers, where it took
+  half of one.

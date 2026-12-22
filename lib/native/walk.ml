@@ -18,7 +18,7 @@ open Mori_diag
 module Ints = Nir.Ints
 
 (** What a method does for each element, and gives in the end. *)
-type method_ = Map | Filter | Filter_map | Fold | Count | Find | All | Any
+type method_ = Map | Filter | Filter_map | Fold | Count | Find | All | Any | Sorted_by
 
 (* Each method's primitive: how many arguments it has, the last of which is its block, and how many
    the block takes. *)
@@ -32,6 +32,7 @@ let methods =
     ("List.find(_:)", (Find, 2, 1));
     ("List.all(_:)", (All, 2, 1));
     ("List.any(_:)", (Any, 2, 1));
+    ("List.sorted_by(_:)", (Sorted_by, 3, 1));
     ("Range.map(_:)", (Map, 2, 1));
     ("Range.filter(_:)", (Filter, 2, 1));
     ("Range.fold(_:_:)", (Fold, 3, 2));
@@ -298,8 +299,20 @@ and let_ ctx (x : Nir.var) (e : Nir.expr) rest : Nir.body =
       | Some _ | None -> Let (x, e, rest ()))
 
 and walk ctx m ~range ~args ~code ~site x rest =
-  let over = List.hd args in
+  let over =
+    match m with
+    | Sorted_by -> List.nth args 1 (* after how its keys order *)
+    | Map | Filter | Filter_map | Fold | Count | Find | All | Any -> List.hd args
+  in
   let exit = fresh_label ctx in
+  (* What the loop gives, and what is left to do with it. *)
+  let result, rest =
+    match m with
+    | Sorted_by ->
+        let keys = fresh ctx "keys" in
+        (keys, fun () -> Nir.Let (x, prim Prim_table.sorted_by_keys [ over; keys ], rest ()))
+    | Map | Filter | Filter_map | Fold | Count | Find | All | Any -> (x, rest)
+  in
   (* The block's last parameter has the element's type, which says what the list holds. *)
   let params =
     match code with Moved { fn; _ } -> fn.params | Named fn -> (Hashtbl.find ctx.fns fn).params
@@ -313,7 +326,7 @@ and walk ctx m ~range ~args ~code ~site x rest =
     bind ctx "out"
       (prim Prim_table.appended [ kept_list kept; item ])
       (fun out ->
-        note ctx out (static ctx x);
+        note ctx out (static ctx (kept_list kept));
         next (Some out))
   in
   let value kept k = k (kept_list kept) in
@@ -332,12 +345,12 @@ and walk ctx m ~range ~args ~code ~site x rest =
           else prim (Option.get (Prim_table.find "List.of")) []
         in
         bind ctx "out" empty (fun out ->
-            note ctx out (static ctx x);
+            note ctx out (static ctx result);
             loop ~first:(Some out) ~finish:value ~each)
       in
       let start =
         match m with
-        | Map ->
+        | Map | Sorted_by ->
             into_list ~room:true (fun out x ~next ->
                 element [ x ] (fun ~made:_ y -> append out y ~next))
         | Filter ->
@@ -411,7 +424,7 @@ and walk ctx m ~range ~args ~code ~site x rest =
         if traced then bind ctx "left" (prim Prim_table.trace_leave [ depth ]) (fun _ -> rest ())
         else rest ()
       in
-      Join { label = exit; params = [ x ]; handler = after; body = start })
+      Join { label = exit; params = [ result ]; handler = after; body = start })
 
 (* [b], a function's body, with its methods' calls made loops. *)
 let rec body ctx (b : Nir.body) : Nir.body =

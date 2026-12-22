@@ -48,6 +48,7 @@
   (alias build-regex)
   (alias build-release)
   (alias build-sigils)
+  (alias build-sorts)
   (alias build-stress)
   (alias build-text)
   (alias build-threads)
