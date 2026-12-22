@@ -8,8 +8,10 @@
    a global has no effect when its initializer only builds values, as a protocol dictionary's
    does. A constant's initializer might crash, so a constant is still read where the program
    reads it. A join point's parameter that its handler never reads goes too, with what each
-   jump passes it, as the `()` an `if` statement gives does. Last, the functions and globals
-   the program no longer reaches go, as a dictionary nothing reads does. *)
+   jump passes it, as the `()` an `if` statement gives does. So does a case for a constructor
+   that a value held as its fields never has (Rep), and a join point nothing jumps to. Last,
+   the functions and globals the program no longer reaches go, as a dictionary nothing reads
+   does. *)
 
 open Mori_diag
 module Vars = Nir.Vars
@@ -74,17 +76,33 @@ let rewrite reps x (e : Nir.expr) : Nir.expr =
       Prim { prim = Prim_table.sized_max; args = [ a; b ]; site }
   | ( ( Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
       | Global _ | Captured _ ),
-      (Boxed | Int | Sized _ | Float | Immediate) ) ->
+      (Boxed | Int | Sized _ | Float | Immediate | Fields _) ) ->
       e
-  | (Vacate _ | Reset _ | Reuse _), (Boxed | Int | Sized _ | Float | Immediate) ->
+  | (Vacate _ | Reset _ | Reuse _), (Boxed | Int | Sized _ | Float | Immediate | Fields _) ->
       Ice.fail "Simplify.rewrite: reuse comes after this pass"
 
 let ids vs = Vars.of_list (List.map (fun (v : Nir.var) -> v.id) vs)
 
-(* [b] simplified, and the variables it uses that it does not bind. [unread] gathers which
-   parameters of each join point its handler reads, for the join points with one it does not. *)
-let rec body ~reps ~builder ~unread (b : Nir.body) : Nir.body * Vars.t =
-  let recur = body ~reps ~builder ~unread in
+(* What a switch on [scrutinee] can reach: only one branch, or one of several. A value held as its
+   fields has one of the forms Rep found for it. *)
+type reached = Only of Nir.body | Among of (Nir.test * Nir.body) list * Nir.body option
+
+let reached reps scrutinee cases default =
+  match Nir.rep_of reps scrutinee with
+  | Boxed | Int | Sized _ | Float | Immediate -> Among (cases, default)
+  | Fields forms -> (
+      let shapes = List.map (fun (f : Nir.form) -> f.shape) forms in
+      match (Nir.reachable ~shapes cases default, forms) with
+      | ([ (_, b) ], None), [ _ ] | ([], Some b), _ -> Only b
+      | (cases, default), _ -> Among (cases, default))
+
+(* What [body] gathers: which parameters of each join point its handler reads, for the join points
+   with one it does not, and the labels jumped to. *)
+type found = { unread : (int, bool list) Hashtbl.t; jumped : (int, unit) Hashtbl.t }
+
+(* [b] simplified, and the variables it uses that it does not bind. *)
+let rec body ~reps ~builder ~found (b : Nir.body) : Nir.body * Vars.t =
+  let recur = body ~reps ~builder ~found in
   match b with
   | Let (x, e, rest) ->
       let rest, used = recur rest in
@@ -92,33 +110,41 @@ let rec body ~reps ~builder ~unread (b : Nir.body) : Nir.body * Vars.t =
       if (not (Vars.mem x.id used)) && without_effect ~builder e then (rest, used)
       else (Let (x, e, rest), Vars.union (Vars.remove x.id used) (ids (Nir.expr_vars e)))
   | Join { label; params; handler; body = first } ->
-      let handler, in_handler = recur handler in
       let first, in_first = recur first in
-      let reads = List.map (fun (p : Nir.var) -> Vars.mem p.id in_handler) params in
-      if List.mem false reads then Hashtbl.replace unread label reads;
-      ( Join { label; params; handler; body = first },
-        Vars.union (Vars.diff in_handler (ids params)) in_first )
-  | Jump { label = _; args } -> (b, ids args)
+      if not (Hashtbl.mem found.jumped label) then (first, in_first)
+      else begin
+        let handler, in_handler = recur handler in
+        let reads = List.map (fun (p : Nir.var) -> Vars.mem p.id in_handler) params in
+        if List.mem false reads then Hashtbl.replace found.unread label reads;
+        ( Join { label; params; handler; body = first },
+          Vars.union (Vars.diff in_handler (ids params)) in_first )
+      end
+  | Jump { label; args } ->
+      Hashtbl.replace found.jumped label ();
+      (b, ids args)
   | If { cond; then_; else_ } ->
       let then_, in_then = recur then_ in
       let else_, in_else = recur else_ in
       (If { cond; then_; else_ }, Vars.add cond.id (Vars.union in_then in_else))
-  | Switch { scrutinee; cases; default } ->
-      let cases = List.map (fun (t, b) -> (t, recur b)) cases in
-      let default = Option.map recur default in
-      let used =
-        List.fold_left
-          (fun acc (_, (_, u)) -> Vars.union acc u)
-          (match default with Some (_, u) -> u | None -> Vars.empty)
-          cases
-      in
-      ( Switch
-          {
-            scrutinee;
-            cases = List.map (fun (t, (b, _)) -> (t, b)) cases;
-            default = Option.map fst default;
-          },
-        Vars.add scrutinee.id used )
+  | Switch { scrutinee; cases; default } -> (
+      match reached reps scrutinee cases default with
+      | Only b -> recur b
+      | Among (cases, default) ->
+          let cases = List.map (fun (t, b) -> (t, recur b)) cases in
+          let default = Option.map recur default in
+          let used =
+            List.fold_left
+              (fun acc (_, (_, u)) -> Vars.union acc u)
+              (match default with Some (_, u) -> u | None -> Vars.empty)
+              cases
+          in
+          ( Switch
+              {
+                scrutinee;
+                cases = List.map (fun (t, (b, _)) -> (t, b)) cases;
+                default = Option.map fst default;
+              },
+            Vars.add scrutinee.id used ))
   | Return x -> (b, Vars.singleton x.id)
   | Panic { message; site = _ } -> (b, Vars.singleton message.id)
   | Inc _ | Dec _ -> Ice.fail "Simplify.body: the body already counts references"
@@ -152,12 +178,12 @@ let rec prune unread (b : Nir.body) : Nir.body =
 (* Simplifies [b] until no parameter is left unread: dropping one can leave the value a jump
    passed it unused. Each round drops a parameter, so this ends. *)
 let rec settle ~reps ~builder b =
-  let unread = Hashtbl.create 8 in
-  let b, _ = body ~reps ~builder ~unread b in
-  if Hashtbl.length unread = 0 then b else settle ~reps ~builder (prune unread b)
+  let found = { unread = Hashtbl.create 8; jumped = Hashtbl.create 8 } in
+  let b, _ = body ~reps ~builder ~found b in
+  if Hashtbl.length found.unread = 0 then b else settle ~reps ~builder (prune found.unread b)
 
-(* The functions and globals [p] reaches from its entry, by index. *)
-let reached (p : Nir.program) =
+(* The functions and globals [p] uses from its entry on, by index. *)
+let used (p : Nir.program) =
   let fns = Hashtbl.create 64 in
   List.iter (fun (f : Nir.fn) -> Hashtbl.replace fns f.index f) p.fns;
   let inits = Hashtbl.create 16 in
@@ -175,7 +201,7 @@ let reached (p : Nir.program) =
         Hashtbl.replace seen_globals g ();
         fn (Hashtbl.find inits g)
     | Lit _ | Make _ | Proj _ | Update _ | Apply _ | Prim _ | Captured _ -> ()
-    | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.reached: reuse comes after this pass"
+    | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Simplify.used: reuse comes after this pass"
   and body (b : Nir.body) =
     match b with
     | Let (_, e, rest) ->
@@ -200,9 +226,9 @@ let program (p : Nir.program) =
   let builder = builders p in
   let fn (f : Nir.fn) = { f with body = settle ~reps:p.reps ~builder f.body } in
   let p = { p with fns = List.map fn p.fns } in
-  let fn_reached, global_reached = reached p in
+  let fn_used, global_used = used p in
   {
     p with
-    fns = List.filter (fun (f : Nir.fn) -> fn_reached f.index) p.fns;
-    globals = List.filter (fun (g : Nir.global) -> global_reached g.gindex) p.globals;
+    fns = List.filter (fun (f : Nir.fn) -> fn_used f.index) p.fns;
+    globals = List.filter (fun (g : Nir.global) -> global_used g.gindex) p.globals;
   }

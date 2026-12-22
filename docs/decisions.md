@@ -3394,3 +3394,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** What a program prints does not change. Joining strings and reading their
   bytes back runs five times faster, and a loop that moves 4,096 particles takes three fifths
   of the time.
+
+## D0135 · A small value that nothing needs whole is held as its fields
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `Ok(n)` returned to a caller that matched on it took a block for the `Ok`, and
+  one more for a `UInt64` or a `Float` in it, and freed both a moment later. So did a tuple
+  that gave two results, and a small record a loop kept its state in. Errors as values, which
+  the language asks for ("No null, no exceptions"), cost eight times what they cost in Rust.
+- **Decision:**
+  - The backend holds a constructor's value, a record or a tuple of up to four fields as its
+    fields, in a C struct, when nothing needs the block (Rep). It may be made, taken apart,
+    changed, carried around a loop and returned that way, and its numbers are plain ones.
+  - What is stored, passed to a primitive or a closure, or captured is a block, and is one from
+    the start, so no value is ever made twice.
+  - A function gives its result as fields when one of its callers takes the result apart. One
+    whose result has several fields does so only when all of them do, since a block it makes
+    could take the memory of one it took apart, as each node of a tree it changes does (D0096).
+  - Nothing in the language says which it is. The runtime, C functions and closures still
+    see blocks alone.
+- **Consequences:** Returning a `Result` through eight calls takes a fifth of the time it did.
+  A struct of two words comes back in registers and a larger one in the caller's frame.

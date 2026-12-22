@@ -21,18 +21,43 @@
    a `Float` that is read out of a tuple or a constructor, or passed in, and then only stored, passed on or
    shown stays the block it was: it becomes a double only when the program computes with it,
    here or in a function or loop it is passed to. [wanted] finds those. What arithmetic gives
-   is a double whatever becomes of it. A sized integer is a block too, and goes the same way. *)
+   is a double whatever becomes of it. A sized integer is a block too, and goes the same way.
+
+   A small constructor's value, record or tuple is held as its fields, with no block, wherever
+   nothing needs the block (D0135): it is made here or given by a call, and only taken apart,
+   changed, passed around a loop or returned. So `Ok(n)` returned to a caller that matches on
+   it allocates nothing. Being stored, passed as an argument or given to a primitive needs a
+   block, and what needs one is made one from the start, so that no value is made twice. A
+   function gives its result as fields only when some caller takes it apart. *)
 
 open Mori_diag
 module Ints = Nir.Ints
 
-type guess = Unknown | Known of Nir.rep
+type guess =
+  | Unknown
+  | Known of Nir.rep  (** never [Fields] *)
+  | Parts of (Nir.shape * guess list) list
+      (** held as fields: how, for each form it may take, in order *)
 
-(* The least rep holding both: an `Int` and a `Bool` meet only as Mori values. *)
-let join a b =
+(* The least rep holding both: an `Int` and a `Bool` meet only as Mori values, and one that is
+   fields meets one that is a block only as a block. *)
+let rec join a b =
   match (a, b) with
   | Unknown, x | x, Unknown -> x
-  | Known x, Known y -> if x = y then Known x else Known Boxed
+  | Known x, Known y -> if x = y then a else Known Boxed
+  | Parts a, Parts b ->
+      let widened (shape, gs) =
+        match List.assoc_opt shape b with
+        | Some hs -> (shape, List.map2 join gs hs)
+        | None -> (shape, gs)
+      in
+      let added = List.filter (fun (shape, _) -> not (List.mem_assoc shape a)) b in
+      Parts (List.sort compare (List.map widened a @ added))
+  | Parts _, Known _ | Known _, Parts _ -> Known Boxed
+
+(* The most fields a value held as them may have: enough for a small record, and few enough
+   that copying them costs less than the block would. *)
+let max_fields = 4
 
 type ctx = {
   statics : Nir.static Ints.t;
@@ -40,6 +65,10 @@ type ctx = {
   joins : (int, guess) Hashtbl.t;  (** each join point parameter without a type, by id *)
   wanted : (int, unit) Hashtbl.t;
       (** the variables the program computes with as `Float`s or sized integers *)
+  blocks : (int, unit) Hashtbl.t;
+      (** the variables that something needs as a block, though they could be held as fields *)
+  apart : (int, unit) Hashtbl.t;
+      (** the variables held as fields that the last round over the program saw used as such *)
 }
 
 let static ctx (v : Nir.var) = Option.value ~default:Nir.S_other (Ints.find_opt v.id ctx.statics)
@@ -79,7 +108,7 @@ let deciding name (args : 'a list) =
 let numeric gs =
   let number = function
     | Known (Nir.Int | Sized _ | Float) -> true
-    | Known (Boxed | Immediate) | Unknown -> false
+    | Known (Boxed | Immediate | Fields _) | Parts _ | Unknown -> false
   in
   match List.find_opt number gs with
   | Some g -> g
@@ -143,7 +172,26 @@ let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
       element (static ctx xs)
   | None, _ -> Known Boxed
 
-let expr ctx guess (e : Nir.expr) =
+(* How a field that [v] goes into is held, in a value held as its fields. A number that its type
+   says is one is plain there, so whoever computes with it need not unbox it. *)
+let field ctx guess (v : Nir.var) =
+  match static ctx v with
+  | S_int -> Known Nir.Int
+  | S_sized s -> Known (Nir.Sized s)
+  | S_float -> Known Nir.Float
+  | S_immediate -> Known Nir.Immediate
+  | S_string | S_list _ | S_compound | S_other -> (
+      match guess v with Parts _ -> Known Nir.Boxed | (Unknown | Known _) as g -> g)
+
+(* How the fields of the form that a value has are held: its constructor is [tag] where a
+   switch has said so. *)
+let form_of forms ~tag =
+  match (tag, forms) with
+  | Some t, _ -> List.assoc_opt (Nir.Con t) forms
+  | None, [ (_, gs) ] -> Some gs
+  | None, ([] | _ :: _ :: _) -> None
+
+let expr ctx guess ~tag (e : Nir.expr) =
   match e with
   | Lit (Int _) -> Known Nir.Int
   | Lit (Float _) -> Known Float
@@ -152,9 +200,26 @@ let expr ctx guess (e : Nir.expr) =
   | Lit (Decimal _ | Big _ | Duration _ | String _ | Regex _ | Binary _) -> Known Boxed
   | Prim { prim = p; args; site = _ } -> prim ctx guess p args
   | Call { fn; _ } -> Option.value ~default:(Known Boxed) (Hashtbl.find_opt ctx.returns fn)
-  | Proj { double = true; _ } -> Known Float
-  | Make _ | Proj _ | Update _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ ->
-      Known Boxed
+  | Make { shape; args } when List.length args <= max_fields ->
+      let doubles = match shape with Record ds -> ds | Con _ | Tuple -> [] in
+      let held i v = if List.mem i doubles then Known Nir.Float else field ctx guess v in
+      Parts [ (shape, List.mapi held args) ]
+  | Proj { target; index; double; borrow = _ } -> (
+      match guess target with
+      | Parts forms -> (
+          match form_of forms ~tag:(tag target) with
+          | Some gs -> List.nth gs index
+          | None -> Unknown)
+      | Unknown -> if double then Known Float else Unknown
+      | Known _ -> Known (if double then Float else Boxed))
+  | Update { target; index; double; value } -> (
+      match guess target with
+      | Parts [ (shape, gs) ] ->
+          let given = if double then Known Nir.Float else field ctx guess value in
+          Parts [ (shape, List.mapi (fun i g -> if i = index then given else g) gs) ]
+      | Unknown -> Unknown
+      | Parts _ | Known _ -> Known Boxed)
+  | Make _ | Apply _ | Closure _ | Fn_value _ | Global _ | Captured _ -> Known Boxed
   | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rep.expr: reuse comes after this pass"
 
 (* A function called through a closure takes and gives Mori values, as `apply` passes them. *)
@@ -165,58 +230,115 @@ let param_guess ctx (f : Nir.fn) v =
   else Option.value ~default:(Known Nir.Boxed) (typed ctx v)
 
 (* One pass over [f]: every variable's guess, given the current guesses for join points and
-   results, and whether a jump made a join point's guess grow, when [learn] lets it. *)
+   results, and whether a jump made a join point's guess grow, or something needed a block of
+   what was held as fields, when [learn] lets it. *)
 let pass ctx ~learn (f : Nir.fn) =
   let guesses = Hashtbl.create 64 in
-  List.iter (fun (v : Nir.var) -> Hashtbl.replace guesses v.id (param_guess ctx f v)) f.params;
-  Option.iter (fun (s : Nir.var) -> Hashtbl.replace guesses s.id (Known Nir.Boxed)) f.self;
   let guess (v : Nir.var) = Option.value ~default:Unknown (Hashtbl.find_opt guesses v.id) in
+  let set (v : Nir.var) g =
+    let in_block =
+      match g with Parts _ -> Hashtbl.mem ctx.blocks v.id | Unknown | Known _ -> false
+    in
+    Hashtbl.replace guesses v.id (if in_block then Known Nir.Boxed else g)
+  in
+  List.iter (fun v -> set v (param_guess ctx f v)) f.params;
+  Option.iter (fun s -> set s (Known Nir.Boxed)) f.self;
   let params = Hashtbl.create 8 in
+  let called = Hashtbl.create 8 in
   let grew = ref false in
   let returned = ref Unknown in
-  let set (v : Nir.var) g = Hashtbl.replace guesses v.id g in
   let join_param (p : Nir.var) =
     match typed ctx p with
     | Some g -> set p g
     | None -> set p (Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id))
   in
-  let rec visit (b : Nir.body) =
+  (* [v] is used where only a block will do. *)
+  let need (v : Nir.var) =
+    match guess v with
+    | Parts _ when learn && not (Hashtbl.mem ctx.blocks v.id) ->
+        Hashtbl.replace ctx.blocks v.id ();
+        grew := true
+    | Parts _ | Unknown | Known _ -> ()
+  in
+  (* [v] is used where its fields will do. *)
+  let apart (v : Nir.var) =
+    match guess v with Parts _ -> Hashtbl.replace ctx.apart v.id () | Unknown | Known _ -> ()
+  in
+  (* [v] goes where what is held as [to_] is expected. *)
+  let flow to_ v = match to_ with Known _ -> need v | Parts _ | Unknown -> apart v in
+  let grow (p : Nir.var) a =
+    if learn && Option.is_none (typed ctx p) then begin
+      let old = Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id) in
+      let grown = join old (guess a) in
+      if grown <> old then begin
+        Hashtbl.replace ctx.joins p.id grown;
+        join_param p;
+        grew := true
+      end
+    end
+  in
+  (* [tags] says which constructor each variable switched on so far has. *)
+  let rec visit tags (b : Nir.body) =
     match b with
     | Let (x, e, rest) ->
-        set x (match typed ctx x with Some g -> g | None -> expr ctx guess e);
-        visit rest
+        let tag (v : Nir.var) = Ints.find_opt v.id tags in
+        set x (match typed ctx x with Some g -> g | None -> expr ctx guess ~tag e);
+        (match e with
+        | Proj { target; _ } -> (
+            match guess target with
+            | Parts (_ :: _ :: _) when Option.is_none (tag target) -> need target
+            | Parts _ | Unknown | Known _ -> apart target)
+        | Update { target; value; _ } ->
+            apart target;
+            need value
+        | Call _ ->
+            Hashtbl.replace called x.id ();
+            List.iter need (Nir.expr_vars e)
+        | Lit _ | Make _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _ ->
+            List.iter need (Nir.expr_vars e)
+        | Vacate _ | Reset _ | Reuse _ -> Ice.fail "Rep.pass: reuse comes after this pass");
+        visit tags rest
     | Join { label; params = ps; handler; body } ->
         Hashtbl.replace params label ps;
         List.iter join_param ps;
-        visit body;
-        visit handler
+        visit tags body;
+        visit tags handler
+    | Jump { label = 0; args } -> List.iter need args
     | Jump { label; args } ->
-        if learn && label <> 0 then
-          List.iter2
-            (fun (p : Nir.var) a ->
-              if Option.is_none (typed ctx p) then begin
-                let old = Option.value ~default:Unknown (Hashtbl.find_opt ctx.joins p.id) in
-                let grown = join old (guess a) in
-                if grown <> old then begin
-                  Hashtbl.replace ctx.joins p.id grown;
-                  grew := true
-                end
-              end)
-            (match Hashtbl.find_opt params label with
-            | Some ps -> ps
-            | None -> Ice.fail "Rep.pass: a jump to label %d before its join point" label)
-            args
+        List.iter2
+          (fun p a ->
+            grow p a;
+            flow (guess p) a)
+          (match Hashtbl.find_opt params label with
+          | Some ps -> ps
+          | None -> Ice.fail "Rep.pass: a jump to label %d before its join point" label)
+          args
     | If { then_; else_; cond = _ } ->
-        visit then_;
-        visit else_
-    | Switch { cases; default; scrutinee = _ } ->
-        List.iter (fun (_, b) -> visit b) cases;
-        Option.iter visit default
-    | Return x -> returned := join !returned (guess x)
-    | Panic _ -> ()
+        visit tags then_;
+        visit tags else_
+    | Switch { scrutinee; cases; default } ->
+        apart scrutinee;
+        (* A case for a constructor that nothing has made so far is left until something does. *)
+        let cases, default =
+          match guess scrutinee with
+          | Parts forms -> Nir.reachable ~shapes:(List.map fst forms) cases default
+          | Unknown | Known _ -> (cases, default)
+        in
+        List.iter
+          (fun ((t : Nir.test), b) ->
+            visit (match t with Tag n -> Ints.add scrutinee.id n tags | Lit _ -> tags) b)
+          cases;
+        Option.iter (visit tags) default
+    | Return x -> (
+        returned := join !returned (guess x);
+        match Hashtbl.find ctx.returns f.index with
+        (* What a call gave as fields becomes a block here, once, as a function returns once. *)
+        | Known _ when Hashtbl.mem called x.id -> ()
+        | returns -> flow returns x)
+    | Panic { message; site = _ } -> need message
     | Inc _ | Dec _ -> Ice.fail "Rep.pass: the body already counts references"
   in
-  visit f.body;
+  visit Ints.empty f.body;
   (guesses, !returned, !grew)
 
 (* Whether [f]'s result can be decided here: a function called directly, which is not the
@@ -333,6 +455,39 @@ let wanted (p : Nir.program) =
   settle ();
   found
 
+(* The variables that each function's callers give its result to, by the function's index. *)
+let results (p : Nir.program) =
+  let found = Hashtbl.create 64 in
+  let rec visit (b : Nir.body) =
+    match b with
+    | Let (x, Call { fn; _ }, rest) ->
+        Hashtbl.add found fn x;
+        visit rest
+    | Let (_, _, rest) | Inc (_, rest) | Dec (_, rest) -> visit rest
+    | Join { handler; body; label = _; params = _ } ->
+        visit body;
+        visit handler
+    | If { then_; else_; cond = _ } ->
+        visit then_;
+        visit else_
+    | Switch { cases; default; scrutinee = _ } ->
+        List.iter (fun (_, b) -> visit b) cases;
+        Option.iter visit default
+    | Jump _ | Return _ | Panic _ -> ()
+  in
+  List.iter (fun (f : Nir.fn) -> visit f.body) p.fns;
+  Hashtbl.find_all found
+
+(* Whether a function whose result could be fields gives it as a block after all: when none of
+   the [results] is taken apart, or one is needed as a block and has several fields. A block
+   that the function makes can take the memory of one it took apart (Reuse), as each node of a
+   tree it maps does, which its caller could not do for it. *)
+let gives_block ctx forms (results : Nir.var list) =
+  let apart (x : Nir.var) = Hashtbl.mem ctx.apart x.id && not (Hashtbl.mem ctx.blocks x.id) in
+  let several (_, gs) = List.compare_length_with gs 1 > 0 in
+  (not (List.exists apart results))
+  || (List.exists several forms && not (List.for_all apart results))
+
 (** [p] with each variable's rep, and each function's result's. *)
 let program (p : Nir.program) =
   let p = { p with statics = read_statics p } in
@@ -342,6 +497,8 @@ let program (p : Nir.program) =
       returns = Hashtbl.create 64;
       joins = Hashtbl.create 64;
       wanted = wanted p;
+      blocks = Hashtbl.create 64;
+      apart = Hashtbl.create 64;
     }
   in
   let fixed = p.entry :: List.map (fun (g : Nir.global) -> g.init) p.globals in
@@ -349,7 +506,9 @@ let program (p : Nir.program) =
     (fun (f : Nir.fn) ->
       Hashtbl.replace ctx.returns f.index (if decides ~fixed f then Unknown else Known Boxed))
     p.fns;
+  let results = results p in
   let rec settle () =
+    Hashtbl.reset ctx.apart;
     let changed =
       List.fold_left
         (fun changed (f : Nir.fn) ->
@@ -365,12 +524,35 @@ let program (p : Nir.program) =
         false p.fns
     in
     if changed then settle ()
+    else begin
+      let boxed =
+        List.filter
+          (fun (f : Nir.fn) ->
+            match Hashtbl.find ctx.returns f.index with
+            | Parts forms -> gives_block ctx forms (results f.index)
+            | Unknown | Known _ -> false)
+          p.fns
+      in
+      List.iter (fun (f : Nir.fn) -> Hashtbl.replace ctx.returns f.index (Known Boxed)) boxed;
+      if boxed <> [] then settle ()
+    end
   in
   settle ();
   (* What is still unknown only code that never runs can see. *)
-  let final = function Unknown -> Nir.Boxed | Known r -> r in
-  Hashtbl.filter_map_inplace (fun _ g -> Some (Known (final g))) ctx.returns;
-  Hashtbl.filter_map_inplace (fun _ g -> Some (Known (final g))) ctx.joins;
+  let rec settled = function
+    | Unknown -> Known Nir.Boxed
+    | Known _ as g -> g
+    | Parts forms -> Parts (List.map (fun (shape, gs) -> (shape, List.map settled gs)) forms)
+  in
+  let rec final g : Nir.rep =
+    match settled g with
+    | Unknown -> Boxed
+    | Known r -> r
+    | Parts forms ->
+        Fields (List.map (fun (shape, gs) -> { Nir.shape; held = List.map final gs }) forms)
+  in
+  Hashtbl.filter_map_inplace (fun _ g -> Some (settled g)) ctx.returns;
+  Hashtbl.filter_map_inplace (fun _ g -> Some (settled g)) ctx.joins;
   let reps =
     List.fold_left
       (fun reps (f : Nir.fn) ->

@@ -13,6 +13,8 @@
    nothing between them mentions it: what the store consumes nothing else holds, or the
    check fails. A crash between them ends the process that holds the container.
 
+   A record held as its fields (D0135) is one variable's alone, so it always gives its field up.
+
    It runs after Rc, whose counts say when the element is changed for the last time, and
    before Borrow, which must not lend an element out of a list that gives it up. *)
 
@@ -84,7 +86,7 @@ let rec vacated ~fresh at (x : Nir.var) (b : Nir.body) : Nir.body option =
   | Let (_, e, _) when changes x e ->
       Option.map
         (fun ((container : Nir.var), build) ->
-          let emptied = fresh container.name in
+          let emptied = fresh container in
           Nir.Let (emptied, Vacate { container; at; held = x }, build emptied))
         (stored at Nir.Vars.empty b)
   | Let (y, e, rest) -> continue (fun r -> Nir.Let (y, e, r)) rest
@@ -94,11 +96,13 @@ let rec vacated ~fresh at (x : Nir.var) (b : Nir.body) : Nir.body option =
   | Join _ | Jump _ | If _ | Switch _ | Return _ | Panic _ -> None
 
 let program (p : Nir.program) =
-  let next = ref p.next_var in
-  let fresh name =
+  let next = ref p.next_var and reps = ref p.reps in
+  (* A variable for [container] once it has given its element up, held as it is. *)
+  let fresh (container : Nir.var) =
     let id = !next in
     next := id + 1;
-    { Nir.id; name }
+    Option.iter (fun r -> reps := Nir.Ints.add id r !reps) (Nir.Ints.find_opt container.id p.reps);
+    { container with id }
   in
   let counted v = Nir.counted (Nir.rep_of p.reps v) in
   (* What follows a read is done first, so changing an element's own element makes the outer
@@ -124,4 +128,4 @@ let program (p : Nir.program) =
     | Jump _ | Return _ | Panic _ -> b
   in
   let fns = List.map (fun (f : Nir.fn) -> { f with body = body f.body }) p.fns in
-  { p with fns; next_var = !next }
+  { p with fns; next_var = !next; reps = !reps }

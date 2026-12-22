@@ -10,7 +10,7 @@
    on it are the runtime's unboxed ones. Where it meets a Mori value it is tagged, or the Mori
    value is untagged: at a call, a jump, a return, a block's field or a primitive's argument.
    A `Float` is a double in the same way (D0123), and becomes a block of its own where a Mori
-   value must hold it.
+   value must hold it. A value that Rep holds as its fields is a C struct (Loose, D0135).
 
    A loop Bounds has a plan for is written twice (D0097). Its label tests the plan's
    precondition, marked likely, and goes on to the fast copy, `L<n>f`, when it holds, or to
@@ -38,6 +38,9 @@ type ctx = {
           one *)
   tokens : (int, unit) Hashtbl.t;  (** the variables holding a reset block's memory (Reuse) *)
   plans : (int, Bounds.plan) Hashtbl.t;  (** the current function's loops written twice, by label *)
+  loose : Loose.t;  (** the structs of values held as their fields *)
+  tags : (int, int) Hashtbl.t;
+      (** which constructor each of those has, where a switch around the current code says so *)
 }
 
 (* Which copy of a loop is being written, if any. *)
@@ -98,15 +101,9 @@ let site ctx = function
 let small_min = Int64.neg (Int64.shift_left 1L 62)
 let small_max = Int64.sub (Int64.shift_left 1L 62) 1L
 
-(* A sized integer's type, as the runtime names it (enum mori_sized). *)
-let which : Mori_core.Ir.sized -> string = function
-  | I8 -> "MS_I8"
-  | I16 -> "MS_I16"
-  | I32 -> "MS_I32"
-  | U8 -> "MS_U8"
-  | U16 -> "MS_U16"
-  | U32 -> "MS_U32"
-  | U64 -> "MS_U64"
+type number = Number.t = Whole | Whole_sized of Mori_core.Ir.sized | Double
+
+let which = Number.which
 
 (* A Decimal literal's units and places, as Decimal.of_string reads it: [12_000.50] is
    1200050 with 2 places. *)
@@ -277,59 +274,49 @@ let lit ctx (l : Nir.lit) =
 
 let rep ctx v = Nir.rep_of ctx.reps v
 
-let ctype : Nir.rep -> string = function
+let ctype ctx : Nir.rep -> string = function
   | Int | Sized _ -> "int64_t"
   | Float -> "double"
   | Boxed | Immediate -> "mv"
+  | Fields forms -> Loose.ctype ctx.loose forms
 
 let is_int ctx v =
-  match rep ctx v with Nir.Int -> true | Boxed | Sized _ | Float | Immediate -> false
+  match rep ctx v with Nir.Int -> true | Boxed | Sized _ | Float | Immediate | Fields _ -> false
 
 let is_float ctx v =
-  match rep ctx v with Nir.Float -> true | Boxed | Int | Sized _ | Immediate -> false
+  match rep ctx v with Nir.Float -> true | Boxed | Int | Sized _ | Immediate | Fields _ -> false
 
-(* The kinds of plain C number a variable may hold in place of a Mori value. *)
-type number = Whole | Whole_sized of Mori_core.Ir.sized | Double
+(* The forms [v] is held as the fields of, if it is held so. *)
+let forms ctx v =
+  match rep ctx v with
+  | Nir.Fields forms -> Some forms
+  | Boxed | Int | Sized _ | Float | Immediate -> None
 
-let number_of : Nir.rep -> number option = function
-  | Int -> Some Whole
-  | Sized s -> Some (Whole_sized s)
-  | Float -> Some Double
-  | Boxed | Immediate -> None
+(* The form of [v], one of [forms]: the only one, or the one of the constructor that a switch
+   around this code found it to have. *)
+let form_here ctx (v : Nir.var) forms = Nir.form_of forms ~tag:(Hashtbl.find_opt ctx.tags v.id)
+
+let form_at ctx (v : Nir.var) forms =
+  match form_here ctx v forms with
+  | Some f -> f
+  | None -> Ice.fail "Emit: a field of `%s`, whose constructor is not known" (var v)
 
 (* Whether [v] is a plain C number, so that a Mori value of it is one of its own. *)
-let is_plain ctx v = Option.is_some (number_of (rep ctx v))
+let is_plain ctx v = Option.is_some (Number.of_rep (rep ctx v))
 
-(* The C expression [s], a plain number, as a Mori value of its own. *)
-let box n s =
-  match n with
-  | Whole -> Printf.sprintf "mori_box_int(%s)" s
-  | Whole_sized w -> Printf.sprintf "mori_sized_new(%s, %s)" (which w) s
-  | Double -> Printf.sprintf "mori_float_new(%s)" s
-
-(* The C expression [s], a Mori value that something else keeps alive, as a plain number. *)
-let unbox n s =
-  match n with
-  | Whole -> Printf.sprintf "mori_unbox_int(%s)" s
-  | Whole_sized _ -> Printf.sprintf "mori_unbox_sized(%s)" s
-  | Double -> Printf.sprintf "mori_unbox_float(%s)" s
-
-(* The same of a Mori value given up. *)
-let unbox_owned n s =
-  match n with
-  | Whole -> Printf.sprintf "mori_unbox_int_owned(%s)" s
-  | Whole_sized _ -> Printf.sprintf "mori_unbox_sized_owned(%s)" s
-  | Double -> Printf.sprintf "mori_unbox_float_owned(%s)" s
+(* Where only a Mori value will do, which Rep makes sure is one. *)
+let not_a_value v = Ice.fail "Emit: `%s` is held as its fields where a block is needed" (var v)
 
 (* [v] as a Mori value. A plain number becomes one afresh, so whoever takes it owns it. *)
 let boxed ctx (v : Nir.var) =
-  match (number_of (rep ctx v), Hashtbl.find_opt ctx.block_lits v.id) with
+  if Option.is_some (forms ctx v) then not_a_value v;
+  match (Number.of_rep (rep ctx v), Hashtbl.find_opt ctx.block_lits v.id) with
   | Some _, Some l -> lit ctx l
-  | Some n, None -> box n (var v)
+  | Some n, None -> Number.box n (var v)
   | None, _ -> var v
 
 (* [v] as the plain number [n], read without taking its reference. *)
-let as_number ctx n v = if is_plain ctx v then var v else unbox n (var v)
+let as_number ctx n v = if is_plain ctx v then var v else Number.unbox n (var v)
 let as_int ctx v = as_number ctx Whole v
 let as_float ctx v = as_number ctx Double v
 
@@ -337,18 +324,29 @@ let as_float ctx v = as_number ctx Double v
 let mixed v = Ice.fail "Emit: `%s` is one kind of number in one place and another elsewhere" (var v)
 
 (* The C expression [s], a Mori value given up, as [r] holds it. *)
-let given (r : Nir.rep) s = match number_of r with Some n -> unbox_owned n s | None -> s
+let given ctx (r : Nir.rep) s =
+  match r with
+  | Fields forms -> Loose.of_block ctx.loose forms s
+  | Int | Sized _ | Float | Boxed | Immediate -> (
+      match Number.of_rep r with Some n -> Number.unbox_owned n s | None -> s)
 
 (* [v] handed over where [r] is expected: a Mori value made plain gives up its reference. *)
 let passed ctx (r : Nir.rep) v =
-  match (number_of r, number_of (rep ctx v)) with
-  | Some n, Some m -> if n = m then var v else mixed v
-  | Some n, None -> unbox_owned n (var v)
-  | None, _ -> boxed ctx v
+  match (r, forms ctx v) with
+  | Fields to_, Some from -> Loose.widened ctx.loose ~from to_ (var v)
+  | Fields to_, None -> Loose.of_block ctx.loose to_ (boxed ctx v)
+  | (Boxed | Immediate), Some from -> Loose.block ctx.loose from (var v)
+  | (Int | Sized _ | Float), Some _ -> mixed v
+  | (Int | Sized _ | Float | Boxed | Immediate), None -> (
+      match (Number.of_rep r, Number.of_rep (rep ctx v)) with
+      | Some n, Some m -> if n = m then var v else mixed v
+      | Some n, None -> Number.unbox_owned n (var v)
+      | None, _ -> boxed ctx v)
 
 (* What an expression gives, before its variable holds it. *)
 type value =
-  | Number of number * string  (** an int64_t or a double *)
+  | Number of Number.t * string  (** an int64_t or a double *)
+  | Loose of Nir.form list * string  (** a struct of fields, with their references *)
   | Owned of string  (** a Mori value with a reference of its own *)
   | Borrowed of string  (** a Mori value something else keeps alive *)
 
@@ -358,28 +356,43 @@ let boolean s = Owned (Printf.sprintf "MORI_BOOL(%s)" s)
 
 (* What a call of a function that returns [r] gives. *)
 let returned (r : Nir.rep) call =
-  match number_of r with Some n -> Number (n, call) | None -> Owned call
+  match r with
+  | Fields forms -> Loose (forms, call)
+  | Int | Sized _ | Float | Boxed | Immediate -> (
+      match Number.of_rep r with Some n -> Number (n, call) | None -> Owned call)
+
+(* [v] as a Mori value with a reference of its own. *)
+let owned ctx = function
+  | Number (n, s) -> Number.box n s
+  | Loose (forms, s) -> Loose.block ctx.loose forms s
+  | Owned s -> s
+  | Borrowed s -> Printf.sprintf "mori_shared(%s)" s
 
 (* [x] set to [v], converted as [x]'s rep needs. *)
 let assign ctx x v =
   let source =
-    match (number_of (rep ctx x), v) with
-    | Some n, Number (m, s) -> if n = m then s else mixed x
-    | Some n, Owned s -> unbox_owned n s
-    | Some n, Borrowed s -> unbox n s
-    | None, Number (n, s) -> box n s
-    | None, (Owned s | Borrowed s) -> s
+    match (rep ctx x, v) with
+    | Fields to_, Loose (from, s) -> Loose.widened ctx.loose ~from to_ s
+    | Fields to_, (Number _ | Owned _ | Borrowed _) -> Loose.of_block ctx.loose to_ (owned ctx v)
+    | ((Int | Sized _ | Float | Boxed | Immediate) as r), _ -> (
+        match (Number.of_rep r, v) with
+        | Some n, Number (m, s) -> if n = m then s else mixed x
+        | Some n, Owned s -> Number.unbox_owned n s
+        | Some n, Borrowed s -> Number.unbox n s
+        | Some _, Loose _ -> mixed x
+        | None, (Number _ | Loose _) -> owned ctx v
+        | None, (Owned s | Borrowed s) -> s)
   in
   pr ctx "  %s = %s;\n" (var x) source
 
 (* A function's C parameter list: a closure's own value first. *)
 let params ctx (f : Nir.fn) =
   let self = Option.to_list (Option.map (fun s -> "mv " ^ var s) f.self) in
-  let own = List.map (fun v -> ctype (rep ctx v) ^ " " ^ var v) f.params in
+  let own = List.map (fun v -> ctype ctx (rep ctx v) ^ " " ^ var v) f.params in
   match self @ own with [] -> "void" | all -> String.concat ", " all
 
 let signature ctx (f : Nir.fn) =
-  Printf.sprintf "static %s %s(%s)" (ctype f.returns) (fn_name f) (params ctx f)
+  Printf.sprintf "static %s %s(%s)" (ctype ctx f.returns) (fn_name f) (params ctx f)
 
 (* The static closure for a top-level function used as a value, and its code, which passes
    the arguments on: a closure is called with Mori values, and gives one. *)
@@ -389,9 +402,9 @@ let fn_value ctx index =
   if not (Hashtbl.mem ctx.values index) then begin
     Hashtbl.replace ctx.values index ();
     let ps = List.mapi (fun i _ -> Printf.sprintf "mv a%d" i) f.params in
-    let pass = List.mapi (fun i p -> given (rep ctx p) (Printf.sprintf "a%d" i)) f.params in
+    let pass = List.mapi (fun i p -> given ctx (rep ctx p) (Printf.sprintf "a%d" i)) f.params in
     let call = Printf.sprintf "%s(%s)" (fn_name f) (String.concat ", " pass) in
-    let result = match number_of f.returns with Some n -> box n call | None -> call in
+    let result = owned ctx (returned f.returns call) in
     (* `apply` gives the closure its arguments; the function keeps none it only borrows. *)
     let drops =
       String.concat ""
@@ -439,7 +452,7 @@ let maybe_raw ctx xs = Nir.maybe_raw (Nir.element_static ctx.statics_of xs)
 
 (* The sized type [v] is a plain integer of, if it is one. *)
 let sized_rep ctx v =
-  match rep ctx v with Nir.Sized s -> Some s | Boxed | Int | Float | Immediate -> None
+  match rep ctx v with Nir.Sized s -> Some s | Boxed | Int | Float | Immediate | Fields _ -> None
 
 (* The one sized type that all of [vs] are plain integers of. *)
 let all_sized ctx vs =
@@ -457,7 +470,7 @@ let element ctx x xs i =
   | Int -> Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) i)
   | Sized s -> Number (Whole_sized s, of_kind "mori_sized_at")
   | Float -> f64 (of_kind "mori_float_at")
-  | Boxed | Immediate ->
+  | Boxed | Immediate | Fields _ ->
       Owned (of_kind (if maybe_raw ctx xs then "mori_element" else "mori_list_at"))
 
 (* An integer's method that gives an integer of its type back (D0129), on plain numbers. *)
@@ -532,7 +545,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   in
   (* The number [v] is, plain or, as a closure's parameter is, still a Mori value. *)
   let number v =
-    match (number_of (rep ctx v), static v) with
+    match (Number.of_rep (rep ctx v), static v) with
     | (Some _ as n), _ -> n
     | None, S_float -> Some Double
     | None, S_sized s -> Some (Whole_sized s)
@@ -541,7 +554,9 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   (* What arithmetic is on, by its operands or by what Rep found its result to be. *)
   let on =
     Option.bind (Rep.deciding p.name vs) (fun operands ->
-        match number_of (rep ctx x) with Some _ as n -> n | None -> List.find_map number operands)
+        match Number.of_rep (rep ctx x) with
+        | Some _ as n -> n
+        | None -> List.find_map number operands)
   in
   let sprintf = Printf.sprintf in
   match (p.name, vs) with
@@ -557,7 +572,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | ("min (Int)" | "max (Int)"), [ a; b ] ->
       Some (i64 (sprintf "%s(%s, %s)" p.c (as_int ctx a) (as_int ctx b)))
   | ("min (sized)" | "max (sized)"), [ a; b ] -> (
-      match number_of (rep ctx x) with
+      match Number.of_rep (rep ctx x) with
       | Some (Whole_sized s as n) ->
           let a = as_number ctx n a and b = as_number ctx n b in
           Some (Number (n, sprintf "%s(%s, %s, %s)" p.c (which s) a b))
@@ -659,7 +674,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | ("Int.show" | "Int.debug"), [ n ] when is_int ctx n ->
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
   | name, [ v ] when List.mem name (Rep.sized_to ".show" @ Rep.sized_to ".debug") -> (
-      match number_of (rep ctx v) with
+      match Number.of_rep (rep ctx v) with
       | Some Whole -> Some (Owned (sprintf "mori_show_i(%s)" (var v)))
       | Some (Whole_sized s) -> Some (Owned (sprintf "mori_show_sized(%s, %s)" (which s) (var v)))
       | Some Double | None -> None)
@@ -709,7 +724,10 @@ let generic ctx x (p : Prim_table.entry) vs at =
 let leaves ctx (p : Bounds.plan) (x : Nir.var) (e : Nir.expr) =
   match Bounds.prim_of e with
   | Some ("List.set", [ _; _; v ]) when not (Nir.Ints.mem x.id p.raw) -> (
-      match rep ctx v with Int | Sized _ | Float | Boxed -> true | Immediate -> false)
+      match rep ctx v with
+      | Int | Sized _ | Float | Boxed -> true
+      | Immediate -> false
+      | Fields _ -> not_a_value v)
   | Some _ | None -> false
 
 (* [x]'s let in the fast copy of [p], when it differs from the general copy: a read or write
@@ -731,7 +749,8 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
                Number
                  ( Whole_sized s,
                    Printf.sprintf "(int64_t)MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i) )
-           | (Some (Doubles | Sized _) | None), (Boxed | Int | Sized _ | Float | Immediate) ->
+           | ( (Some (Doubles | Sized _) | None),
+               (Boxed | Int | Sized _ | Float | Immediate | Fields _) ) ->
                element ctx x xs (as_int ctx i));
       true
   | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
@@ -764,7 +783,8 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
           pr ctx "  %s = %s;\n  %s = %s;\n" field (boxed ctx v) (var x) (var xs);
           pr ctx "  if (MORI_UNLIKELY(mori_is_ptr(%s))) {\n" field;
           pr ctx "    MORI_BLOCK(%s)->aux = 0;\n    goto A%d;\n  }\n" (var xs) x.id
-      | Immediate -> pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs));
+      | Immediate -> pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs)
+      | Fields _ -> not_a_value v);
       true
   | Some ((("==" | "!=") as op), [ a; b ]) when Nir.Vars.mem x.id p.strings ->
       (* gcc must assume an ordinary call writes memory, which would keep it from holding
@@ -801,20 +821,85 @@ let precondition ctx (p : Bounds.plan) =
 
 (** {1 Expressions} *)
 
-(* A record's tag: a bit for each field that holds a double (D0127). *)
-let record_tag doubles = List.fold_left (fun tag i -> tag lor (1 lsl i)) 0 doubles
-
-let kind_and_tag (shape : Nir.shape) =
-  match shape with
-  | Con t -> ("MK_CON", t)
-  | Record doubles -> ("MK_RECORD", record_tag doubles)
-  | Tuple -> ("MK_TUPLE", 0)
-
 (* [x]'s variable for code that fills a block in place, which only a Mori value can be. *)
 let block_var ctx x =
-  if is_plain ctx x then Ice.fail "Emit.expr: a block bound to the number `%s`" (var x) else var x
+  if is_plain ctx x then Ice.fail "Emit.expr: a block bound to the number `%s`" (var x)
+  else if Option.is_some (forms ctx x) then not_a_value x
+  else var x
 
-let expr ctx (f : Nir.fn) x (e : Nir.expr) =
+(* What reads field [index] of [target], held as [r] in the C expression [field], gives [x]. *)
+let read_field ctx x (r : Nir.rep) ~borrow field =
+  match Number.of_rep r with
+  | Some n -> Number (n, field)
+  | None ->
+      (* A number read out is copied, so it needs no reference of its own. *)
+      if borrow || is_plain ctx x || not (Nir.counted r) then Borrowed field
+      else Owned (Printf.sprintf "mori_shared(%s)" field)
+
+(* The record [target], held as the fields of [forms], with [value] in its field [index]. *)
+let update_fields ctx x target forms index ~double value =
+  let f = form_at ctx target forms in
+  let held : Nir.rep =
+    if double then Float
+    else
+      match rep ctx value with
+      | (Int | Sized _ | Float | Boxed | Immediate) as r -> r
+      | Fields _ -> not_a_value value
+  in
+  let old = Loose.field forms f (var target) in
+  let changed = { f with held = List.mapi (fun i r -> if i = index then held else r) f.held } in
+  let given = List.mapi (fun i _ -> if i = index then passed ctx held value else old i) f.held in
+  assign ctx x (Loose ([ changed ], Loose.make ctx.loose [ changed ] changed given));
+  if Nir.counted (List.nth f.held index) then pr ctx "  mori_drop(%s);\n" (old index)
+
+(* [x]'s let when it makes, reads, changes or lets go of a value held as its fields. Says whether
+   it wrote one. *)
+let loose ctx x (e : Nir.expr) =
+  let on v write =
+    match forms ctx v with
+    | Some forms ->
+        write forms;
+        true
+    | None -> false
+  in
+  match e with
+  | Make { shape; args } ->
+      on x (fun forms ->
+          let f = List.find (fun (f : Nir.form) -> f.shape = shape) forms in
+          let given = List.map2 (passed ctx) f.held args in
+          assign ctx x (Loose (forms, Loose.make ctx.loose forms f given)))
+  | Proj { target; index; double = _; borrow } ->
+      on target (fun forms ->
+          let f = form_at ctx target forms in
+          let field = Loose.field forms f (var target) index in
+          assign ctx x (read_field ctx x (List.nth f.held index) ~borrow field))
+  | Update { target; index; double; value } ->
+      on target (fun forms -> update_fields ctx x target forms index ~double value)
+  | Vacate { container; at = Field i; held } ->
+      on container (fun forms ->
+          (* The struct's reference to [held] is its own, so it can always give it up. *)
+          let f = form_at ctx container forms in
+          pr ctx "  %s = %s;\n" (var x) (var container);
+          if Nir.counted (List.nth f.held i) then
+            pr ctx "  if (%s.f%d == %s) {\n    mori_drop(%s);\n    %s.f%d = MORI_UNIT;\n  }\n"
+              (var x) i (var held) (var held) (var x) i)
+  | Reset { target; read } ->
+      on target (fun forms ->
+          (* The fields [read] names belong to the variables that read them now, and there is no
+             memory to give on. *)
+          Hashtbl.replace ctx.tokens x.id ();
+          pr ctx "  %s = 0;\n" (var x);
+          match (form_here ctx target forms, read) with
+          | Some f, _ ->
+              let read = List.map fst read in
+              pr ctx "  %s\n" (Loose.drop_except forms f (var target) ~read)
+          | None, [] -> pr ctx "  %s\n" (Loose.drop ctx.loose forms (var target))
+          | None, _ :: _ -> ignore (form_at ctx target forms))
+  | Vacate { at = Element _; _ }
+  | Reuse _ | Lit _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _ | Captured _ ->
+      false
+
+let block_expr ctx (f : Nir.fn) x (e : Nir.expr) =
   let fields ?(doubles = []) first vs =
     List.iteri
       (fun i v ->
@@ -825,7 +910,6 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
         pr ctx "  MORI_FIELDS(%s)[%d] = %s;\n" (var x) (first + i) value)
       vs
   in
-  let doubles : Nir.shape -> int list = function Record ds -> ds | Con _ | Tuple -> [] in
   match e with
   | Lit (Int n) when is_int ctx x -> assign ctx x (i64 (int64_decimal n))
   | Lit ((Float _ | Sized _) as l) when is_plain ctx x ->
@@ -842,9 +926,9 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
   | Make { shape = Con tag; args = [] } ->
       assign ctx x (Owned (Printf.sprintf "mori_nullary(%d)" tag))
   | Make { shape; args = vs } ->
-      let kind, tag = kind_and_tag shape in
+      let kind, tag = Loose.kind_and_tag shape in
       pr ctx "  %s = mori_make(%s, %d, %d);\n" (block_var ctx x) kind tag (List.length vs);
-      fields ~doubles:(doubles shape) 0 vs
+      fields ~doubles:(Loose.doubles shape) 0 vs
   | Vacate { container; at; held } ->
       assign ctx x
         (Owned
@@ -864,17 +948,15 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       List.iter (fun (_, v) -> pr ctx "    mori_dup(%s);\n" (var v)) read;
       pr ctx "    mori_release_shared(%s);\n    %s = 0;\n  }\n" (var target) (var x)
   | Reuse { token; shape; args = vs } ->
-      let kind, tag = kind_and_tag shape in
+      let kind, tag = Loose.kind_and_tag shape in
       pr ctx "  %s = mori_reuse(%s, %s, %d, %d);\n" (block_var ctx x) (var token) kind tag
         (List.length vs);
-      fields ~doubles:(doubles shape) 0 vs
+      fields ~doubles:(Loose.doubles shape) 0 vs
   | Proj { target; index; double = true; borrow = _ } ->
       assign ctx x (f64 (Printf.sprintf "mori_double_field(%s, %d)" (var target) index))
   | Proj { target; index; double = false; borrow } ->
-      let field = Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index in
-      (* A number read out is copied, so it needs no reference of its own. *)
-      if borrow || is_plain ctx x then assign ctx x (Borrowed field)
-      else assign ctx x (Owned (Printf.sprintf "mori_shared(%s)" field))
+      assign ctx x
+        (read_field ctx x Boxed ~borrow (Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index))
   | Update { target; index; double = true; value } ->
       assign ctx x
         (Owned
@@ -942,6 +1024,8 @@ let expr ctx (f : Nir.fn) x (e : Nir.expr) =
       match f.self with
       | Some s -> assign ctx x (Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%d]" (var s) (i + 1)))
       | None -> Ice.fail "Emit.expr: a captured value outside a closure's code")
+
+let expr ctx f x e = if not (loose ctx x e) then block_expr ctx f x e
 
 (* The site a crash trace names while [e] runs, if [e] is a call it keeps. A callback from
    a primitive such as List.map is called from the map's site. *)
@@ -1079,7 +1163,7 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       List.iteri
         (fun i (p, v) ->
           let r = rep ctx p in
-          pr ctx "    %s t%d = %s;\n" (ctype r) i (passed ctx r v))
+          pr ctx "    %s t%d = %s;\n" (ctype ctx r) i (passed ctx r v))
         (List.combine targets_of vs);
       List.iteri (fun i p -> pr ctx "    %s = t%d;\n" (var p) i) targets_of;
       pr ctx "  }\n  goto %s;\n" (label_name copy label)
@@ -1098,13 +1182,18 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           cases
       in
       if tags then begin
-        pr ctx "  switch (MORI_BLOCK(%s)->tag) {\n" s;
+        let loose = Option.is_some (forms ctx scrutinee) in
+        if loose then pr ctx "  switch (%s.tag) {\n" s
+        else pr ctx "  switch (MORI_BLOCK(%s)->tag) {\n" s;
         List.iter
           (fun ((t : Nir.test), b) ->
             (match t with
-            | Tag n -> pr ctx "  case %d: {\n" n
+            | Tag n ->
+                if loose then Hashtbl.replace ctx.tags scrutinee.id n;
+                pr ctx "  case %d: {\n" n
             | Lit _ -> Ice.fail "Emit.body: a switch mixes tags and literals");
             recur b;
+            Hashtbl.remove ctx.tags scrutinee.id;
             pr ctx "  }\n")
           cases;
         (match default with
@@ -1133,17 +1222,23 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   | Panic { message; site = at } ->
       pr ctx "  mori_panic(%s, %s);\n" (var message) (site ctx (Some at))
   | Inc (x, rest) ->
-      pr ctx "  mori_dup(%s);\n" (var x);
+      (match forms ctx x with
+      | Some forms -> pr ctx "  %s\n" (Loose.dup ctx.loose forms (var x))
+      | None -> pr ctx "  mori_dup(%s);\n" (var x));
       recur rest
   | Dec (x, rest) ->
-      if Hashtbl.mem ctx.tokens x.id then pr ctx "  mori_token_free(%s);\n" (var x)
-      else pr ctx "  mori_drop(%s);\n" (var x);
+      (match forms ctx x with
+      | Some forms -> pr ctx "  %s\n" (Loose.drop ctx.loose forms (var x))
+      | None ->
+          pr ctx "  %s(%s);\n"
+            (if Hashtbl.mem ctx.tokens x.id then "mori_token_free" else "mori_drop")
+            (var x));
       recur rest
 
 let fn ctx (f : Nir.fn) =
   pr ctx "\n%s {\n" (signature ctx f);
   let locals = List.sort_uniq (fun (a : Nir.var) b -> compare a.id b.id) (bound [] f.body) in
-  List.iter (fun v -> pr ctx "  %s %s;\n" (ctype (rep ctx v)) (var v)) locals;
+  List.iter (fun v -> pr ctx "  %s %s;\n" (ctype ctx (rep ctx v)) (var v)) locals;
   if traces f.body then pr ctx "  mori_trace *calls = &mori_calls;\n";
   (* A closure's own value is not always used, nor is a parameter that is borrowed or not
      counted, and a C compiler run with -Werror must not fail on C we wrote. *)
@@ -1213,7 +1308,8 @@ let c_struct b (s : Mori_core.Ir.c_struct) =
     s.fields;
   Printf.bprintf b "  return s;\n}\n";
   Printf.bprintf b "static mv %s_of_c(%s s) {\n  mv v = mori_make(MK_RECORD, %d, %d);\n" name name
-    (record_tag doubles) (List.length s.fields);
+    (snd (Loose.kind_and_tag (Record doubles)))
+    (List.length s.fields);
   List.iteri
     (fun i (_, t) ->
       let field = Printf.sprintf "s.f%d" i in
@@ -1505,15 +1601,19 @@ let program ~file (p : Nir.program) =
       block_lits = Hashtbl.create 16;
       tokens = Hashtbl.create 16;
       plans = Hashtbl.create 8;
+      loose = Loose.create ();
+      tags = Hashtbl.create 16;
     }
   in
   List.iter (fun (g : Nir.global) -> Hashtbl.replace ctx.globals g.gindex g) p.globals;
   List.iter (fun (f : Nir.fn) -> Hashtbl.replace ctx.fns f.index f) p.fns;
   List.iter (fn ctx) p.fns;
+  let signatures = List.map (signature ctx) p.fns in
   let b = Buffer.create (Buffer.length ctx.out + 8192) in
   Printf.bprintf b
     "/* Generated by `mori build` from %s. */\n\n#include \"mori.h\"\n#include <math.h>\n\n" file;
-  List.iter (fun (f : Nir.fn) -> Printf.bprintf b "%s;\n" (signature ctx f)) p.fns;
+  Buffer.add_buffer b ctx.loose.out;
+  List.iter (Printf.bprintf b "%s;\n") signatures;
   Buffer.add_char b '\n';
   List.iter (c_struct b) Mori_core.C_abi.(structs (types p.externs p.pointer_fns));
   List.iter (c_function b) p.externs;

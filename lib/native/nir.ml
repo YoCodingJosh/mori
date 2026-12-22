@@ -118,11 +118,34 @@ let maybe_raw = function
 (** How a variable holds its value (Rep, D0095): as a Mori value, counted when it is a block; as a
     plain 64-bit integer, for a value known to be an `Int`, or a sized integer (D0130); as a plain
     double, for a `Float` (D0123); or as a Mori value that is never a block, which needs no
-    counting. *)
-type rep = Boxed | Int | Sized of Mori_core.Ir.sized | Float | Immediate
+    counting. A constructor's value, a record or a tuple that nothing needs as a block is held as
+    its fields, in a C struct, with no block made for them (D0135). *)
+type rep =
+  | Boxed
+  | Int
+  | Sized of Mori_core.Ir.sized
+  | Float
+  | Immediate
+  | Fields of form list
+      (** the forms the value may take, a constructor's by their tags; a record or a tuple has one
+      *)
 
-(** Whether a variable held as [r] counts its references. *)
-let counted = function Boxed -> true | Int | Sized _ | Float | Immediate -> false
+and form = { shape : shape; held : rep list  (** how each field is held; never as fields itself *) }
+
+(** Whether a variable held as [r] counts references: a block's, or those of the fields it holds in
+    place of one. *)
+let rec counted = function
+  | Boxed -> true
+  | Int | Sized _ | Float | Immediate -> false
+  | Fields forms -> List.exists (fun f -> List.exists counted f.held) forms
+
+(** The one of [forms] that a value has where its constructor is known to be [tag], or where it is
+    not known but only one is possible. *)
+let form_of forms ~tag =
+  match (tag, forms) with
+  | Some t, _ -> List.find_opt (fun f -> f.shape = Con t) forms
+  | None, [ f ] -> Some f
+  | None, ([] | _ :: _ :: _) -> None
 
 type fn = {
   index : int;
@@ -170,6 +193,13 @@ let c_wrapper (x : Mori_core.Ir.extern_fn) = Printf.sprintf "mori_c%d_%s" x.ext.
 let pointer_fn_name (f : Mori_core.Ir.pointer_fn) =
   let gid = f.pointer_fn.gid in
   if gid < 0 then Printf.sprintf "mori_ptr_n%d" (-gid) else Printf.sprintf "mori_ptr%d" gid
+
+(** What a switch on a value that has one of [shapes] can reach: the cases for those constructors,
+    and the default when one of them has no case. *)
+let reachable ~shapes cases default =
+  let has shape (t, _) = match t with Tag n -> shape = Con n | Lit _ -> false in
+  ( List.filter (fun case -> List.exists (fun shape -> has shape case) shapes) cases,
+    if List.for_all (fun shape -> List.exists (has shape) cases) shapes then None else default )
 
 let rep_of reps (v : var) = Option.value ~default:Boxed (Ints.find_opt v.id reps)
 
@@ -278,12 +308,16 @@ let expr_text (e : expr) =
 let test_text (t : test) = match t with Tag t -> Printf.sprintf "#%d" t | Lit l -> lit_text l
 
 (* A rep's name, or [None] for [Boxed], which goes without saying. *)
-let rep_text = function
+let rec rep_text = function
   | Boxed -> None
   | Int -> Some "int"
   | Sized s -> Some (sized_text s)
   | Float -> Some "float"
   | Immediate -> Some "imm"
+  | Fields forms ->
+      let held r = Option.value ~default:"value" (rep_text r) in
+      let form f = "(" ^ String.concat " " (shape_text f.shape :: List.map held f.held) ^ ")" in
+      Some (String.concat "|" (List.map form forms))
 
 (* A variable where it is bound, with its rep. *)
 let binder reps v =

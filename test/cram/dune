@@ -38,6 +38,7 @@
   (alias build-binary)
   (alias build-corpus)
   (alias build-ffi)
+  (alias build-fields)
   (alias build-http)
   (alias build-io)
   (alias build-json)

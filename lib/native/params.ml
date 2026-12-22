@@ -33,7 +33,7 @@ let start (p : Nir.program) =
 
 (* Makes owned each parameter of [f] that [f] consumes, under the current [modes]; says
    whether any changed. *)
-let check modes (f : Nir.fn) =
+let check reps modes (f : Nir.fn) =
   let mine = Hashtbl.find modes f.index in
   let borrows fn i =
     match Hashtbl.find_opt modes fn with Some a -> i < Array.length a && a.(i) | None -> false
@@ -57,7 +57,7 @@ let check modes (f : Nir.fn) =
         List.iter (fun v -> if Rc.consumed ~borrows e v > 0 then consumed v) (Nir.expr_vars e);
         (match e with
         | Proj { target; index = _; double = _; borrow = _ } ->
-            if Reuse.builds rest then consumed target
+            if Reuse.builds reps rest then consumed target
         | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _
         | Captured _ | Vacate _ | Reset _ | Reuse _ ->
             ());
@@ -86,7 +86,7 @@ let check modes (f : Nir.fn) =
 let program (p : Nir.program) =
   let modes = start p in
   let rec settle () =
-    let changed = List.fold_left (fun changed f -> check modes f || changed) false p.fns in
+    let changed = List.fold_left (fun changed f -> check p.reps modes f || changed) false p.fns in
     if changed then settle ()
   in
   settle ();
