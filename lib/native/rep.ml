@@ -223,14 +223,43 @@ let pass ctx ~learn (f : Nir.fn) =
    program itself nor a global's computation, whose results the runtime holds as values. *)
 let decides ~fixed (f : Nir.fn) = (not (through_closure f)) && not (List.mem f.index fixed)
 
-(* What Core's types say of a list's elements holds for one read out of it, which has no Core
-   variable of its own: the character `a[j - 1]` is a `String` when `a` is a `List[String]`. *)
+(* What a primitive's name says of its result, which has no type of its own when no variable of
+   the program's names it: `text.lines()` in `for line in text.lines()`. A loop over what is
+   known to be a list steps through it without a call or a boxed index (Emit). *)
+let result_static statics (p : Prim_table.entry) (args : Nir.var list) : Nir.static =
+  let like (v : Nir.var) = Option.value ~default:Nir.S_other (Ints.find_opt v.id statics) in
+  match (p.name, args) with
+  (* An element is what the list's type says: the character `a[j - 1]` is a `String` when `a` is
+     a `List[String]`. *)
+  | ("List.index" | "iter.at"), xs :: _ -> Nir.element_static statics xs
+  | "Bytes.to_list()", _ -> S_list (S_sized U8)
+  | ("String.chars()" | "String.lines()" | "String.split(_:)"), _ -> S_list S_string
+  | "Range.to_list()", _ -> S_list S_int
+  | ( ( "List.filter(_:)" | "List.take(_:)" | "List.drop(_:)" | "List.drop_last(_:)"
+      | "List.reversed()" | "List.sorted_by(_:)" ),
+      xs :: _ ) -> (
+      match like xs with
+      | S_list _ as s -> s
+      | S_int | S_sized _ | S_float | S_immediate | S_string | S_compound | S_other ->
+          S_list S_other)
+  | ( ( "List.of" | "List.map(_:)" | "List.filter_map(_:)" | "List.enumerate()" | "List.zip(_:)"
+      | "List[List[T]].flatten()" | "Range.map(_:)" | "Range.filter(_:)" | "Map.keys()"
+      | "Map.values()" | "Map.entries()" ),
+      _ ) ->
+      S_list S_other
+  | ( ( "String.concat" | "String.trim()" | "String.trim_end()" | "String.lower()"
+      | "String.upper()" | "String.capitalized()" | "String.take(_:)" | "String.drop_last(_:)"
+      | "String.repeat(_:)" | "String.replace(_:with:)" | "List[String].join(_:)" ),
+      _ ) ->
+      S_string
+  | _ -> S_other
+
+(* What Core's types say, with what is known of the results that have no Core variable. *)
 let read_statics (p : Nir.program) =
   let rec visit statics (b : Nir.body) =
     match b with
-    | Let (x, Prim { prim; args = xs :: _; site = _ }, rest)
-      when (prim.name = "List.index" || prim.name = "iter.at") && not (Ints.mem x.id statics) -> (
-        match Nir.element_static statics xs with
+    | Let (x, Prim { prim; args; site = _ }, rest) when not (Ints.mem x.id statics) -> (
+        match result_static statics prim args with
         | S_other -> visit statics rest
         | (S_int | S_sized _ | S_float | S_immediate | S_string | S_list _ | S_compound) as s ->
             visit (Ints.add x.id s statics) rest)

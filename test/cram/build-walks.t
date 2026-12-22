@@ -208,3 +208,66 @@ the function around it or the method was given a function by name.
     at traces.mori:14:5 in Runner.run(_:)
   4: Err(crashed: division by zero)
   $ mori build --check-leaks traces.mori && ./traces 2>&1 | diff run.out -
+
+A loop over a list that a built-in makes, which no variable names, steps through it as it does
+through any other. A constant that is only a literal is read as that literal.
+
+  $ cat > builtins.mori <<'MORI'
+  > const width: Int = 10
+  > const huge: Int = 9007199254740993000
+  > const scale: Float = 0.5
+  > const byte: UInt8 = 200
+  > const label: String = "row"
+  > const lit: Bool = true
+  > 
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let out = env.stdio
+  >   var seen = 0
+  >   for line in "one\ntwo\n\nfour".lines() {
+  >     seen = seen + line.length()
+  >   }
+  >   for c in "héllo".chars() {
+  >     if c == "l" { seen = seen + 100 }
+  >   }
+  >   for part in "a,b,,c".split(",") {
+  >     out.print("<#{part}>")
+  >   }
+  >   for b in "ab\u{e9}".to_utf8().to_list() {
+  >     if b > byte { seen = seen + 1000 }
+  >   }
+  >   for w in [3.5, 1.25].sorted_by({ x -> x }) {
+  >     out.print("#{w * scale}")
+  >   }
+  >   for n in [1, 2, 3, 4].filter({ it % 2 == 0 }) {
+  >     seen = seen + n * width
+  >   }
+  >   for (at, name) in ["x", "y"].enumerate() {
+  >     out.print("#{at}#{name}")
+  >   }
+  >   for key in %{ "k" => 1, "l" => 2 }.keys() {
+  >     out.print("#{key.upper()}#{label}")
+  >   }
+  >   for c in "".chars() {
+  >     out.print(c)
+  >   }
+  >   out.print("#{seen} #{huge} #{lit} #{byte} #{label.length()}")
+  >   for w in [1.5, 2.5].map({ it * 2.0 }).take(1) {
+  >     out.print("#{w}")
+  >   }
+  >   Ok(())
+  > }
+  > MORI
+  $ mori run builtins.mori > run.txt
+  $ mori build --check-leaks builtins.mori && ./builtins | diff run.txt - && cat run.txt
+  <a>
+  <b>
+  <>
+  <c>
+  0.625
+  1.75
+  0x
+  1y
+  Krow
+  Lrow
+  270 9007199254740993000 true 200 3
+  3.0

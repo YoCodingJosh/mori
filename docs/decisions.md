@@ -3375,3 +3375,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     each block's life as it is.
 - **Consequences:** Programs that mostly make and drop small values run a fifth to two
   fifths faster, and a ring of actors about a tenth. A thread holds at most 1 MiB it is not using.
+
+## D0134 · A built block takes the memory it replaces
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** Three habits of ordinary programs cost far more than what they do. A `for` over
+  a list that a built-in makes, `for line in text.lines()`, asked at each step what it was
+  stepping through and boxed the index. Reading `const width: Int = 1024` went through the
+  cell that holds a constant's value once it is computed. And `items[i] = Item { ... }` made a
+  new block for each element, then freed the one it replaced.
+- **Decision:**
+  - The backend knows by name which built-ins give lists and strings, and compiles a loop over
+    one as it does a loop over a list the program names (Rep).
+  - A constant that is only a literal is read as that literal (Forward). Any other is still
+    computed when it is first read.
+  - A block built right before it is stored in a list is built in the memory of the element
+    it replaces, when nothing else holds the list or that element (Reuse).
+- **Consequences:** What a program prints does not change. Joining strings and reading their
+  bytes back runs five times faster, and a loop that moves 4,096 particles takes three fifths
+  of the time.

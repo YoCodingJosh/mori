@@ -3,7 +3,11 @@
    Simplify leaves out the tuple when nothing else uses it.
 
    It runs before Rep, so a `Float` that only passed through a tuple stays a double. A
-   constructor's fields are left alone: a branch for another constructor reads its own. *)
+   constructor's fields are left alone: a branch for another constructor reads its own.
+
+   Reading a constant that is only a literal, `const width: Int = 1024`, is that literal, which
+   Rep then holds as a plain number and the C compiler folds. Any other constant is computed
+   when it is first read, and might crash, so its reads stay as they are. *)
 
 module Ints = Nir.Ints
 
@@ -23,7 +27,27 @@ let field known (e : Nir.expr) =
   | Captured _ | Vacate _ | Reset _ | Reuse _ ->
       None
 
+(* The literals that constants are, by the constant's index. *)
+let literals (p : Nir.program) =
+  let fns = Hashtbl.create 64 in
+  List.iter (fun (f : Nir.fn) -> Hashtbl.replace fns f.index f) p.fns;
+  List.fold_left
+    (fun known (g : Nir.global) ->
+      match (Hashtbl.find fns g.init : Nir.fn).body with
+      | Let (x, (Lit _ as literal), Return y) when x.id = y.id -> Ints.add g.gindex literal known
+      | Let _ | Join _ | Jump _ | If _ | Switch _ | Return _ | Panic _ | Inc _ | Dec _ -> known)
+    Ints.empty p.globals
+
+(* [e], or the literal that it reads. *)
+let constant literals (e : Nir.expr) =
+  match e with
+  | Global g -> Option.value ~default:e (Ints.find_opt g literals)
+  | Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
+  | Captured _ | Vacate _ | Reset _ | Reuse _ ->
+      e
+
 let program (p : Nir.program) =
+  let literals = literals p in
   let statics = ref p.statics in
   (* What [x]'s type said holds for the variable that stands for it. *)
   let note (x : Nir.var) (y : Nir.var) =
@@ -35,7 +59,7 @@ let program (p : Nir.program) =
     let v = rename known in
     match b with
     | Let (x, e, rest) -> (
-        let e = Nir.rename_expr v e in
+        let e = constant literals (Nir.rename_expr v e) in
         match field known e with
         | Some y ->
             note x y;
