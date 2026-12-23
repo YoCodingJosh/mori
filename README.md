@@ -1,13 +1,22 @@
 # Mori
 
-Mori (森) is a statically typed language for scripts and concurrent programs.
-The goal is to write it like Ruby, type-check it like OCaml, run it like C, and
-let it crash like Erlang.
+Mori (森, "forest") is a statically typed, actor-based language that compiles to
+native binaries. The goal is to write it like Ruby, type-check it like OCaml, run it
+like C, and let it crash like Erlang.
+
+- **Data is immutable values.** Types are algebraic, `match` is exhaustive, and types
+  inside a function are inferred.
+- **Anything with state is an actor**, a lightweight process with typed messages. When
+  one crashes, its supervisor can restart it.
+- **Authority is passed in.** A function reaches the disk, network, clock or randomness
+  only through a capability it was given. A script's own code finds them in `env`.
 
 After `let snapshot = items`, changing the list in `items` leaves `snapshot`
 alone. After `let other = tally`, both names send messages to the same actor.
-Code gets access to IO through capabilities passed to it, such as a clock or
-a directory handle.
+
+Mori is early and experimental. The language still changes, and there is no package
+manager or language server yet. The [milestone plan](PLAN.md) tracks what is done and
+what comes next.
 
 ## Values and actors
 
@@ -56,11 +65,13 @@ five seconds. Its handler can still finish, so a retry could count the same shap
 
 ## Build and run
 
-The bootstrap compiler and interpreter are written in OCaml 5. You can check, format,
-run and test Mori programs today. Actors run on a single-threaded scheduler, and
-std/http serves and sends requests over plain HTTP, each request in a process of its own.
-`mori build` compiles a subset of single-process programs to native binaries through C. The
-[milestone plan](PLAN.md) tracks the rest of native code generation.
+The bootstrap compiler is written in OCaml 5 and runs programs two ways:
+
+- `mori run` interprets a program, with its actors on one thread. `mori test` runs its
+  tests the same way.
+- `mori build` compiles it to a native binary through C, with reference counting instead
+  of a garbage collector. Its actors share a thread per core, or as many as
+  `MORI_THREADS` says.
 
 On macOS with Homebrew, install GMP and pkg-config for Zarith with
 `brew install gmp pkgconf`. For faster startup, macOS release builds of the
@@ -90,18 +101,30 @@ Use `run` for a script or a program with `main`. Use `test` for files like
 [chat-room.mori](examples/chat-room.mori) that define tests without a script to run.
 The [examples guide](examples/README.md) explains the inputs and expected outputs.
 
-`build` uses the system's C compiler, `$CC` or `cc`. It supports user-defined types,
-numbers including `Decimal` and `BigInt`, text, bytes, lists, maps and ranges. You can
-also build scripts that use regexes, binary patterns, JSON, files and the environment.
-For time, networking, actors and `Mori.eval`, use `run`. [E0108](docs/errors/E0108.md)
-points to the first use of each unsupported feature.
+`build` uses the system's C compiler, `$CC` or `cc`. It handles nearly everything `run`
+does, including actors, supervisors and HTTP. The exceptions are `simulate` and `Mori.eval`,
+which need the interpreter. [E0108](docs/errors/E0108.md) points to the first use of an
+unsupported feature. Add `--release` for a smaller binary to ship, or `--cpu=native` to
+build for your own processor.
 
 ```sh
 dune exec mori -- build bench/fibonacci.mori -o fibonacci
 ./fibonacci 37
 dune exec mori -- build examples/frame-parser.mori -o frame-parser
 ./frame-parser < examples/frame-parser.in
+dune exec mori -- build --release examples/url-shortener.mori -o url-shortener
+./url-shortener demo
 ```
+
+For now, std/http speaks plain HTTP without TLS, and its servers listen only on this
+machine's loopback address.
+
+## Calling C
+
+Programs can call C libraries, pass structs by value, and hand C a callback or a buffer to
+fill. `mori bindgen` writes the declarations from a header. [zlib-crc](examples/zlib-crc.mori)
+is a small example, and [firefly-jar](examples/firefly-jar.mori) is a game drawn with raylib.
+C calls work in both `run` and `build`.
 
 ## Simulating concurrent tests
 
