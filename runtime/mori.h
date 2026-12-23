@@ -462,15 +462,42 @@ static inline mv mori_tick(void) {
   return MORI_UNIT;
 }
 
-/* Whether a sum of Float searches runs eight of them at a time (Emit.float_search). clang splits
-   its 64-byte vectors well for any processor. gcc does not when the target's are narrower: for
-   plain x86-64 the loop took 3.7 times as long as the scalar one. MORI_SIMD asks for it anyway,
-   so that tests cover it with either compiler, and MORI_NO_SIMD refuses it. */
+/* {1 Batched Float searches}
+
+   A sum of Float searches runs eight of them at a time (Emit.float_search) where that is faster.
+   A build is for plain x86-64, so whether the processor has AVX2 is asked as the program runs
+   (D0139). Without it, or on another processor, clang splits the vectors of the portable kernel
+   well, but gcc took 3.7 times as long with it as with the scalar loop, unless built for
+   AVX-512, which holds one whole. For tests, MORI_SIMD keeps gcc's portable kernel,
+   MORI_NO_AVX2 leaves out the other, and MORI_NO_SIMD leaves out both. */
+#if !defined(MORI_NO_SIMD) && !defined(MORI_NO_AVX2) && defined(__GNUC__) && \
+    defined(__x86_64__) && !defined(__AVX512F__)
+#define MORI_AVX2_SEARCH 1
+#else
+#define MORI_AVX2_SEARCH 0
+#endif
 #if !defined(MORI_NO_SIMD) && \
     (defined(__clang__) || (defined(__GNUC__) && (defined(__AVX512F__) || defined(MORI_SIMD))))
 #define MORI_WIDE_SEARCH 1
 #else
 #define MORI_WIDE_SEARCH 0
+#endif
+
+#ifdef __AVX2__
+#define MORI_HAS_AVX2 true
+#else
+#define MORI_HAS_AVX2 (__builtin_cpu_supports("avx2") != 0)
+#endif
+#if MORI_AVX2_SEARCH && MORI_WIDE_SEARCH
+#define MORI_CAN_SEARCH true
+#define MORI_SEARCH(name, in, counts) \
+  (MORI_HAS_AVX2 ? name##_avx2(in, counts) : name##_wide(in, counts))
+#elif MORI_AVX2_SEARCH
+#define MORI_CAN_SEARCH MORI_HAS_AVX2
+#define MORI_SEARCH(name, in, counts) name##_avx2(in, counts)
+#else
+#define MORI_CAN_SEARCH true
+#define MORI_SEARCH(name, in, counts) name##_wide(in, counts)
 #endif
 
 /* A bounded run of pure arithmetic has no observable work between ticks.

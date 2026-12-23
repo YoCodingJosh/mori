@@ -210,9 +210,9 @@ eight searches together. Each point stops counting at its first hit. Products
 and sums still round separately. The checked integer additions run in order.
 Short tails, dependent sums and programs that call foreign code use the scalar
 loop. Build with `CFLAGS=-DMORI_NO_SIMD` to disable explicit vector operations.
-gcc uses the scalar loop too unless the target has AVX-512, since it splits wide vectors
-poorly: on a Ryzen AI Max+ 395 with gcc 16 the 800² image took 354 ms batched and 96 ms
-scalar, but 17 ms with `CFLAGS=-march=native`. clang batches on every target.
+On x86-64 the program uses AVX2 if the processor has it
+([D0139](../../docs/decisions.md)). On a Ryzen AI Max+ 395 the 800² image took 21 ms
+with gcc 16, from 96 with the scalar loop, and 19 ms with clang, from 43 with SSE2.
 
 The [runtime](../../runtime/mori.h) charges the same loop steps and calls
 before each result is added, including the test that succeeded. At the end

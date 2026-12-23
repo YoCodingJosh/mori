@@ -376,16 +376,20 @@ Its iterations must stay sequential.
   > }
   > print("#{flips(-4, 12)} #{flips(9223372036854775791, 9223372036854775807)} #{dependent(17)}")
   > MORI
-  $ mori build --release --emit-c searches.mori | grep -c 'vi count'
+  $ mori build --release --emit-c searches.mori | grep -c 'MORI_SEARCH('
   3
   $ mori run searches.mori > run.txt
   $ mori build --release --check-leaks searches.mori && ./searches > built.txt
   $ diff run.txt built.txt
 
-gcc batches the searches only where it does so well, so ask for it (mori.h).
+That used AVX2 where the processor has it. The portable kernel, which gcc must be asked for, and
+the scalar loop give the same (mori.h, D0139).
 
-  $ CFLAGS="$CFLAGS -DMORI_SIMD" mori build --release --check-leaks searches.mori -o batched
-  $ ./batched | diff run.txt -
+  $ portable="$CFLAGS -DMORI_NO_AVX2 -DMORI_SIMD"
+  $ CFLAGS="$portable" mori build --release --check-leaks searches.mori -o portable
+  $ ./portable | diff run.txt -
+  $ CFLAGS="$CFLAGS -DMORI_NO_SIMD" mori build --release --check-leaks searches.mori -o scalar
+  $ ./scalar | diff run.txt -
   $ head -7 built.txt
   3 2
   -1 -1
@@ -419,8 +423,8 @@ then the third must overflow at the addition in the row and keep its caller.
   $ ./row-overflow > built.txt 2>&1
   [101]
   $ diff run.txt built.txt
-  $ CFLAGS="$CFLAGS -DMORI_SIMD" mori build --release --check-leaks row-overflow.mori -o batched
-  $ ./batched > built.txt 2>&1
+  $ CFLAGS="$portable" mori build --release --check-leaks row-overflow.mori -o portable
+  $ ./portable > built.txt 2>&1
   [101]
   $ diff run.txt built.txt
   $ cat built.txt

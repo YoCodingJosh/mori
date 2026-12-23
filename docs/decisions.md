@@ -3488,3 +3488,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   100,000 actors take 43 MiB at the peak rather than 77. On four threads spawning 100,000
   actors that do nearly nothing is still slower than on one: the threads pass the queue and
   the actors' records between their caches.
+
+## D0139 · A built program uses AVX2 where the processor has it
+
+- **Status:** proposed
+- **Context:** The backend runs the Float searches that a loop adds up, as `mandelbrot` does,
+  eight at a time. A binary is built for plain x86-64, whose vectors hold two doubles. There
+  gcc's code for eight took 3.7 times as long as the scalar loop, so it used that loop, and
+  nothing a program was built with by default used the wider vectors most processors have.
+- **Decision:**
+  - The searches move into a C function of their own, a kernel, written once for each kind of
+    vector: AVX2's four doubles, two vectors at a time, and a portable one.
+  - The program asks whether the processor, and the system, have AVX2 as it runs. The rest of
+    the binary stays plain x86-64, so it still runs on any such processor.
+  - Without AVX2, clang's build uses the portable kernel, and gcc's the scalar loop. A build
+    whose `CFLAGS` allow AVX-512 uses the portable kernel, whose vectors one register holds.
+  - Every path rounds each `*` and `+` by itself, so a program prints the same on any
+    processor. No kernel uses a fused multiply-add, though processors with AVX2 have one.
+- **Consequences:** `mandelbrot` takes 21 ms rather than 96 built with gcc, and 19 rather than
+  43 with clang. A program holds one more copy of each such search. AVX-512 is not yet chosen
+  as the program runs.

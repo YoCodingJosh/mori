@@ -1189,71 +1189,123 @@ let lit_test ctx scrutinee (l : Nir.lit) =
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
   | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
 
-(* A mask lane is -1 until the first hit. Subtracting it counts exactly
+(* How many searches run together, whatever the width of the processor's vectors. *)
+let search_lanes = 8
+
+(* The C function [name] that runs [search_lanes] searches of [q], given each input's value for
+   every lane, and counts each one's steps before its hit. Its vectors hold [width] doubles, so
+   it keeps its state in as many of each as the lanes need: gcc splits a vector wider than the
+   processor's poorly. A processor's instructions are allowed only in a function with its
+   [target], and gcc splits vectors before it inlines, so each target gets the code whole.
+
+   A mask lane is -1 until the first hit. Subtracting it counts exactly
    the unsuccessful tests, including all of them when the limit is reached.
    A stopped lane never reenters, whatever its subsequent arithmetic does. *)
+let search_kernel b (q : Float_search.search) ~limit ~name ~target ~width =
+  let write fmt = Printf.bprintf b fmt in
+  let parts = List.init (search_lanes / width) Fun.id in
+  let each f = List.iter f parts in
+  let var x k = Printf.sprintf "%s_%d" (var x) k in
+  let expression k (op : Float_search.op) =
+    match op with
+    | Constant f -> "{" ^ String.concat ", " (List.init width (fun _ -> double f)) ^ "}"
+    | Convert _ -> Ice.fail "Emit.search_kernel: a search converts no Int"
+    | Negate v -> "-" ^ var v k
+    | Binary (op, a, b) -> Printf.sprintf "%s %s %s" (var a k) op (var b k)
+  in
+  let vectors code =
+    List.iter
+      (fun (x, op) -> each (fun k -> write "    vf %s = %s;\n" (var x k) (expression k op)))
+      code
+  in
+  let mask (op, a, b) k =
+    let a = var a k and b = var b k in
+    match op with
+    | "==" | "!=" -> write "    vi hit_%d = (vi)(%s %s %s);\n" k a op b
+    | _ ->
+        (* IEEE total order, as in rt_num.c: reverse signed bit order
+           exactly when both doubles have their sign bit set. *)
+        let x, y = if op = "<" || op = ">=" then (a, b) else (b, a) in
+        write "    vi a_%d = (vi)%s, b_%d = (vi)%s;\n" k x k y;
+        write "    vi reverse_%d = (a_%d & b_%d) < 0;\n" k k k;
+        write "    vi hit_%d = %s((reverse_%d & (a_%d > b_%d)) | (~reverse_%d & (a_%d < b_%d)));\n"
+          k
+          (if op = ">=" || op = "<=" then "~" else "")
+          k k k k k k
+  in
+  write "%sstatic void %s(const double (*in)[%d], int64_t *counts) {\n" target name search_lanes;
+  write "  typedef double vf __attribute__((vector_size(%d)));\n" (8 * width);
+  write "  typedef int64_t vi __attribute__((vector_size(%d)));\n" (8 * width);
+  List.iteri
+    (fun i (param, _) ->
+      each (fun k ->
+          write "  vf %s;\n  memcpy(&%s, in[%d] + %d, sizeof(vf));\n" (var param k) (var param k) i
+            (k * width)))
+    q.inputs;
+  vectors q.init;
+  List.iter (fun (x, v, _) -> each (fun k -> write "  vf %s = %s;\n" (var x k) (var v k))) q.state;
+  each (fun k -> write "  vi count_%d = {0}, live_%d = ~count_%d;\n" k k k);
+  write "  for (int step = 0; step < %d; step++) {\n" limit;
+  vectors q.test;
+  each (mask q.comparison);
+  each (fun k -> write "    live_%d &= ~hit_%d;\n    count_%d -= live_%d;\n" k k k k);
+  write "    vi any = %s;\n" (String.concat " | " (List.map (Printf.sprintf "live_%d") parts));
+  write "    if (!(%s)) break;\n" (String.concat " | " (List.init width (Printf.sprintf "any[%d]")));
+  vectors q.update;
+  List.iter
+    (fun (x, _, v) -> each (fun k -> write "    vf next_%s = %s;\n" (var x k) (var v k)))
+    q.state;
+  List.iter
+    (fun (x, _, _) -> each (fun k -> write "    %s = next_%s;\n" (var x k) (var x k)))
+    q.state;
+  write "  }\n";
+  each (fun k -> write "  memcpy(counts + %d, &count_%d, sizeof(vi));\n" (k * width) k);
+  write "}\n"
+
+(* Runs a sum's searches [search_lanes] at a time, for as long as there are that many, in the
+   kernel for the best vectors this processor has (mori.h, D0139). *)
 let float_search ctx (p : Float_search.plan) =
   let q = p.search and i = var p.counter and last = var p.last in
-  let width = 8 in
   let write fmt = pr ctx fmt in
-  let expression vector (op : Float_search.op) =
+  let id = ctx.next_static in
+  ctx.next_static <- id + 1;
+  let kernel macro suffix ~target ~width =
+    Printf.bprintf ctx.statics "#if %s\n" macro;
+    search_kernel ctx.statics q ~limit:p.limit
+      ~name:(Printf.sprintf "search%d_%s" id suffix)
+      ~target ~width;
+    Printf.bprintf ctx.statics "#endif\n"
+  in
+  kernel "MORI_AVX2_SEARCH" "avx2" ~target:"__attribute__((target(\"avx2\"))) " ~width:4;
+  kernel "MORI_WIDE_SEARCH" "wide" ~target:"" ~width:search_lanes;
+  let scalar (op : Float_search.op) =
     match op with
-    | Constant f ->
-        let s = double f in
-        if vector then "{" ^ String.concat ", " (List.init width (fun _ -> s)) ^ "}" else s
+    | Constant f -> double f
     | Convert v ->
         if v = p.counter then Printf.sprintf "(double)(%s + lane)" i else "(double)" ^ var v
     | Negate v -> "-" ^ var v
     | Binary (op, a, b) -> Printf.sprintf "%s %s %s" (var a) op (var b)
   in
-  let vectors code =
-    List.iter (fun (x, op) -> write "    vf %s = %s;\n" (var x) (expression true op)) code
-  in
-  let mask (op, a, b) =
-    let a = var a and b = var b in
-    match op with
-    | "==" | "!=" -> write "    vi hit = (vi)(%s %s %s);\n" a op b
-    | _ ->
-        (* IEEE total order, as in rt_num.c: reverse signed bit order
-           exactly when both doubles have their sign bit set. *)
-        let x, y = if op = "<" || op = ">=" then (a, b) else (b, a) in
-        write "    vi a = (vi)%s, b = (vi)%s;\n" x y;
-        write "    vi reverse = (a & b) < 0;\n";
-        write "    vi hit = %s((reverse & (a > b)) | (~reverse & (a < b)));\n"
-          (if op = ">=" || op = "<=" then "~" else "")
-  in
-  write "#if MORI_WIDE_SEARCH\n";
+  write "#if MORI_AVX2_SEARCH || MORI_WIDE_SEARCH\n";
   (* Unsigned distance avoids overflow even for a range spanning both signs.
-     Leave its last iteration to the original loop, so i + width always fits. *)
+     Leave its last iteration to the original loop, so i + lanes always fits. *)
   write
-    "  while (%s < %s && (uint64_t)%s - (uint64_t)%s >= %d && calls->depth < MORI_MAX_CALLS) {\n" i
-    last last i width;
-  write "    typedef double vf __attribute__((vector_size(%d)));\n" (8 * width);
-  write "    typedef int64_t vi __attribute__((vector_size(%d)));\n" (8 * width);
-  List.iter (fun (param, _) -> write "    vf %s;\n" (var param)) q.inputs;
-  write "    for (int lane = 0; lane < %d; lane++) {\n" width;
-  List.iter (fun (x, op) -> write "      %s = %s;\n" (var x) (expression false op)) p.prepare;
-  List.iter (fun (param, v) -> write "      %s[lane] = %s;\n" (var param) (var v)) q.inputs;
-  write "    }\n";
-  vectors q.init;
-  List.iter (fun (x, v, _) -> write "    vf %s = %s;\n" (var x) (var v)) q.state;
-  write "    vi count = {0}, live = ~count;\n";
-  write "    for (int step = 0; step < %d; step++) {\n" p.limit;
-  vectors q.test;
-  mask q.comparison;
-  write "    live &= ~hit;\n    count -= live;\n";
-  write "    if (!(%s)) break;\n"
-    (String.concat " | " (List.init width (Printf.sprintf "live[%d]")));
-  vectors q.update;
-  List.iter (fun (x, _, v) -> write "    vf next_%s = %s;\n" (var x) (var v)) q.state;
-  List.iter (fun (x, _, _) -> write "    %s = next_%s;\n" (var x) (var x)) q.state;
-  write "    }\n    for (int lane = 0; lane < %d; lane++) {\n" width;
+    "  while (MORI_CAN_SEARCH && %s < %s && (uint64_t)%s - (uint64_t)%s >= %d && calls->depth < \
+     MORI_MAX_CALLS) {\n"
+    i last last i search_lanes;
+  write "    double in[%d][%d];\n    int64_t count[%d];\n" (List.length q.inputs) search_lanes
+    search_lanes;
+  write "    for (int lane = 0; lane < %d; lane++) {\n" search_lanes;
+  List.iter (fun (x, op) -> write "      %s = %s;\n" (var x) (scalar op)) p.prepare;
+  List.iteri (fun k (_, v) -> write "      in[%d][lane] = %s;\n" k (var v)) q.inputs;
+  write "    }\n    MORI_SEARCH(search%d, in, count);\n" id;
+  write "    for (int lane = 0; lane < %d; lane++) {\n" search_lanes;
   if p.ticks then (
     (* Retire the outer loop step, then the function entry and one tick per
        test, successful test included, with the call on the trace. *)
     write "      mori_tick();\n";
     write "      unsigned depth = mori_enter(calls, %s);\n" (site ctx (Some p.call_site));
-    write "      mori_ticks(1 + count[lane] + (count[lane] < %d));\n" p.limit;
+    write "      mori_ticks(1 + (int32_t)count[lane] + (count[lane] < %d));\n" p.limit;
     write "      mori_leave(calls, depth);\n");
   write "      %s = mori_iadd(%s, count[lane], %s);\n" (var p.total) (var p.total) (site ctx p.site);
   write "      ++%s;\n    }\n" i;
