@@ -29,7 +29,7 @@ jobs:
 
       # The M4 gate: every corpus, stdlib and benchmark file is committed in the canonical
       # Mori style.
-      - run: opam exec -- dune exec mori -- fmt --check examples/ stdlib/ bench/
+      - run: opam exec -- dune exec mori -- fmt --check examples/ stdlib/ bench/ playground/web/samples/
 
       # The M5 gate: every corpus program resolves cleanly.
       - run: opam exec -- dune exec mori -- check examples/*.mori examples/lib/*.mori
@@ -87,7 +87,5 @@ jobs:
           BINARYEN: version_134.a
       - run: opam install . --deps-only --with-test --locked
       - run: opam install --assume-depexts js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
-      - run: opam exec -- dune build . @playground
-        env:
-          MORI_PLAYGROUND: "yes"
+      - run: opam exec -- node playground/site.mjs
       - run: node --test playground/test/

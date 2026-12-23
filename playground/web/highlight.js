@@ -1,0 +1,104 @@
+// Mori's tokens, for coloring. It only has to look right: the compiler decides what is wrong.
+
+const keywords = new Set(
+  ("actor assert async break comptime const continue derive else extend extern false fn for forall " +
+    "if impl import in let match module on opaque panic protocol pub return self send spawn state " +
+    "test todo true try type unsafe var").split(" "),
+);
+
+const rules = [
+  ["comment", /\/\/[^\n]*|#![^\n]*/y],
+  ["string", /~[a-z]+"[^"\n]*"/y],
+  ["number", /0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][-+]?\d+)?(?:ns|us|ms|s|m|h|d)?\b/y],
+  ["word", /[\p{L}_][\p{L}\p{N}_]*/uy],
+  ["space", /\s+/y],
+];
+
+// A `/` starts a regex where a value may start, and otherwise divides.
+const beforeValue = /(?:^|[=(\[{,:|&!?~<>+\-*%]|\b(?:match|in|return|assert|if))\s*$/;
+
+/** The tokens of `text`: `[kind, text]` pairs that join up to it. */
+export function tokens(text) {
+  const found = [];
+  const add = (kind, piece) => {
+    if (piece !== "") found.push([kind, piece]);
+  };
+
+  // Reads code from `i`, to the end or to the `}` that closes an interpolation, and gives where
+  // it stopped.
+  function code(i, nested) {
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i];
+      if (nested && c === "}" && depth === 0) return i;
+      if (c === "{") depth++;
+      if (c === "}") depth--;
+      if (c === '"') {
+        i = string(i);
+        continue;
+      }
+      if (c === "/" && text[i + 1] !== "/" && beforeValue.test(text.slice(Math.max(0, i - 40), i))) {
+        const regex = /\/(?:\\[^\n]|\[(?:\\[^\n]|[^\]\n])*\]|[^/\\\n[])+\/[a-z]*/y;
+        regex.lastIndex = i;
+        const match = regex.exec(text);
+        if (match) {
+          add("string", match[0]);
+          i += match[0].length;
+          continue;
+        }
+      }
+      const rule = rules.find(([, pattern]) => {
+        pattern.lastIndex = i;
+        return pattern.test(text);
+      });
+      if (!rule) {
+        add("", c);
+        i++;
+        continue;
+      }
+      const [kind, pattern] = rule;
+      const piece = text.slice(i, pattern.lastIndex);
+      if (kind === "word") {
+        const upper = /^\p{Lu}/u.test(piece);
+        add(keywords.has(piece) ? "keyword" : upper ? "type" : "", piece);
+      } else add(kind === "space" ? "" : kind, piece);
+      i += piece.length;
+    }
+    return i;
+  }
+
+  function string(start) {
+    const quote = text.startsWith('"""', start) ? '"""' : '"';
+    let from = start;
+    let i = start + quote.length;
+    while (i < text.length) {
+      if (text.startsWith(quote, i)) {
+        add("string", text.slice(from, i + quote.length));
+        return i + quote.length;
+      }
+      if (quote === '"' && text[i] === "\n") break;
+      if (text[i] === "\\") i += 2;
+      else if (text.startsWith("#{", i)) {
+        add("string", text.slice(from, i));
+        add("", "#{");
+        i = code(i + 2, true);
+        from = i;
+      } else i++;
+    }
+    i = Math.min(i, text.length);
+    add("string", text.slice(from, i));
+    return i;
+  }
+
+  code(0, false);
+  return found;
+}
+
+const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** `text` as HTML with a class on each token that has a color. */
+export function highlight(text) {
+  return tokens(text)
+    .map(([kind, piece]) => (kind ? `<span class="t-${kind}">${escape(piece)}</span>` : escape(piece)))
+    .join("");
+}

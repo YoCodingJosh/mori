@@ -646,6 +646,12 @@ Open a shared link to [M9's counter race](test/cram/simulate.t) in a fresh tab. 
 
 With its supplied input, [job-queue](examples/job-queue.mori) matches its `.out`. All three compiler views for [hello](examples/hello.mori) match the CLI. Stopping an infinite loop leaves the editor usable for the next run.
 
+**Done 2026-12-23.** [page.test.mjs](playground/test/page.test.mjs) and [worker.test.mjs](playground/test/worker.test.mjs) check the gate in Chrome, on the site [playground/](playground/README.md) builds for mori-lang.org. Notes:
+- D0142 has the toolchain and what it leaves out: a program there has no network and cannot call C, and `Mori.eval` does not enforce its budget's bytes, which the page says.
+- The site also has a front page, whose trees show the runs of a race that Mori runs there. Its code samples are files Mori checks, and its errors are the compiler's own.
+- A link carries the version it was made with, and the page says when that is not its own. It does not run the older version.
+- Not tested: Firefox and Safari.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.
@@ -658,6 +664,7 @@ Golden tests carry most of the weight, because a compiler's behavior is its outp
 | Round trips | A dune rule over `examples/` | Formatting is idempotent and preserves the AST | `examples/` |
 | Properties | QCheck | The lexer and parser never raise, and generated ASTs survive a format round trip | `test/unit/` |
 | Error docs | A unit test over the code registry | Every code has a page in `docs/errors/` and at least one negative test | `docs/errors/` |
+| Playground | `node --test` in Chrome | The WebAssembly's output matches the corpus, and the site's pages work | `playground/test/` |
 | CI | GitHub Actions | Everything above, plus `dune fmt` and `mori fmt --check` | `.github/workflows/` |
 
 `dune promote` accepts new golden output. Review the diff before committing it, because a promoted diff is a behavior change.

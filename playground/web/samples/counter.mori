@@ -1,0 +1,37 @@
+actor Counter {
+  state count: Int = 0
+
+  on get() -> Int {
+    count
+  }
+
+  on set(_ n: Int) {
+    count = n
+  }
+}
+
+actor Client(counter: Ref[Counter]) {
+  on bump() -> Bool {
+    let seen = counter.get()
+    counter.set(seen + 1)
+    true
+  }
+}
+
+test "no update is lost" {
+  simulate(runs: 100) { sim ->
+    let counter = spawn Counter()
+    let ada = spawn Client(counter)
+    let grace = spawn Client(counter)
+
+    // Grace arrives a little after Ada.
+    let first = async ada.bump()
+    for _ in 1..=4 {
+      counter.get()
+    }
+    let second = async grace.bump()
+
+    Task.await_all([first, second])
+    assert counter.get() == 2
+  }
+}

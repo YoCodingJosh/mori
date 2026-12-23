@@ -1,5 +1,7 @@
-; `dune build . @playground` with MORI_PLAYGROUND=yes builds the playground, since it needs
+; `node playground/site.mjs` builds the playground, with MORI_PLAYGROUND set, since it needs
 ; wasm_of_ocaml and Binaryen. Any other build leaves the WebAssembly out.
+
+(dirs :standard \ node_modules)
 
 (executable
  (name main)
@@ -16,10 +18,5 @@
 
 (rule
  (alias playground)
- (deps
-  main.bc.wasm.js
-  (glob_files *.js)
-  (glob_files *.html)
-  (glob_files *.css)
-  test/blank.html)
+ (deps main.bc.wasm.js)
  (action (progn)))

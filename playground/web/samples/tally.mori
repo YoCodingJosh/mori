@@ -1,0 +1,25 @@
+type Shape =
+  | Circle(radius: Float)
+  | Rect(width: Float, height: Float)
+
+fn area(shape: Shape) -> Float {
+  match shape {
+    Circle(r)  -> pi * r ** 2
+    Rect(w, h) -> w * h
+  }
+}
+
+/// Keeps a running total. Only this actor can touch its state.
+actor Tally {
+  state total: Float = 0.0
+
+  on add(shape: Shape) -> Float {
+    total += area(shape)
+    total
+  }
+}
+
+let tally = spawn Tally()
+for shape in [Circle(1.0), Rect(2.0, height: 3.0)] {
+  print("running total: #{tally.add(shape).to_fixed(2)}")
+}

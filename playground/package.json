@@ -1,0 +1,13 @@
+{
+  "name": "mori-lang",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node site.mjs",
+    "test": "node --test test/",
+    "deploy": "cf deploy ../_build/site"
+  },
+  "devDependencies": {
+    "cf": "^1.3.0"
+  }
+}

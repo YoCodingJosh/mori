@@ -1,24 +1,32 @@
-# The playground
+# The website and playground
 
-Mori in the browser (D0142): the front end, interpreter and native backend as WebAssembly,
-run in a worker. The page itself is still to come; [PLAN.md](../PLAN.md#web-playground) says what
-it will do.
+[mori-lang.org](https://mori-lang.org): a front page whose race runs, and a playground, both
+with Mori in the browser as WebAssembly (D0142).
 
 ## Building and testing
 
-A plain `dune build` leaves the playground out. Building it needs js_of_ocaml and
+A plain `dune build` leaves the WebAssembly out. Building it needs js_of_ocaml and
 wasm_of_ocaml 6.5.0, and [Binaryen](https://github.com/WebAssembly/binaryen/releases) 119 or
 later on the `PATH`:
 
 ```sh
 opam install js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
-MORI_PLAYGROUND=yes dune build . @playground
+node playground/site.mjs
 node --test playground/test/
 ```
 
-The tests run in Chrome, which `CHROME` can name, and need Node 22 or later but no packages.
+`site.mjs` puts the site in `_build/site`. The tests run in Chrome, which `CHROME` can name, and need Node 22 or later but no packages.
 wasm_of_ocaml warns that the socket primitives are missing. They are never called, since a
 program there has no network.
+
+## Deploying
+
+`cloudflare.config.ts` describes the site to Cloudflare's CLI, which serves `_build/site` as
+static files. After `npm ci` and `npx cf auth login`:
+
+```sh
+npm run build && npm test && npm run deploy
+```
 
 ## Files
 
@@ -26,6 +34,9 @@ program there has no network.
 - `main.ml` makes it a function for `worker.js`.
 - `worker.js` runs it off the page's thread; `client.js` is the page's side, which stops
   programs.
+- `web/` is the site's pages. `site.mjs` fills in their code from `web/samples/` and the corpus,
+  and their errors from the compiler, so what they show is what Mori does.
+- `web/fonts/` holds subsets of open fonts, each with its license.
 - `bigint/` and `system/` are the C primitives that WebAssembly lacks.
 
 ## Requests

@@ -2,7 +2,7 @@
 // so the playground's tests install nothing. `CHROME` names the browser.
 
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -11,19 +11,32 @@ const types = {
   ".css": "text/css",
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
+  ".svg": "image/svg+xml",
   ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
 };
+
+// The headers the site sends for every page, so that the tests run under its policy.
+function siteHeaders(root) {
+  const file = join(root, "_headers");
+  if (!existsSync(file)) return {};
+  const all = readFileSync(file, "utf8").split("\n\n")[0].split("\n").slice(1);
+  return Object.fromEntries(all.filter(Boolean).map((line) => line.trim().split(/: (.*)/, 2)));
+}
 
 /** Serves the files in `root` on a port the system picks, and gives the server. */
 export async function serve(root) {
+  const headers = siteHeaders(root);
   const server = createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
-    const file = join(root, path.endsWith("/") ? path + "index.html" : path);
+    // As the site's host does, /play is play.html.
+    const named = join(root, path.endsWith("/") ? path + "index.html" : path);
+    const file = extname(named) === "" ? named + ".html" : named;
     if (!existsSync(file) || !statSync(file).isFile()) {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { "content-type": types[extname(file)] ?? "text/plain" });
+    response.writeHead(200, { ...headers, "content-type": types[extname(file)] ?? "text/plain" });
     createReadStream(file).pipe(response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

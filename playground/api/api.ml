@@ -137,6 +137,7 @@ let test r =
 let answer r =
   let path = r.file in
   match r.op with
+  | "version" -> `Assoc [ ("version", `String Build_info.version) ]
   | "format" -> format r
   | "check" -> check r
   | "run" -> run r

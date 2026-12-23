@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mori playground</title>
+    <meta name="description" content="Write, run and test Mori in your browser." />
+    <link rel="icon" href="/logo-mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/play.js"></script>
+  </head>
+  <body class="play">
+    <header class="bar">
+      <a class="logo" href="/"><img src="/logo.svg" alt="Mori" width="110" height="38" /></a>
+      <h1>Playground</h1>
+      <label class="pick">Example <select id="example"></select></label>
+      <div class="actions">
+        <button id="run" class="primary">Run</button>
+        <button id="test">Test</button>
+        <button id="stop" hidden>Stop</button>
+        <button id="format">Format</button>
+        <button id="share">Copy link</button>
+      </div>
+    </header>
+
+    <main class="bench">
+      <section class="writing" aria-label="Program">
+        <div class="file">
+          <label>File <input id="file" value="main.mori" spellcheck="false" size="18" /></label>
+          <span id="seeded" hidden>
+            <span id="seed-text"></span>
+            <button id="unseed" class="plain">Use every schedule</button>
+          </span>
+        </div>
+        <div id="editor"></div>
+        <ul id="problems" class="problems" aria-label="Problems"></ul>
+        <details id="inputs">
+          <summary>Arguments and input</summary>
+          <label>Arguments, one to a line <textarea id="args" rows="2" spellcheck="false"></textarea></label>
+          <label>Standard input <textarea id="input" rows="5" spellcheck="false"></textarea></label>
+        </details>
+      </section>
+
+      <section class="result" aria-label="Result">
+        <div class="tabs" role="tablist">
+          <button role="tab" id="tab-output" data-view="output" aria-controls="pane" aria-selected="true">Output</button>
+          <button role="tab" id="tab-core" data-view="core" aria-controls="pane" aria-selected="false" tabindex="-1">Core</button>
+          <button role="tab" id="tab-nir" data-view="nir" aria-controls="pane" aria-selected="false" tabindex="-1">Native IR</button>
+          <button role="tab" id="tab-c" data-view="c" aria-controls="pane" aria-selected="false" tabindex="-1">C</button>
+        </div>
+        <p id="notice" class="notice" hidden></p>
+        <pre id="pane" role="tabpanel" aria-labelledby="tab-output" tabindex="0"></pre>
+        <div id="failure" class="failure" hidden>
+          <p id="failure-text"></p>
+          <button id="replay">Replay this run</button>
+          <button id="share-run">Copy link to this run</button>
+        </div>
+        <p id="status" class="status" role="status">Loading Mori</p>
+      </section>
+    </main>
+  </body>
+</html>

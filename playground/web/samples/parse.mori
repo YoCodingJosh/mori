@@ -1,0 +1,2 @@
+let email = /(?<user>[a-z]+)@(?<host>[a-z]+)/
+if let Some(m) = email.find("ada@forest") { print(m.usr) }

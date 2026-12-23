@@ -1,4 +1,4 @@
-# Mori
+# <picture><source media="(prefers-color-scheme: dark)" srcset="playground/web/logo-light.svg"><img src="playground/web/logo.svg" alt="Mori" height="56"></picture>
 
 Mori (森, "forest") is a statically typed, actor-based language that compiles to
 native binaries. The goal is to write it like Ruby, type-check it like OCaml, run it
@@ -13,6 +13,8 @@ like C, and let it crash like Erlang.
 
 After `let snapshot = items`, changing the list in `items` leaves `snapshot`
 alone. After `let other = tally`, both names send messages to the same actor.
+
+Try it in the [playground](https://mori-lang.org/play), which runs Mori in your browser.
 
 Mori is early and experimental. The language still changes, and there is no package
 manager or language server yet. The [milestone plan](PLAN.md) tracks what is done and

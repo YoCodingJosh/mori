@@ -1,0 +1,17 @@
+import std/fs.{Dir, FsError, Read, ReadWrite}
+
+/// Can write inside `dir`, and nowhere else.
+fn save(_ note: String, to dir: Dir[ReadWrite]) -> Result[(), FsError] {
+  dir.create()?
+  dir.write("today.txt", text: note)
+}
+
+/// Can only read.
+fn load(from dir: Dir[Read]) -> Result[String, FsError] {
+  dir.read("today.txt")
+}
+
+let notes = env.fs.dir("notes")
+print("#{save("plant cedars", to: notes)}")
+print("#{load(from: notes.read_only())}")
+print("#{notes.read("../secrets.txt")}")

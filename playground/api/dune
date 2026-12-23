@@ -12,3 +12,10 @@
   mori_interp
   mori_driver
   yojson))
+
+(rule
+ (target build_info.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (echo "let version = \"%{version:mori}\"\n"))))
