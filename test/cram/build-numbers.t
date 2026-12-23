@@ -381,6 +381,11 @@ Its iterations must stay sequential.
   $ mori run searches.mori > run.txt
   $ mori build --release --check-leaks searches.mori && ./searches > built.txt
   $ diff run.txt built.txt
+
+gcc batches the searches only where it does so well, so ask for it (mori.h).
+
+  $ CFLAGS="$CFLAGS -DMORI_SIMD" mori build --release --check-leaks searches.mori -o batched
+  $ ./batched | diff run.txt -
   $ head -7 built.txt
   3 2
   -1 -1
@@ -412,6 +417,10 @@ then the third must overflow at the addition in the row and keep its caller.
   [101]
   $ mori build --release --check-leaks row-overflow.mori
   $ ./row-overflow > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ CFLAGS="$CFLAGS -DMORI_SIMD" mori build --release --check-leaks row-overflow.mori -o batched
+  $ ./batched > built.txt 2>&1
   [101]
   $ diff run.txt built.txt
   $ cat built.txt

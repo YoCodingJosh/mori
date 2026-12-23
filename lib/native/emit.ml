@@ -1222,7 +1222,7 @@ let float_search ctx (p : Float_search.plan) =
         write "    vi hit = %s((reverse & (a > b)) | (~reverse & (a < b)));\n"
           (if op = ">=" || op = "<=" then "~" else "")
   in
-  write "#if !defined(MORI_NO_SIMD) && (defined(__GNUC__) || defined(__clang__))\n";
+  write "#if MORI_WIDE_SEARCH\n";
   (* Unsigned distance avoids overflow even for a range spanning both signs.
      Leave its last iteration to the original loop, so i + width always fits. *)
   write

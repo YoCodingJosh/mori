@@ -462,6 +462,17 @@ static inline mv mori_tick(void) {
   return MORI_UNIT;
 }
 
+/* Whether a sum of Float searches runs eight of them at a time (Emit.float_search). clang splits
+   its 64-byte vectors well for any processor. gcc does not when the target's are narrower: for
+   plain x86-64 the loop took 3.7 times as long as the scalar one. MORI_SIMD asks for it anyway,
+   so that tests cover it with either compiler, and MORI_NO_SIMD refuses it. */
+#if !defined(MORI_NO_SIMD) && \
+    (defined(__clang__) || (defined(__GNUC__) && (defined(__AVX512F__) || defined(MORI_SIMD))))
+#define MORI_WIDE_SEARCH 1
+#else
+#define MORI_WIDE_SEARCH 0
+#endif
+
 /* A bounded run of pure arithmetic has no observable work between ticks.
    Charge the exact number before using the result, yielding at each boundary. */
 static inline void mori_ticks(int32_t ticks) {
