@@ -58,7 +58,7 @@ typedef struct {
   uint32_t watcher;
 } mori_monitor;
 
-/* The physical words to walk, including immediate placeholders for deleted pairs. */
+/* The words to walk, skipping the removed prefix but including placeholders for holes. */
 mv *mori_map_pairs(mv v, uint32_t *n);
 /* A map with `v`'s entries, which are not counted again: the caller gives them their counts. */
 mv mori_map_clone(mv v);

@@ -73,8 +73,12 @@ def drain_cases(check):
     # Empty input measures startup. Fresh maps in one process amortize it.
     for n in ((0, 257) if check else (0, 5000, 10000, 20000, 100_000)):
         yield "drain", str(n), 1, str(n * (n + 1) // 2)
-    n, reps = (257, 3) if check else (10000, 100)
-    for stride in (1, 3):
+    # One million removals per timed process. Include the smallest full-suite
+    # drain without charging for a fresh process on each map.
+    repeats = [(257, 3, 1), (257, 3, 3)] if check else [
+        (10000, 100, 1), (10000, 100, 3), (5000, 200, 1),
+    ]
+    for n, reps, stride in repeats:
         # Weight by position so swapping two removed values changes the checksum.
         expected = reps * sum((i + 1) * (i * stride + 1) for i in range(n))
         yield "repeat-drain", f"{n} {reps} {stride}", 1, str(expected)

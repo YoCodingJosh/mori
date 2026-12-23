@@ -195,6 +195,61 @@ of a consecutive suffix with compaction of a sparse sequence.
   [93, 95, 36] 100
   $ diff run.txt built.txt
 
+Drain 5,000 consecutive keys at each end of the tagged range. After 2,516
+deletions, the removed prefix outnumbers live entries by exactly 32. Keep
+a snapshot there. Both misses must leave it alone. Removing the penultimate
+key leaves an interior hole in the copy. An update keeps its position and
+reinsertion goes last, even when a wide key follows.
+
+  $ cat > drain.mori <<'MORI'
+  > let lo = -4611686018427387904
+  > let hi = 4611686018427387903
+  > var edge = %{hi - 1 => 1, hi => 2}
+  > let first = edge.remove(hi - 1) ?? 0
+  > edge[hi + 1] = 3
+  > edge[hi - 1] = 4
+  > print("#{first} #{edge.keys() == [hi, hi + 1, hi - 1]} #{edge[hi + 1]}")
+  > for base in [lo, hi - 4999] {
+  >   var m: Map[Int, Int] = %{}
+  >   for i in 0..<5000 { m[base + i] = i + 1 }
+  >   for i in 0..<2516 {
+  >     let old = m.remove(base + i) ?? 0
+  >     if old != i + 1 { panic("wrong value at #{i}") }
+  >   }
+  >   let saved = m
+  >   let miss = m.remove(base) ?? 0
+  >   let beyond = if base == lo { lo - 1 } else { hi + 1 }
+  >   let outside = m.remove(beyond) ?? 0
+  >   let extreme = if base == lo { 9223372036854775807 } else { -9223372036854775808 }
+  >   if m.remove(extreme) != None { panic("wide key wrapped") }
+  >   let hole = m.remove(base + 4998) ?? 0
+  >   let again = m.remove(base + 4998) ?? 0
+  >   m[base + 2516] = -1
+  >   m[base + 4998] = -2
+  >   m[base] = -3
+  >   m[beyond] = -4
+  >   print("#{miss} #{outside} #{hole} #{again}")
+  >   var order = (2516..<4998).map { base + it }
+  >   for k in [base + 4999, base + 4998, base, beyond] { order.append(k) }
+  >   print("#{m.keys() == order} #{m[base + 2516]} #{m[base + 4999]} #{m[beyond]}")
+  >   for k in order {
+  >     let old = m.remove(k) ?? 0
+  >     if old == 0 { panic("missing key #{k}") }
+  >   }
+  >   print("#{m.length()} #{saved.entries() == (2516..<5000).map { (base + it, it + 1) }}")
+  > }
+  > MORI
+  $ mori run drain.mori > run.txt
+  $ mori build --release --check-leaks drain.mori && ./drain > built.txt && cat built.txt
+  1 true 3
+  0 0 4999 0
+  true -1 5000 -4
+  0 true
+  0 0 4999 0
+  true -1 5000 -4
+  0 true
+  $ diff run.txt built.txt
+
 `remove` with `??` evaluates the default only on a miss, even for a stored None.
 Keeping or discarding the Option must also leave the map updated.
 

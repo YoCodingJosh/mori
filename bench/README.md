@@ -78,7 +78,8 @@ legacy tables below report the best of three in seconds.
 
 To run just those pairs without Go, Ruby or the word list, use the standalone runner.
 It also accepts `--blood /path/to/blood` and `--runs N`. For [small map drains](blood/README.md#small-map-drains),
-`--drain` adds an empty input and repeats the work with 100 fresh maps per process.
+`--drain` adds an empty input and a million removals per process across
+200 fresh 5,000-key maps or 100 fresh 10,000-key maps.
 The [CLI startup comparison](blood/README.md#cli-startup) times a version command
 and the same unchanged test as the full suite.
 
@@ -92,7 +93,7 @@ python3 bench/blood/compare.py --hex      # count digits and compare complete he
 python3 bench/blood/compare.py --encode   # check JSON quoting on ASCII and multilingual text
 python3 bench/blood/compare.py --events   # just typed JSON in both field orders
 python3 bench/blood/compare.py --maps     # just ordered map deletion and churn
-python3 bench/blood/compare.py --drain --runs 101  # single and repeated drains
+python3 bench/blood/compare.py --drain --runs 201  # single and repeated drains
 python3 bench/blood/compare.py --samples /tmp/mori-blood.json
 ```
 

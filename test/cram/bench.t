@@ -77,8 +77,8 @@ words, duplicate words, and a grid and JSON batch that do not divide evenly.
   14
 
 The paired Blood benchmarks also run here without a Blood installation. The native
-drain exercises repeated compaction. Its immediate `??` needs neither a result tuple
-nor an Option allocation in the loop.
+drain exercises repeated compaction. The key stays unboxed in both loops.
+Its immediate `??` needs neither a result tuple nor an Option allocation.
 
   $ cp ../../bench/blood/*.mori .
   $ printf '%s' '"森\n"' | mori run encode.mori 3
@@ -105,7 +105,11 @@ nor an Option allocation in the loop.
   $ mori build --check-leaks drain.mori && ./drain 100000
   5000050000
   $ mori build --emit-c drain.mori > drain.c
-  $ grep -c 'mori_map_take(' drain.c
+  $ grep -c 'mori_map_set_i(' drain.c
+  1
+  $ grep -c 'mori_map_prepare_i(' drain.c
+  1
+  $ grep -c 'mori_map_take_i(' drain.c
   1
   $ grep -Ec 'mori_map_option\(|mori_tuple2\(|MK_TUPLE' drain.c
   0

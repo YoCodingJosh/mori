@@ -524,6 +524,12 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "List.appended(_:)", [ xs; v ] when is_float ctx v ->
       Some (Owned (sprintf "mori_list_appended_float(%s, %s)" (var xs) (var v)))
   | "List.length()", [ xs ] -> Some (I64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
+  | "Map.set", [ m; k; v ] when is_int ctx k ->
+      Some (Owned (sprintf "mori_map_set_i(%s, %s, %s)" (var m) (var k) (boxed ctx v)))
+  | "Map.prepare", [ m; k ] when is_int ctx k ->
+      Some (Owned (sprintf "mori_map_prepare_i(%s, %s)" (var m) (var k)))
+  | "Map.take", [ m; k ] when is_int ctx k ->
+      Some (Owned (sprintf "mori_map_take_i(%s, %s)" (var m) (var k)))
   | ("Int.show" | "Int.debug"), [ n ] when is_int ctx n ->
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
   | _ -> None

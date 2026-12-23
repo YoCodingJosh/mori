@@ -6,10 +6,12 @@
    Otherwise a parallel array holds each key's hash and an open-addressed table of slots
    finds its entry. Each slot holds a position plus one, or 0 when empty.
 
-   Removing a pair leaves a gap. A probe can pass through its slot, or reuse it for a
-   new pair appended at the end. At most 'used' slots are occupied, gaps included.
-   Once gaps outnumber live entries by more than 32 we pack the entries in
-   order and rebuild the index. This leaves room for small maps to churn.
+   Removing the pair at head advances it. The map no longer owns the words before
+   head, so even a shallow copy must skip them. Other removals leave a gap. A probe
+   can pass through a deleted slot or reuse it for a new pair appended at the end.
+   At most 'used' slots are occupied, gaps included. Once deleted entries outnumber
+   live ones by more than 32 we pack the entries in order and rebuild the index.
+   This leaves room for small maps to churn.
 
    Two keys are one key when the interpreter's key order, Compare.key, says they are equal:
    by structure, with `0.0` and `-0.0` one key and a Decimal by its value. The hash agrees
@@ -24,19 +26,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-  mori_block h;      /* n: the entries; cap: room for entries before the arrays grow */
-  mv *pairs;         /* 2 * cap values: each key, then its value */
-  uint64_t *hashes;  /* cap hashes, one for each key */
-  uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
-  uint32_t nslots;   /* a power of two, at least twice cap */
-  uint32_t used;     /* positions including gaps; h.n counts only live entries */
-  int64_t first;     /* with no slots, the key at position zero, even if removed */
-} mori_map;
-
 #define MAP(v) ((mori_map *)(uintptr_t)(v))
 
-static bool live(const mori_map *m, uint32_t i) { return m->pairs[2 * i] != MORI_MAP_GAP; }
+/* A probe or direct lookup may still land in the removed prefix. */
+static bool live(const mori_map *m, uint32_t i) {
+  return i >= m->head && m->pairs[2 * i] != MORI_MAP_GAP;
+}
 
 /* {1 Hashing} */
 
@@ -105,7 +100,7 @@ uint64_t mori_hash(mv v) {
     /* Entries in any order give one hash, as two maps with the same entries are equal. */
     uint64_t h = 0;
     mori_map *m = MAP(v);
-    for (uint32_t i = 0; i < m->used; i++)
+    for (uint32_t i = m->head; i < m->used; i++)
       if (live(m, i)) h += mix(key_hash(m, i) ^ mori_hash(m->pairs[2 * i + 1]));
     return mix(h);
   }
@@ -132,6 +127,11 @@ uint64_t mori_hash(mv v) {
 
 /* {1 The table} */
 
+/* Keep immediate integer hashing inline even after a map needs an index. */
+static inline uint64_t lookup_hash(mv k) {
+  return mori_is_small(k) ? hash_int(mori_small_value(k)) : mori_hash(k);
+}
+
 /* The top log2(nslots) bits. nslots is a nonzero power of two. */
 static uint32_t home(const mori_map *m, uint64_t hash) {
   return (uint32_t)(hash >> (64 - __builtin_ctz(m->nslots)));
@@ -145,7 +145,7 @@ static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
 
 static void index_entries(mori_map *m) {
   memset(m->slots, 0, m->nslots * sizeof *m->slots);
-  for (uint32_t i = 0; i < m->used; i++)
+  for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) m->slots[empty_slot(m, m->hashes[i])] = i + 1;
 }
 
@@ -166,13 +166,9 @@ static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
   }
 }
 
-/* The difference of two signed 63-bit keys fits in int64_t. Test the full
-   distance before narrowing it, so negative and very distant keys miss. */
 static inline __attribute__((always_inline)) int64_t find(const mori_map *m, mv k) {
-  if (m->slots) return probe(m, k, mori_hash(k), NULL);
-  if (!mori_is_small(k)) return -1;
-  uint64_t i = (uint64_t)(mori_small_value(k) - m->first);
-  return i < m->used && live(m, (uint32_t)i) ? (int64_t)i : -1;
+  if (m->slots) return probe(m, k, lookup_hash(k), NULL);
+  return mori_is_small(k) ? mori_map_find_i(m, mori_small_value(k)) : -1;
 }
 
 static void resize_index(mori_map *m) {
@@ -187,7 +183,7 @@ static void resize_index(mori_map *m) {
    keys up to this point are small Ints. */
 static void make_index(mori_map *m) {
   resize_index(m);
-  for (uint32_t i = 0; i < m->used; i++)
+  for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) m->hashes[i] = hash_int(mori_small_value(m->pairs[2 * i]));
   index_entries(m);
 }
@@ -211,15 +207,23 @@ mv mori_map_new(void) { return map_alloc(4); }
 
 /* Moving the pairs transfers their references. Shrink a mostly empty table so
    subsequent rebuilds cost O(used) even as a large map drains. */
-static void compact(mori_map *m) {
+void mori_map_compact(mori_map *m) {
   uint32_t next = 0;
-  for (uint32_t i = 0; i < m->used; i++) {
-    if (!live(m, i)) continue;
-    m->pairs[2 * next] = m->pairs[2 * i];
-    m->pairs[2 * next + 1] = m->pairs[2 * i + 1];
-    if (m->hashes) m->hashes[next] = m->hashes[i];
-    next++;
+  if (m->used - m->head == m->h.n) {
+    /* Only a prefix was removed. The survivors form a single run. */
+    next = m->h.n;
+    memmove(m->pairs, m->pairs + 2 * m->head, 2 * (size_t)next * sizeof(mv));
+    if (m->hashes) memmove(m->hashes, m->hashes + m->head, (size_t)next * sizeof(uint64_t));
+  } else {
+    for (uint32_t i = m->head; i < m->used; i++) {
+      if (!live(m, i)) continue;
+      m->pairs[2 * next] = m->pairs[2 * i];
+      m->pairs[2 * next + 1] = m->pairs[2 * i + 1];
+      if (m->hashes) m->hashes[next] = m->hashes[i];
+      next++;
+    }
   }
+  m->head = 0;
   m->used = next;
   if (next < m->h.cap / 4) resize(m, 2 * next);
   if (m->slots) index_entries(m);
@@ -240,14 +244,6 @@ static mv copy_shared(mv v) {
   return c;
 }
 
-static uint32_t append(mori_map *m, mv k, mv x) {
-  uint32_t i = m->used++;
-  m->h.n++;
-  m->pairs[2 * i] = k;
-  m->pairs[2 * i + 1] = x;
-  return i;
-}
-
 static void put_indexed(mori_map *m, mv k, mv x) {
   if (!m->slots) {
     /* The new key needs a fresh position. Grow before building the index
@@ -255,7 +251,7 @@ static void put_indexed(mori_map *m, mv k, mv x) {
     if (m->used == m->h.cap) resize(m, 2 * m->h.cap);
     make_index(m);
   }
-  uint64_t h = mori_hash(k);
+  uint64_t h = lookup_hash(k);
   uint32_t slot;
   int64_t at = probe(m, k, h, &slot);
   if (at >= 0) {
@@ -270,7 +266,7 @@ static void put_indexed(mori_map *m, mv k, mv x) {
     index_entries(m);
     slot = empty_slot(m, h);
   }
-  uint32_t i = append(m, k, x);
+  uint32_t i = mori_map_append(m, k, x);
   m->hashes[i] = h;
   m->slots[slot] = i + 1;
 }
@@ -286,7 +282,7 @@ static inline __attribute__((always_inline)) void put(mv v, mv k, mv x) {
     uint64_t i = (uint64_t)(key - m->first);
     if (i == m->used) {
       if (m->used == m->h.cap) resize(m, 2 * m->h.cap);
-      append(m, k, x);
+      mori_map_append(m, k, x);
       return;
     }
     if (i < m->used && live(m, (uint32_t)i)) {
@@ -301,30 +297,33 @@ static inline __attribute__((always_inline)) void put(mv v, mv k, mv x) {
 /* Freeing a map drops its keys and values through [drop], which the caller gives. */
 void mori_map_release(mori_block *b, void (*drop)(mv)) {
   mori_map *m = (mori_map *)b;
-  for (uint32_t i = 0; i < 2 * m->used; i++) drop(m->pairs[i]);
+  for (uint32_t i = 2 * m->head; i < 2 * m->used; i++) drop(m->pairs[i]);
   free(m->pairs);
   free(m->hashes);
   free(m->slots);
 }
 
 mv *mori_map_pairs(mv v, uint32_t *n) {
-  *n = 2 * MAP(v)->used;
-  return MAP(v)->pairs;
+  const mori_map *m = MAP(v);
+  *n = 2 * (m->used - m->head);
+  return m->pairs + 2 * m->head;
 }
 
-/* Keep physical positions. The actor copier pairs old and new words by index. */
+/* Keep the same sequence of words as mori_map_pairs for the actor copier. */
 mv mori_map_clone(mv v) {
   mori_map *m = MAP(v);
-  mv c = map_alloc(m->used);
+  uint32_t words;
+  mv *pairs = mori_map_pairs(v, &words);
+  mv c = map_alloc(words / 2);
   mori_map *n = MAP(c);
-  memcpy(n->pairs, m->pairs, 2 * (size_t)m->used * sizeof(mv));
-  n->used = m->used;
+  memcpy(n->pairs, pairs, (size_t)words * sizeof(mv));
+  n->used = words / 2;
   n->h.n = m->h.n;
   if (m->slots) {
     resize_index(n);
-    memcpy(n->hashes, m->hashes, m->used * sizeof(uint64_t));
+    memcpy(n->hashes, m->hashes + m->head, n->used * sizeof(uint64_t));
     index_entries(n);
-  } else n->first = m->first;
+  } else n->first = m->first + m->head;
   return c;
 }
 
@@ -332,6 +331,7 @@ uint32_t mori_map_length(mv v) { return MORI_BLOCK(v)->n; }
 
 const mv *mori_map_next(mv v, uint32_t *cursor) {
   const mori_map *m = MAP(v);
+  if (*cursor < m->head) *cursor = m->head;
   while (*cursor < m->used) {
     uint32_t i = (*cursor)++;
     if (live(m, i)) return &m->pairs[2 * i];
@@ -422,22 +422,10 @@ mv mori_map_prepare_shared(mv v, mv k) {
   return mori_map_find(v, k) ? copy_shared(v) : v;
 }
 
-/* Called immediately after prepare. Only a miss can still be shared. Transfer
-   the value to the caller and clear both words for the actor copier and RC. */
+/* Called immediately after prepare. Only a miss can still be shared. */
 mv mori_map_take(mv v, mv k) {
   int64_t at = find(MAP(v), k);
-  if (at < 0) return MORI_MAP_GAP;
-#ifdef MORI_CHECK_LEAKS
-  if (!mori_unique(v)) mori_crash(NULL, "internal error: removing from a shared map");
-#endif
-  mori_map *m = MAP(v);
-  mv removed = m->pairs[2 * at + 1];
-  mori_drop(m->pairs[2 * at]);
-  m->pairs[2 * at] = m->pairs[2 * at + 1] = MORI_MAP_GAP;
-  m->h.n--;
-  if (!m->h.n && !m->slots) m->used = 0;
-  else if (m->used > 2 * m->h.n + 32) compact(m);
-  return removed;
+  return at < 0 ? MORI_MAP_GAP : mori_map_remove_at(MAP(v), (uint32_t)at);
 }
 
 /* A map as `show` writes it: `{k: v, ...}`, each by its dictionary's `debug`, or `{}`. */
@@ -489,7 +477,7 @@ mv mori_p_list_group_by(mv dict, mv xs, mv key) {
 bool mori_map_equal(mv a, mv b) {
   mori_map *x = MAP(a), *y = MAP(b);
   if (x->h.n != y->h.n) return false;
-  for (uint32_t i = 0; i < x->used; i++) {
+  for (uint32_t i = x->head; i < x->used; i++) {
     if (!live(x, i)) continue;
     mv key = x->pairs[2 * i];
     int64_t at = y->slots ? probe(y, key, key_hash(x, i), NULL) : find(y, key);
@@ -509,7 +497,7 @@ static const mv **by_key(const mori_map *m) {
   uint32_t n = m->h.n;
   const mv **entries = mori_grow(NULL, (n ? n : 1) * sizeof *entries);
   uint32_t next = 0;
-  for (uint32_t i = 0; i < m->used; i++)
+  for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) entries[next++] = &m->pairs[2 * i];
   qsort(entries, n, sizeof *entries, compare_entries);
   return entries;

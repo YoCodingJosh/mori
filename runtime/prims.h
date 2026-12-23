@@ -191,9 +191,42 @@ mv mori_p_string_scan(mv text, mv r);
 mv mori_p_string_replace_matches(mv text, mv r, mv f);
 
 /* Maps (rt_map.c). */
+typedef struct {
+  mori_block h;      /* n: the entries; cap: room for entries before the arrays grow */
+  mv *pairs;         /* 2 * cap values: each key, then its value */
+  uint64_t *hashes;  /* cap hashes, one for each key */
+  uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
+  uint32_t nslots;   /* a power of two, at least twice cap */
+  uint32_t used;     /* positions including gaps; h.n counts only live entries */
+  uint32_t head;     /* words before pairs[2 * head] no longer belong to the map */
+  int64_t first;     /* with no slots, the key at position zero, even if removed */
+} mori_map;
+
 mv mori_p_map_of(uint32_t n, const mv *kvs);
 mv mori_p_map_index(mv m, mv k, const char *site);
 mv mori_p_map_set(mv m, mv k, mv x);
+
+/* Append an owned pair once the caller has checked capacity and uniqueness. */
+static inline uint32_t mori_map_append(mori_map *m, mv k, mv x) {
+  uint32_t i = m->used++;
+  m->h.n++;
+  m->pairs[2 * i] = k;
+  m->pairs[2 * i + 1] = x;
+  return i;
+}
+
+/* Only a fresh consecutive key can append without a lookup. Updates, growth,
+   shared maps and keys that need a block all use the ordinary insertion path. */
+static inline mv mori_map_set_i(mv v, int64_t key, mv x) {
+  mori_map *m = (mori_map *)(uintptr_t)v;
+  if (!m->slots && key == m->first + m->used && mori_fits(key) &&
+      m->used < m->h.cap && mori_unique(v)) {
+    mori_map_append(m, mori_small(key), x);
+    return v;
+  }
+  return mori_p_map_set(v, mori_box_int(key), x);
+}
+
 mv mori_p_map_from_list(mv pairs);
 mv mori_p_map_length(mv m);
 mv mori_p_map_get(mv m, mv k);
@@ -207,6 +240,52 @@ static inline mv mori_map_prepare(mv m, mv k) {
   return mori_unique(m) ? m : mori_map_prepare_shared(m, k);
 }
 mv mori_map_take(mv m, mv k);
+
+static inline mv mori_map_prepare_i(mv m, int64_t key) {
+  if (mori_unique(m)) return m;
+  mv k = mori_box_int(key);
+  mv v = mori_map_prepare_shared(m, k);
+  mori_drop(k);
+  return v;
+}
+
+/* Subtract as unsigned so a wide key at either end of Int cannot overflow.
+   The whole distance must fit the live window before narrowing the index. */
+static inline int64_t mori_map_find_i(const mori_map *m, int64_t key) {
+  uint64_t i = (uint64_t)key - (uint64_t)m->first;
+  return i >= m->head && i < m->used && m->pairs[2 * i] != MORI_MAP_GAP ? (int64_t)i : -1;
+}
+
+void mori_map_compact(mori_map *m);
+
+/* Transfer the value out. Clear interior gaps so the actor copier and the
+   reference counter skip them. Neither visits the removed prefix. */
+static inline mv mori_map_remove_at(mori_map *m, uint32_t at) {
+#ifdef MORI_CHECK_LEAKS
+  if (!mori_unique(MORI_VALUE(m))) mori_crash(NULL, "internal error: removing from a shared map");
+#endif
+  mv removed = m->pairs[2 * at + 1];
+  if (m->slots) mori_drop(m->pairs[2 * at]); /* direct keys are immediate */
+  if (at == m->head) m->head++;
+  else m->pairs[2 * at] = m->pairs[2 * at + 1] = MORI_MAP_GAP;
+  m->h.n--;
+  if (!m->h.n && !m->slots) m->head = m->used = 0;
+  else if (m->used > 2 * m->h.n + 32) mori_map_compact(m);
+  return removed;
+}
+
+static inline mv mori_map_take_i(mv v, int64_t key) {
+  mori_map *m = (mori_map *)(uintptr_t)v;
+  if (!m->slots) {
+    int64_t at = mori_map_find_i(m, key);
+    return at < 0 ? MORI_MAP_GAP : mori_map_remove_at(m, (uint32_t)at);
+  }
+  mv k = mori_box_int(key);
+  mv removed = mori_map_take(v, k);
+  mori_drop(k);
+  return removed;
+}
+
 static inline mv mori_map_option(mv x) { return x == MORI_MAP_GAP ? mori_none() : mori_some(x); }
 static inline mv mori_map_present(mv x) { return MORI_BOOL(x != MORI_MAP_GAP); }
 static inline mv mori_map_payload(mv x) { return x; }
