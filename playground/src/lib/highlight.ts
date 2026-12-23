@@ -1,12 +1,16 @@
 // Mori's tokens, for coloring. It only has to look right: the compiler decides what is wrong.
 
+import { escape } from "./text.ts";
+
+type Kind = "comment" | "string" | "number" | "keyword" | "type" | "";
+
 const keywords = new Set(
   ("actor assert async break comptime const continue derive else extend extern false fn for forall " +
     "if impl import in let match module on opaque panic protocol pub return self send spawn state " +
     "test todo true try type unsafe var").split(" "),
 );
 
-const rules = [
+const rules: [Kind | "word" | "space", RegExp][] = [
   ["comment", /\/\/[^\n]*|#![^\n]*/y],
   ["string", /~[a-z]+"[^"\n]*"/y],
   ["number", /0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][-+]?\d+)?(?:ns|us|ms|s|m|h|d)?\b/y],
@@ -18,18 +22,18 @@ const rules = [
 const beforeValue = /(?:^|[=(\[{,:|&!?~<>+\-*%]|\b(?:match|in|return|assert|if))\s*$/;
 
 /** The tokens of `text`: `[kind, text]` pairs that join up to it. */
-export function tokens(text) {
-  const found = [];
-  const add = (kind, piece) => {
+export function tokens(text: string) {
+  const found: [Kind, string][] = [];
+  const add = (kind: Kind, piece: string) => {
     if (piece !== "") found.push([kind, piece]);
   };
 
   // Reads code from `i`, to the end or to the `}` that closes an interpolation, and gives where
   // it stopped.
-  function code(i, nested) {
+  function code(i: number, nested: boolean): number {
     let depth = 0;
     while (i < text.length) {
-      const c = text[i];
+      const c = text.charAt(i);
       if (nested && c === "}" && depth === 0) return i;
       if (c === "{") depth++;
       if (c === "}") depth--;
@@ -67,7 +71,7 @@ export function tokens(text) {
     return i;
   }
 
-  function string(start) {
+  function string(start: number) {
     const quote = text.startsWith('"""', start) ? '"""' : '"';
     let from = start;
     let i = start + quote.length;
@@ -94,10 +98,8 @@ export function tokens(text) {
   return found;
 }
 
-const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
 /** `text` as HTML with a class on each token that has a color. */
-export function highlight(text) {
+export function highlight(text: string) {
   return tokens(text)
     .map(([kind, piece]) => (kind ? `<span class="t-${kind}">${escape(piece)}</span>` : escape(piece)))
     .join("");

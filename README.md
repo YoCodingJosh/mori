@@ -1,4 +1,4 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="playground/web/logo-light.svg"><img src="playground/web/logo.svg" alt="Mori" height="56"></picture>
+# <picture><source media="(prefers-color-scheme: dark)" srcset="playground/public/logo-light.svg"><img src="playground/public/logo.svg" alt="Mori" height="56"></picture>
 
 Mori (森, "forest") is a statically typed, actor-based language that compiles to
 native binaries. The goal is to write it like Ruby, type-check it like OCaml, run it

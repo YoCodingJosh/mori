@@ -1,0 +1,17 @@
+---
+// One thing about Mori: its heading and text on one side, and what the `code` slot shows beside.
+interface Props {
+  title: string;
+}
+const { title } = Astro.props;
+---
+
+<section
+  class="grid items-start gap-x-[clamp(2rem,6vw,6rem)] gap-y-8 px-edge pt-section wide:grid-cols-[2fr_3fr]"
+>
+  <div class="min-w-0">
+    <h2 class="text-heading">{title}</h2>
+    <div class="*:my-[1.1rem]"><slot /></div>
+  </div>
+  <div class="min-w-0"><slot name="code" /></div>
+</section>

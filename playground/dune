@@ -1,7 +1,7 @@
-; `node playground/site.mjs` builds the playground, with MORI_PLAYGROUND set, since it needs
+; `node playground/wasm.mjs` builds the playground, with MORI_PLAYGROUND set, since it needs
 ; wasm_of_ocaml and Binaryen. Any other build leaves the WebAssembly out.
 
-(dirs :standard \ node_modules)
+(dirs :standard \ node_modules public src dist)
 
 (executable
  (name main)

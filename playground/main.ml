@@ -1,5 +1,5 @@
 (* The playground's WebAssembly (D0142): Mori's front end, interpreter and native backend as one
-   function for worker.js, which sets [moriWrite] and [moriReady] and calls [moriHandle].
+   function for worker.ts, which sets [moriWrite] and [moriReady] and calls [moriHandle].
    Strings a program writes are bytes, one to a character, since a write may end inside a
    UTF-8 sequence. *)
 

@@ -1,5 +1,5 @@
 // Mori in a real browser's worker, against what the `mori` command prints (D0142):
-//   node playground/site.mjs && node --test "playground/test/*.test.mjs"
+//   cd playground && npm run build && npm test
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -15,13 +15,11 @@ const read = (path) => readFileSync(root + path, "utf8");
 let chrome, server, evaluate;
 
 before(async () => {
-  server = await serve(root + "_build/site");
+  server = await serve(root + "playground/dist");
   chrome = await launch();
-  evaluate = await open(chrome, `http://127.0.0.1:${server.address().port}/404`);
+  evaluate = await open(chrome, `http://127.0.0.1:${server.address().port}/play`);
   await evaluate(`(async () => {
-    const { Mori } = await import("/client.js");
-    globalThis.mori = new Mori();
-    await mori.ready;
+    while (!("ready" in document.body.dataset)) await new Promise((r) => setTimeout(r, 20));
   })()`);
 });
 

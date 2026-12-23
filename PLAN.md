@@ -82,7 +82,7 @@ mori/
 ├── stdlib/prelude.mori       # stdlib written in Mori where possible
 ├── runtime/                  # the C runtime that native binaries link (D0093)
 ├── native/                   # C, C++ or Rust stubs; empty until needed
-├── playground/               # Mori as WebAssembly, for the browser (D0142)
+├── playground/               # Mori as WebAssembly (D0142), and mori-lang.org (D0143)
 ├── examples/                 # the corpus, each with expected output
 ├── docs/
 │   ├── design.md             # the language design

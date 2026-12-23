@@ -3578,3 +3578,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     the four runs there.
   - A program that recurses without end crashes with its trace, as it does natively, now that
     making a trace takes no stack for each call.
+
+## D0143 · The website is Astro and Svelte, in TypeScript with Tailwind
+
+- **Status:** accepted; Josh asked for a modern framework with TypeScript and Tailwind
+- **Context:** mori-lang.org began as hand-written HTML, CSS and JavaScript with no packages. Its
+  playground kept its state in the page's elements, which was already hard to follow.
+- **Decision:**
+  - Astro makes the pages when the site is built, so the front page is HTML that needs no script
+    to read. Svelte runs only the race and the playground.
+  - TypeScript checks it all at Astro's strictest setting, and `npm run build` fails on an error
+    or a warning.
+  - Tailwind's theme holds the site's colors, type and spaces, and none of Tailwind's own colors.
+    What utilities cannot say well, such as the editor's layers, is CSS in its component.
+  - The site stays static files with a strict security policy. Astro writes the hashes of its
+    inline scripts into each page, and only the worker may compile WebAssembly.
+  - The editor stays the site's own, a textarea with colors behind it, until the language server
+    gives an editor more to do.
+- **Consequences:**
+  - Building the site needs npm packages. Building and testing Mori itself still does not.
+  - Links made before the change still open.

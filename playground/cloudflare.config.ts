@@ -1,4 +1,4 @@
-// mori-lang.org: the files in _build/site, with no server code.
+// mori-lang.org: the files in dist/, with no server code.
 
 import { defineConfig } from "cf/config";
 

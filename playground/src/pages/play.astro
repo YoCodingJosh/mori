@@ -1,0 +1,25 @@
+---
+import Logo from "../components/Logo.astro";
+import Playground from "../components/Playground.svelte";
+import Page from "../layouts/Page.astro";
+---
+
+<Page
+  title="Mori playground"
+  description="Write, run and test Mori in your browser."
+  bodyClass="text-base/[1.65]"
+>
+  <Playground client:load><Logo /></Playground>
+</Page>
+
+<style>
+  /* The playground fills the window, and its panes scroll. A phone scrolls it all. */
+  body > :global(astro-island) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    @media (width >= 52rem) {
+      height: 100dvh;
+    }
+  }
+</style>

@@ -3,3 +3,6 @@ _opam/
 *.install
 node_modules/
 .cloudflare/
+.astro/
+playground/dist/
+playground/public/mori/

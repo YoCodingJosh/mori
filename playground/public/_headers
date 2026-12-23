@@ -1,0 +1,13 @@
+/*
+  Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/_astro/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'
+  Cache-Control: public, max-age=31536000, immutable
+
+/mori/main.bc.wasm.assets/*
+  Cache-Control: public, max-age=31536000, immutable

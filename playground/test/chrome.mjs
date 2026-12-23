@@ -16,17 +16,27 @@ const types = {
   ".woff2": "font/woff2",
 };
 
-// The headers the site sends for every page, so that the tests run under its policy.
+// The site's `_headers`, read as its host does: every block whose path matches adds its headers,
+// and one that is given twice is sent twice. So the tests run under the site's policy.
 function siteHeaders(root) {
-  const file = join(root, "_headers");
-  if (!existsSync(file)) return {};
-  const all = readFileSync(file, "utf8").split("\n\n")[0].split("\n").slice(1);
-  return Object.fromEntries(all.filter(Boolean).map((line) => line.trim().split(/: (.*)/, 2)));
+  const blocks = readFileSync(join(root, "_headers"), "utf8").trim().split(/\n\n+/);
+  const rules = blocks.map((block) => {
+    const [path, ...headers] = block.split("\n");
+    return { prefix: path.replace(/\*$/, ""), headers: headers.map((line) => line.trim().split(/: (.*)/, 2)) };
+  });
+  return (path) => {
+    const sent = {};
+    for (const { prefix, headers } of rules) {
+      if (!path.startsWith(prefix)) continue;
+      for (const [name, value] of headers) sent[name] = [...(sent[name] ?? []), value];
+    }
+    return sent;
+  };
 }
 
 /** Serves the files in `root` on a port the system picks, and gives the server. */
 export async function serve(root) {
-  const headers = siteHeaders(root);
+  const headersFor = siteHeaders(root);
   const server = createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
     // As the site's host does, /play is play.html.
@@ -36,7 +46,7 @@ export async function serve(root) {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { ...headers, "content-type": types[extname(file)] ?? "text/plain" });
+    response.writeHead(200, { ...headersFor(path), "content-type": types[extname(file)] ?? "text/plain" });
     createReadStream(file).pipe(response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

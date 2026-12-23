@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Zen Old Mincho";
+  src: url("/fonts/zen-old-mincho-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Zen Kaku Gothic New";
+  src: url("/fonts/zen-kaku-gothic-new-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Zen Kaku Gothic New";
+  src: url("/fonts/zen-kaku-gothic-new-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "M PLUS 1 Code";
+  src: url("/fonts/mplus-1-code.woff2") format("woff2");
+  font-weight: 100 700;
+  font-display: swap;
+}
+
+@theme {
+  --color-*: initial;
+  --color-mist: #dbe7e1;
+  --color-haze: #bfd3c9;
+  --color-lichen: #a9c6b9;
+  --color-moss: #4f7f6d;
+  --color-cedar: #173f35;
+  --color-soil: #0f2b25;
+  --color-ginkgo: #f3bd1d;
+  --color-maple: #a5341c;
+  --color-paper: #f8fbf9;
+
+  --font-serif: "Zen Old Mincho", "Hiragino Mincho ProN", Georgia, serif;
+  --font-sans: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
+  --font-mono: "M PLUS 1 Code", ui-monospace, Menlo, Consolas, monospace;
+
+  --text-hero: clamp(2.7rem, 7.4vw, 6.25rem);
+  --text-hero--line-height: 1.02;
+  --text-hero--letter-spacing: -0.025em;
+  --text-heading: clamp(1.8rem, 3.2vw, 2.7rem);
+  --text-heading--line-height: 1.12;
+
+  --spacing-edge: clamp(1.25rem, 5vw, 5rem);
+  --spacing-gutter: clamp(2rem, 5vw, 5rem);
+  --spacing-section: clamp(3.5rem, 8vw, 6.5rem);
+
+  --breakpoint-*: initial;
+  --breakpoint-phone: 30rem;
+  --breakpoint-wide: 52rem;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-soil);
+    font: 400 1.125rem/1.65 var(--font-sans);
+  }
+  h1,
+  h2 {
+    font-family: var(--font-serif);
+    font-weight: 700;
+    line-height: 1.12;
+    text-wrap: balance;
+  }
+  p {
+    max-width: 62ch;
+    text-wrap: pretty;
+  }
+  a {
+    text-decoration: underline 1px;
+    text-underline-offset: 0.2em;
+  }
+  a:hover {
+    text-decoration-thickness: 2px;
+  }
+  code {
+    font-size: 0.92em;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-ginkgo);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-soil);
+  }
+}
+
+@layer components {
+  .code {
+    overflow-x: auto;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    tab-size: 2;
+  }
+}
+
+/* The tokens that highlight.ts makes, on a light ground and on soil. */
+:root {
+  --comment: #4a6b5f;
+  --keyword: #0b5c49;
+  --type: #5b3f8c;
+  --string: #8f3a16;
+  --number: #7a4d00;
+}
+.code-on-soil {
+  --comment: var(--color-lichen);
+  --keyword: #7fd6b4;
+  --type: #cdbcf0;
+  --string: #f0b795;
+  --number: #f1cf7a;
+}
+.t-comment {
+  color: var(--comment);
+}
+.t-keyword {
+  color: var(--keyword);
+  font-weight: 700;
+}
+.t-type {
+  color: var(--type);
+}
+.t-string {
+  color: var(--string);
+}
+.t-number {
+  color: var(--number);
+}

@@ -1,0 +1,150 @@
+<script lang="ts">
+  import { onMount, tick, type Snippet } from "svelte";
+  import { Session } from "../lib/session.svelte.ts";
+  import Button from "./Button.svelte";
+  import Editor from "./Editor.svelte";
+  import Problems from "./Problems.svelte";
+  import Tabs from "./Tabs.svelte";
+
+  /** `children` is the logo, which needs no script. */
+  const { children }: { children: Snippet } = $props();
+
+  const session = new Session();
+  const failure = $derived(session.failure);
+  let editor: Editor;
+
+  onMount(async () => {
+    session.rewrite = (text) => editor.rewrite(text);
+    await session.start();
+    await tick();
+    // For the browser's console, and for the tests.
+    Object.assign(globalThis, { mori: session.mori });
+    document.body.dataset["ready"] = "";
+  });
+
+  function onkeydown(event: KeyboardEvent) {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      session.run();
+    }
+  }
+
+  const field = "rounded-[3px] border-[1.5px] border-moss bg-paper px-2 py-1 text-[0.95rem]";
+</script>
+
+<svelte:window {onkeydown} onhashchange={() => session.restore()} />
+
+<header class="flex flex-wrap items-center gap-x-6 gap-y-3 bg-mist px-5 py-2.5">
+  {@render children()}
+  <h1 class="text-xl">Playground</h1>
+  <label class="inline-flex items-center gap-2">
+    Example
+    <select
+      id="example"
+      class="{field} max-w-60"
+      value={session.example}
+      onchange={(event) => session.pick(event.currentTarget.value)}
+    >
+      {#each Object.entries(session.examples) as [name, { title }] (name)}
+        <option value={name}>{title}</option>
+      {/each}
+    </select>
+  </label>
+  <div class="flex flex-wrap items-center gap-2 wide:ml-auto">
+    {#each [["run", "Run"], ["test", "Test"]] as const as [mode, title] (mode)}
+      <Button
+        id={mode}
+        small
+        look={session.mode === mode ? "primary" : "outline"}
+        onclick={() => session.run(mode)}
+      >
+        {title}
+      </Button>
+    {/each}
+    <Button id="stop" small hidden={!session.running} onclick={() => session.stop()}>Stop</Button>
+    <Button id="format" small onclick={() => session.format()}>Format</Button>
+    <Button id="share" small onclick={() => session.share()}>Copy link</Button>
+  </div>
+</header>
+
+<main class="grid min-h-0 flex-1 wide:grid-cols-2">
+  <section class="flex min-h-0 min-w-0 flex-col" aria-label="Program">
+    <div class="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-2.5">
+      <label class="inline-flex items-center gap-2">
+        File
+        <input id="file" class="{field} font-mono" bind:value={session.file} spellcheck="false" size="18" />
+      </label>
+      {#if session.seed}
+        <span class="bg-ginkgo px-2.5 py-0.5">
+          <span id="seed-text">Replaying seed {session.seed}</span>
+          <Button id="unseed" look="plain" onclick={() => session.unseed()}>Use every schedule</Button>
+        </span>
+      {/if}
+    </div>
+    <Editor
+      bind:this={editor}
+      bind:value={session.source}
+      marks={session.marks}
+      label="Program"
+      onedit={() => session.edited()}
+    />
+    <Problems
+      diagnostics={session.diagnostics}
+      file={session.file.trim() || "main.mori"}
+      stale={session.stale}
+      ongo={(problem) => editor.goTo(session.startOf(problem))}
+      onfix={(fix) => session.apply(fix)}
+    />
+    <details class="px-5 py-2.5" bind:open={session.inputsOpen}>
+      <summary class="cursor-pointer">Arguments and input</summary>
+      <label class="mt-3 grid gap-1">
+        Arguments, one to a line
+        <textarea id="args" class="{field} font-mono" bind:value={session.args} rows="2" spellcheck="false"></textarea>
+      </label>
+      <label class="mt-3 grid gap-1">
+        Standard input
+        <textarea id="input" class="{field} font-mono" bind:value={session.input} rows="5" spellcheck="false"></textarea>
+      </label>
+    </details>
+  </section>
+
+  <section
+    class="flex min-h-0 min-w-0 flex-col bg-soil text-mist max-wide:min-h-[60vh]"
+    aria-label="Result"
+  >
+    <Tabs view={session.view} onshow={(view) => session.show(view)} />
+    {#if session.view === "output" && session.usesEval}
+      <p class="max-w-none bg-[#1c463c] px-5 py-2.5">
+        The playground does not enforce the byte budget of Mori.eval. It does enforce the reduction
+        budget.
+      </p>
+    {/if}
+    <div
+      id="pane"
+      class="code font-mono min-h-24 flex-1 overflow-auto px-5 py-4 wrap-anywhere whitespace-pre-wrap"
+      role="tabpanel"
+      aria-labelledby="tab-{session.view}"
+      tabindex="0">{#if session.view === "output"}{#each session.output as { stream, text }}<span
+            class={stream === "stderr" ? "text-[#f1cf7a]" : ""}>{text}</span
+          >{/each}{:else}{session.compiled}{/if}</div>
+    {#if session.view === "output" && failure}
+      <div id="failure" class="flex flex-wrap items-center gap-2 bg-ginkgo px-5 py-2.5 text-soil">
+        <p class="flex-[1_1_18rem]">
+          {#if failure.replayed}
+            Seed {failure.seed} failed again. Edit the program and test it with the same seed, or use every
+            schedule.
+          {:else}
+            Run {failure.run} of {failure.runs} failed. Its seed, {failure.seed}, replays it.
+          {/if}
+        </p>
+        {#if !failure.replayed}
+          <Button id="replay" small onclick={() => session.replay()}>Replay this run</Button>
+        {/if}
+        <Button id="share-run" small onclick={() => session.share(failure.seed)}>Copy link to this run</Button>
+      </div>
+    {/if}
+    <p id="status" class="max-w-none border-t border-[#2b5a4d] px-5 py-2.5 text-lichen" role="status">
+      {session.status}
+    </p>
+  </section>
+</main>

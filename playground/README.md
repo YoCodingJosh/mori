@@ -5,24 +5,32 @@ with Mori in the browser as WebAssembly (D0142).
 
 ## Building and testing
 
+The site is [Astro](https://astro.build), in TypeScript, with [Svelte](https://svelte.dev) for
+the parts that move and [Tailwind](https://tailwindcss.com) for their looks (D0143). It needs
+Node 22.18 or later.
+
 A plain `dune build` leaves the WebAssembly out. Building it needs js_of_ocaml and
 wasm_of_ocaml 6.5.0, and [Binaryen](https://github.com/WebAssembly/binaryen/releases) 119 or
 later on the `PATH`:
 
 ```sh
 opam install js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
-node playground/site.mjs
-node --test "playground/test/*.test.mjs"
+npm ci
+npm run build   # the WebAssembly, the type checks, then the site, into dist/
+npm test        # the built site, in Chrome, which `CHROME` can name
 ```
 
-`site.mjs` puts the site in `_build/site`. The tests run in Chrome, which `CHROME` can name, and need Node 22 or later but no packages.
+To work on the pages, run `npm run wasm` once and then `npm run dev`. It is not served with
+`public/_headers`, so `npm test` is what tries the site's security policy.
+
 wasm_of_ocaml warns that the socket primitives are missing. They are never called, since a
-program there has no network.
+program there has no network. `package.json` overrides one version, without which
+`astro check` cannot load its own compiler.
 
 ## Deploying
 
-`cloudflare.config.ts` describes the site to Cloudflare's CLI, which serves `_build/site` as
-static files. After `npm ci` and `npx cf auth login`:
+`cloudflare.config.ts` describes the site to Cloudflare's CLI, which serves `dist/` as static
+files. After `npx cf auth login`:
 
 ```sh
 npm run build && npm test && npm run deploy
@@ -31,12 +39,17 @@ npm run build && npm test && npm run deploy
 ## Files
 
 - `api/` answers requests, with no JavaScript in it, so `dune runtest` tests it too.
-- `main.ml` makes it a function for `worker.js`.
-- `worker.js` runs it off the page's thread; `client.js` is the page's side, which stops
+- `main.ml` makes it a function for the worker.
+- `wasm.mjs` builds that, into `public/mori/`.
+- `src/lib/worker.ts` runs it off the page's thread; `mori.ts` is the page's side, which stops
   programs.
-- `web/` is the site's pages. `site.mjs` fills in their code from `web/samples/` and the corpus,
-  and their errors from the compiler, so what they show is what Mori does.
-- `web/fonts/` holds subsets of open fonts, each with its license.
+- `src/lib/session.svelte.ts` is what the playground holds and does, and `src/components/` shows
+  it. `src/pages/` has the pages.
+- `src/samples/` is the front page's programs. Their colors and errors are made when the site is
+  built, the errors by the compiler, so what the page shows is what Mori does.
+- `src/styles/site.css` names the site's colors, type and spaces for Tailwind.
+- `public/` is served as it is. `public/fonts/` holds subsets of open fonts, each with its
+  license, and `public/_headers` what Cloudflare sends with each file.
 - `bigint/` and `system/` are the C primitives that WebAssembly lacks.
 
 ## Requests

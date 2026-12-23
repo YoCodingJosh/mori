@@ -1,0 +1,12 @@
+---
+// One of the site's Mori programs, in color.
+import { highlight } from "../lib/highlight.ts";
+import { sourceOf } from "../lib/programs.ts";
+
+interface Props {
+  program: string;
+}
+const html = highlight(sourceOf(Astro.props.program).trimEnd());
+---
+
+<pre class="code bg-mist px-6 py-5" set:html={html} />

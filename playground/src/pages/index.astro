@@ -1,0 +1,100 @@
+---
+import Code from "../components/Code.astro";
+import Logo from "../components/Logo.astro";
+import Point from "../components/Point.astro";
+import Race from "../components/Race.svelte";
+import Page from "../layouts/Page.astro";
+import { sourceOf } from "../lib/programs.ts";
+import { report } from "../lib/report.ts";
+
+const repository = "https://github.com/YoCodingJosh/mori";
+const install = `git clone ${repository} && cd mori
+opam switch create . ocaml-base-compiler.5.5.2 --no-install
+opam install . --deps-only --with-test --with-dev-setup --locked
+eval "$(opam env)" && dune build
+dune exec mori -- run examples/hello.mori`;
+---
+
+<Page
+  title="Mori, a typed actor language with replayable races"
+  description="Mori is a statically typed, actor-based language that compiles to native binaries. Its tests find race conditions and give you the seed that replays them."
+>
+  <header
+    class="absolute inset-x-0 top-0 flex flex-wrap items-center gap-x-6 gap-y-2 px-edge py-4 phone:gap-y-3"
+  >
+    <Logo />
+    <nav class="ml-auto flex gap-3.5 text-base phone:gap-6 phone:text-lg">
+      <a href="/play">Playground</a>
+      <a href={`${repository}/tree/main/docs`}>Docs</a>
+      <a href={repository}>GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <Race client:load racing={sourceOf("counter")} fixed={sourceOf("counter-fixed")}>
+      <div class="px-edge pt-[clamp(6rem,13vh,8rem)] pb-8">
+        <h1 class="text-hero">Race conditions have seeds</h1>
+        <p class="mt-6 max-w-[56ch] text-[clamp(1.1rem,1.5vw,1.3rem)]">
+          Mori is a statically typed, actor-based language that compiles to native binaries. Its
+          test runner tries a program under one schedule after another. When a schedule breaks it,
+          you get the seed that breaks it every time.
+        </p>
+      </div>
+    </Race>
+
+    <Point title="State lives in actors">
+      <p>
+        Values never change, so sharing them is safe. Anything with state is an actor, a lightweight
+        process that handles one message at a time. When one crashes, its supervisor can restart it.
+      </p>
+      <p>
+        <code>tally.add(shape)</code> reads like a method call and sends a message. The caller waits
+        for the reply because <code>add</code> returns one.
+      </p>
+      <p><a href="/play?example=tally">Run this in the playground</a></p>
+      <Code slot="code" program="tally" />
+    </Point>
+
+    <Point title="The compiler tells you what to type">
+      <p>
+        This regex names its groups, so its matches have typed fields. Misspell one and the error
+        points at the name, says what you probably meant, and carries the edit that fixes it.
+      </p>
+      <p>Editors and agents can read the same errors as JSON and apply their fixes.</p>
+      <p><a href="/play?example=parse">Fix this in the playground</a></p>
+      <Fragment slot="code">
+        <Code program="parse" />
+        <pre class="code bg-soil px-6 py-5 text-mist" set:text={report("parse")} />
+      </Fragment>
+    </Point>
+
+    <Point title="A function reaches only what it is handed">
+      <p>
+        Files, the network, the clock and randomness are values that you pass along. A function’s
+        signature shows everything it can touch, and <code>Dir[Read]</code> cannot write.
+      </p>
+      <p><a href="/play?example=notes">Run this in the playground</a></p>
+      <Code slot="code" program="notes" />
+    </Point>
+
+    <section class="mt-section bg-haze px-edge py-[clamp(3rem,6vw,5rem)] *:my-[1.1rem]">
+      <h2 class="text-heading">Build it from source</h2>
+      <p>
+        Mori is early and experimental. The language still changes, and it has no package manager or
+        language server yet. The bootstrap compiler needs <a href="https://opam.ocaml.org/">opam</a>
+        and a C compiler.
+      </p>
+      <pre class="code py-4" set:text={install} />
+      <p>
+        <code>mori run</code> interprets a program while you work on it. <code>mori build</code>
+        compiles it through C to a native binary, with reference counting instead of a garbage collector
+        and its actors spread over your cores.
+      </p>
+    </section>
+  </main>
+
+  <footer class="flex flex-wrap justify-between gap-x-8 gap-y-2 bg-soil px-edge py-7 text-mist">
+    <p>Mori (森) is Japanese for forest.</p>
+    <p><a href={`${repository}/blob/main/LICENSE`}>Apache License 2.0</a></p>
+  </footer>
+</Page>
