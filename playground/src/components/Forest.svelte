@@ -75,7 +75,7 @@
 
 <div
   id="forest"
-  class="relative min-h-52 flex-1 overflow-hidden"
+  class="relative min-h-[clamp(6rem,18svh,11rem)] flex-1 overflow-hidden wide:min-h-36"
   role="img"
   aria-label={label}
   bind:clientWidth={width}

@@ -11,6 +11,7 @@ const types = {
   ".css": "text/css",
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
+  ".png": "image/png",
   ".svg": "image/svg+xml",
   ".wasm": "application/wasm",
   ".woff2": "font/woff2",
@@ -81,7 +82,7 @@ export async function launch() {
 }
 
 /** Opens `url` in a new tab, and gives a function that evaluates JavaScript in it. */
-export async function open({ address }, url) {
+export async function open({ address }, url, viewport) {
   const made = await fetch(`http://${address}/json/new?${encodeURIComponent(url)}`, {
     method: "PUT",
   });
@@ -102,6 +103,9 @@ export async function open({ address }, url) {
       waiting.set(++last, resolve);
       socket.send(JSON.stringify({ id: last, method, params }));
     });
+  if (viewport) {
+    await send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false });
+  }
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
       expression,

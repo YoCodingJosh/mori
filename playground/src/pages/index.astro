@@ -1,13 +1,14 @@
 ---
 import Code from "../components/Code.astro";
-import Logo from "../components/Logo.astro";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
 import Point from "../components/Point.astro";
 import Race from "../components/Race.svelte";
 import Page from "../layouts/Page.astro";
 import { sourceOf } from "../lib/programs.ts";
 import { report } from "../lib/report.ts";
+import { repository } from "../lib/site.ts";
 
-const repository = "https://github.com/YoCodingJosh/mori";
 const install = `git clone ${repository} && cd mori
 opam switch create . ocaml-base-compiler.5.5.2 --no-install
 opam install . --deps-only --with-test --with-dev-setup --locked
@@ -17,27 +18,18 @@ dune exec mori -- run examples/hello.mori`;
 
 <Page
   title="Mori, a typed actor language with replayable races"
-  description="Mori is a statically typed, actor-based language that compiles to native binaries. Its tests find race conditions and give you the seed that replays them."
+  description="Mori is a statically typed actor language that compiles to native binaries. Find a race, replay the failing schedule and fix it in your browser."
 >
-  <header
-    class="absolute inset-x-0 top-0 flex flex-wrap items-center gap-x-6 gap-y-2 px-edge py-4 phone:gap-y-3"
-  >
-    <Logo />
-    <nav class="ml-auto flex gap-3.5 text-base phone:gap-6 phone:text-lg">
-      <a href="/play">Playground</a>
-      <a href={`${repository}/tree/main/docs`}>Docs</a>
-      <a href={repository}>GitHub</a>
-    </nav>
-  </header>
+  <Header />
 
   <main>
     <Race client:load racing={sourceOf("counter")} fixed={sourceOf("counter-fixed")}>
-      <div class="px-edge pt-[clamp(6rem,13vh,8rem)] pb-8">
+      <div class="px-edge pt-[clamp(0.5rem,12svh-4rem,3rem)] pb-3">
         <h1 class="text-hero">Race conditions have seeds</h1>
-        <p class="mt-6 max-w-[56ch] text-[clamp(1.1rem,1.5vw,1.3rem)]">
-          Mori is a statically typed, actor-based language that compiles to native binaries. Its
-          test runner tries a program under one schedule after another. When a schedule breaks it,
-          you get the seed that breaks it every time.
+        <p class="mt-4 max-w-[58ch] text-[clamp(1.05rem,1.5vw,1.3rem)] max-phone:leading-normal phone:mt-6">
+          Mori is a statically typed actor language that compiles to native binaries.
+          Its <code>simulate</code> tests try different schedules and give you a seed
+          to replay one that fails.
         </p>
       </div>
     </Race>
@@ -68,10 +60,14 @@ dune exec mori -- run examples/hello.mori`;
       </Fragment>
     </Point>
 
-    <Point title="A function reaches only what it is handed">
+    <Point title="You choose what a function can access">
       <p>
-        Files, the network, the clock and randomness are values that you pass along. A function’s
-        signature shows everything it can touch, and <code>Dir[Read]</code> cannot write.
+        Access to files, the network, the clock and randomness comes through values called
+        capabilities. You can narrow them before passing them on.
+      </p>
+      <p>
+        Here, <code>save</code> can write to the notes directory. Give <code>load</code> a
+        <code>Dir[Read]</code> and it can only read through that handle.
       </p>
       <p><a href="/play?example=notes">Run this in the playground</a></p>
       <Code slot="code" program="notes" />
@@ -82,7 +78,7 @@ dune exec mori -- run examples/hello.mori`;
       <p>
         Mori is early and experimental. The language still changes, and it has no package manager yet.
         Its language server works with
-        <a href="https://github.com/YoCodingJosh/mori/blob/main/editors/vscode/README.md">VS Code and Neovim</a>.
+        <a href={`${repository}/blob/main/editors/vscode/README.md`}>VS Code and Neovim</a>.
         The bootstrap compiler needs <a href="https://opam.ocaml.org/">opam</a>
         and a C compiler.
       </p>
@@ -95,8 +91,5 @@ dune exec mori -- run examples/hello.mori`;
     </section>
   </main>
 
-  <footer class="flex flex-wrap justify-between gap-x-8 gap-y-2 bg-soil px-edge py-7 text-mist">
-    <p>Mori (森) is Japanese for forest.</p>
-    <p><a href={`${repository}/blob/main/LICENSE`}>Apache License 2.0</a></p>
-  </footer>
+  <Footer />
 </Page>

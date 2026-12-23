@@ -48,6 +48,8 @@ export interface Answer {
   report?: string;
   text?: string;
   exit?: number;
+  /** Number of tests when Run found neither statements nor a main function. */
+  idleTests?: number;
   version?: string;
   stopped?: "user" | "timeout" | "limit";
   error?: string;

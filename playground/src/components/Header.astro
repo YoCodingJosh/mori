@@ -1,0 +1,19 @@
+---
+import Logo from "./Logo.astro";
+import { repository } from "../lib/site.ts";
+
+interface Props {
+  docs?: boolean;
+}
+---
+
+<header
+  class="flex flex-wrap items-center gap-2 bg-mist px-edge py-4 max-phone:[&_img]:w-[clamp(5rem,25vw,6.875rem)]"
+>
+  <Logo />
+  <nav class="ml-auto flex gap-3 text-base max-[22rem]:gap-2 max-[22rem]:text-sm phone:gap-6 phone:text-lg">
+    <a href="/play">Playground</a>
+    <a href="/docs" aria-current={Astro.props.docs ? "page" : undefined}>Docs</a>
+    <a href={repository}>GitHub</a>
+  </nav>
+</header>

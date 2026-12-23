@@ -1,0 +1,129 @@
+---
+import helloOutput from "../../../examples/hello.out?raw";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Page from "../layouts/Page.astro";
+import { highlight } from "../lib/highlight.ts";
+import { sourceOf } from "../lib/programs.ts";
+import { repository } from "../lib/site.ts";
+
+const files = `${repository}/blob/main`;
+const hello = sourceOf("hello").replace(/^(?:\/\/.*\n)+/, "").trim();
+const bump = `let seen = counter.get()
+counter.set(seen + 1)`;
+---
+
+<Page
+  title="Mori docs"
+  description="Run your first Mori script, send a message to an actor and replay a race in the browser. Find setup instructions and the language reference."
+>
+  <Header docs />
+  <main
+    class="mx-auto grid max-w-[72rem] gap-10 px-edge py-10 wide:grid-cols-[1fr_2.5fr] wide:gap-gutter wide:py-16"
+  >
+    <div>
+      <nav aria-label="On this page" class="wide:sticky wide:top-8">
+        <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">Mori docs</h1>
+        <ul class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-base wide:flex-col wide:gap-y-3 wide:text-lg">
+          <li><a href="#start">Run a script</a></li>
+          <li><a href="#actors">Send a message</a></li>
+          <li><a href="#tests">Replay a race</a></li>
+          <li><a href="#local">Build locally</a></li>
+          <li><a href="#reference">Reference</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <article class="min-w-0 space-y-12 *:scroll-mt-8 *:space-y-4">
+      <section id="start">
+        <h2 class="text-heading">Run a script</h2>
+        <p>
+          Open <a href="/play?example=hello">Hello in the playground</a> and choose <strong>Run</strong>.
+          Mori runs the script from top to bottom in your browser. Each <code>print</code> writes
+          one line of output.
+        </p>
+        <div>
+          <pre class="code bg-mist p-4 whitespace-pre-wrap phone:px-6" set:html={highlight(hello)} />
+          <pre
+            class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6"
+            set:text={helloOutput.trimEnd()}
+          />
+        </div>
+        <p>
+          <code>let</code> gives a value a name. Inside a string, <code>{"#{6 * 7}"}</code> puts the
+          result of the multiplication into the text. Change the expression to <code>6 * 8</code>
+          and run the script again.
+        </p>
+      </section>
+
+      <section id="actors">
+        <h2 class="text-heading">Send a message</h2>
+        <p>
+          In <a href="/play?example=tally">the running tally</a>, <code>spawn Tally()</code> starts
+          an actor with a private total. Each call to <code>tally.add(shape)</code> sends it a
+          message. The actor adds the shape’s area and replies with the new total.
+        </p>
+        <p>
+          Choose <strong>Run</strong>. The circle brings the total to <code>3.14</code> and the
+          rectangle brings it to <code>9.14</code>. Try doubling the radius in <code>Circle(1.0)</code>.
+          What happens to the two totals?
+        </p>
+      </section>
+
+      <section id="tests">
+        <h2 class="text-heading">Replay a race</h2>
+        <p>
+          Open <a href="/play?example=counter">Counter race</a> and choose <strong>Test</strong> to
+          run the test block. It fails on purpose. Two clients each try to add one to the same
+          counter by sending two messages.
+        </p>
+        <pre class="code bg-mist p-4 phone:px-6" set:html={highlight(bump)} />
+        <p>
+          If both clients read zero before either writes, both write one. <code>simulate</code>
+          tries different schedules until it finds that failure. Choose <strong>Replay this run</strong>
+          to repeat the schedule with the same seed.
+        </p>
+        <p>
+          Now test <a href="/play?example=counter-fixed">the fixed counter</a>. The actor handles
+          <code>add(1)</code> in one message, so all 100 schedules pass.
+        </p>
+      </section>
+
+      <section id="local">
+        <h2 class="text-heading">Build locally</h2>
+        <p>
+          Follow the <a href={`${files}/README.md#build-and-run`}>build instructions</a> to compile
+          Mori. Then run Hello from the repository root.
+        </p>
+        <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- run examples/hello.mori</pre>
+        <p>
+          Set up <a href={`${files}/editors/vscode/README.md`}>VS Code or Neovim</a> for completions,
+          error messages and fixes as you type.
+        </p>
+      </section>
+
+      <section id="reference">
+        <h2 class="text-heading">Reference</h2>
+        <ul class="space-y-3">
+          <li>
+            <a href={`${files}/docs/design.md`}>Language design</a> covers types, actors and capabilities.
+          </li>
+          <li><a href={`${files}/docs/grammar.md`}>Grammar</a> defines the syntax of a Mori file.</li>
+          <li>
+            The <a href={`${files}/docs/coverage.md#library-surface`}>library guide</a> lists the
+            operations used in the examples.
+          </li>
+          <li>
+            Look up <a href={`${repository}/tree/main/docs/errors`}>error codes</a> to find out
+            how to fix a compiler error.
+          </li>
+          <li>
+            The <a href={`${files}/examples/README.md`}>examples guide</a> explains how to run
+            the sample programs with their inputs.
+          </li>
+        </ul>
+      </section>
+    </article>
+  </main>
+  <Footer />
+</Page>

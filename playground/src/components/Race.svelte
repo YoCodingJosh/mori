@@ -22,6 +22,7 @@
   let mori: Mori | undefined;
   let forest: Forest;
   let start: HTMLElement;
+  let demo: HTMLElement;
 
   let ready = $state(false);
   let running = $state(false);
@@ -30,10 +31,22 @@
   let seed = $state("");
   let report = $state({ text: "", failed: false });
   let story = $state(
-    "Ada and Grace each add one to a counter. Each tree above is one run of the test, on its own schedule.",
+    "Ada and Grace each add one to a counter. Will it reach two? Each tree is one test run.",
   );
   const source = $derived(isFixed ? fixed : racing);
   const waits = $derived(running || !ready);
+
+  // Only the new handler and its call differ between these two samples.
+  const code = $derived.by(() => {
+    if (!isFixed) return highlight(racing.trimEnd());
+    const original = new Set(racing.split("\n"));
+    return fixed.trimEnd().split("\n")
+      .map((line) => {
+        const html = highlight(line);
+        return original.has(line) ? html : `<mark>${html}</mark>`;
+      })
+      .join("\n");
+  });
 
   // Loading starts early but not first, so the page draws before it.
   onMount(() => {
@@ -56,6 +69,11 @@
   /** Runs the test, all of its schedules or only the one `only` gives. */
   async function run(only = "") {
     running = true;
+    // Keep the trees in view while making room below them for the result.
+    if (demo.getBoundingClientRect().top > window.innerHeight * 0.4) {
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      demo.scrollIntoView({ behavior: still ? "instant" : "smooth" });
+    }
     try {
       const printed = await test(only);
       const failure = failingRun(printed);
@@ -68,7 +86,7 @@
       } else {
         await forest.show(RUNS, false);
         story =
-          "All 100 schedules pass. The counter now adds in one message, so nothing can come between.";
+          "All 100 schedules pass. The highlighted lines replace get and set with a single add message. No other message can interrupt the update.";
       }
       report = { text: printed, failed: failure !== null };
     } catch (error) {
@@ -78,9 +96,11 @@
     }
   }
 
-  async function fix() {
-    isFixed = true;
+  async function switchProgram() {
+    isFixed = !isFixed;
     seed = "";
+    story = isFixed ? "Testing the new add handler…" : "Testing the original counter…";
+    report = { text: "", failed: false };
     await run();
     // The button that was pressed is gone.
     await tick();
@@ -88,17 +108,18 @@
   }
 </script>
 
-<section class="flex min-h-[min(82vh,52rem)] flex-col bg-mist">
+<section class="flex min-h-[min(71svh-4.375rem,43rem)] flex-col bg-mist">
   {@render children()}
   <Forest bind:this={forest} count={RUNS} label="100 trees, one for each run of the test. {story}" />
 </section>
 
 <section
-  class="code-on-soil grid items-start gap-x-gutter gap-y-10 bg-soil px-edge pt-8 pb-16 text-mist wide:grid-cols-2"
+  bind:this={demo}
+  class="code-on-soil grid scroll-mt-[min(30svh,18rem)] items-start gap-x-gutter gap-y-10 bg-soil px-edge pt-5 pb-16 text-mist phone:pt-8 wide:grid-cols-2"
   aria-label="A race to run"
 >
-  <div class="grid gap-6 wide:sticky wide:top-8">
-    <p id="story" class="min-h-[3.3em]">{story}</p>
+  <div class="grid min-w-0 gap-4 phone:gap-6 wide:sticky wide:top-8">
+    <p id="story" class="min-h-[3.3em] max-phone:leading-normal" aria-live="polite">{story}</p>
     <div
       bind:this={start}
       class={["flex flex-wrap items-center gap-x-4 gap-y-3", running && "[&_button]:opacity-55"]}
@@ -106,7 +127,9 @@
       <Button id="run" look="primary" disabled={waits} onclick={() => run()}>Run 100 schedules</Button>
       {#if seed}
         <Button id="replay" disabled={waits} onclick={() => run(seed)}>Replay the failing run</Button>
-        <Button id="fix" disabled={waits} onclick={fix}>Fix the race</Button>
+        <Button id="fix" disabled={waits} onclick={switchProgram}>Fix the race</Button>
+      {:else if isFixed}
+        <Button id="original" disabled={waits} onclick={switchProgram}>Run the original race</Button>
       {/if}
       <a href="/play?example={isFixed ? 'counter-fixed' : 'counter'}">Edit it in the playground</a>
     </div>
@@ -121,5 +144,15 @@
       {/if}
     </div>
   </div>
-  <pre id="source" class="code">{@html highlight(source.trimEnd())}</pre>
+  <pre id="source" class="code">{@html code}</pre>
 </section>
+
+<style>
+  #source :global(mark) {
+    display: inline-block;
+    min-width: 100%;
+    background: color-mix(in srgb, var(--color-ginkgo) 14%, transparent);
+    box-shadow: inset 3px 0 var(--color-ginkgo);
+    color: inherit;
+  }
+</style>

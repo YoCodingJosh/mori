@@ -11,7 +11,15 @@
 
   const session = new Session();
   const failure = $derived(session.failure);
+  const guide = $derived(
+    session.original &&
+      !session.modified &&
+      session.view === "output" &&
+      !session.running &&
+      (session.output.length === 0 || session.mode !== session.original.mode),
+  );
   let editor: Editor;
+  let result: HTMLElement;
 
   onMount(async () => {
     session.rewrite = (text) => editor.rewrite(text);
@@ -22,10 +30,17 @@
     document.body.dataset["ready"] = "";
   });
 
+  async function run(mode = session.mode) {
+    if (!(await session.run(mode))) return;
+    await tick();
+    // On a phone the result can be entirely below the editor.
+    if (result.getBoundingClientRect().top > window.innerHeight / 2) result.scrollIntoView();
+  }
+
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      session.run();
+      run();
     }
   }
 
@@ -37,14 +52,17 @@
 <header class="flex flex-wrap items-center gap-x-6 gap-y-3 bg-mist px-5 py-2.5">
   {@render children()}
   <h1 class="text-xl">Playground</h1>
-  <label class="inline-flex items-center gap-2">
+  <label class="inline-flex min-w-0 items-center gap-2">
     Example
     <select
       id="example"
-      class="{field} max-w-60"
+      class="{field} min-w-0 max-w-60"
       value={session.example}
       onchange={(event) => session.pick(event.currentTarget.value)}
     >
+      {#if session.shared}
+        <option value="">Shared program</option>
+      {/if}
       {#each Object.entries(session.examples) as [name, { title }] (name)}
         <option value={name}>{title}</option>
       {/each}
@@ -56,7 +74,9 @@
         id={mode}
         small
         look={session.mode === mode ? "primary" : "outline"}
-        onclick={() => session.run(mode)}
+        title={mode === "run" ? "Run a script or main function" : "Run the tests in this file"}
+        aria-describedby={guide ? "guide" : undefined}
+        onclick={() => run(mode)}
       >
         {title}
       </Button>
@@ -65,6 +85,7 @@
     <Button id="format" small onclick={() => session.format()}>Format</Button>
     <Button id="share" small onclick={() => session.share()}>Copy link</Button>
   </div>
+  <p class="w-full text-sm wide:hidden">Run starts a script. Test runs the file’s tests.</p>
 </header>
 
 <main class="grid min-h-0 flex-1 wide:grid-cols-2">
@@ -74,6 +95,11 @@
         File
         <input id="file" class="{field} font-mono" bind:value={session.file} spellcheck="false" size="18" />
       </label>
+      {#if session.modified}
+        <Button id="reset" look="plain" onclick={() => session.pick(session.example, true)}>
+          {session.example ? "Reset example" : "Reset program"}
+        </Button>
+      {/if}
       {#if session.seed}
         <span class="bg-ginkgo px-2.5 py-0.5">
           <span id="seed-text">Replaying seed {session.seed}</span>
@@ -109,10 +135,29 @@
   </section>
 
   <section
+    bind:this={result}
     class="flex min-h-0 min-w-0 flex-col bg-soil text-mist max-wide:min-h-[60vh]"
     aria-label="Result"
   >
     <Tabs view={session.view} onshow={(view) => session.show(view)} />
+    {#if guide}
+      <p id="guide" class="max-w-none px-5 pt-4 text-lichen">
+        {#if session.example === "counter"}
+          Choose <strong class="text-mist">Test</strong> to find the race. One schedule will fail on purpose.
+        {:else if session.original?.mode === "test"}
+          Choose <strong class="text-mist">Test</strong> to run the tests in this file.
+        {:else}
+          Choose <strong class="text-mist">Run</strong> to start this program.
+        {/if}
+        <span class="max-wide:hidden">
+          {#if session.original?.mode === "test"}
+            Run starts a script or its <code>main</code> function.
+          {:else}
+            Test runs the file’s <code>test</code> blocks.
+          {/if}
+        </span>
+      </p>
+    {/if}
     {#if session.view === "output" && session.usesEval}
       <p class="max-w-none bg-[#1c463c] px-5 py-2.5">
         The playground does not enforce the byte budget of Mori.eval. It does enforce the reduction
@@ -140,7 +185,7 @@
         {#if !failure.replayed}
           <Button id="replay" small onclick={() => session.replay()}>Replay this run</Button>
         {/if}
-        <Button id="share-run" small onclick={() => session.share(failure.seed)}>Copy link to this run</Button>
+        <Button id="share-run" small onclick={() => session.share(failure.program)}>Copy link to this run</Button>
       </div>
     {/if}
     <p id="status" class="max-w-none border-t border-[#2b5a4d] px-5 py-2.5 text-lichen" role="status">

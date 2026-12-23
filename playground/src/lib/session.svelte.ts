@@ -22,6 +22,12 @@ interface Piece {
   text: string;
 }
 
+type Draft = Program & { seed?: string };
+type Failure = NonNullable<ReturnType<typeof failingRun>> & {
+  replayed: boolean;
+  program: Program & { seed: string };
+};
+
 const stopped = {
   user: "Stopped",
   timeout: "Stopped after 10 seconds",
@@ -46,6 +52,20 @@ export class Session {
   // The list of examples, and the name of the one that was opened
   examples = $state.raw<Record<string, Example>>({});
   example = $state("");
+  /** A link opens its own entry in the picker, alongside the built-in examples. */
+  shared = $state.raw<(Shared & { hash: string }) | null>(null);
+  original = $derived(this.example ? this.examples[this.example] : this.shared);
+  modified = $derived.by(() => {
+    const program = this.original;
+    if (!program) return false;
+    return (
+      this.file !== program.file ||
+      this.source !== program.source ||
+      this.args !== program.args.join("\n") ||
+      this.input !== program.input
+    );
+  });
+  #drafts = new Map<string, Draft>();
 
   // The result
   view = $state<View>("output");
@@ -53,7 +73,7 @@ export class Session {
   compiled = $state("");
   running = $state(false);
   status = $state("Loading Mori");
-  failure = $state<{ run: number; runs: number; seed: string; replayed: boolean } | null>(null);
+  failure = $state.raw<Failure | null>(null);
   usesEval = $state(false);
 
   /** What the last check found, and the text it was about. */
@@ -96,7 +116,6 @@ export class Session {
       this.#modules = modules;
       await this.mori.ready;
       this.#version = (await this.mori.ask({ op: "version" })).version ?? "";
-      this.status = `Mori ${this.#version} is ready`;
       await this.restore();
     } catch (error) {
       this.status = `Mori could not be loaded: ${(error as Error).message}`;
@@ -107,15 +126,22 @@ export class Session {
     return this.file.trim() || "main.mori";
   }
 
-  #request(op: Request["op"]): Request {
-    const { source, input, seed } = this;
-    const args = lines(this.args);
-    return { op, file: this.#fileName, source, args, input, seed, modules: this.#modules };
+  #program() {
+    const { source, input, seed, mode } = this;
+    return { file: this.#fileName, source, args: lines(this.args), input, seed, mode };
+  }
+
+  #request(op: Request["op"], program = this.#program()): Request {
+    const { file, source, args, input, seed } = program;
+    return { op, file, source, args, input, seed, modules: this.#modules };
   }
 
   // {1 Opening a program}
 
-  #open(program: Program & { seed?: string }) {
+  #open(name: string) {
+    this.example = name;
+    const program: Draft | null | undefined = this.#drafts.get(name) ?? this.original;
+    if (!program) return;
     this.#turn++;
     this.mori.stop();
     this.running = false;
@@ -128,41 +154,59 @@ export class Session {
     this.seed = program.seed ?? "";
     this.failure = null;
     this.output = [];
+    this.usesEval = false;
     this.view = "output";
+    this.status = !name && this.shared && this.shared.version !== this.#version
+      ? `This link was made with Mori ${this.shared.version}. This is ${this.#version}`
+      : `Mori ${this.#version} is ready`;
     this.check();
   }
 
-  #openExample(name: string) {
-    const example = this.examples[name];
-    if (!example) return;
-    this.example = name;
-    this.#open(example);
+  #remember() {
+    if (!this.modified) {
+      this.#drafts.delete(this.example);
+      return;
+    }
+    // Preserve the fields as typed, even an unfinished file name or a trailing newline.
+    const { file, source, args, input, mode, seed } = this;
+    this.#drafts.set(this.example, {
+      file,
+      source,
+      args: args === "" ? [] : args.split("\n"),
+      input,
+      mode,
+      seed,
+    });
   }
 
-  /** Opens the example the reader picked. */
-  pick(name: string) {
-    history.replaceState(null, "", `/play?example=${name}`);
-    this.#openExample(name);
+  /** Opens the example the reader picked, or the draft they left here. */
+  pick(name: string, reset = false) {
+    if (reset) this.#drafts.delete(name);
+    else this.#remember();
+    const path = name ? `/play?example=${name}` : `/play${this.shared?.hash ?? ""}`;
+    history.replaceState(null, "", path);
+    this.#open(name);
   }
 
   /** Opens what the page's address holds. */
   async restore() {
     let shared: Shared | null = null;
+    let damaged = false;
     try {
       shared = await decode(location.hash);
     } catch {
-      this.status = "This link is damaged, so here is an example instead";
+      damaged = true;
     }
+    this.#remember();
     if (shared) {
-      this.example = "";
-      this.#open(shared);
-      if (shared.version !== this.#version) {
-        this.status = `This link was made with Mori ${shared.version}. This is ${this.#version}`;
-      }
+      this.shared = { ...shared, hash: location.hash };
+      this.#drafts.delete("");
+      this.#open("");
       return;
     }
     const asked = new URLSearchParams(location.search).get("example") ?? "";
-    this.#openExample(Object.hasOwn(this.examples, asked) ? asked : "counter");
+    this.#open(Object.hasOwn(this.examples, asked) ? asked : "counter");
+    if (damaged) this.status = "This link is damaged, so here is an example instead";
   }
 
   // {1 Checking}
@@ -209,13 +253,20 @@ export class Session {
   }
 
   async format() {
+    const turn = this.#turn;
     await this.#checking;
+    if (turn !== this.#turn) return;
     const request = this.#request("format");
     const answer = await this.mori.ask(request);
-    this.#found(request, answer);
-    if (answer.text !== undefined) this.rewrite(answer.text);
-    this.status =
-      answer.text === undefined ? "Not formatted, because of the errors above" : "Formatted";
+    if (turn !== this.#turn || request.source !== this.source) return;
+    if (answer.text === undefined) {
+      this.#found(request, answer);
+      this.status = "Not formatted, because of the errors above";
+      return;
+    }
+    // The formatter only checks syntax. Keep type errors until the editor rechecks a change.
+    this.rewrite(answer.text);
+    this.status = "Formatted";
   }
 
   // {1 Running}
@@ -228,7 +279,7 @@ export class Session {
     this.failure = null;
     this.running = true;
     await this.#checking;
-    if (turn !== this.#turn) return;
+    if (turn !== this.#turn) return false;
     this.usesEval = /\bMori\.eval\b/.test(this.source);
     this.status = mode === "test" ? "Testing" : "Running";
 
@@ -239,7 +290,9 @@ export class Session {
       waiting = [];
     };
     const drawing = setInterval(draw, DRAW_MS);
-    const request = this.#request(mode);
+    // Edits made during or after the run must not change a link to its failing schedule.
+    const program = this.#program();
+    const request = this.#request(mode, program);
     const began = performance.now();
     const answer = await this.mori.ask(request, {
       onOutput: (stream, text) => {
@@ -252,7 +305,7 @@ export class Session {
     const took = `${Math.max(1, Math.round(performance.now() - began))} ms`;
     clearInterval(drawing);
     draw();
-    if (turn !== this.#turn) return;
+    if (turn !== this.#turn) return false;
 
     this.running = false;
     this.#found(request, answer);
@@ -260,8 +313,13 @@ export class Session {
       this.output.push({ stream: "stderr", text: answer.report });
     }
     const failure = failingRun(printed);
-    this.failure = failure && { ...failure, replayed: request.seed !== "" };
+    this.failure = failure && {
+      ...failure,
+      replayed: program.seed !== "",
+      program: { ...program, seed: failure.seed },
+    };
     this.status = ending(answer, took);
+    return true;
   }
 
   stop() {
@@ -299,17 +357,8 @@ export class Session {
   // {1 Links}
 
   /** Puts a link to the program in the address bar and on the clipboard. */
-  async share(seed = this.seed) {
-    const { file, source, args, input } = this.#request(this.mode) as Required<Request>;
-    const link = await encode({
-      version: this.#version,
-      file,
-      source,
-      args,
-      input,
-      mode: this.mode,
-      seed,
-    });
+  async share(program = this.#program()) {
+    const link = await encode({ ...program, version: this.#version });
     history.replaceState(null, "", "/play" + link);
     try {
       await navigator.clipboard.writeText(location.href);
@@ -326,6 +375,11 @@ function ending(answer: Answer, took: string) {
   const broken = answer.failed ?? answer.error;
   if (broken !== undefined) return `Mori failed: ${broken}`;
   if (answer.exit === undefined) return "Not run, because of the errors above";
+  if (answer.idleTests !== undefined) {
+    return answer.idleTests > 0
+      ? "Not run. Choose Test to run this file’s tests."
+      : "Not run. Add a top-level statement or a main function.";
+  }
   if (answer.exit === 0) return `Finished in ${took}`;
   return `Ended with exit code ${answer.exit} after ${took}`;
 }

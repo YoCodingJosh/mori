@@ -25,10 +25,18 @@ after(async () => {
 });
 
 /** Opens a page in a tab of its own, with `$`, and `until` to wait for a condition. */
-async function visit(path) {
-  const evaluate = await open(chrome, `http://127.0.0.1:${server.address().port}${path}`);
+async function visit(path, viewport) {
+  const evaluate = await open(chrome, `http://127.0.0.1:${server.address().port}${path}`, viewport);
   await evaluate(`
     globalThis.$ = (id) => document.getElementById(id);
+    globalThis.edit = (field, value) => {
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    globalThis.pick = (name) => {
+      $("example").value = name;
+      $("example").dispatchEvent(new Event("change", { bubbles: true }));
+    };
     globalThis.until = async (holds) => {
       for (const end = Date.now() + 15000; !holds();) {
         if (Date.now() > end) throw new Error("waited too long for " + holds);
@@ -39,11 +47,37 @@ async function visit(path) {
     undefined`);
   if (path.startsWith("/play")) {
     await evaluate(`until(() => "ready" in document.body.dataset)`);
-  } else {
+  } else if (path === "/") {
     await evaluate(`until(() => !$("run").disabled)`);
   }
   return evaluate;
 }
+
+test("the race can be started without scrolling on a phone or laptop", async () => {
+  const sizes = [[320, 568], [375, 667], [390, 844], [832, 600], [1024, 600], [1280, 720]];
+  for (const [width, height] of sizes) {
+    const page = await visit("/", { width, height });
+    const bottom = await page('document.fonts.ready.then(() => $("run").getBoundingClientRect().bottom)');
+    assert.ok(bottom <= height, `button ends at ${bottom} on ${width}×${height}`);
+  }
+});
+
+test("the home page leads to runnable docs, with attribution and public preview URLs", async () => {
+  for (const path of ["/", "/docs"]) {
+    const page = await visit(path);
+    assert.equal(await page(`document.querySelector('header nav a[href="/docs"]').pathname`), "/docs");
+    assert.match(await page('document.querySelector("footer").textContent'), /© 2026 Josh Kennedy/);
+    assert.equal(await page('document.querySelector("link[rel=canonical]").href'), "https://mori-lang.org" + path);
+    const preview = await page(`document.querySelector('meta[property="og:image"]').content`);
+    assert.equal(preview, "https://mori-lang.org/social.png");
+    if (path === "/docs") {
+      const names = await page(`[...document.querySelectorAll('main a[href^="/play?"]')].map(
+        (a) => new URL(a.href).searchParams.get("example"))`);
+      assert.ok(names.includes("hello") && names.includes("counter"));
+      for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
+    }
+  }
+});
 
 test("the front page's race fails, replays and is fixed", async () => {
   const page = await visit("/");
@@ -62,6 +96,11 @@ test("the front page's race fails, replays and is fixed", async () => {
   assert.match(replayed.report, new RegExp(`left: {2}1\\n {2}right: 2\\n {2}in run 1 of 1 \\(seed ${seed}\\)`));
   const fixed = await press("fix");
   assert.deepEqual([fixed.passed, fixed.failed], [100, 0]);
+  assert.equal(await page('$("source").textContent'), examples["counter-fixed"].source.trimEnd());
+  const changes = await page(`[...document.querySelectorAll("#source mark")].map((line) => line.textContent.trim())`);
+  assert.deepEqual(changes, ["on add(_ n: Int) {", "count += n", "counter.add(1)"]);
+  assert.equal((await press("original")).failed, 1);
+  assert.equal(await page('$("source").querySelector("mark") === null'), true);
 });
 
 test("the gate: a shared link to M9's race replays its failure in a fresh tab", async () => {
@@ -85,17 +124,36 @@ test("the gate: a shared link to M9's race replays its failure in a fresh tab", 
   const all = await page(`(async () => { $("unseed").click();
     await until(() => $("pane").textContent.includes("of 100")); await ended(); return $("pane").textContent })()`);
   assert.match(all, /in run 26 of 100 \(seed b9c770958d86303f\)/);
-  // The failing run's own link carries its seed.
-  const shared = await page(`(async () => { $("share-run").click();
+  // The failing run's link keeps its original program, even after edits to all fields.
+  const shared = await page(`(async () => {
+    edit(document.querySelector("#editor textarea"), "print(1)");
+    edit($("file"), "edited.mori");
+    edit($("input"), "edited input");
+    edit($("args"), "edited args");
+    await until(() => $("reset"));
+    $("share-run").click();
     await until(() => location.hash.length > 5 && /ink/.test($("status").textContent)); return location.hash })()`);
-  assert.equal((await decode(shared)).seed, seed);
+  const original = await decode(shared);
+  assert.deepEqual(original, { ...(await decode(link)), version: original.version });
+  const edited = await page(`(async () => {
+    const before = location.hash;
+    $("share").click();
+    await until(() => location.hash !== before);
+    return location.hash;
+  })()`);
+  assert.deepEqual(await decode(edited), {
+    version: original.version, file: "edited.mori", source: "print(1)", mode: "test",
+    args: ["edited args"], input: "edited input", seed: "",
+  });
 });
 
-test("a fix is applied from the problem it belongs to", async () => {
+test("formatting an already formatted program keeps its type error and working fix", async () => {
   const page = await visit("/play?example=parse");
   const output = await page(`(async () => {
     const fix = () => [...document.querySelectorAll("#problems button")].find((b) => b.textContent.startsWith("Fix"));
     await until(fix);
+    $("format").click();
+    await until(() => $("status").textContent === "Formatted");
     fix().click();
     await until(() => $("problems").children.length === 0);
     $("run").click();
@@ -103,6 +161,42 @@ test("a fix is applied from the problem it belongs to", async () => {
     return $("pane").textContent;
   })()`);
   assert.equal(output, "ada\n");
+});
+
+test("the default example explains which button runs a test, even after choosing Run", async () => {
+  const page = await visit("/play", { width: 375, height: 667 });
+  assert.match(await page('$("guide").textContent'), /Test.*race/);
+  await page('$("run").click(); ended()');
+  assert.match(await page('$("status").textContent'), /^Not run.*Test/);
+  assert.match(await page('$("guide").textContent'), /Test.*race/);
+  assert.ok(await page('$("guide").getBoundingClientRect().bottom <= innerHeight'));
+});
+
+test("switching examples keeps edits until the reader resets them", async () => {
+  const page = await visit("/play?example=hello");
+  const draft = await page(`(async () => {
+    const area = document.querySelector("#editor textarea");
+    edit(area, "print(2)");
+    edit($("file"), "mine.mori");
+    edit($("args"), "one\\ntwo\\n");
+    edit($("input"), "three");
+    pick("tally");
+    await until(() => $("file").value === "tally.mori");
+    pick("hello");
+    await until(() => $("example").value === "hello" && $("file").value !== "tally.mori");
+    return [area.value, $("file").value, $("args").value, $("input").value];
+  })()`);
+  assert.deepEqual(draft, ["print(2)", "mine.mori", "one\ntwo\n", "three"]);
+  const reset = await page(`(async () => {
+    $("reset").click();
+    await until(() => !$("reset"));
+    pick("tally");
+    await until(() => $("file").value === "tally.mori");
+    pick("hello");
+    await until(() => $("file").value === "hello.mori");
+    return [document.querySelector("#editor textarea").value, $("args").value, $("input").value];
+  })()`);
+  assert.deepEqual(reset, [examples.hello.source, "", ""]);
 });
 
 test("each view shows the compiler's, or why it cannot", async () => {
@@ -153,8 +247,7 @@ test("every example runs to an end", async () => {
 test("picking an example opens it, and its link", async () => {
   const page = await visit("/play");
   const opened = await page(`(async () => {
-    $("example").value = "todo-cli";
-    $("example").dispatchEvent(new Event("change", { bubbles: true }));
+    pick("todo-cli");
     await until(() => $("file").value === "todo-cli.mori");
     return [location.search, document.querySelector("#editor textarea").value];
   })()`);
@@ -167,8 +260,7 @@ test("a run that is replaced says nothing more", async () => {
   const after = await page(`(async () => {
     $("run").click();
     await until(() => $("status").textContent === "Running");
-    $("example").value = "hello";
-    $("example").dispatchEvent(new Event("change", { bubbles: true }));
+    pick("hello");
     await until(() => $("file").value === "hello.mori");
     $("run").click();
     await until(() => $("status").textContent.startsWith("Finished"));

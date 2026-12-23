@@ -1,7 +1,12 @@
 # The website and playground
 
-[mori-lang.org](https://mori-lang.org): a front page whose race runs, and a playground, both
-with Mori in the browser as WebAssembly (D0142).
+[mori-lang.org](https://mori-lang.org) includes a runnable race, a
+[getting started guide](https://mori-lang.org/docs) and a
+[playground](https://mori-lang.org/play). Mori runs in the browser as WebAssembly (D0142).
+
+Switching examples keeps drafts in the current tab until you reset them or reload the page.
+**Copy link** shares the current editor contents. **Copy link to this run** shares the code,
+inputs and seed that produced the failure, even after you edit the program.
 
 ## Building and testing
 
@@ -73,6 +78,7 @@ and gives an object with some of these:
 | `report` | the same, as `mori check` prints them |
 | `text` | what `format` or a view made, absent when there were errors |
 | `exit` | the program's exit code, absent when it did not run |
+| `idleTests` | the number of tests when `run` finds neither statements nor a `main` function |
 | `stopped` | `user`, `timeout` or `limit` (1 MB of output), when it was stopped |
 | `error`, `failed` | what went wrong when Mori itself did |
 

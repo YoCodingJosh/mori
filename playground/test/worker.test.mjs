@@ -123,6 +123,14 @@ test("formatting and checking give text, diagnostics and fixes", async () => {
   assert.match(report, /main\.mori:1:14/);
 });
 
+test("Run reports how many tests are available when there is nothing to run", async () => {
+  const source = 'test "example" { assert true }\n';
+  assert.equal((await run(source)).idleTests, 1);
+  assert.equal((await run("")).idleTests, 0);
+  assert.equal((await run('print("hello")\n')).idleTests, undefined);
+  assert.equal((await ask({ op: "test", source })).idleTests, undefined);
+});
+
 test("stopping an endless loop keeps its output, and the next run works", async () => {
   const source = 'print("before")\nfor _ in 0..<9000000000 {\n}\n';
   const stopped = await evaluate(`(async () => {

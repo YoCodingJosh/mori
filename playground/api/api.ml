@@ -118,7 +118,13 @@ let running ?tests r go =
           let code = go program found in
           flush stdout;
           flush stderr;
-          Ok [ ("exit", `Int code) ]
+          (* Let the page suggest Test without having to parse the command's stderr. *)
+          let idle =
+            match if r.op = "run" then Running.idle found.main else None with
+            | Some n -> [ ("idleTests", `Int n) ]
+            | None -> []
+          in
+          Ok (("exit", `Int code) :: idle)
       | refused -> Error refused)
 
 let run r =

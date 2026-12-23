@@ -41,7 +41,7 @@
   --font-sans: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
   --font-mono: "M PLUS 1 Code", ui-monospace, Menlo, Consolas, monospace;
 
-  --text-hero: clamp(2.7rem, 7.4vw, 6.25rem);
+  --text-hero: clamp(min(11vw, 2.7rem), 7.25vw, 6.25rem);
   --text-hero--line-height: 1.02;
   --text-hero--letter-spacing: -0.025em;
   --text-heading: clamp(1.8rem, 3.2vw, 2.7rem);
