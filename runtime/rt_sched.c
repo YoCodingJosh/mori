@@ -982,8 +982,11 @@ _Noreturn static void abandon_stack(mori_here_t *here, mori_proc *next) {
 _Noreturn void mori_leave_life(void) {
   mori_here_t *here = mori_here();
   mori_proc *me = here->proc;
-  if (me != NULL && me->stack != NULL && me->stack->here == here)
-    mori_broken("%s#%u leaves a life that has not ended", me->name, me->pid);
+  if (!here->ended) mori_broken("%s#%u leaves a life that has not ended", me->name, me->pid);
+  /* Its supervisor may have given the process a new life, which runs on another thread and
+     changes the process without the lock. So from here on this stack is no process's. */
+  here->proc = NULL;
+  here->owner = MORI_RUNTIME;
   abandon_stack(here, next_to_run(here->worker));
 }
 

@@ -189,7 +189,7 @@ on another thread. Reaching the print would mean the loop finished first.
   > }
   > let busy = env.args.length() > 0
   > var replies = 0
-  > for _ in 0..<16 {
+  > for _ in 0..<(if busy { 16 } else { 300 }) {
   >   let a = spawn Worker(clock: env.clock, busy: busy, out: env.stdio)
   >   let b = spawn Worker(clock: env.clock, busy: busy, out: env.stdio)
   >   let _ = Supervisor.start(strategy: OneForAll, children: [a, b])
@@ -200,13 +200,13 @@ on another thread. Reaching the print would mean the loop finished first.
   > MORI
   $ mori build --check-leaks restart.mori
   $ MORI_THREADS=1 ./restart 2>crashes
-  16 replies
+  300 replies
   $ grep -c "^crash in Worker" crashes
-  16
+  300
   $ MORI_THREADS=8 ./restart 2>crashes
-  16 replies
+  300 replies
   $ grep -c "^crash in Worker" crashes
-  16
+  300
   $ MORI_THREADS=1 ./restart busy 2>crashes
   16 replies
   $ grep -c "^crash in Worker" crashes
