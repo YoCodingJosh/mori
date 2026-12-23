@@ -1,13 +1,10 @@
-; `dune build @playground` builds the playground, and needs wasm_of_ocaml and Binaryen. A
-; plain `dune build` leaves it out.
-
-(rule
- (alias default)
- (action (progn)))
+; `dune build . @playground` with MORI_PLAYGROUND=yes builds the playground, since it needs
+; wasm_of_ocaml and Binaryen. Any other build leaves the WebAssembly out.
 
 (executable
  (name main)
- (optional)
+ (enabled_if
+  (= %{env:MORI_PLAYGROUND=no} yes))
  (modes wasm)
  (libraries mori_playground js_of_ocaml zarith)
  (wasm_of_ocaml

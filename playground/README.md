@@ -12,7 +12,7 @@ later on the `PATH`:
 
 ```sh
 opam install js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
-dune build . @playground
+MORI_PLAYGROUND=yes dune build . @playground
 node --test playground/test/
 ```
 
