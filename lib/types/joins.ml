@@ -42,7 +42,8 @@ let within ctx (e : expr) =
   match literal e with
   | Some s ->
       let text = source ctx s.span in
-      String.sub text 1 (String.length text - 2)
+      (* An unfinished program may end right after the first quote. *)
+      if String.length text < 2 then "" else String.sub text 1 (String.length text - 2)
   | None -> Printf.sprintf "#{%s}" (source ctx e.span)
 
 (** Reports the sum of [operands], which [whole] spans. [left] is the first one's type and [span]

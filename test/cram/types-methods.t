@@ -145,3 +145,20 @@ segments name kinds from D0030.
     = note: give it a size, `bytes(n)`, or move it to the end (D0030)
   
   [1]
+
+A protocol's function that takes no `self` is not a method, so no value has it.
+
+  $ cat > no-self.mori <<'END'
+  > protocol Make { fn make() -> Int }
+  > impl Make for Int { fn make() -> Int { 1 } }
+  > let n: Int = 3
+  > print("#{n.make()}")
+  > END
+  $ mori check no-self.mori
+  error[E0083]: `Int` has no method `make`
+   --> no-self.mori:4:12
+    |
+  4 | print("#{n.make()}")
+    |            ^^^^
+  
+  [1]

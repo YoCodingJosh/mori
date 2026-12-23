@@ -90,11 +90,16 @@ let extensions (env : Env.t) (m : P.module_) receiver =
     (fun d -> if is_method d then of_def env (fun d -> Extension d) d else None)
     (visible @ List.filter (fun d -> not (List.memq d visible)) home)
 
+(* A protocol's function without [self] is not a method, so no value has it. *)
 let protocol_methods (p : Proto.protocol) =
-  List.map
+  List.filter
     (fun (m : Proto.method_) ->
-      { name = m.name; labels = m.labels; scheme = m.scheme; source = Of_protocol (p, m) })
+      match m.scheme.body with
+      | Fn (_ :: params, _) -> List.length params = List.length m.labels
+      | Fn ([], _) | Con _ | Tuple _ | Var _ | Param _ | Error -> false)
     p.methods
+  |> List.map (fun (m : Proto.method_) ->
+      { name = m.name; labels = m.labels; scheme = m.scheme; source = Of_protocol (p, m) })
 
 (* The protocols whose methods [receiver] has: a type parameter's bounds, or those with an
    impl that fits. *)

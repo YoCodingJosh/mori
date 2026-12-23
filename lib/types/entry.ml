@@ -52,8 +52,8 @@ let insert (span : Span.t) at text = Diagnostic.replace { span with start = at; 
 (* The one parameter, for a `main` that takes none. *)
 let param_edits (m : P.module_) (f : fn_def) (name : name) =
   let after = name.span.stop in
-  if f.params = [] && m.src.text.[after] = '(' then [ insert name.span (after + 1) "env: Env" ]
-  else []
+  let opens = after < String.length m.src.text && m.src.text.[after] = '(' in
+  if f.params = [] && opens then [ insert name.span (after + 1) "env: Env" ] else []
 
 (* The result, and the value that ends the program well, for a `main` that returns nothing. A
    result of any other type means something to whoever wrote it, so there is no clear edit. *)
