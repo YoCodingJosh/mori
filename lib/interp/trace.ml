@@ -19,11 +19,13 @@ type bottom = Script | Test | Main
 
 let callee_text = function "block" -> "a block" | "forall" -> "a forall" | name -> name
 
-(* Runs of one line, as (line, how many). *)
-let rec runs = function
-  | [] -> []
-  | x :: rest -> (
-      match runs rest with (y, n) :: more when y = x -> (x, n + 1) :: more | r -> (x, 1) :: r)
+(* Runs of one line, as (line, how many). A trace can be a million calls long (D0073), so
+   neither this nor [places] uses stack for each. *)
+let runs lines =
+  let add runs x =
+    match runs with (y, n) :: more when y = x -> (x, n + 1) :: more | _ -> (x, 1) :: runs
+  in
+  List.rev (List.fold_left add [] lines)
 
 (* Keeps the first and last lines of a trace too long to read. *)
 let shorten lines =
@@ -38,7 +40,7 @@ let shorten lines =
 let lines ~(position : Span.t -> string) ~bottom (c : Rt.crashed) =
   let calls = match c.calls with { native = true; _ } :: rest -> rest | calls -> calls in
   (* Each line's place and the function it is in, with [None] for the outermost. *)
-  let rec places (loc : Span.t option) (calls : V.call list) =
+  let[@tail_mod_cons] rec places (loc : Span.t option) (calls : V.call list) =
     match calls with
     | [] -> [ (loc, None) ]
     | call :: rest -> (loc, Some call.callee) :: places call.site rest
