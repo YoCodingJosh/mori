@@ -27,6 +27,7 @@
   mori_bindgen
   mori_driver
   mori_lsp
+  mori_query
   mori_playground
   re
   yojson

@@ -378,6 +378,430 @@ let%expect_test "names have answers in a file with errors" =
     defined at file:///p/main.mori 0:3
     |}]
 
+let%expect_test "types are known around names that are not" =
+  point "fn f(_ n: Int) -> Int {\n  let m = n + 1\n  mising(m)\n  ^m\n}\n";
+  [%expect {|
+    ```mori
+    m: Int
+    ```
+    defined at file:///p/main.mori 1:6
+    |}]
+
+(** {1 Completion} *)
+
+let declarations =
+  "import std/json\n\n\
+   /// A place.\n\
+   type Point = { x: Int, y: Int }\n\
+   type Shape = | Circle(radius: Float) | Dot\n\
+   /// Moves it.\n\
+   fn Point.shift(self, _ dx: Int, by dy: Int) -> Point { self }\n\
+   fn Point.zero() -> Point { Point { x: 0, y: 0 } }\n\
+   fn add(_ a: Int, to b: Int) -> Int { a + b }\n\
+   fn add(_ a: Int) -> Int { a }\n\
+   actor Pen {\n\
+  \  on draw(_ s: Shape, times n: Int) -> Int { n }\n\
+   }\n\
+   let p = Point.zero()\n\
+   let pen = spawn Pen()\n\
+   let xs = [p]\n"
+
+let ask_at name source =
+  let server = start () in
+  let source, line, character = marked source in
+  open_ server "/p/main.mori" source;
+  ask server name (position "/p/main.mori" line character)
+
+(* Prints what completion offers at the `^` in [code], which comes after [declarations]: at most
+   [most] items, with their details. *)
+let complete ?(most = 4) ?(before = declarations) code =
+  Printf.printf "--- %s\n" (String.concat "\\n" (String.split_on_char '\n' code));
+  match path [ "items" ] (ask_at "textDocument/completion" (before ^ code)) with
+  | `List items ->
+      List.iteri
+        (fun i item ->
+          if i < most then
+            Printf.printf "%s  %s\n"
+              (text (path [ "textEdit"; "newText" ] item))
+              (match field "detail" item with `String d -> d | _ -> ""))
+        items;
+      if List.length items > most then print_endline "..."
+  | json -> print_endline (text json)
+
+let%expect_test "after a dot come the fields and methods of what is before it" =
+  List.iter complete
+    [
+      "p.^";
+      "p.sh^";
+      "p.^\nlet z = 1";
+      "xs.map { it.^ }";
+      "print(\"#{p.^}\")";
+      "xs.last()?.^";
+      "pen.^";
+      "missing(p.^";
+      "fn f(_ q: Point) -> Int {\n  if q.^";
+      "fn f[T: Show](_ t: T) { t.^ }";
+      "Point.^";
+      "let v: json.^";
+      "// p.^";
+      "\"p.^\"";
+      "let n = 1..^";
+    ];
+  [%expect
+    {|
+    --- p.^
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- p.sh^
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- p.^\nlet z = 1
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- xs.map { it.^ }
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- print("#{p.^}")
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- xs.last()?.^
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- pen.^
+    draw  on draw(_ s: Shape, times n: Int) -> Int
+    --- missing(p.^
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- fn f(_ q: Point) -> Int {\n  if q.^
+    x  Int
+    y  Int
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    --- fn f[T: Show](_ t: T) { t.^ }
+    show  fn show(self) -> String
+    --- Point.^
+    shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+    zero  fn Point.zero() -> Point
+    --- let v: json.^
+    Error  pub type Error
+    Value  pub type Value = | Null | Bool(Bool) | Int(Int) | Float(Float) | String(String) | Array(List[Value]) | Object(Map[String, Value]) derive(Eq, Show)
+    --- // p.^
+    --- "p.^"
+    --- let n = 1..^
+    |}]
+
+let%expect_test "a name is completed from what is in scope there" =
+  List.iter (complete ~most:3)
+    [
+      "xs.map { ^ }";
+      "fn f(_ later: Int) {\n  ^\n  let last = 1\n}";
+      "let q: ^";
+      "let q: po^";
+      "add(1, ^)";
+      "Point { x: 1, ^ }";
+      "{ ..p, ^}";
+      "match Dot {\n  ^\n}";
+      "match Dot {\n  C^ -> 1\n}";
+      "match json.parse(\"1\") {\n  Ok(^) -> 1\n}";
+      (* A name that a pattern or parameter binds is new, so nothing completes it. *)
+      "let q^ = 1";
+      "fn f(q^";
+      "1^";
+      "// a comment.\n^";
+    ];
+  complete ~before:"module M\n\n" ~most:20 "f^";
+  [%expect
+    {|
+    --- xs.map { ^ }
+    it  Point
+    p  Point
+    pen  Ref[Pen]
+    ...
+    --- fn f(_ later: Int) {\n  ^\n  let last = 1\n}
+    later  Int
+    Circle  Circle(radius: Float)
+    Dot  Dot
+    ...
+    --- let q: ^
+    Pen  actor Pen
+    Point  type Point = { x: Int, y: Int }
+    Shape  type Shape = | Circle(radius: Float) | Dot
+    ...
+    --- let q: po^
+    Pen  actor Pen
+    Point  type Point = { x: Int, y: Int }
+    Shape  type Shape = | Circle(radius: Float) | Dot
+    ...
+    --- add(1, ^)
+    to:
+    p  Point
+    pen  Ref[Pen]
+    ...
+    --- Point { x: 1, ^ }
+    y  Int
+    --- { ..p, ^}
+    x  Int
+    y  Int
+    --- match Dot {\n  ^\n}
+    Circle  Circle(radius: Float)
+    Dot  Dot
+    --- match Dot {\n  C^ -> 1\n}
+    Circle  Circle(radius: Float)
+    Dot  Dot
+    --- match json.parse("1") {\n  Ok(^) -> 1\n}
+    json.Array  Array(List[Value])
+    json.Bool  Bool(Bool)
+    json.Float  Float(Float)
+    ...
+    --- let q^ = 1
+    --- fn f(q^
+    --- 1^
+    --- // a comment.\n^
+    p  Point
+    pen  Ref[Pen]
+    xs  List[Point]
+    ...
+    --- f^
+    actor
+    comptime
+    const
+    derive
+    extend
+    extern
+    fn
+    impl
+    import
+    on
+    opaque
+    protocol
+    pub
+    state
+    test
+    type
+    |}]
+
+let%expect_test "an import completes modules and their names" =
+  List.iter (complete ~before:"" ~most:3) [ "import ^"; "import std/^"; "import std/json.{^}" ];
+  [%expect
+    {|
+    --- import ^
+    std/
+    --- import std/^
+    fs
+    http
+    json
+    ...
+    --- import std/json.{^}
+    Array  Array(List[Value])
+    Bool  Bool(Bool)
+    Error  pub type Error
+    ...
+    |}]
+
+let%expect_test "a call shows what it takes, and which parameter is being written" =
+  let hint code =
+    Printf.printf "--- %s\n" code;
+    match ask_at "textDocument/signatureHelp" (declarations ^ code) with
+    | `Null -> print_endline "nothing"
+    | help -> (
+        match
+          (field "signatures" help, field "activeSignature" help, field "activeParameter" help)
+        with
+        | `List signatures, `Int active, `Int param -> (
+            let signature = List.nth signatures active in
+            let label = text (field "label" signature) in
+            Printf.printf "%d: %s\n" (List.length signatures) label;
+            match field "parameters" signature with
+            | `List params when param < List.length params -> (
+                match field "label" (List.nth params param) with
+                | `List [ `Int start; `Int stop ] ->
+                    Printf.printf "   %s\n" (String.sub label start (stop - start))
+                | json -> print_endline (text json))
+            | _ -> print_endline "   no parameter")
+        | _ -> print_endline (text help))
+  in
+  List.iter hint
+    [
+      "add(^)";
+      "add(1, ^)";
+      "add(1^, to: 2)";
+      "add(^";
+      "p.shift(1, ^)";
+      "1 |> add(^)";
+      "pen.draw(Dot, ^)";
+      "spawn Pen(^)";
+      "Circle(^)";
+      "json.parse(^)";
+      "add(add(1, ^), 2)";
+      "add({ ^ })";
+      "add(1)^";
+      "p.^shift(1, by: 2)";
+    ];
+  [%expect
+    {|
+    --- add(^)
+    2: fn add(_ a: Int, to b: Int) -> Int
+       _ a: Int
+    --- add(1, ^)
+    2: fn add(_ a: Int, to b: Int) -> Int
+       to b: Int
+    --- add(1^, to: 2)
+    2: fn add(_ a: Int, to b: Int) -> Int
+       _ a: Int
+    --- add(^
+    2: fn add(_ a: Int, to b: Int) -> Int
+       _ a: Int
+    --- p.shift(1, ^)
+    1: fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
+       by dy: Int
+    --- 1 |> add(^)
+    2: fn add(_ a: Int, to b: Int) -> Int
+       to b: Int
+    --- pen.draw(Dot, ^)
+    1: on draw(_ s: Shape, times n: Int) -> Int
+       times n: Int
+    --- spawn Pen(^)
+    1: actor Pen
+       no parameter
+    --- Circle(^)
+    1: Circle(radius: Float)
+       radius: Float
+    --- json.parse(^)
+    1: pub fn parse(_ text: String) -> Result[Value, Error]
+       _ text: String
+    --- add(add(1, ^), 2)
+    2: fn add(_ a: Int, to b: Int) -> Int
+       to b: Int
+    --- add({ ^ })
+    nothing
+    --- add(1)^
+    nothing
+    --- p.^shift(1, by: 2)
+    nothing
+    |}]
+
+(* Typing any example through, one name at a time, offers each name in it. A name written in a
+   sigil's text is none. *)
+let%expect_test "completion offers the name that is there, at names all over the corpus" =
+  let dir = Filename.concat (Sys.getcwd ()) "../../examples" in
+  let asked = ref 0 in
+  Sys.readdir dir
+  |> Array.iter (fun file ->
+      if Filename.extension file = ".mori" && file <> "config-loader.mori" then begin
+        let path_ = Filename.concat dir file in
+        let source = In_channel.with_open_bin path_ In_channel.input_all in
+        let src = Mori_diag.Source.make ~id:0 ~path:path_ source in
+        let read p =
+          try Some (In_channel.with_open_bin p In_channel.input_all) with Sys_error _ -> None
+        in
+        let check =
+          Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh
+            ~load:Mori_interp.Eval.load ~comptime:false ~partial:raise ~read ~root:dir ~first_file:0
+            ~path:path_
+        in
+        let c = check source in
+        let uses =
+          Hashtbl.fold
+            (fun (f, _) ((span : Mori_diag.Span.t), (binding : Mori_resolve.Program.binding)) acc ->
+              let defines (d : Mori_resolve.Def.t) = d.site = Some span in
+              let ds = match binding with One d -> [ d ] | Overloads ds -> ds in
+              if f <> 0 || List.exists defines ds then acc
+              else
+                let name = String.sub source span.start (Mori_diag.Span.length span) in
+                if name = "self" || String.contains name '/' then acc else (span.start, name) :: acc)
+            c.resolved.program.uses []
+          |> List.sort compare
+        in
+        List.iteri
+          (fun i (offset, name) ->
+            if i mod 25 = 0 then begin
+              incr asked;
+              let { Mori_query.Complete.items; _ } =
+                Mori_query.Complete.at ~check ~entries:(fun _ -> []) src ~offset
+              in
+              if not (List.exists (fun (i : Mori_query.Complete.item) -> i.text = name) items) then
+                Printf.printf "%s: `%s` is not offered at %d\n" file name offset
+            end)
+          uses
+      end);
+  Printf.printf "asked enough: %b\n" (!asked > 80);
+  [%expect {| asked enough: true |}]
+
+(* The checker must take whatever half-typed code the resolver gives it (D0145). *)
+let%expect_test "code cut off or broken anywhere is still typed" =
+  let dir = "../../examples" in
+  let runs = ref 0 in
+  Sys.readdir dir
+  |> Array.iter (fun file ->
+      if Filename.extension file = ".mori" then begin
+        let source = In_channel.with_open_bin (Filename.concat dir file) In_channel.input_all in
+        let check text =
+          incr runs;
+          ignore
+            (Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh
+               ~load:Mori_interp.Eval.load ~comptime:false ~partial:raise
+               ~read:(fun _ -> None)
+               ~root:dir ~first_file:0 ~path:file text)
+        in
+        let rec at offset =
+          if offset < String.length source then begin
+            let before = String.sub source 0 offset in
+            check before;
+            check (before ^ String.sub source (offset + 1) (String.length source - offset - 1));
+            at (offset + 397)
+          end
+        in
+        at 5
+      end);
+  (* What fuzzing found: each once stopped the checker. *)
+  List.iter
+    (fun text ->
+      ignore
+        (Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh
+           ~load:Mori_interp.Eval.load ~comptime:false ~partial:raise
+           ~read:(fun _ -> None)
+           ~root:"." ~first_file:0 ~path:"a.mori" text))
+    [ "module A\n\npub fn main"; "let a = 1 + \"" ];
+  Printf.printf "checked enough: %b\n" (!runs > 300);
+  [%expect {| checked enough: true |}]
+
+(** {1 The gate's session} *)
+
+let%expect_test "a program is written: broken, completed, fixed" =
+  let server = start () in
+  let path_ = "/p/main.mori" in
+  let first =
+    "type Book = { title: String, year: Int }\nlet xs = [Book { title: \"Mori\", year: 1970 }]\n"
+  in
+  open_ server path_ (first ^ "let years = xs.map { it. }\n");
+  settle server;
+  let offered = ask server "textDocument/completion" (position path_ 2 24) in
+  (match field "items" offered with
+  | `List items ->
+      List.iter (fun i -> Printf.printf "%s " (text (field "label" i))) items;
+      print_newline ()
+  | json -> print_endline (text json));
+  change server path_ (first ^ "let years = xs.map { it.yer }\n");
+  settle server;
+  change server path_ (first ^ "let years = xs.map { it.year }\n");
+  settle server;
+  [%expect
+    {|
+    file:///p/main.mori
+      2:25 E0017 expected a field or method name, found `}`
+    title year
+    file:///p/main.mori
+      2:24 E0050 `Book` has no field `yer` | did you mean `year`? | note: its fields are `title`, `year`
+    file:///p/main.mori
+      nothing
+    |}]
+
 (** {1 Positions} *)
 
 let%expect_test "characters are UTF-16 units, or bytes when the editor offers them" =
@@ -596,7 +1020,7 @@ let%expect_test "messages that make no sense are refused, and the server goes on
     {|
     {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Line 1, bytes 0-1:\nUnexpected end of input"}}
     {"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"the server is not initialized"}}
-    {"jsonrpc":"2.0","id":"a","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"test"}}}
+    {"jsonrpc":"2.0","id":"a","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":[".","/"]},"signatureHelpProvider":{"triggerCharacters":["(",","]},"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"test"}}}
     {"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"mori lsp has no `textDocument/dance`"}}
     {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"file:///x is not open"}}
     {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"textDocument.uri should be a string"}}

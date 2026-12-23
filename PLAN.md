@@ -667,6 +667,11 @@ With its supplied input, [job-queue](examples/job-queue.mori) matches its `.out`
 
 Zed waits for the tree-sitter grammar.
 
+**Step 1 done 2026-12-23.** D0144 records it. **Step 2 done 2026-12-23**, with these notes (D0145):
+- The editor shows the errors that `mori check` gives and no others, so where names do not resolve, type errors stay hidden, as in the command. The half-typed mode gives types to hover, completion and hints alone.
+- A unit test asks for completion at names all over the corpus, and each time the name that is there must be offered.
+- Completion does not add imports, and offers nothing inside a sigil or for the name of a new binding.
+
 #### Language server gate
 
 A scripted editing session passes in CI: type a broken program, complete a field after `xs.`, apply a fix, and rename across two files. For every example, the server's errors match `mori check --json`. Each answer takes under 50 ms.

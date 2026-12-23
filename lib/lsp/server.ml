@@ -185,6 +185,21 @@ let definition t params =
       in
       `List (List.filter_map location (Query.meanings_at c ~offset)))
 
+(* What fits at the cursor. The text is checked again with a stand-in for the name there
+   (D0145), so this needs no check of the document itself. *)
+let completion t params : json =
+  let d = document t params in
+  let src = D.source d in
+  let offset = Position.to_offset t.encoding src (position [ "position" ] params) in
+  Complete.at ~check:(D.check_text t.documents d) ~entries:(D.entries d) src ~offset
+  |> Show.completion t.encoding src
+
+let signature_help t params =
+  at_position t params (fun _ c offset ->
+      match Signatures.at c ~offset with
+      | Some signatures -> Show.signatures signatures
+      | None -> `Null)
+
 let symbols t params : json =
   let src = D.source (document t params) in
   `List (List.map (Show.symbol t.encoding src) (Outline.of_source src))
@@ -246,6 +261,10 @@ let initialize t params : json =
             ("textDocumentSync", `Assoc [ ("openClose", `Bool true); ("change", `Int 1) ]);
             ("hoverProvider", `Bool true);
             ("definitionProvider", `Bool true);
+            ( "completionProvider",
+              `Assoc [ ("triggerCharacters", `List [ `String "."; `String "/" ]) ] );
+            ( "signatureHelpProvider",
+              `Assoc [ ("triggerCharacters", `List [ `String "("; `String "," ]) ] );
             ("documentSymbolProvider", `Bool true);
             ("documentFormattingProvider", `Bool true);
             ("codeActionProvider", `Assoc [ ("codeActionKinds", `List [ `String "quickfix" ]) ]);
@@ -258,6 +277,8 @@ let request t name : (json -> json) option =
   match name with
   | "textDocument/hover" -> Some (hover t)
   | "textDocument/definition" -> Some (definition t)
+  | "textDocument/completion" -> Some (completion t)
+  | "textDocument/signatureHelp" -> Some (signature_help t)
   | "textDocument/documentSymbol" -> Some (symbols t)
   | "textDocument/formatting" -> Some (formatting t)
   | "textDocument/codeAction" -> Some (code_actions t)

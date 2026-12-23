@@ -70,15 +70,17 @@ let place (c : Pipeline.checked) meaning =
   in
   Option.bind site (place_of c.resolved)
 
-(* The declaration of [meaning]: for a protocol's method, the method's own. *)
-let declaration (c : Pipeline.checked) meaning =
+(** The declaration of [meaning]: for a protocol's method, the method's own. [declared] gives a
+    source's declarations. *)
+let declaration ?(declared = Declaration.all) (c : Pipeline.checked) meaning =
   Option.bind (place c meaning) (fun { src; span } ->
       match meaning with
       | Definition _ | Handler _ ->
-          Declaration.at src ~start:span.start |> Option.map (fun d -> (src, d))
+          List.find_opt (fun (d : Declaration.t) -> d.name.start = span.start) (declared src)
+          |> Option.map (fun d -> (src, d))
       | Protocol_method (_, name) ->
           (* The first of that name after the protocol's own is the protocol's. *)
-          Declaration.all src
+          declared src
           |> List.filter (fun (d : Declaration.t) ->
               d.name.start > span.start
               && String.sub src.text d.name.start (Span.length d.name) = name)
@@ -99,6 +101,9 @@ let definition c meaning =
     the span it is the type of. *)
 let type_at (c : Pipeline.checked) ~offset =
   Option.bind c.typed (fun typed -> Checker.type_at typed ~file:c.resolved.main.src.id ~offset)
+  (* The checker's error type says only that a diagnostic is near. *)
+  |> Option.to_seq
+  |> Seq.find (fun (_, t) -> not (Ty.is_error t))
   |> Option.map (fun (span, t) -> (span, Ty_print.to_string ~here:c.resolved.main.path t))
 
 (** {1 What to show} *)

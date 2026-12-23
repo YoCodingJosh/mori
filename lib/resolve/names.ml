@@ -39,6 +39,7 @@ let module_named (ctx : Ctx.t) (q : Ast.name) =
       Hints.not_a_module ctx d q.span;
       None
   | Some (_, []) | None ->
+      P.unbound ctx.prog q.span Value ctx.scope;
       Hints.unknown_qualifier ctx q.text q.span;
       None
 
@@ -59,6 +60,7 @@ let type_name (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
       match Scope.find_type ctx.scope q.name.text with
       | Some (_, d) -> found d
       | None ->
+          P.unbound ctx.prog q.name.span Type ctx.scope;
           Hints.unknown_type ctx q.name.text q.name.span;
           None)
   | None, Some qualifier -> (
@@ -67,7 +69,9 @@ let type_name (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
       | Some target -> (
           match List.filter is_type (Imports.member ctx.prog ~from:ctx.m target q.name) with
           | d :: _ -> found d
-          | [] -> None))
+          | [] ->
+              P.unbound ctx.prog q.name.span Type ctx.scope;
+              None))
 
 (** The constructor that [q] names as a value or pattern. *)
 let constructor (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
@@ -83,6 +87,7 @@ let constructor (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
       | Some (_, { kind = Const; _ } :: _) -> None
       | Some (_, d :: _) -> found d
       | Some (_, []) | None ->
+          P.unbound ctx.prog q.name.span Constructor ctx.scope;
           Hints.unknown_constructor ctx q.name.text q.name.span;
           None)
   | Some qualifier -> (
@@ -161,5 +166,6 @@ let value_name (ctx : Ctx.t) name (span : Span.t) : P.binding option =
       P.use ctx.prog span (Overloads ds);
       Some (Overloads ds)
   | Some (_, []) | None ->
+      P.unbound ctx.prog span Value ctx.scope;
       Hints.unknown_name ctx name span;
       None

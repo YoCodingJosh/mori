@@ -60,13 +60,65 @@ let workspace_edit encoding ~locate (fix : Diagnostic.fix) : json option =
     let of_uri uri = List.filter_map (fun (u, e) -> if u = uri then Some e else None) edits in
     Some (`Assoc [ ("changes", `Assoc (List.map (fun u -> (u, `List (of_uri u))) uris)) ])
 
+let markdown text : json = `Assoc [ ("kind", `String "markdown"); ("value", `String text) ]
+
 let hover encoding src (s : Query.summary) : json =
   let code = Printf.sprintf "```mori\n%s\n```" s.code in
   let value = if s.docs = "" then code else code ^ "\n\n" ^ s.docs in
+  `Assoc [ ("contents", markdown value); ("range", Position.range encoding src s.span) ]
+
+(* The protocol's CompletionItemKind. *)
+let completion_kind : Complete.kind -> int = function
+  | Method -> 2
+  | Function -> 3
+  | Constructor -> 20
+  | Field | Label -> 5
+  | Variable -> 6
+  | Type -> 7
+  | Actor -> 7
+  | Protocol -> 8
+  | Module -> 9
+  | Keyword -> 14
+  | Folder -> 19
+  | Constant -> 21
+  | Record -> 22
+
+let completion encoding src (c : Complete.t) : json =
+  let range = Position.range encoding src c.replace in
+  let item (i : Complete.item) : json =
+    let some name value = if value = "" then [] else [ (name, value) ] in
+    `Assoc
+      ([
+         ("label", `String (String.trim i.text));
+         ("kind", `Int (completion_kind i.kind));
+         ("sortText", `String (Printf.sprintf "%d%s" i.rank i.text));
+         ("textEdit", `Assoc [ ("range", range); ("newText", `String i.text) ]);
+       ]
+      @ List.map (fun (name, text) -> (name, `String text)) (some "detail" i.detail)
+      @ List.map (fun (name, text) -> (name, markdown text)) (some "documentation" i.docs))
+  in
+  `Assoc [ ("isIncomplete", `Bool false); ("items", `List (List.map item c.items)) ]
+
+(* A parameter is named by where it is in the signature's text, always in UTF-16 units. *)
+let signatures (s : Signatures.t) : json =
+  let signature (s : Signatures.signature) : json =
+    let { Declaration.text; docs; params; _ } = s.declaration in
+    let at bytes = `Int (Position.units Utf16 text (min bytes (String.length text))) in
+    let param (start, stop) : json = `Assoc [ ("label", `List [ at start; at stop ]) ] in
+    (* Past the last parameter means that none is being written. *)
+    let active = Option.value s.param ~default:(List.length params) in
+    `Assoc
+      ([ ("label", `String text); ("parameters", `List (List.map param params)) ]
+      @ [ ("activeParameter", `Int active) ]
+      @ if docs = "" then [] else [ ("documentation", markdown docs) ])
+  in
+  let active = List.nth s.signatures s.active in
   `Assoc
     [
-      ("contents", `Assoc [ ("kind", `String "markdown"); ("value", `String value) ]);
-      ("range", Position.range encoding src s.span);
+      ("signatures", `List (List.map signature s.signatures));
+      ("activeSignature", `Int s.active);
+      ( "activeParameter",
+        `Int (Option.value active.param ~default:(List.length active.declaration.params)) );
     ]
 
 (* The protocol's SymbolKind. *)

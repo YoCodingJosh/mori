@@ -11,7 +11,8 @@ module Checker = Mori_types.Checker
 
 type checked = {
   resolved : Resolver.result;
-  typed : Checker.result option;  (** [None] when resolution found errors *)
+  typed : Checker.result option;
+      (** [None] when resolution found errors, unless the check was [partial] *)
   constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;
       (** what the comptime phase computed; empty when an earlier stage found errors *)
   diagnostics : Diagnostic.t list;  (** every stage's, in file order *)
@@ -23,9 +24,13 @@ let has_errors = List.exists Diagnostic.is_error
     ids start at [first_file]. With [examples], its doc examples are tests (D0040). With [plugin],
     it is code `Mori.eval` checks, whose last statement must have the host's type [returns], written
     as module [here] writes it. Its comptime phase runs with [load], in [rt]'s run if given
-    (Comptime). Without [comptime], code that runs while compiling does not. *)
-let check ~load ?rt ?(comptime = true) ?(examples = false) ?plugin ?returns ?prelude ~read ~root
-    ~first_file ~path text =
+    (Comptime). Without [comptime], code that runs while compiling does not.
+
+    With [partial], a program whose names do not all resolve is typed too, as far as it can be, for
+    an editor to ask about (D0145). The diagnostics are the same, since what the types say of such a
+    program may only follow from the names. [partial] is given a bug that stops the typing. *)
+let check ~load ?rt ?(comptime = true) ?partial ?(examples = false) ?plugin ?returns ?prelude ~read
+    ~root ~first_file ~path text =
   (* Plugins have their own std/script. A later file in a combined report
      also needs its own range of source ids for every embedded span. *)
   let prelude =
@@ -37,12 +42,21 @@ let check ~load ?rt ?(comptime = true) ?(examples = false) ?plugin ?returns ?pre
       ~read ~root ~first_file ~path text
   in
   let typed =
-    if has_errors resolved.diagnostics then None
-    else Some (Checker.check ?returns ?prelude resolved)
+    let check () = Checker.check ?returns ?prelude resolved in
+    match partial with
+    | _ when not (has_errors resolved.diagnostics) -> Some (check ())
+    | None -> None
+    | Some on_bug -> (
+        match check () with
+        | typed -> Some { typed with diagnostics = [] }
+        | exception ((Ice.Ice _ | Invalid_argument _ | Not_found | Failure _ | Stack_overflow) as e)
+          ->
+            on_bug e;
+            None)
   in
   let comptime =
     match typed with
-    | Some t when comptime && not (has_errors t.diagnostics) ->
+    | Some t when comptime && not (has_errors resolved.diagnostics || has_errors t.diagnostics) ->
         Some (Comptime.run ~load ?rt t.env resolved.program resolved.main)
     | Some _ | None -> None
   in

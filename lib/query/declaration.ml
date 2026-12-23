@@ -12,6 +12,8 @@ type t = {
   name : Span.t;  (** the name declared *)
   text : string;  (** its declaration, without a function's body or an actor's members *)
   docs : string;  (** its doc comments' text, which is Markdown; [""] when it has none *)
+  params : (int * int) list;
+      (** where in [text] each parameter is, but [self]: what a call's arguments fill *)
 }
 
 let slice (src : Source.t) start stop = String.trim (String.sub src.text start (stop - start))
@@ -36,6 +38,17 @@ let before_brace (src : Source.t) (span : Span.t) =
 
 let whole src (span : Span.t) = slice src span.start span.stop
 
+(* Where each of [spans] is in the text of a declaration that starts at [start]. *)
+let within start spans = List.map (fun (s : Span.t) -> (s.start - start, s.stop - start)) spans
+
+let param_spans params =
+  List.filter_map
+    (fun (p : param) -> match p.param with Self_param _ -> None | Param _ -> Some p.span)
+    params
+
+let of_fn name text docs (span : Span.t) params =
+  { name; text; docs; params = within span.start (param_spans params) }
+
 (* Up to a body, if there is one. *)
 let before src (span : Span.t) (body : body option) =
   slice src span.start (match body with Some b -> b.span.start | None -> span.stop)
@@ -46,26 +59,34 @@ let in_type src (t : type_def) =
       (* From its name, since the first [|] is part of its span. *)
       let variant (v : variant) =
         let name = v.variant_name.span in
-        { name; text = slice src name.start v.span.stop; docs = "" }
+        {
+          name;
+          text = slice src name.start v.span.stop;
+          docs = "";
+          params = within name.start (List.map (fun (f : variant_field) -> f.span) v.fields);
+        }
       in
       List.map variant variants
   | Record fields ->
       let field (f : record_field) =
-        { name = f.field_name.span; text = whole src f.span; docs = "" }
+        { name = f.field_name.span; text = whole src f.span; docs = ""; params = [] }
       in
       List.map field fields
   | Alias _ | Built_in -> []
 
 let of_type src span docs (t : type_def) =
-  { name = t.type_name.span; text = whole src span; docs = docs_text docs } :: in_type src t
+  { name = t.type_name.span; text = whole src span; docs = docs_text docs; params = [] }
+  :: in_type src t
 
 let of_member src (m : member) =
   let docs = docs_text m.docs in
   match m.member with
-  | M_fn f -> [ { name = (fn_name f).span; text = before src m.span f.fn_body; docs } ]
-  | M_handler h -> [ { name = h.handler_name.span; text = before src m.span h.body; docs } ]
+  | M_fn f -> [ of_fn (fn_name f).span (before src m.span f.fn_body) docs m.span f.params ]
+  | M_handler h -> [ of_fn h.handler_name.span (before src m.span h.body) docs m.span h.params ]
   | M_state { state_name; annot; _ } ->
-      [ { name = state_name.span; text = slice src m.span.start annot.span.stop; docs } ]
+      [
+        { name = state_name.span; text = slice src m.span.start annot.span.stop; docs; params = [] };
+      ]
   | M_type t -> of_type src m.span m.docs t
   | M_error -> []
 
@@ -73,19 +94,20 @@ let of_item src (i : item) =
   let docs = docs_text i.docs in
   let members = List.concat_map (of_member src) in
   match i.item with
-  | I_fn f -> [ { name = (fn_name f).span; text = before src i.span f.fn_body; docs } ]
+  | I_fn f -> [ of_fn (fn_name f).span (before src i.span f.fn_body) docs i.span f.params ]
   | I_type t -> of_type src i.span i.docs t
   | I_protocol { protocol_name; members = ms; _ } ->
-      { name = protocol_name.span; text = before_brace src i.span; docs } :: members ms
-  | I_actor { actor_name; members = ms; _ } ->
-      { name = actor_name.span; text = before_brace src i.span; docs } :: members ms
+      { name = protocol_name.span; text = before_brace src i.span; docs; params = [] } :: members ms
+  | I_actor { actor_name; header; members = ms; _ } ->
+      of_fn actor_name.span (before_brace src i.span) docs i.span (Option.value header ~default:[])
+      :: members ms
   | I_const { const_name; annot; value; _ } ->
       let stop =
         match (annot, value) with
         | Some t, (Some _ | None) -> t.span.stop
         | None, Some _ | None, None -> i.span.stop
       in
-      [ { name = const_name.span; text = slice src i.span.start stop; docs } ]
+      [ { name = const_name.span; text = slice src i.span.start stop; docs; params = [] } ]
   | I_impl { members = ms; _ } | I_derive { members = ms; _ } | I_extend { members = ms; _ } ->
       members ms
   | I_extern { functions; _ } -> members functions
@@ -96,5 +118,13 @@ let all (src : Source.t) =
   let file = (Parser.parse src).file in
   List.concat_map (function Top_item i -> of_item src i | Top_stmt _ -> []) file.top
 
-(** The declaration of the name that starts at [start] in [src]. *)
-let at src ~start = List.find_opt (fun d -> d.name.Span.start = start) (all src)
+(** [all], but parsing each source once, for a question about many names. *)
+let remembering () =
+  let known = Hashtbl.create 4 in
+  fun (src : Source.t) ->
+    match Hashtbl.find_opt known src.id with
+    | Some declarations -> declarations
+    | None ->
+        let declarations = all src in
+        Hashtbl.replace known src.id declarations;
+        declarations

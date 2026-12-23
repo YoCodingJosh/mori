@@ -1,7 +1,7 @@
 {
   "name": "mori",
   "displayName": "Mori",
-  "description": "Mori in VS Code: errors as you type, fixes, formatting, definitions and types.",
+  "description": "Mori in VS Code: completion, errors as you type, fixes, formatting, definitions and types.",
   "version": "0.1.0",
   "publisher": "yocodingjosh",
   "private": true,

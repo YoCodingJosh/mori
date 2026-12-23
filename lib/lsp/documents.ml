@@ -96,21 +96,36 @@ let within seconds f =
 let read_file path =
   try Some (In_channel.with_open_bin path In_channel.input_all) with Sys_error _ -> None
 
+(* A bug that only half-typed code meets costs its types, not its diagnostics. *)
+let on_bug t path e =
+  t.log (Printf.sprintf "%s: its types are not known: %s" path (Printexc.to_string e))
+
+(* An open document's text, or else the file's. *)
+let read_open t path =
+  match find t (Uri.of_path path) with Some d -> Some d.text | None -> read_file path
+
+(* A document in no file has no directory for its imports. *)
+let place t d =
+  match d.path with
+  | Some path -> (path, Filename.dirname path, read_open t)
+  | None -> ("untitled.mori", ".", fun _ -> None)
+
+(** Checks [text] as if it were [d]'s, to answer a question about it. No code runs. *)
+let check_text t d text =
+  let path, root, read = place t d in
+  Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
+    ~comptime:false ~partial:(on_bug t path) ~read ~root ~first_file:0 ~path text
+
 let run_check t d =
+  let path, root, read = place t d in
   let reads = ref [] in
   let read path =
     reads := path :: !reads;
-    match find t (Uri.of_path path) with Some d -> Some d.text | None -> read_file path
-  in
-  let path, root, read =
-    match d.path with
-    | Some path -> (path, Filename.dirname path, read)
-    (* A document in no file has no directory for its imports. *)
-    | None -> ("untitled.mori", ".", fun _ -> None)
+    read path
   in
   let check ~comptime () =
     Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load ~comptime
-      ~read ~root ~first_file:0 ~path d.text
+      ~partial:(on_bug t path) ~read ~root ~first_file:0 ~path d.text
   in
   let program =
     match within comptime_seconds (check ~comptime:true) with
@@ -141,6 +156,18 @@ let stale t =
       Option.is_none d.checked
       && match d.path with Some path -> not (t.is_std path) | None -> true)
     (all t)
+
+(** What the directory [dir], from the document's own, holds: each name, and whether it is a
+    directory. *)
+let entries d dir =
+  match d.path with
+  | None -> []
+  | Some path -> (
+      let dir = Filename.concat (Filename.dirname path) dir in
+      try
+        Sys.readdir dir |> Array.to_list
+        |> List.map (fun name -> (name, Sys.is_directory (Filename.concat dir name)))
+      with Sys_error _ -> [])
 
 (** The document's text, for what needs no check. *)
 let source d = Source.make ~id:0 ~path:(Option.value d.path ~default:"untitled.mori") d.text

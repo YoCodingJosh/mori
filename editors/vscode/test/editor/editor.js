@@ -61,7 +61,18 @@ exports.run = async function () {
     const outline = await run("vscode.executeDocumentSymbolProvider", file);
     assert.ok(outline.some((s) => s.name === "bump"));
 
-    await editor.edit((edit) => edit.insert(new vscode.Position(document.lineCount, 0), "let   z=1\n"));
+    // Half-typed code, as completion always sees it.
+    const end = () => document.lineAt(document.lineCount - 1).range.end;
+    await editor.edit((edit) => edit.insert(end(), 'let n = "x".'));
+    const list = await run("vscode.executeCompletionItemProvider", file, end());
+    const names = list.items.map((i) => i.label.label ?? i.label);
+    assert.ok(names.includes("length"), names.join());
+    await editor.edit((edit) => edit.insert(end(), "length()\nlet m = bump("));
+    const help = await run("vscode.executeSignatureHelpProvider", file, end(), "(");
+    assert.equal(help.signatures[0].label, "fn bump(_ n: Int) -> Int");
+    await editor.edit((edit) => edit.insert(end(), "2)\n"));
+
+    await editor.edit((edit) => edit.insert(end(), "let   z=1\n"));
     await run("editor.action.formatDocument");
     assert.match(document.getText(), /\nlet z = 1\n/);
     await document.save();

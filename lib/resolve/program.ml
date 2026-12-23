@@ -9,6 +9,9 @@ open Mori_syntax
     without a call that picks one by its labels. *)
 type binding = One of Def.t | Overloads of Def.t list
 
+(** What a place in a program wants a name for. *)
+type wanted = Value | Constructor | Type
+
 type module_ = {
   path : string;  (** [std/json], [lib/inflect], or the checked file's name without [.mori] *)
   src : Source.t;
@@ -42,6 +45,9 @@ type t = {
       (** each type's functions, [fn T.name], keyed by the type's id *)
   uses : (int * int, Span.t * binding) Hashtbl.t;
       (** by file and the name's start offset; definitions bind their own names too *)
+  unbound : (int * int, wanted * Scope.t) Hashtbl.t;
+      (** what each name that means nothing could have meant: the names in scope there, by its file
+          and start. An editor completes a name by putting such a one at the cursor (D0145) *)
   type_apps : (int * int, unit) Hashtbl.t;  (** [e[...]] nodes that apply types (D0005) *)
   extended : (int, string) Hashtbl.t;
       (** the type each extension method extends, as written without spaces, by the method's id: one
@@ -84,6 +90,7 @@ let create ?plugin ~root ~first_file () =
     order = [];
     namespaces = Hashtbl.create 64;
     uses = Hashtbl.create 1024;
+    unbound = Hashtbl.create 8;
     type_apps = Hashtbl.create 16;
     extended = Hashtbl.create 32;
     type_params = Hashtbl.create 32;
@@ -114,6 +121,10 @@ let def prog (m : module_) ?site ?(pub = false) name kind : Def.t =
     earlier one, as when a call picks one of the overloads a name first bound to. *)
 let use prog (span : Span.t) binding =
   Hashtbl.replace prog.uses (span.file, span.start) (span, binding)
+
+(** Records that the name at [span] means nothing in [scope]. *)
+let unbound prog (span : Span.t) wanted scope =
+  Hashtbl.replace prog.unbound (span.file, span.start) (wanted, Scope.snapshot scope)
 
 (** Records a definition's own name, so a query at a definition finds it. *)
 let defined prog (d : Def.t) = match d.site with Some span -> use prog span (One d) | None -> ()

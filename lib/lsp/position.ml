@@ -15,17 +15,22 @@ let step encoding text offset =
   | Utf8 -> (bytes, bytes)
   | Utf16 -> (Uchar.utf_16_byte_length (Uchar.utf_decode_uchar c) / 2, bytes)
 
+(** How many units the first [bytes] of [text] take. *)
+let units encoding text bytes =
+  let rec count total at =
+    if at >= bytes then total
+    else
+      let wide, step_ = step encoding text at in
+      count (total + wide) (at + step_)
+  in
+  count 0 0
+
 let line_start (src : Source.t) line = (Lazy.force src.line_starts).(line)
 
 let of_offset encoding (src : Source.t) offset =
   let line = (Source.position src offset).line - 1 in
-  let rec count units at =
-    if at >= offset then units
-    else
-      let wide, bytes = step encoding src.text at in
-      count (units + wide) (at + bytes)
-  in
-  (line, count 0 (line_start src line))
+  let start = line_start src line in
+  (line, units encoding (String.sub src.text start (offset - start)) (offset - start))
 
 (** The offset of a position. One past the end of a line or of the file means its end, as the
     protocol asks. *)

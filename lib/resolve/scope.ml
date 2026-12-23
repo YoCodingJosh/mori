@@ -69,6 +69,15 @@ let locals (scope : t) =
       | Items | Prelude -> [])
     scope
 
+(** [scope] as it is now: what statements after this point bind will not show in it. *)
+let snapshot (scope : t) =
+  List.map
+    (fun f ->
+      match f.kind with
+      | Local -> { f with values = Hashtbl.copy f.values; types = Hashtbl.copy f.types }
+      | Items | Script | Prelude -> f)
+    scope
+
 (** Every name visible in either namespace, for suggestions. *)
 let value_names (scope : t) =
   List.concat_map (fun f -> Hashtbl.fold (fun name _ acc -> name :: acc) f.values []) scope

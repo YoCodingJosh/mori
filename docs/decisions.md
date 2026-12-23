@@ -3629,3 +3629,30 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A program whose names do not all resolve has no types, so hover there shows declarations
     alone. Step 2 of the plan changes that.
   - Very large programs will need more kept between checks. None exists yet to measure.
+
+## D0145 · Completion checks the text with a stand-in for the name at the cursor
+
+- **Status:** accepted; step 2 of the plan that Josh approved
+- **Context:** `xs.` is a syntax error, and a half-typed name resolves to nothing, so the checker
+  never saw the code an editor most often asks about. Checking a program takes a few milliseconds.
+- **Decision:**
+  - The checker can type a program whose names do not all resolve. What it cannot know has the
+    error type, which fits anything. Only an editor's questions use those types. The diagnostics
+    are the ones `mori check` gives, in the editor too, so the two never disagree.
+  - To complete a name, the server checks the text again with a stand-in, `stand_in` or `StandIn`,
+    in the name's place. The parser then sees a whole name. The resolver keeps the names in scope
+    around each name that means nothing, and the checker has the type before a dot. The case of the
+    stand-in tells an expression from a type or a constructor, so some places take two checks.
+  - No `comptime` code runs for these checks.
+  - Completion offers what would be accepted there: in a record literal, the fields not given yet;
+    in a pattern, the variants of the type matched, written through their module if they must be;
+    in a call, its labels. It never offers a name for a new binding.
+  - Argument hints come from the declarations themselves. Of several overloads, the first that the
+    arguments so far fit is shown.
+- **Consequences:**
+  - The checker must take any program the parser and resolver can recover from. Cutting, dropping,
+    renaming and doubling every token of the corpus, 141,860 programs, found three places that did
+    not. One was reachable from `mori check`: calling a protocol's function that has no `self` on a
+    value stopped the compiler, and is now E0083. A smaller version of the same runs as a unit test.
+  - A bug in the checker that only half-typed code meets is logged, and costs hover and completion
+    their types until the next edit. It never costs the diagnostics.

@@ -17,7 +17,7 @@ this has the command around it.
   $ . ./session.sh > session
   $ mori lsp --stdio < session > replies
   $ lines < replies | sed -e "s|$PWD|DIR|" -e 's/stdlib-[0-9a-f]*/stdlib-HASH/'
-  {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"0.1.0-dev"}}}
+  {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":[".","/"]},"signatureHelpProvider":{"triggerCharacters":["(",","]},"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"0.1.0-dev"}}}
   {"jsonrpc":"2.0","id":2,"result":[{"uri":"file://DIR/cache/stdlib-HASH/prelude.mori","range":{"start":{"line":36,"character":7},"end":{"line":36,"character":10}}}]}
   {"jsonrpc":"2.0","id":3,"result":null}
 
