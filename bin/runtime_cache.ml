@@ -9,6 +9,9 @@
 
 let prefix = "runtime-"
 
+(* The language server's copies of the standard library's source (Lsp_command) grow old too. *)
+let std_prefix = "stdlib-"
+
 (* How long an entry that no build uses is kept: old ones come from an earlier `mori`, an
    earlier compiler or flags tried once. *)
 let unused_days = 30.
@@ -69,7 +72,10 @@ let prune d =
   Array.iter
     (fun name ->
       let entry = Filename.concat d name in
-      if String.starts_with ~prefix name && (Unix.stat entry).st_mtime < oldest then remove entry)
+      let ours =
+        List.exists (fun prefix -> String.starts_with ~prefix name) [ prefix; std_prefix ]
+      in
+      if ours && (Unix.stat entry).st_mtime < oldest then remove entry)
     (Sys.readdir d)
 
 let copy ~from ~into =

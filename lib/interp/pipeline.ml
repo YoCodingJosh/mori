@@ -23,9 +23,9 @@ let has_errors = List.exists Diagnostic.is_error
     ids start at [first_file]. With [examples], its doc examples are tests (D0040). With [plugin],
     it is code `Mori.eval` checks, whose last statement must have the host's type [returns], written
     as module [here] writes it. Its comptime phase runs with [load], in [rt]'s run if given
-    (Comptime). *)
-let check ~load ?rt ?(examples = false) ?plugin ?returns ?prelude ~read ~root ~first_file ~path text
-    =
+    (Comptime). Without [comptime], code that runs while compiling does not. *)
+let check ~load ?rt ?(comptime = true) ?(examples = false) ?plugin ?returns ?prelude ~read ~root
+    ~first_file ~path text =
   (* Plugins have their own std/script. A later file in a combined report
      also needs its own range of source ids for every embedded span. *)
   let prelude =
@@ -42,7 +42,7 @@ let check ~load ?rt ?(examples = false) ?plugin ?returns ?prelude ~read ~root ~f
   in
   let comptime =
     match typed with
-    | Some t when not (has_errors t.diagnostics) ->
+    | Some t when comptime && not (has_errors t.diagnostics) ->
         Some (Comptime.run ~load ?rt t.env resolved.program resolved.main)
     | Some _ | None -> None
   in

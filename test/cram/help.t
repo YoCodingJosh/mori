@@ -31,6 +31,9 @@ The help lists every subcommand.
          fmt [--check] [OPTION]… [PATH]…
              Format files in Mori's canonical style.
   
+         lsp [--stdio] [OPTION]…
+             Run the language server, which an editor starts and talks to.
+  
          parse [--json] [--tokens] [OPTION]… [FILE]…
              Print a file's syntax tree, its tokens, or its diagnostics as
              JSON.

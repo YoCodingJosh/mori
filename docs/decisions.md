@@ -3598,3 +3598,34 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:**
   - Building the site needs npm packages. Building and testing Mori itself still does not.
   - Links made before the change still open.
+
+## D0144 · The language server is a command of `mori` that checks the whole program on each edit
+
+- **Status:** accepted; Josh approved the plan
+- **Context:** Phase 4 has a language server, and the design says that `mori query` should know
+  what one knows. The design does not say how it is built. Checking a corpus program with all
+  that it imports takes 5 to 7 ms, most of it with the standard library already checked.
+- **Decision:**
+  - The server is `mori lsp`, over standard input and output. An editor needs no second program,
+    and the two cannot be of different versions.
+  - Its answers come from `lib/query`, which `mori query` uses too. `lib/lsp` puts them in the
+    protocol's terms. A server is a value that takes a message and gives messages, so tests need
+    no process.
+  - The protocol is written by hand over `yojson`. The part that Mori uses is small, and the
+    package for it would bring a dozen others.
+  - An edit checks its whole file and imports again, and nothing is kept between checks. A
+    change to an imported file, in the editor or on the disk, checks what imports it. Edits
+    that come faster than checks are checked once, at the last.
+  - Checking runs `comptime` code, which may never end. The server stops it after half a second,
+    logs that it did, and checks the rest of the program without it. `mori check` has no limit,
+    so a slow constant may have errors that only it shows.
+  - The diagnostics are those of `mori check`, with labels and notes in the message.
+  - The checker records which field each read, literal or update names, as it does for methods,
+    so `mori query def` now finds fields too.
+  - Going to a definition in the standard library opens a read-only copy of its source, which
+    the server writes to Mori's cache directory. A copy unused for as long as a built runtime
+    is removed with it.
+- **Consequences:**
+  - A program whose names do not all resolve has no types, so hover there shows declarations
+    alone. Step 2 of the plan changes that.
+  - Very large programs will need more kept between checks. None exists yet to measure.

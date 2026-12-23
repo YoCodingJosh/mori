@@ -25,6 +25,8 @@
   mori_interp
   mori_native
   mori_bindgen
+  mori_driver
+  mori_lsp
   mori_playground
   re
   yojson

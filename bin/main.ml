@@ -121,6 +121,16 @@ let query_cmd name =
   in
   Cmd.group (Cmd.info name ~doc) [ def_cmd; type_cmd ]
 
+let lsp_cmd name =
+  let doc = "Run the language server, which an editor starts and talks to." in
+  let stdio =
+    Arg.(
+      value & flag
+      & info [ "stdio" ]
+          ~doc:"Talk over standard input and output. It always does; some editors pass this.")
+  in
+  Cmd.v (Cmd.info name ~doc) Term.(const (fun _ -> Lsp_command.run ()) $ stdio)
+
 let fmt_cmd name =
   let doc = "Format files in Mori's canonical style." in
   let check =
@@ -358,6 +368,7 @@ let main_cmd =
       ("check", check_cmd);
       ("fmt", fmt_cmd);
       ("query", query_cmd);
+      ("lsp", lsp_cmd);
       ("run", run_cmd);
       ("build", build_cmd);
       ("bindgen", bindgen_cmd);

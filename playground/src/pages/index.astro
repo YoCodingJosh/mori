@@ -80,8 +80,10 @@ dune exec mori -- run examples/hello.mori`;
     <section class="mt-section bg-haze px-edge py-[clamp(3rem,6vw,5rem)] *:my-[1.1rem]">
       <h2 class="text-heading">Build it from source</h2>
       <p>
-        Mori is early and experimental. The language still changes, and it has no package manager or
-        language server yet. The bootstrap compiler needs <a href="https://opam.ocaml.org/">opam</a>
+        Mori is early and experimental. The language still changes, and it has no package manager yet.
+        Its language server works with
+        <a href="https://github.com/YoCodingJosh/mori/blob/main/editors/vscode/README.md">VS Code and Neovim</a>.
+        The bootstrap compiler needs <a href="https://opam.ocaml.org/">opam</a>
         and a C compiler.
       </p>
       <pre class="code py-4" set:text={install} />

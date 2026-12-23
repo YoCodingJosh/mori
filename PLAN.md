@@ -57,6 +57,8 @@ Source runs through seven stages, and an eighth from Phase 3. Each stage is its 
 7. **Interpreter** (`lib/interp`) evaluates Core. Actor operations are OCaml 5 effects, which the M8 scheduler handles.
 8. **Native backend** (`lib/native`), from Phase 3, sits beside the interpreter and never imports it. It lowers Core to Nir, a first-order IR, adds reference counting and emits C, which links against the runtime in `runtime/` (D0093, D0094).
 
+`lib/query` answers questions about a checked program, and `lib/lsp` gives the answers to editors (D0144). Like `lib/driver`, both sit above the stages, and no stage imports them.
+
 `lib/diag` serves every stage: the diagnostic type, the error-code registry, and the human and JSON renderers.
 
 ### Repo layout
@@ -78,10 +80,13 @@ mori/
 │   ├── core/                 # Core IR and lowering
 │   ├── interp/               # values, evaluator, prelude, scheduler
 │   ├── driver/               # what the CLI and the playground share (D0142)
+│   ├── query/                # what `mori query` and editors ask of a program (D0144)
+│   ├── lsp/                  # the language server (D0144)
 │   └── native/               # Nir, reference counting, C emission (Phase 3)
 ├── stdlib/prelude.mori       # stdlib written in Mori where possible
 ├── runtime/                  # the C runtime that native binaries link (D0093)
 ├── native/                   # C, C++ or Rust stubs; empty until needed
+├── editors/vscode/           # the VS Code extension (D0144)
 ├── playground/               # Mori as WebAssembly (D0142), and mori-lang.org (D0143)
 ├── examples/                 # the corpus, each with expected output
 ├── docs/
@@ -652,6 +657,20 @@ With its supplied input, [job-queue](examples/job-queue.mori) matches its `.out`
 - A link carries the version it was made with, and the page says when that is not its own. It does not run the older version.
 - Not tested: Firefox and Safari.
 
+### Language server
+
+`mori lsp` lets an editor show what the compiler knows while a program is being written. It is a command of the same binary, so it always agrees with `mori check`. The queries behind it live in `lib/query`, which `mori query` shares and the playground's editor will use later (D0144).
+
+1. **Answers about a whole program.** Diagnostics as the reader types, their fixes, formatting, go to definition, hover with types and docs, and a file outline. `editors/vscode` is a small extension with the syntax colors, and its README has a Neovim setup.
+2. **Help with a half-typed one.** A mode of the checker that gives types to what it can and hides the errors that follow from another; `mori check` prints exactly what it does now. Then completion and argument hints.
+3. **Answers about every use.** Find references and rename, with `mori query callers` and `mori query impls`, which the design already promises.
+
+Zed waits for the tree-sitter grammar.
+
+#### Language server gate
+
+A scripted editing session passes in CI: type a broken program, complete a field after `xs.`, apply a fix, and rename across two files. For every example, the server's errors match `mori check --json`. Each answer takes under 50 ms.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.
@@ -665,6 +684,7 @@ Golden tests carry most of the weight, because a compiler's behavior is its outp
 | Properties | QCheck | The lexer and parser never raise, and generated ASTs survive a format round trip | `test/unit/` |
 | Error docs | A unit test over the code registry | Every code has a page in `docs/errors/` and at least one negative test | `docs/errors/` |
 | Playground | `node --test` in Chrome | The WebAssembly's output matches the corpus, and the site's pages work | `playground/test/` |
+| VS Code extension | `node --test` | Every keyword has a color, and examples are colored as expected | `editors/vscode/test/` |
 | CI | GitHub Actions | Everything above, plus `dune fmt` and `mori fmt --check` | `.github/workflows/` |
 
 `dune promote` accepts new golden output. Review the diff before committing it, because a promoted diff is a behavior change.

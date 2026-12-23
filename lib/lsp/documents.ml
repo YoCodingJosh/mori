@@ -1,0 +1,146 @@
+(* The documents an editor has open, and what checking each found.
+
+   Checking a program takes a few milliseconds, so every edit checks the whole of it again, and
+   nothing is kept from one check to the next (D0144). *)
+
+open Mori_diag
+module Pipeline = Mori_interp.Pipeline
+
+type checked = {
+  program : Pipeline.checked;
+  reads : string list;  (** the paths its imports looked for, whether or not a file was there *)
+}
+
+type document = {
+  uri : string;
+  path : string option;  (** [None] for a document in no file *)
+  version : int option;
+  text : string;
+  mutable checked : checked option;  (** [None] when it changed since it was last checked *)
+}
+
+type t = {
+  open_ : (string, document) Hashtbl.t;  (** by URI *)
+  is_std : string -> bool;  (** whether a path is a copy of the standard library's source *)
+  log : string -> unit;
+}
+
+let create ~is_std ~log = { open_ = Hashtbl.create 8; is_std; log }
+let find t uri = Hashtbl.find_opt t.open_ uri
+
+(** The open documents, in a steady order. *)
+let all t =
+  Hashtbl.fold (fun _ d acc -> d :: acc) t.open_ []
+  |> List.sort (fun a b -> String.compare a.uri b.uri)
+
+(** {1 Changes} *)
+
+(** Marks what imports the file at [path], or looked for it, to be checked again. *)
+let touched t path =
+  Hashtbl.iter
+    (fun _ d ->
+      match d.checked with
+      | Some c when List.mem path c.reads -> d.checked <- None
+      | Some _ | None -> ())
+    t.open_
+
+let set t uri ~version text =
+  let path = Uri.to_path uri in
+  Hashtbl.replace t.open_ uri { uri; path; version; text; checked = None };
+  Option.iter (touched t) path
+
+let close t uri =
+  match find t uri with
+  | None -> ()
+  | Some d ->
+      Hashtbl.remove t.open_ uri;
+      (* What imports it reads the file again, which may differ from what was open. *)
+      Option.iter (touched t) d.path
+
+(** {1 Checking} *)
+
+exception Too_long
+
+(** How long a program's compile-time code may run. `mori check` lets it run on, but an editor
+    waiting for it could answer nothing. *)
+let comptime_seconds = 0.5
+
+(* Runs [f], or gives [None] when it takes longer than [seconds]. The interpreter allocates as it
+   runs, so the signal's handler gets its turn. *)
+let within seconds f =
+  let set_timer it_value = ignore (Unix.setitimer ITIMER_REAL { it_value; it_interval = 0. }) in
+  (* The signal may come just as [f] ends, when there is nothing left to stop. *)
+  let running = ref true in
+  let stop _ = if !running then raise Too_long in
+  let previous = Sys.signal Sys.sigalrm (Signal_handle stop) in
+  let restore () =
+    set_timer 0.;
+    Sys.set_signal Sys.sigalrm previous
+  in
+  match
+    set_timer seconds;
+    let v = f () in
+    running := false;
+    v
+  with
+  | v ->
+      restore ();
+      Some v
+  | exception Too_long ->
+      restore ();
+      None
+  | exception e ->
+      restore ();
+      raise e
+
+let read_file path =
+  try Some (In_channel.with_open_bin path In_channel.input_all) with Sys_error _ -> None
+
+let run_check t d =
+  let reads = ref [] in
+  let read path =
+    reads := path :: !reads;
+    match find t (Uri.of_path path) with Some d -> Some d.text | None -> read_file path
+  in
+  let path, root, read =
+    match d.path with
+    | Some path -> (path, Filename.dirname path, read)
+    (* A document in no file has no directory for its imports. *)
+    | None -> ("untitled.mori", ".", fun _ -> None)
+  in
+  let check ~comptime () =
+    Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load ~comptime
+      ~read ~root ~first_file:0 ~path d.text
+  in
+  let program =
+    match within comptime_seconds (check ~comptime:true) with
+    | Some program -> program
+    | None ->
+        t.log
+          (Printf.sprintf "%s: its compile-time code ran for more than %g s, so it was stopped" path
+             comptime_seconds);
+        check ~comptime:false ()
+  in
+  { program; reads = !reads }
+
+(** What checking [d]'s text finds, checking it now if it changed. [None] for a copy of the standard
+    library's source, which only the compiler can check: it has built-in functions. *)
+let checked t d =
+  match (d.path, d.checked) with
+  | Some path, _ when t.is_std path -> None
+  | _, Some c -> Some c.program
+  | _, None ->
+      let c = run_check t d in
+      d.checked <- Some c;
+      Some c.program
+
+(** The documents that changed since they were checked. *)
+let stale t =
+  List.filter
+    (fun d ->
+      Option.is_none d.checked
+      && match d.path with Some path -> not (t.is_std path) | None -> true)
+    (all t)
+
+(** The document's text, for what needs no check. *)
+let source d = Source.make ~id:0 ~path:(Option.value d.path ~default:"untitled.mori") d.text

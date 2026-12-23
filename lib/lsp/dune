@@ -1,0 +1,15 @@
+; The language server (D0144): the Language Server Protocol over Mori_query's answers. It
+; reads no arguments and touches no terminal, which bin/lsp_command.ml does.
+
+(library
+ (name mori_lsp)
+ (libraries
+  mori_diag
+  mori_syntax
+  mori_fmt
+  mori_resolve
+  mori_interp
+  mori_driver
+  mori_query
+  unix
+  yojson))

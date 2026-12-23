@@ -17,8 +17,9 @@ alone. After `let other = tally`, both names send messages to the same actor.
 Try it in the [playground](https://mori-lang.org/play), which runs Mori in your browser.
 
 Mori is early and experimental. The language still changes, and there is no package
-manager or language server yet. The [milestone plan](PLAN.md) tracks what is done and
-what comes next.
+manager yet. A language server, `mori lsp`, works with [VS Code and
+Neovim](editors/vscode/README.md). The [milestone plan](PLAN.md) tracks what is done and what
+comes next.
 
 ## Values and actors
 

@@ -541,6 +541,7 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori parse`, `mori check` | Parse or type-check files with optional JSON diagnostics |
 | `mori explain CODE` | Prints a diagnostic's explanation and suggested fixes |
 | `mori fmt` | Formats canonically, with `--check` for CI |
+| `mori lsp` | Run the language server, which an editor starts (D0144) |
 | `mori query def`, `mori query type` | Find a definition or type at `FILE:LINE:COL` |
 | `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, `--release` for a binary to ship, `--cpu=native` to build for this machine's processor (D0140), and `--explain-loops` to see which loops over Floats run several steps at once, and why others do not (D0141). |
 | `mori bindgen HEADER` | Writes an `extern "C"` block for the functions a C header declares |
