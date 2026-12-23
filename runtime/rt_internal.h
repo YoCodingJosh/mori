@@ -65,7 +65,6 @@ mv mori_map_clone(mv v);
 
 int mori_argc(void);
 char **mori_argv(void);
-void mori_random_seed(void);
 /* Makes the static one-character strings, before any process runs (rt_text.c). */
 void mori_text_start(void);
 

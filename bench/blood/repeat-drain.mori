@@ -1,0 +1,17 @@
+// Build a fresh map per pass. Weight each removal by its position.
+let Some(n) = env.args.get(0)?.to_int() else { panic("give a length") }
+let Some(reps) = env.args.get(1)?.to_int() else { panic("give a repeat count") }
+let Some(stride) = env.args.get(2)?.to_int() else { panic("give a key stride") }
+var sum = 0
+for _ in 0..<reps {
+  var m: Map[Int, Int] = %{}
+  for i in 0..<n {
+    let key = i * stride
+    m[key] = key + 1
+  }
+  for i in 0..<n {
+    let value = m.remove(i * stride) ?? 0
+    sum += (i + 1) * value
+  }
+}
+print("#{sum}")

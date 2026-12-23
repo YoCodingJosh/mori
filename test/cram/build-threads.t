@@ -265,6 +265,28 @@ that hit on the last test and those that use the full limit.
   $ tail -1 built.txt
   [140893, 140893]
 
+The first nonempty random draw may run on any worker. Check the alphabet
+and length of each result without relying on a particular draw order.
+
+  $ cat > draws.mori <<'MORI'
+  > import std/random.{Random, UrlSafe}
+  > actor Draw(rng: Random) {
+  >   on run() -> String { rng.string(length: 64, from: UrlSafe) }
+  > }
+  > print(env.random.string(length: 0, from: UrlSafe).length().show())
+  > let workers = (0..<32).map { _ -> spawn Draw(rng: env.random) }
+  > let jobs = workers.map { async it.run() }
+  > let results = Task.await_all(jobs)
+  > print("#{results.filter { it.length() == 64 && it =~ /^[A-Za-z0-9_-]+$/ }.length()}")
+  > MORI
+  $ mori build --check-leaks draws.mori
+  $ MORI_THREADS=1 ./draws
+  0
+  32
+  $ MORI_THREADS=8 ./draws
+  0
+  32
+
 Keep a loopback socket waiting while a ring passes messages.
 
   $ mori build --check-leaks ring.mori

@@ -127,6 +127,74 @@ so both copying across heaps and copying on first write have to skip the gaps.
   {"new": [1]} [1]
   $ diff run.txt built.txt
 
+Consecutive Int keys can start below zero and cross it. Copy a map with a
+missing first key and a hole to another heap. Its snapshot must still work
+as a key after updates and reinsertion in a different order.
+
+The endpoints of the tagged range are distinct, and an offset of 2^32 must
+never wrap to the first entry. A key past the upper endpoint needs a block.
+Drain a map, refill it at a different starting key, then compare compaction
+of a consecutive suffix with compaction of a sparse sequence.
+
+  $ cat > consecutive.mori <<'MORI'
+  > actor Reader {
+  >   on read(_ m: Map[Int, String]) -> String {
+  >     "#{m.keys()} #{m[0]} #{m.get(-1)}"
+  >   }
+  > }
+  > var m: Map[Int, String] = %{}
+  > for i in 0..<6 { m[i - 3] = "v#{i}" }
+  > m.remove(-3)
+  > m.remove(-1)
+  > let saved = m
+  > let reader = spawn Reader()
+  > print(reader.read(m))
+  > m[0] = "new"
+  > m[3] = "next"
+  > m[-1] = "back"
+  > m[-3] = "last"
+  > print("#{m.keys()} #{m[0]} #{saved[0]}")
+  > let backwards = %{2 => "v5", 1 => "v4", 0 => "v3", -2 => "v1"}
+  > let table = %{saved => 42}
+  > print("#{saved == backwards} #{table.get(backwards)}")
+  > let lo = -4611686018427387904
+  > let hi = 4611686018427387903
+  > let low = %{lo => 1, lo + 1 => 2}
+  > print("#{low[lo]} #{low.get(lo - 1)} #{low.get(lo + 4294967296)} #{low.get(hi)}")
+  > var ends = %{hi - 1 => 1, hi => 2}
+  > print("#{ends.get(lo)} #{ends.get(hi - 1 - 4294967296)} #{ends.get(hi + 1)}")
+  > ends[lo] = 3
+  > ends[hi + 1] = 4
+  > print("#{ends[hi]} #{ends[lo]} #{ends[hi + 1]} #{ends.length()}")
+  > var suffix = %{hi - 1 => 1, hi => 2}
+  > suffix.remove(hi)
+  > suffix.remove(hi - 1)
+  > for i in 0..<96 { suffix[i - 96] = i }
+  > for i in 0..<65 { suffix.remove(i - 96) }
+  > suffix[0] = 96
+  > print("#{suffix.length()} #{suffix.get(hi)} #{suffix[-31]} #{suffix[-1]} #{suffix[0]}")
+  > var sparse: Map[Int, Int] = %{}
+  > for i in 0..<96 { sparse[i] = i }
+  > for i in 0..<96 {
+  >   if i < 35 || i % 2 == 0 { sparse.remove(i) }
+  > }
+  > print("#{sparse.length()} #{sparse[35]} #{sparse.get(36)} #{sparse[37]} #{sparse[95]}")
+  > sparse[36] = 100
+  > print("#{sparse.keys().drop(29)} #{sparse[36]}")
+  > MORI
+  $ mori run consecutive.mori > run.txt
+  $ mori build --check-leaks consecutive.mori && ./consecutive > built.txt && cat built.txt
+  [-2, 0, 1, 2] v3 None
+  [-2, 0, 1, 2, 3, -1, -3] new v3
+  true Some(42)
+  1 None None None
+  None None None
+  2 3 4 4
+  32 None 65 95 96
+  31 35 None 37 95
+  [93, 95, 36] 100
+  $ diff run.txt built.txt
+
 `remove` with `??` evaluates the default only on a miss, even for a stored None.
 Keeping or discarding the Option must also leave the map updated.
 

@@ -618,7 +618,6 @@ void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)
   program_release = release_globals;
   make_nullary();
   mori_text_start();
-  mori_random_seed();
   mori_clock_start();
   catch_overflow();
   mori_procs_start();

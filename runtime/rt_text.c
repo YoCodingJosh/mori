@@ -545,9 +545,12 @@ mv mori_p_script_env(void) {
 
    SplitMix64, seeded from the system's entropy. Only `Random.string` draws from it. */
 
+/* Programs that never draw a character need no entropy at startup. The
+   first draw can come from any worker, before the atomic updates below. */
+static pthread_once_t random_once = PTHREAD_ONCE_INIT;
 static uint64_t random_state;
 
-void mori_random_seed(void) {
+static void seed_random(void) {
   int fd = open("/dev/urandom", O_RDONLY);
   if (fd < 0 || read(fd, &random_state, sizeof random_state) != sizeof random_state)
     random_state = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 32);
@@ -571,6 +574,7 @@ mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site) {
   if (n < 0) n = 0;
   if ((uint64_t)n > PTRDIFF_MAX - sizeof(mori_string) - 1) mori_crash(site, "out of memory");
   mv s = mori_string_alloc((size_t)n);
+  if (n > 0) pthread_once(&random_once, seed_random);
   for (int64_t i = 0; i < n; i++) MORI_STRING(s)->data[i] = url_safe[next_random() % 64];
   return s;
 }

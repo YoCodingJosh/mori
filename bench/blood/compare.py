@@ -69,6 +69,17 @@ def map_cases(check):
     yield "churn", f"{n} {width}", 1, str((n + width) * (n + width + 1) // 2)
 
 
+def drain_cases(check):
+    # Empty input measures startup. Fresh maps in one process amortize it.
+    for n in ((0, 257) if check else (0, 5000, 10000, 20000, 100_000)):
+        yield "drain", str(n), 1, str(n * (n + 1) // 2)
+    n, reps = (257, 3) if check else (10000, 100)
+    for stride in (1, 3):
+        # Weight by position so swapping two removed values changes the checksum.
+        expected = reps * sum((i + 1) * (i * stride + 1) for i in range(n))
+        yield "repeat-drain", f"{n} {reps} {stride}", 1, str(expected)
+
+
 def hex_cases(check, tmp, fixtures):
     if check:
         yield "bulk", "hex 17 3 2", 1, "204"
@@ -234,6 +245,7 @@ def main():
         ("fibonacci", "recursive Fibonacci at several sizes"),
         ("mandelbrot", "serial and parallel Mandelbrot at several grid sizes"),
         ("maps", "drain and churn"),
+        ("drain", "single and repeated ordered map drains"),
         ("events", "typed JSON in both field orders"),
         ("encode", "JSON string length and full output"),
         ("hex", "hex length and full output"),
@@ -285,6 +297,8 @@ def main():
                 suite.append(("events", order, 1, expected))
         if args.only in (None, "maps"):
             suite.extend(map_cases(args.check))
+        if args.only == "drain":
+            suite.extend(drain_cases(args.check))
         binaries = {name: build(blood, tmp, name) for name in dict.fromkeys(c[0] for c in suite)}
         sizes = {n: {k: p.stat().st_size for k, p in pair.items()} for n, pair in binaries.items()}
         if not args.check:

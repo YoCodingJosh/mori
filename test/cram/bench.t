@@ -95,6 +95,13 @@ nor an Option allocation in the loop.
   517653
   $ mori run drain.mori 257
   33153
+  $ mori run repeat-drain.mori 257 3 1
+  17073795
+  $ mori build --check-leaks repeat-drain.mori
+  $ ./repeat-drain 257 3 1
+  17073795
+  $ ./repeat-drain 257 3 3
+  51022467
   $ mori build --check-leaks drain.mori && ./drain 100000
   5000050000
   $ mori build --emit-c drain.mori > drain.c
