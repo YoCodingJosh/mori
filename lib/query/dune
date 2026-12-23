@@ -1,0 +1,6 @@
+; Questions about a program, asked by position (D0144): `mori query` and the language server
+; share the answers. It sits above the stages it asks, as lib/driver/ does.
+
+(library
+ (name mori_query)
+ (libraries mori_diag mori_syntax mori_resolve mori_types mori_interp))

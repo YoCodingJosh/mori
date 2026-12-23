@@ -21,7 +21,14 @@ let rec fields_of (ctx : Ctx.t) t : (Decl.t * field list) option =
       | None -> None)
   | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
 
-let find fields name = List.find_opt (fun ((d : Def.t), _) -> d.name = name) fields
+(* The field that [name] names, which is recorded for queries. *)
+let find (ctx : Ctx.t) (fields : field list) (name : name) =
+  let found = List.find_opt (fun ((d : Def.t), _) -> d.name = name.text) fields in
+  Option.iter
+    (fun (d, _) -> Hashtbl.replace ctx.env.fields (name.span.file, name.span.start) d)
+    found;
+  found
+
 let quote_names names = String.concat ", " (List.map (fun n -> "`" ^ n ^ "`") names)
 
 (** Reports that type [owner] has no field named [field], with the closest field as a fix. *)
@@ -43,7 +50,7 @@ let inits (ctx : Ctx.t) ~owner ~report_unknown (fields : field list) (inits : fi
   List.iter
     (fun (f : field_init) ->
       let expected =
-        match find fields f.field.text with
+        match find ctx fields f.field with
         | Some (_, t) -> t
         | None ->
             if report_unknown then unknown_field ctx ~owner fields f.field;
@@ -176,7 +183,7 @@ let literal (ctx : Ctx.t) (e : expr) ~type_name ~base ~(given : field_init list)
 let read (ctx : Ctx.t) t (field : name) =
   match fields_of ctx t with
   | Some (_, fields) -> (
-      match find fields field.text with
+      match find ctx fields field with
       | Some (_, ft) -> ft
       | None ->
           let granted = List.map (fun ((d : Def.t), _) -> d.name) fields in

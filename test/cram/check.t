@@ -90,8 +90,8 @@ file itself, in an imported module or in the standard library.
   mori query def: expected FILE:LINE:COL, got query.mori
   [1]
 
-A method or a message names what the receiver's type chose, which only the checker knows:
-the method's own definition, a protocol's method, an actor's handler, or the message a
+A method, a field or a message names what the receiver's type chose, which only the checker
+knows: the method's own definition, the field in its type, a protocol's method, an actor's handler, or the message a
 protocol declares. A position anywhere in the name finds it.
 
   $ cat > chosen.mori <<'MORI'
@@ -125,6 +125,8 @@ protocol declares. A position anywhere in the name finds it.
   stdlib/prelude.mori:486:14: method `Show.show`
   $ mori query def chosen.mori:22:47
   stdlib/prelude.mori:193:15: method `String.length()`
+  $ mori query def chosen.mori:3:8
+  chosen.mori:1:15: field `name`
   $ mori query def chosen.mori:23:15
   chosen.mori:14:6: handler `Host.join(_:as:)`
   $ mori query def chosen.mori:23:47

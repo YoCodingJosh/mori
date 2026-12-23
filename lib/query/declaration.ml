@@ -1,0 +1,100 @@
+(* The text that declares a name, and its doc comments, for showing where the name is used.
+
+   They come from parsing the source again rather than from the checked program, because the
+   command's copy of the standard library leaves out the syntax of its built-in functions
+   (Checker.restore). *)
+
+open Mori_diag
+open Mori_syntax
+open Ast
+
+type t = {
+  name : Span.t;  (** the name declared *)
+  text : string;  (** its declaration, without a function's body or an actor's members *)
+  docs : string;  (** its doc comments' text, which is Markdown; [""] when it has none *)
+}
+
+let slice (src : Source.t) start stop = String.trim (String.sub src.text start (stop - start))
+
+(* A doc comment's text starts with the space after [///]. *)
+let docs_text (docs : Token.comment list) =
+  let line (c : Token.comment) =
+    if String.starts_with ~prefix:" " c.text then String.sub c.text 1 (String.length c.text - 1)
+    else c.text
+  in
+  String.concat "\n" (List.map line docs)
+
+let fn_name (f : fn_def) =
+  match f.fn_name with Fn_plain name | Fn_in_type { name; _ } | Fn_sigil name -> name
+
+(* What an item with braces says before them. No brace can come sooner: only its name, its
+   parameters and their types do. *)
+let before_brace (src : Source.t) (span : Span.t) =
+  match String.index_from_opt src.text span.start '{' with
+  | Some brace when brace < span.stop -> slice src span.start brace
+  | Some _ | None -> slice src span.start span.stop
+
+let whole src (span : Span.t) = slice src span.start span.stop
+
+(* Up to a body, if there is one. *)
+let before src (span : Span.t) (body : body option) =
+  slice src span.start (match body with Some b -> b.span.start | None -> span.stop)
+
+let in_type src (t : type_def) =
+  match t.type_body with
+  | Variants variants ->
+      (* From its name, since the first [|] is part of its span. *)
+      let variant (v : variant) =
+        let name = v.variant_name.span in
+        { name; text = slice src name.start v.span.stop; docs = "" }
+      in
+      List.map variant variants
+  | Record fields ->
+      let field (f : record_field) =
+        { name = f.field_name.span; text = whole src f.span; docs = "" }
+      in
+      List.map field fields
+  | Alias _ | Built_in -> []
+
+let of_type src span docs (t : type_def) =
+  { name = t.type_name.span; text = whole src span; docs = docs_text docs } :: in_type src t
+
+let of_member src (m : member) =
+  let docs = docs_text m.docs in
+  match m.member with
+  | M_fn f -> [ { name = (fn_name f).span; text = before src m.span f.fn_body; docs } ]
+  | M_handler h -> [ { name = h.handler_name.span; text = before src m.span h.body; docs } ]
+  | M_state { state_name; annot; _ } ->
+      [ { name = state_name.span; text = slice src m.span.start annot.span.stop; docs } ]
+  | M_type t -> of_type src m.span m.docs t
+  | M_error -> []
+
+let of_item src (i : item) =
+  let docs = docs_text i.docs in
+  let members = List.concat_map (of_member src) in
+  match i.item with
+  | I_fn f -> [ { name = (fn_name f).span; text = before src i.span f.fn_body; docs } ]
+  | I_type t -> of_type src i.span i.docs t
+  | I_protocol { protocol_name; members = ms; _ } ->
+      { name = protocol_name.span; text = before_brace src i.span; docs } :: members ms
+  | I_actor { actor_name; members = ms; _ } ->
+      { name = actor_name.span; text = before_brace src i.span; docs } :: members ms
+  | I_const { const_name; annot; value; _ } ->
+      let stop =
+        match (annot, value) with
+        | Some t, (Some _ | None) -> t.span.stop
+        | None, Some _ | None, None -> i.span.stop
+      in
+      [ { name = const_name.span; text = slice src i.span.start stop; docs } ]
+  | I_impl { members = ms; _ } | I_derive { members = ms; _ } | I_extend { members = ms; _ } ->
+      members ms
+  | I_extern { functions; _ } -> members functions
+  | I_test _ | I_error -> []
+
+(** Every declaration in [src] but its local bindings, in no particular order. *)
+let all (src : Source.t) =
+  let file = (Parser.parse src).file in
+  List.concat_map (function Top_item i -> of_item src i | Top_stmt _ -> []) file.top
+
+(** The declaration of the name that starts at [start] in [src]. *)
+let at src ~start = List.find_opt (fun d -> d.name.Span.start = start) (all src)

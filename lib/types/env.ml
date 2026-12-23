@@ -72,6 +72,9 @@ type t = {
           (D0120) *)
   methods : (int * int, method_choice) Hashtbl.t;
       (** the method each call chose, by the file and offset of the method's name *)
+  fields : (int * int, Def.t) Hashtbl.t;
+      (** the record's field each read, literal or update names, by the file and offset of its name
+      *)
   sends : (int * int, Proto.handler) Hashtbl.t;
       (** the handler each message to a [Ref] chose, by the file and offset of its name (D0041) *)
   protos : (int, Proto.protocol) Hashtbl.t;  (** each protocol, by its id *)
@@ -123,6 +126,7 @@ let create prog =
     var_self = Hashtbl.create 64;
     var_params = Hashtbl.create 8;
     methods = Hashtbl.create 32;
+    fields = Hashtbl.create 32;
     sends = Hashtbl.create 32;
     protos = Hashtbl.create 32;
     handlers = Hashtbl.create 16;

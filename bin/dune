@@ -17,6 +17,7 @@
   mori_interp
   mori_native
   mori_driver
+  mori_query
   mori_ffi
   mori_bindgen))
 
