@@ -1040,24 +1040,31 @@ bool mori_sending(void) {
    microseconds of them, before one of them reads the clock and takes the lock to fire it. */
 #define WAITS_PER_CLOCK 64
 
-bool mori_waiting(void) {
+static bool can_skip_poll(bool at_slice_end) {
   if (!mori_sending() || mori_main_ended() || mori_poll_waiting()) return false;
   int64_t soonest = __atomic_load_n(&sched.soonest, __ATOMIC_RELAXED);
-  if (soonest == INT64_MAX || ++worker()->waits % WAITS_PER_CLOCK != 0) return true;
+  if (soonest == INT64_MAX || (!at_slice_end && ++worker()->waits % WAITS_PER_CLOCK != 0))
+    return true;
   return mori_run_clock() < soonest;
 }
+
+bool mori_waiting(void) { return can_skip_poll(false); }
 
 /* The running process has made its slice of calls and loop steps: it lets the others in its
    thread's queue run, if any are ready, those whose time has come included (Rt.yield_slice).
    It is a safe point, where a thread ending lives waits for it. A callback from C does not
    yield, since C's frames are on the process's stack (D0121). */
 void mori_yield(void) {
-  if (mori_c_in_callback()) {
-    mori_here()->reductions = MORI_SLICE;
+  mori_here_t *here = mori_here();
+  /* Independent workers often have nobody to yield to. Use the same atomic
+     hints as mori_waiting, but check the clock for timers on every slice.
+     A halt must still see us stop, and an ended callback must leave its life. */
+  if (mori_c_in_callback() ||
+      (!here->ended && !has_waiting(here->worker) && can_skip_poll(true))) {
+    here->reductions = MORI_SLICE;
     return;
   }
   mori_lock();
-  mori_here_t *here = mori_here();
   here->reductions = MORI_SLICE;
   wake_due();
   mori_worker *w = here->worker;

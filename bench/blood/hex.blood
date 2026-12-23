@@ -1,0 +1,17 @@
+namespace kernels
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let size = std.num.parse_u64(args[0]) ?? 0
+    let reps = std.num.parse_u64(args[1]) ?? 0
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
+    let expected = input.to_str()?
+    let bytes = std.text.from_hex(expected)?
+    if bytes.len() != size { return }
+    let matches = 0u64
+    for i in 0u64..reps {
+        if std.text.to_hex(bytes) == expected { matches += 1 }
+    }
+    std.sys.Stdio.write_out("$matches\n")?
+}

@@ -258,10 +258,7 @@ let check_loops (prog : P.t) (m : P.module_) =
           | I_type _ | I_error -> ()))
     m.file.top
 
-(** Expands every user-defined derive in [prog], adding each impl to its derive's module. *)
-let run (prog : P.t) =
-  List.iter (check_loops prog) prog.order;
-  let derives = derive_items prog in
+let expand (prog : P.t) derives =
   let deriving (protocol : Def.t) =
     List.find_opt
       (fun d ->
@@ -299,6 +296,12 @@ let run (prog : P.t) =
           | Top_item _ | Top_stmt _ -> ())
         m.file.top)
     prog.order
+
+(** Check newly loaded bodies. A user-defined derive can apply to types in any module, including one
+    resolved earlier. *)
+let run (prog : P.t) ~pending =
+  List.iter (check_loops prog) pending;
+  match derive_items prog with [] -> () | derives -> expand prog derives
 
 (** A diagnostic in a derive copy, moved to the `derive(P)` that asked for the copy. *)
 let relocate (prog : P.t) (d : Diagnostic.t) =

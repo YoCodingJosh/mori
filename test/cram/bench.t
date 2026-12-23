@@ -84,3 +84,42 @@ words, duplicate words, and a grid and JSON batch that do not divide evenly.
   closure_hof_chain	512388086628231246
   service_dispatch	1238993384745835304
   str_join	1578049624353074157
+
+The paired Blood benchmarks also run here without a Blood installation. The native
+drain exercises repeated compaction. The key stays unboxed in both loops.
+Its immediate `??` needs neither a result tuple nor an Option allocation.
+
+  $ cp ../../bench/blood/*.mori .
+  $ printf '%s' '"森\n"' | mori run encode.mori 3
+  3
+  $ printf '%s' '"森\u000a"' | mori run encode.mori 3
+  0
+  $ printf 0009abff | mori run hex.mori 4 3
+  3
+  $ printf 0009ABFF | mori run hex.mori 4 3
+  0
+  $ echo "$doc" | mori run events.mori
+  1 7
+  $ mori run churn.mori 1000 17
+  517653
+  $ mori run drain.mori 257
+  33153
+  $ mori run repeat-drain.mori 257 3 1
+  17073795
+  $ mori build --check-leaks repeat-drain.mori
+  $ ./repeat-drain 257 3 1
+  17073795
+  $ ./repeat-drain 257 3 3
+  51022467
+  $ mori build --check-leaks drain.mori && ./drain 100000
+  5000050000
+  $ mori build --emit-c drain.mori > drain.c
+  $ grep -c 'mori_map_set_i(' drain.c
+  1
+  $ grep -c 'mori_map_prepare_i(' drain.c
+  1
+  $ grep -c 'mori_map_take_i(' drain.c
+  1
+  $ grep -Ec 'mori_option\(|mori_tuple2\(|MK_TUPLE' drain.c
+  0
+  [1]

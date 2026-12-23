@@ -1,0 +1,14 @@
+import std/json
+
+type Event = { id: Int, name: String, active: Bool, note: String } derive(Json)
+
+var count = 0
+var total = 0
+for line in stdin.read_all().lines() {
+  let Ok(event) = json.decode[Event](line) else { panic("invalid event") }
+  if event.active {
+    count += 1
+    total += event.id + event.name.length() + event.note.length()
+  }
+}
+print("#{count} #{total}")

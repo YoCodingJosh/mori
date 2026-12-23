@@ -1,0 +1,27 @@
+namespace kernels
+
+fn steps(cr: f64, ci: f64, limit: i64) -> i64 {
+    let x = 0.0f64
+    let y = 0.0f64
+    for i in 0i64..limit {
+        let xx = x * x
+        let yy = y * y
+        if xx + yy > 4.0 { return i }
+        y = 2.0 * x * y + ci
+        x = xx - yy + cr
+    }
+    limit
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let size = std.num.parse_i64(args[0]) ?? 0
+    let scale = 2.0 / size.to_f64()
+    let total = 0i64
+    for i in 0i64..size {
+        for j in 0i64..size {
+            total += steps(i.to_f64() * scale - 1.5, j.to_f64() * scale - 1.0, 200)
+        }
+    }
+    std.sys.Stdio.write_out("$total\n")?
+}

@@ -1,0 +1,11 @@
+// Decode the reference once, then check every digit of each encoding.
+let Some(size) = env.args.get(0)?.to_int() else { panic("give a size") }
+let Some(reps) = env.args.get(1)?.to_int() else { panic("give a repeat count") }
+let expected = stdin.read_all()
+let Some(bytes) = Bytes.from_hex(expected) else { panic("invalid hex") }
+if bytes.length() != size { panic("wrong input size") }
+var matches = 0
+for _ in 0..<reps {
+  if bytes.to_hex() == expected { matches += 1 }
+}
+print("#{matches}")

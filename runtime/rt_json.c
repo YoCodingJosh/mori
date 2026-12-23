@@ -78,6 +78,11 @@ mv mori_p_json_from_value(mv dict, mv value) {
 }
 
 mv mori_p_json_decode(mv dict, mv text) {
+  mv layout = mori_json_layout(dict);
+  if (layout && layout != MORI_UNIT) {
+    mv direct = mori_json_try_record(text, layout);
+    if (direct) return direct;
+  }
   mv parsed = mori_json_read(text, true);
   if (MORI_BLOCK(parsed)->tag) return parsed;
   return mori_apply1(MORI_FIELDS(dict)[1], take_ok(parsed));
@@ -85,84 +90,162 @@ mv mori_p_json_decode(mv dict, mv text) {
 
 /* {1 Compact JSON} */
 
-static void quote(mori_buffer *buf, mv s) {
-  mori_buffer_add(buf, "\"", 1);
-  const char *data = mori_text(s);
-  size_t len = mori_text_len(s);
-  for (size_t i = 0; i < len; i++) {
-    size_t n = mori_json_span(data + i, len - i, true);
-    mori_buffer_add(buf, data + i, n);
-    i += n;
-    if (i == len) break;
-    unsigned char c = (unsigned char)data[i];
-    switch (c) {
-    case '"': mori_buffer_add(buf, "\\\"", 2); break;
-    case '\\': mori_buffer_add(buf, "\\\\", 2); break;
-    case '\n': mori_buffer_add(buf, "\\n", 2); break;
-    case '\t': mori_buffer_add(buf, "\\t", 2); break;
-    case '\r': mori_buffer_add(buf, "\\r", 2); break;
-    case '\b': mori_buffer_add(buf, "\\b", 2); break;
-    case '\f': mori_buffer_add(buf, "\\f", 2); break;
-    default: {
-      char escape[7];
-      snprintf(escape, sizeof escape, "\\u%04x", c);
-      mori_buffer_add(buf, escape, 6);
-      break;
-    }
-    }
+/* Write into the result block so even a large string needs no final copy. */
+typedef struct {
+  mori_string *s;
+  size_t used, cap;
+  bool ascii;
+} writer;
+
+static void grow(writer *w, size_t extra) {
+  size_t limit = PTRDIFF_MAX - sizeof(mori_string) - 1;
+  if (extra > limit - w->used) mori_crash(NULL, "out of memory");
+  size_t need = w->used + extra;
+  /* Leave some room for escapes on the first large append. Repeated growth
+     (many members or dense escapes) doubles the allocation. */
+  size_t cap = w->cap ? 2 * w->cap : 64;
+  if (cap < need) cap = need + need / 16;
+  if (cap > limit) cap = need;
+  if (w->s && w->s->h.rc != 0) {
+    w->s = (mori_string *)mori_grow_block(&w->s->h, sizeof(mori_string) + cap + 1);
+  } else {
+    /* A temporary result can outgrow its frame buffer as escapes expand. */
+    mori_string *s = MORI_STRING(mori_string_alloc(cap));
+    if (w->used) memcpy(s->data, w->s->data, w->used);
+    w->s = s;
   }
-  mori_buffer_add(buf, "\"", 1);
+  w->cap = cap;
 }
 
-void mori_json_quote(mori_buffer *buf, mv s) { quote(buf, s); }
+static inline void reserve(writer *w, size_t extra) {
+  if (extra > w->cap - w->used) grow(w, extra);
+}
 
-static void encode(mori_buffer *buf, mv value) {
+static inline void put(writer *w, char c) {
+  reserve(w, 1);
+  w->s->data[w->used++] = c;
+}
+
+static void append(writer *w, const char *data, size_t len) {
+  reserve(w, len);
+  memcpy(w->s->data + w->used, data, len);
+  w->used += len;
+}
+
+static mv finish(writer *w) {
+  w->s->len = w->used;
+  w->s->data[w->used] = 0;
+  if (w->ascii) w->s->h.aux = MORI_ASCII;
+  return MORI_VALUE(w->s);
+}
+
+/* Each escape adds either one or five bytes. Keep enough room to copy
+   the rest of the input verbatim and to write the closing quote. */
+static void quote(writer *w, mv s) {
+  static const char digits[] = "0123456789abcdef";
+  static const char escapes[32] = {
+    ['\b'] = 'b', ['\f'] = 'f', ['\n'] = 'n', ['\r'] = 'r', ['\t'] = 't'
+  };
+  const char *data = mori_text(s);
+  size_t len = mori_text_len(s), i = 0;
+  reserve(w, len + 2);
+  w->s->data[w->used++] = '"';
+  while (i < len) {
+    size_t n = mori_json_copy(w->s->data + w->used, data + i, len - i, &w->ascii);
+    w->used += n;
+    i += n;
+    if (i == len) break;
+    do {
+      unsigned char c = (unsigned char)data[i++];
+      char code = c < 32 ? escapes[c] : (char)c;
+      reserve(w, len - i + (code ? 3 : 7));
+      char *out = w->s->data + w->used;
+      out[0] = '\\';
+      if (code) {
+        out[1] = code;
+        w->used += 2;
+      } else {
+        memcpy(out + 1, "u00", 3);
+        out[4] = digits[c >> 4];
+        out[5] = digits[c & 15];
+        w->used += 6;
+      }
+    } while (i < len && ((unsigned char)data[i] < 32 || data[i] == '"' || data[i] == '\\'));
+  }
+  w->s->data[w->used++] = '"';
+}
+
+static void encode(writer *w, mv value);
+
+/* HTTP posts string maps directly. A json.Value object already wraps its values. */
+static void object(writer *w, mv map, bool strings) {
+  put(w, '{');
+  uint32_t cursor = 0;
+  for (uint32_t i = 0; i < mori_map_length(map); i++) {
+    const mv *pair = mori_map_next(map, &cursor);
+    if (i) put(w, ',');
+    quote(w, pair[0]);
+    put(w, ':');
+    if (strings) quote(w, pair[1]);
+    else encode(w, pair[1]);
+  }
+  put(w, '}');
+}
+
+mv mori_json_string_map(mv map) {
+  writer w = {.ascii = true};
+  object(&w, map, true);
+  return finish(&w);
+}
+
+static void encode(writer *w, mv value) {
   switch ((enum json_tag)MORI_BLOCK(value)->tag) {
   case J_NULL:
-    mori_buffer_add(buf, "null", 4);
+    append(w, "null", 4);
     break;
   case J_BOOL: case J_INT: case J_FLOAT: {
     /* show also leaves a number kept as text unchanged. */
     mv text = mori_p_show(MORI_FIELDS(value)[0]);
-    mori_buffer_text(buf, text);
+    append(w, mori_text(text), mori_text_len(text));
     mori_drop(text);
     break;
   }
   case J_STRING:
-    quote(buf, MORI_FIELDS(value)[0]);
+    quote(w, MORI_FIELDS(value)[0]);
     break;
   case J_ARRAY: {
     mv items = MORI_FIELDS(value)[0];
-    mori_buffer_add(buf, "[", 1);
+    put(w, '[');
     for (uint32_t i = 0; i < mori_length(items); i++) {
-      if (i) mori_buffer_add(buf, ",", 1);
-      encode(buf, MORI_FIELDS(items)[i]);
+      if (i) put(w, ',');
+      encode(w, MORI_FIELDS(items)[i]);
     }
-    mori_buffer_add(buf, "]", 1);
+    put(w, ']');
     break;
   }
-  case J_OBJECT: {
-    mv map = MORI_FIELDS(value)[0];
-    mori_buffer_add(buf, "{", 1);
-    for (uint32_t i = 0; i < mori_map_length(map); i++) {
-      if (i) mori_buffer_add(buf, ",", 1);
-      quote(buf, mori_map_key(map, i));
-      mori_buffer_add(buf, ":", 1);
-      encode(buf, mori_map_value(map, i));
-    }
-    mori_buffer_add(buf, "}", 1);
+  case J_OBJECT:
+    object(w, MORI_FIELDS(value)[0], false);
     break;
-  }
   }
 }
 
-mv mori_p_json_encode(mv dict, mv value) {
-  mv json = to_json(dict, value);
-  mori_buffer buf = {0};
-  encode(&buf, json);
-  mori_drop(json);
-  return mori_buffer_string(&buf);
+mv mori_json_encode_local(mv dict, mv value, mori_short_string *local) {
+  writer w = {.ascii = true};
+  if (local) {
+    w.s = MORI_STRING(mori_text_alloc(0, local));
+    w.cap = sizeof local->data - 1;
+  }
+  if (mori_json_layout(dict) == MORI_UNIT) {
+    quote(&w, value);
+  } else {
+    mv json = to_json(dict, value);
+    encode(&w, json);
+    mori_drop(json);
+  }
+  return finish(&w);
 }
+
+mv mori_p_json_encode(mv dict, mv value) { return mori_json_encode_local(dict, value, NULL); }
 
 /* {1 Built-in conversions} */
 
@@ -260,9 +343,11 @@ mv mori_p_list_from_json(mv dict, mv v) { return array_from_json(false, 0, &dict
 /* The key dictionary translates to and from member names (D0076). */
 mv mori_p_map_to_json(mv kd, mv vd, mv map) {
   mv fields = mori_map_new();
-  for (uint32_t i = 0; i < mori_map_length(map); i++) {
-    mv name = to_json(kd, mori_map_key(map, i));
-    fields = mori_p_map_set(fields, name, to_json(vd, mori_map_value(map, i)));
+  uint32_t cursor = 0;
+  const mv *pair;
+  while ((pair = mori_map_next(map, &cursor))) {
+    mv name = to_json(kd, pair[0]);
+    fields = mori_p_map_set(fields, name, to_json(vd, pair[1]));
   }
   return mori_con1(J_OBJECT, fields);
 }
@@ -270,8 +355,10 @@ mv mori_p_map_to_json(mv kd, mv vd, mv map) {
 mv mori_p_map_from_json(mv kd, mv vd, mv v) {
   if (MORI_BLOCK(v)->tag != J_OBJECT) return mori_json_expected("an object", v);
   mv fields = MORI_FIELDS(v)[0], map = mori_map_new(), names = mori_map_new();
-  for (uint32_t i = 0; i < mori_map_length(fields); i++) {
-    mv name = mori_map_key(fields, i);
+  uint32_t cursor = 0;
+  const mv *pair;
+  while ((pair = mori_map_next(fields, &cursor))) {
+    mv name = pair[0];
     mv result = mori_p_json_from_value(kd, name);
     if (!MORI_BLOCK(result)->tag) {
       mv key = take_ok(result);
@@ -282,7 +369,7 @@ mv mori_p_map_from_json(mv kd, mv vd, mv v) {
                                            mori_text(first)));
       } else {
         names = mori_p_map_set(names, mori_shared(key), mori_shared(name));
-        result = mori_p_json_from_value(vd, mori_map_value(fields, i));
+        result = mori_p_json_from_value(vd, pair[1]);
         if (!MORI_BLOCK(result)->tag) {
           map = mori_p_map_set(map, key, take_ok(result));
           continue;
@@ -478,9 +565,10 @@ mv mori_p_json_variant_of(mv v, mv specs) {
   mv name, body = 0;
   if (MORI_BLOCK(v)->tag == J_STRING) name = MORI_FIELDS(v)[0];
   else if (MORI_BLOCK(v)->tag == J_OBJECT && mori_map_length(MORI_FIELDS(v)[0]) == 1) {
-    mv map = MORI_FIELDS(v)[0];
-    name = mori_map_key(map, 0);
-    body = mori_map_value(map, 0);
+    uint32_t cursor = 0;
+    const mv *pair = mori_map_next(MORI_FIELDS(v)[0], &cursor);
+    name = pair[0];
+    body = pair[1];
   } else return mori_json_expected("a string or an object with one key", v);
 
   /* Each spec holds (name, converters, make) at its constructor's tag. */

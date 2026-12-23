@@ -101,5 +101,16 @@ let sigil (ctx : Ctx.t) (e : expr) =
       record ctx (Comptime_sigil d) e
   | Some _ | None -> ()
 
-(** A constant's value, computed while compiling (D0052). *)
-let const (ctx : Ctx.t) (d : Def.t) (value : expr) = record ctx (Comptime_const d) value
+(** A plain literal already lowers to the same Core data that evaluating and reifying it would
+    produce. This keeps a prelude constant like [pi] from starting the interpreter on every check.
+    Plugins still count evaluation against their host's budget. *)
+let const (ctx : Ctx.t) (d : Def.t) (value : expr) =
+  match value.expr with
+  | (E_unit | E_literal (L_float _ | L_bool _ | L_string _ | L_raw_string _ | L_duration _))
+    when Option.is_none ctx.env.prog.plugin ->
+      ()
+  | E_unit | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_field _ | E_index _ | E_try _
+  | E_unary _ | E_message _ | E_binary _ | E_error ->
+      record ctx (Comptime_const d) value

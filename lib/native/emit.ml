@@ -41,6 +41,9 @@ type ctx = {
   loose : Loose.t;  (** the structs of values held as their fields *)
   tags : (int, int) Hashtbl.t;
       (** which constructor each of those has, where a switch around the current code says so *)
+  can_speculate_floats : bool;  (** foreign code can observe FP exception flags or enable traps *)
+  mutable local_json : int option;  (** the decode whose result can use this frame *)
+  mutable local_text : int option;  (** the string whose text can use this frame *)
 }
 
 (* Which copy of a loop is being written, if any. *)
@@ -702,6 +705,12 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "trace.leave", [ depth ] ->
       Some (Owned (sprintf "(mori_leave(calls, (unsigned)%s), MORI_UNIT)" (as_int ctx depth)))
   | "List.length()", [ xs ] -> Some (i64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
+  | "Map.set", [ m; k; v ] when is_int ctx k ->
+      Some (Owned (sprintf "mori_map_set_i(%s, %s, %s)" (var m) (var k) (boxed ctx v)))
+  | "Map.prepare", [ m; k ] when is_int ctx k ->
+      Some (Owned (sprintf "mori_map_prepare_i(%s, %s)" (var m) (var k)))
+  | "Map.take", [ m; k ] when is_int ctx k ->
+      Some (Option (sprintf "mori_map_take_i(%s, %s)" (var m) (var k)))
   | ("Int.show" | "Int.debug"), [ n ] when is_int ctx n ->
       Some (Owned (sprintf "mori_show_i(%s)" (var n)))
   | name, [ v ] when List.mem name (Rep.sized_to ".show" @ Rep.sized_to ".debug") -> (
@@ -713,7 +722,7 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
 
 (* A primitive on Mori values. A plain number it consumes becomes one afresh for it; one it only
    borrows becomes a temporary, which is dropped after the call. *)
-let generic ctx x (p : Prim_table.entry) vs at =
+let generic ctx (x : Nir.var) (p : Prim_table.entry) vs at =
   let given, temps =
     List.fold_left
       (fun (given, temps) (i, v) ->
@@ -737,7 +746,19 @@ let generic ctx x (p : Prim_table.entry) vs at =
     else given
   in
   let given = if p.site then given @ [ site ctx at ] else given in
-  let call = Printf.sprintf "%s(%s)" p.c (String.concat ", " given) in
+  (* A local result still needs ordinary argument handling, in particular
+     boxing and dropping a number passed to json.encode. *)
+  let callee, given =
+    match p.name with
+    | "json.encode(_:)" when ctx.local_text = Some x.id ->
+        ("mori_json_encode_local", given @ [ "&text_space" ])
+    | "Bytes.to_hex()" when ctx.local_text = Some x.id ->
+        ("mori_bytes_to_hex_local", given @ [ "&text_space" ])
+    | "json.decode(_:)" when ctx.local_json = Some x.id ->
+        ("mori_json_decode_local", given @ [ "&json_space" ])
+    | _ -> (p.c, given)
+  in
+  let call = Printf.sprintf "%s(%s)" callee (String.concat ", " given) in
   let value =
     if p.name = Prim_table.index_borrowed.name then Borrowed call
     else if p.option then Option call
@@ -1044,6 +1065,16 @@ let block_expr ctx (f : Nir.fn) x (e : Nir.expr) =
         (List.length captured);
       fields 1 captured
   | Fn_value fn -> assign ctx x (Owned (fn_value ctx fn))
+  | Prim { prim; args = [ s ]; _ } when prim == Prim_table.line_last ->
+      assign ctx x (i64 (Printf.sprintf "mori_line_last(%s)" (var s)))
+  | Prim { prim; args = [ s; i ]; _ } when prim == Prim_table.line_stop ->
+      assign ctx x (i64 (Printf.sprintf "mori_line_stop(%s, %s)" (var s) (as_int ctx i)))
+  | Prim { prim; args = [ s; i; stop ]; _ } when prim == Prim_table.line_at ->
+      let buffer = if ctx.local_text = Some x.id then "&text_space" else "NULL" in
+      assign ctx x
+        (Owned
+           (Printf.sprintf "mori_line_at(%s, %s, %s, %s)" (var s) (as_int ctx i) (as_int ctx stop)
+              buffer))
   | Prim { prim; args = vs; site = at } -> (
       match unboxed ctx x prim vs at with
       | Some v -> assign ctx x v
@@ -1158,6 +1189,76 @@ let lit_test ctx scrutinee (l : Nir.lit) =
       Printf.sprintf "mori_equal(%s, %s)" s (lit ctx l)
   | Binary _ | Regex _ -> Ice.fail "Emit.lit_test: a switch cannot test a compiled pattern"
 
+(* A mask lane is -1 until the first hit. Subtracting it counts exactly
+   the unsuccessful tests, including all of them when the limit is reached.
+   A stopped lane never reenters, whatever its subsequent arithmetic does. *)
+let float_search ctx (p : Float_search.plan) =
+  let q = p.search and i = var p.counter and last = var p.last in
+  let width = 8 in
+  let write fmt = pr ctx fmt in
+  let expression vector (op : Float_search.op) =
+    match op with
+    | Constant f ->
+        let s = double f in
+        if vector then "{" ^ String.concat ", " (List.init width (fun _ -> s)) ^ "}" else s
+    | Convert v ->
+        if v = p.counter then Printf.sprintf "(double)(%s + lane)" i else "(double)" ^ var v
+    | Negate v -> "-" ^ var v
+    | Binary (op, a, b) -> Printf.sprintf "%s %s %s" (var a) op (var b)
+  in
+  let vectors code =
+    List.iter (fun (x, op) -> write "    vf %s = %s;\n" (var x) (expression true op)) code
+  in
+  let mask (op, a, b) =
+    let a = var a and b = var b in
+    match op with
+    | "==" | "!=" -> write "    vi hit = (vi)(%s %s %s);\n" a op b
+    | _ ->
+        (* IEEE total order, as in rt_num.c: reverse signed bit order
+           exactly when both doubles have their sign bit set. *)
+        let x, y = if op = "<" || op = ">=" then (a, b) else (b, a) in
+        write "    vi a = (vi)%s, b = (vi)%s;\n" x y;
+        write "    vi reverse = (a & b) < 0;\n";
+        write "    vi hit = %s((reverse & (a > b)) | (~reverse & (a < b)));\n"
+          (if op = ">=" || op = "<=" then "~" else "")
+  in
+  write "#if !defined(MORI_NO_SIMD) && (defined(__GNUC__) || defined(__clang__))\n";
+  (* Unsigned distance avoids overflow even for a range spanning both signs.
+     Leave its last iteration to the original loop, so i + width always fits. *)
+  write
+    "  while (%s < %s && (uint64_t)%s - (uint64_t)%s >= %d && calls->depth < MORI_MAX_CALLS) {\n" i
+    last last i width;
+  write "    typedef double vf __attribute__((vector_size(%d)));\n" (8 * width);
+  write "    typedef int64_t vi __attribute__((vector_size(%d)));\n" (8 * width);
+  List.iter (fun (param, _) -> write "    vf %s;\n" (var param)) q.inputs;
+  write "    for (int lane = 0; lane < %d; lane++) {\n" width;
+  List.iter (fun (x, op) -> write "      %s = %s;\n" (var x) (expression false op)) p.prepare;
+  List.iter (fun (param, v) -> write "      %s[lane] = %s;\n" (var param) (var v)) q.inputs;
+  write "    }\n";
+  vectors q.init;
+  List.iter (fun (x, v, _) -> write "    vf %s = %s;\n" (var x) (var v)) q.state;
+  write "    vi count = {0}, live = ~count;\n";
+  write "    for (int step = 0; step < %d; step++) {\n" p.limit;
+  vectors q.test;
+  mask q.comparison;
+  write "    live &= ~hit;\n    count -= live;\n";
+  write "    if (!(%s)) break;\n"
+    (String.concat " | " (List.init width (Printf.sprintf "live[%d]")));
+  vectors q.update;
+  List.iter (fun (x, _, v) -> write "    vf next_%s = %s;\n" (var x) (var v)) q.state;
+  List.iter (fun (x, _, _) -> write "    %s = next_%s;\n" (var x) (var x)) q.state;
+  write "    }\n    for (int lane = 0; lane < %d; lane++) {\n" width;
+  if p.ticks then (
+    (* Retire the outer loop step, then the function entry and one tick per
+       test, successful test included, with the call on the trace. *)
+    write "      mori_tick();\n";
+    write "      unsigned depth = mori_enter(calls, %s);\n" (site ctx (Some p.call_site));
+    write "      mori_ticks(1 + count[lane] + (count[lane] < %d));\n" p.limit;
+    write "      mori_leave(calls, depth);\n");
+  write "      %s = mori_iadd(%s, count[lane], %s);\n" (var p.total) (var p.total) (site ctx p.site);
+  write "      ++%s;\n    }\n" i;
+  write "  }\n#endif\n"
+
 let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   let recur = body ctx f targets copy in
   match b with
@@ -1169,7 +1270,7 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       | Fast p -> if not (fast ctx p x e) then traced_expr ctx f x e
       | Plain -> traced_expr ctx f x e);
       recur rest
-  | Join { label; body = first; handler; params = _ } -> (
+  | Join { label; body = first; handler; params } -> (
       recur first;
       match (copy, Hashtbl.find_opt ctx.plans label) with
       | Plain, Some p ->
@@ -1183,6 +1284,11 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           body ctx f targets (Fast p) handler
       | (Plain | General _ | Fast _), _ ->
           pr ctx " %s:;\n" (label_name copy label);
+          (match copy with
+          | Plain when ctx.can_speculate_floats ->
+              Option.iter (float_search ctx)
+                (Float_search.plan ~reps:ctx.reps ~find:(find_fn ctx) label params handler)
+          | Plain | General _ | Fast _ -> ());
           recur handler)
   | Jump { label; args = vs } ->
       let targets_of =
@@ -1270,20 +1376,67 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
             (var x));
       recur rest
 
+(* Inline one level of the proven-safe body. This exposes base cases and
+   overlapping subcalls to the C optimizer without expanding a whole tree. *)
+let recursion ctx f (p : Recursion.plan) =
+  let worker = fn_name f ^ "_recur" and step = fn_name f ^ "_step" in
+  let param = var p.param in
+  let rec emit callee (b : Recursion.body) =
+    match b with
+    | Let (x, e, rest) ->
+        let rhs =
+          match e with
+          | Literal n -> int64_decimal n
+          | Binary (op, a, b) -> Printf.sprintf "%s %s %s" (var a) op (var b)
+          | Self arg -> Printf.sprintf "%s(%s)" callee (var arg)
+        in
+        pr ctx "  int64_t %s = %s;\n" (var x) rhs;
+        emit callee rest
+    | If_equal (cond, value, yes, no) ->
+        pr ctx "  if (%s == %s) {\n" (var cond) (int64_decimal value);
+        emit callee yes;
+        pr ctx "  } else {\n";
+        emit callee no;
+        pr ctx "  }\n"
+    | Return x -> pr ctx "  return %s;\n" (var x)
+  in
+  pr ctx "\nstatic int64_t %s(int64_t %s);\n" worker param;
+  pr ctx "static inline int64_t %s(int64_t %s) {\n" step param;
+  emit worker p.body;
+  pr ctx "}\nstatic int64_t %s(int64_t %s) {\n" worker param;
+  emit step p.body;
+  pr ctx "}\n"
+
 let fn ctx (f : Nir.fn) =
+  let recursive = Recursion.plan ~reps:ctx.reps f in
+  Option.iter (recursion ctx f) recursive;
   pr ctx "\n%s {\n" (signature ctx f);
+  let plans = Bounds.fn ~reps:ctx.reps ~statics:ctx.statics_of f in
+  let const_comparisons =
+    List.fold_left (fun ids (p : Bounds.plan) -> Nir.Vars.union ids p.strings) Nir.Vars.empty plans
+  in
+  let json, text = Local_storage.select ~reps:ctx.reps ~const_comparisons f.body in
+  ctx.local_json <- json;
+  ctx.local_text <- text;
+  if Option.is_some text then pr ctx "  mori_short_string text_space;\n";
+  if Option.is_some ctx.local_json then pr ctx "  mori_json_space json_space;\n";
   let locals = List.sort_uniq (fun (a : Nir.var) b -> compare a.id b.id) (bound [] f.body) in
   List.iter (fun v -> pr ctx "  %s %s;\n" (ctype ctx (rep ctx v)) (var v)) locals;
   if traces f.body then pr ctx "  mori_trace *calls = &mori_calls;\n";
+  Option.iter
+    (fun (p : Recursion.plan) ->
+      let n = var p.param in
+      pr ctx "  if ((uint64_t)%s <= %d && calls->depth <= MORI_MAX_CALLS - (unsigned)%s)\n" n
+        p.limit n;
+      pr ctx "    return %s_recur(%s);\n" (fn_name f) n)
+    recursive;
   (* A closure's own value is not always used, nor is a parameter that is borrowed or not
      counted, and a C compiler run with -Werror must not fail on C we wrote. *)
   Option.iter (fun self -> pr ctx "  (void)%s;\n" (var self)) f.self;
   List.iter (fun v -> if not (mentions v f.body) then pr ctx "  (void)%s;\n" (var v)) f.params;
   if restarts f.body then pr ctx " L0:;\n";
   Hashtbl.reset ctx.plans;
-  List.iter
-    (fun (p : Bounds.plan) -> Hashtbl.replace ctx.plans p.label p)
-    (Bounds.fn ~reps:ctx.reps ~statics:ctx.statics_of f);
+  List.iter (fun (p : Bounds.plan) -> Hashtbl.replace ctx.plans p.label p) plans;
   body ctx f (labels [] f.body) Plain f.body;
   pr ctx "}\n"
 
@@ -1638,6 +1791,9 @@ let program ~file (p : Nir.program) =
       plans = Hashtbl.create 8;
       loose = Loose.create ();
       tags = Hashtbl.create 16;
+      can_speculate_floats = p.externs = [] && p.pointer_fns = [];
+      local_json = None;
+      local_text = None;
     }
   in
   List.iter (fun (g : Nir.global) -> Hashtbl.replace ctx.globals g.gindex g) p.globals;

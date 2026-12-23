@@ -27,6 +27,11 @@
  (applies_to design)
  (deps %{project_root}/docs/design.md %{project_root}/docs/diagnostics.md))
 
+(cram
+ (applies_to bench)
+ (deps
+  (glob_files %{project_root}/bench/blood/*.mori)))
+
 ; CI runs the native suite again with AddressSanitizer and UBSan in CFLAGS, and build-stress.t
 ; and build-threads.t with ThreadSanitizer.
 

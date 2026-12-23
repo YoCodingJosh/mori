@@ -1,0 +1,22 @@
+namespace kernels
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let width = std.num.parse_u64(args[1]) ?? 0
+    let count = std.num.parse_u64(args[2]) ?? 0
+    let reps = std.num.parse_u64(args[3]) ?? 0
+    let data = std.text.repeat("x", width - 1)
+    let ending = if args[0] == "split" { "," } else { "\n" }
+    let text = std.text.repeat("$data$ending", count)
+    let bytes = std.bytes.of_str(text)
+    let result = 0u64
+    for i in 0u64..reps {
+        match args[0] {
+            "split" => { result += text.split(",").len() },
+            "hex" => { result += std.text.to_hex(bytes).len() },
+            "encode" => { result += std.json.encode(text).len() },
+            _ => { return },
+        }
+    }
+    std.sys.Stdio.write_out("$result\n")?
+}

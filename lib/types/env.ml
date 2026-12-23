@@ -43,6 +43,7 @@ type t = {
   mutable next_var : int;
   mutable next_param : int;
   values : (int, Ty.scheme) Hashtbl.t;  (** each value definition's type, by its id *)
+  primitives : (int, unit) Hashtbl.t;  (** built-ins whose syntax the checked prelude omits *)
   decls : (int, Decl.t) Hashtbl.t;  (** each type declaration, by the type's id *)
   arities : (int, int) Hashtbl.t;  (** how many arguments each generic type takes *)
   protocols : (int, Def.t list) Hashtbl.t;  (** the protocols each actor declares (D0041) *)
@@ -97,28 +98,31 @@ type t = {
   mutable diagnostics : Diagnostic.t list;
 }
 
+(* Start near the size of the implicit modules. Empty buckets also cost
+   space and time when restoring the CLI's copy of the prelude. *)
 let create prog =
   {
     prog;
     known = Known.make prog;
     next_var = 0;
     next_param = -1;
-    values = Hashtbl.create 1024;
+    values = Hashtbl.create 256;
+    primitives = Hashtbl.create 16;
     decls = Hashtbl.create 64;
     arities = Hashtbl.create 64;
     protocols = Hashtbl.create 16;
     consts = Hashtbl.create 8;
     its = Hashtbl.create 64;
     block_results = Hashtbl.create 64;
-    depths = Hashtbl.create 1024;
+    depths = Hashtbl.create 64;
     hole_depths = Hashtbl.create 8;
     actor_fns = Hashtbl.create 16;
     actor_fn_keywords = Hashtbl.create 16;
-    nodes = Hashtbl.create 4096;
+    nodes = Hashtbl.create 256;
     literals = [];
     var_self = Hashtbl.create 64;
     var_params = Hashtbl.create 8;
-    methods = Hashtbl.create 256;
+    methods = Hashtbl.create 32;
     sends = Hashtbl.create 32;
     protos = Hashtbl.create 32;
     handlers = Hashtbl.create 16;
@@ -127,7 +131,7 @@ let create prog =
     impls = Hashtbl.create 32;
     bounds = Hashtbl.create 32;
     wanted = [];
-    evidence = Hashtbl.create 256;
+    evidence = Hashtbl.create 64;
     later = [];
     comptime = [];
     returns = None;

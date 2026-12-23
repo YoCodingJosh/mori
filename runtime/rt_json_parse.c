@@ -1,6 +1,6 @@
 /* std/json's reader, matching the syntax and error locations of Json_rt's Yojson.
-   Both parse and decode build a json.Value. Only decode can retain a number's text
-   for its eventual type, so a Decimal, BigInt or UInt64 loses no digits (D0090).
+   Except for flat records, parse and decode build a json.Value. Decode can keep
+   the number's text so a Decimal, BigInt or UInt64 loses no digits (D0090).
    A failed read returns 0 and leaves an owned Err in the reader. */
 
 #include "rt_json.h"
@@ -118,17 +118,23 @@ static void utf8(mori_buffer *buf, int code) {
   mori_buffer_add(buf, bytes, (size_t)n);
 }
 
+/* A single-byte escape, or zero for Unicode and invalid escapes. */
+static char simple_escape(char c) {
+  switch (c) {
+  case '"': case '\\': case '/': return c;
+  case 'b': return '\b';
+  case 'f': return '\f';
+  case 'n': return '\n';
+  case 'r': return '\r';
+  case 't': return '\t';
+  default: return 0;
+  }
+}
+
 /* The backslash has been read. A high surrogate consumes a second escape. */
 static bool escape(reader *r, mori_buffer *buf) {
   char c = r->s[r->pos];
-  switch (c) {
-  case '"': case '\\': case '/': break;
-  case 'b': c = '\b'; break;
-  case 'f': c = '\f'; break;
-  case 'n': c = '\n'; break;
-  case 'r': c = '\r'; break;
-  case 't': c = '\t'; break;
-  case 'u': {
+  if (c == 'u') {
     int code = hex4(r->s + r->pos + 1, r->len - r->pos - 1);
     if (code < 0) {
       bad(r, "Invalid escape sequence", 1);
@@ -153,7 +159,8 @@ static bool escape(reader *r, mori_buffer *buf) {
     utf8(buf, code);
     return true;
   }
-  default:
+  c = simple_escape(c);
+  if (!c) {
     bad(r, "Invalid escape sequence", 1);
     return false;
   }
@@ -166,7 +173,7 @@ static mv read_string(reader *r) {
   mori_buffer buf = {0};
   for (;;) {
     size_t start = r->pos;
-    size_t n = mori_json_span(r->s + start, r->len - start, false);
+    size_t n = mori_json_span(r->s + start, r->len - start);
     r->pos += n;
     /* Most keys and values need no unescaping or temporary buffer. */
     if (take(r, '"')) {
@@ -196,14 +203,16 @@ static mv read_key(reader *r) {
 
 /* Scan the JSON number grammar first. libc also accepts other forms, such as hex,
    and consumes a trailing point without a digit. */
-static mv read_number(reader *r) {
+enum number_kind { INVALID_NUMBER, INTEGER, REAL };
+
+static enum number_kind number_token(reader *r, int64_t *value) {
   size_t start = r->pos;
   bool integer = false;
   if (!word(r, "NaN") && !word(r, "Infinity") && !word(r, "-Infinity")) {
     take(r, '-');
     if (!digit(r->s[r->pos])) {
       r->pos = start;
-      return bad(r, "Invalid token", 1);
+      return INVALID_NUMBER;
     }
     if (!take(r, '0')) {
       while (digit(r->s[r->pos])) r->pos++;
@@ -223,12 +232,23 @@ static mv read_number(reader *r) {
       } else r->pos = e;
     }
   }
-  const char *text = r->s + start;
   if (integer) {
     errno = 0;
-    int64_t n = strtoll(text, NULL, 10);
-    if (!errno) return mori_con1(J_INT, mori_int(n));
+    *value = strtoll(r->s + start, NULL, 10);
+    if (!errno) return INTEGER;
   }
+  return REAL;
+}
+
+static mv read_number(reader *r) {
+  size_t start = r->pos;
+  int64_t n;
+  switch (number_token(r, &n)) {
+  case INVALID_NUMBER: return bad(r, "Invalid token", 1);
+  case INTEGER: return mori_con1(J_INT, mori_int(n));
+  case REAL: break;
+  }
+  const char *text = r->s + start;
   mv number = r->exact ? mori_string_new(text, r->pos - start) : mori_float_new(strtod(text, NULL));
   return mori_con1(J_FLOAT, number);
 }
@@ -298,3 +318,164 @@ mv mori_json_read(mv text, bool exact) {
 }
 
 mv mori_p_json_parse(mv text) { return mori_json_read(text, false); }
+
+/* {1 Derived records}
+
+   The common case is an object in declaration order, as produced by encode.
+   Accept only a complete match. Anything else, including duplicate or unknown
+   keys, goes through the original reader from byte zero. It checks syntax before
+   types, keeps the last value of each key, and reports the original locations. */
+
+/* The delimiter check rejects a fraction, exponent or extra digits after 0.
+   Leave very large numbers to read_number, which checks the signed limits. */
+static mv record_int(reader *r) {
+  bool negative = take(r, '-');
+  if (!digit(r->s[r->pos])) return 0;
+  if (take(r, '0')) return mori_small(0);
+  size_t start = r->pos;
+  uint64_t n = 0;
+  do {
+    n = n * 10 + (r->s[r->pos++] - '0');
+  } while (digit(r->s[r->pos]));
+  if (r->pos - start > 18) return 0;
+  return mori_small(negative ? -(int64_t)n : (int64_t)n);
+}
+
+/* Unescape short strings without allocating a growable buffer. For long
+   strings with escapes or Unicode escapes, let read_string do all the work. */
+static mv record_string(reader *r, mori_short_string *local) {
+  size_t start = r->pos;
+  char scratch[256];
+  char *buf = local ? local->data : scratch;
+  size_t capacity = local ? sizeof local->data - 1 : sizeof scratch;
+  size_t used = 0;
+  for (;;) {
+    const char *s = r->s + r->pos;
+    size_t n = mori_json_span(s, r->len - r->pos);
+    r->pos += n;
+    if (take(r, '"')) {
+      if (!local && !used) return mori_string_new(s, n);
+      if (n > capacity - used) break;
+      if (n) memcpy(buf + used, s, n);
+      if (!local) return mori_string_new(buf, used + n);
+      local->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
+      local->len = used + n;
+      buf[used + n] = 0;
+      return MORI_VALUE(local);
+    }
+    if (!take(r, '\\') || n >= capacity - used) break;
+    char c = simple_escape(r->s[r->pos]);
+    if (!c) break;
+    r->pos++;
+    memcpy(buf + used, s, n);
+    used += n;
+    buf[used++] = c;
+  }
+  if (local) return 0;
+  r->pos = start;
+  return read_string(r);
+}
+
+static bool punctuation(reader *r, char c) {
+  return take(r, c) || (space(r) && take(r, c));
+}
+
+/* Field names in the layout are quoted. An escaped spelling takes the full
+   reader, which compares the unescaped names. */
+static bool key_matches(const reader *r, mv field) {
+  size_t len = mori_text_len(field) - 1;
+  return len <= r->len - r->pos && !memcmp(r->s + r->pos, mori_text(field) + 1, len);
+}
+
+static inline mv try_record(mv text, mv layout, mori_json_space *local) {
+  reader r = {.s = mori_text(text), .len = mori_text_len(text), .line = 1, .exact = true};
+  uint32_t n = MORI_BLOCK(layout)->n;
+  mv record;
+  uint32_t i = 0, strings = 0, seen = 0;
+  if (local) {
+    if (n > MORI_DOUBLE_FIELDS) return 0;
+    local->record = (mori_block){0, MK_RECORD, 0, 0, n, n};
+    record = MORI_VALUE(&local->record);
+  } else record = mori_make(MK_RECORD, 0, n);
+  if (!punctuation(&r, '{')) goto fallback;
+  for (; i < n; i++) {
+    if (i && !punctuation(&r, ',')) goto fallback;
+    if (r.s[r.pos] != '"' && !space(&r)) goto fallback;
+    uint32_t at = i;
+    if (!key_matches(&r, MORI_FIELDS(layout)[at])) {
+      /* Bound the search for reordered keys. Larger objects already have
+         a hash index in the general reader. */
+      if (n > 32) goto fallback;
+      for (at = 0; at < n && !key_matches(&r, MORI_FIELDS(layout)[at]); at++) {}
+      if (at == n) goto fallback;
+    }
+    uint32_t bit = n <= 32 ? 1u << at : 0;
+    if (seen & bit) goto fallback;
+    mv field = MORI_FIELDS(layout)[at];
+    const char *spec = mori_text(field);
+    r.pos += mori_text_len(field) - 1;
+    if (!punctuation(&r, ':')) goto fallback;
+    if ((unsigned char)r.s[r.pos] <= ' ' && !space(&r)) goto fallback;
+    mv x;
+    switch (spec[0]) {
+    case 'i':
+      x = record_int(&r);
+      if (!x) goto fallback;
+      break;
+    case 's':
+      if (!take(&r, '"')) goto fallback;
+      if (local && strings == sizeof local->strings / sizeof *local->strings) goto fallback;
+      x = record_string(&r, local ? &local->strings[strings++] : NULL);
+      if (!x) goto fallback;
+      break;
+    case 'b':
+      if (word(&r, "true")) x = MORI_TRUE;
+      else if (word(&r, "false")) x = MORI_FALSE;
+      else goto fallback;
+      break;
+    case 'd':
+    case 'f': {
+      if (local && spec[0] == 'f') goto fallback;
+      /* Match from_json: -0 goes through Int, -0.0 keeps its sign. */
+      const char *start = r.s + r.pos;
+      int64_t integer;
+      enum number_kind kind = number_token(&r, &integer);
+      if (kind == INVALID_NUMBER) goto fallback;
+      double value = kind == INTEGER ? (double)integer : strtod(start, NULL);
+      if (spec[0] == 'd') {
+        MORI_BLOCK(record)->tag |= 1u << at;
+        x = mori_double_bits(value);
+      } else x = mori_float_new(value);
+      break;
+    }
+    default: goto fallback;
+    }
+    MORI_FIELDS(record)[at] = x;
+    seen |= bit;
+  }
+  if (!punctuation(&r, '}') || (r.pos != r.len && (!space(&r) || r.pos != r.len))) goto fallback;
+  if (!local) return mori_ok(record);
+  local->result = (mori_block){0, MK_CON, 0, 0, 1, 1};
+  local->value = record;
+  return MORI_VALUE(&local->result);
+fallback:
+  if (!local) {
+    if (n > 32) MORI_BLOCK(record)->n = i;
+    else for (uint32_t j = 0; j < n; j++)
+      if (!(seen & (1u << j))) MORI_FIELDS(record)[j] = MORI_UNIT;
+    mori_drop(record);
+  }
+  if (r.error) mori_drop(r.error);
+  return 0;
+}
+
+mv mori_json_try_record(mv text, mv layout) { return try_record(text, layout, NULL); }
+
+mv mori_json_decode_local(mv dict, mv text, mori_json_space *local) {
+  mv layout = mori_json_layout(dict);
+  if (layout && layout != MORI_UNIT) {
+    mv result = try_record(text, layout, local);
+    if (result) return result;
+  }
+  return mori_p_json_decode(dict, text);
+}

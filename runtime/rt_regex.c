@@ -134,7 +134,7 @@ static size_t next_start(const vm *m, size_t at) {
   if (re->first_set) {
     while (at < m->len && !re->first_set[(uint8_t)m->s[at]]) at++;
   } else if (re->first_b >= 0) {
-    at += mori_scan_until(m->s + at, m->len - at, re->first_a, re->first_b, false);
+    at += mori_scan_until(m->s + at, m->len - at, re->first_a, re->first_b, NULL, NULL);
   } else {
     const char *p = memchr(m->s + at, re->first_a, m->len - at);
     if (p) return (size_t)(p - m->s);

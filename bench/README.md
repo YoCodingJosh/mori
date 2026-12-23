@@ -3,7 +3,8 @@
 The three CPU benchmarks follow the original ("legacy") programs in
 [bddicken/languages](https://github.com/bddicken/languages). Each reads command-line
 arguments and prints its result. The [language comparison](#comparing-languages) runs
-both Mori modes, Ruby, Python, Go and C on the same inputs. A
+both Mori modes, Ruby, Python, Go and C on the same inputs. Add `--blood` to include
+the [paired Mori and Blood suite](blood/README.md). A
 [messaging benchmark](#messaging) passes tokens around a ring of actors, in Mori and in Go.
 Six more benchmarks measure [the runtime's own work](#the-runtimes-own-work).
 The [macOS results](#macos-on-apple-silicon) cover both groups. Three
@@ -50,6 +51,55 @@ The script builds the binaries in a temporary directory before timing. Each meas
 includes process startup. It checks every result, allowing for the random offset in
 `loops`. With one outer iteration the offset is always zero.
 
+On arm64, fusing a multiply and an add changed the Mandelbrot step count and the final
+positions in `nbody`. For those two comparisons, C uses `-ffp-contract=off` and Go
+converts the products to `float64` explicitly to round each step as Mori does (D0123).
+
+### Including Blood
+
+With [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) on PATH,
+add `--blood` to either command. Use `--blood-bin /path/to/blood` for a local compiler.
+The default comparison has no Blood dependency.
+
+```sh
+python3 bench/compare.py --blood             # small checks across both suites
+python3 bench/compare.py input.txt --blood   # time both suites
+```
+
+The [Blood comparison](blood/README.md) runs first. It compares release binaries for
+[recursive Fibonacci](blood/README.md#recursive-fibonacci),
+[serial and parallel Mandelbrot](blood/README.md#mandelbrot),
+text scans, [hex encoding](blood/README.md#hex-encoding),
+[JSON string encoding](blood/README.md#json-string-encoding),
+[typed JSON events](blood/README.md#typed-json) in two field orders and [ordered map
+deletion](blood/README.md#ordered-maps) at 5,000 through one million keys. It also
+measures a moving window of 4,096 keys and checks the [edit and test loop](blood/README.md#the-edit-loop). Its
+table reports median milliseconds across 11 shuffled pairs after a warm-up. The
+legacy tables below report the best of three in seconds.
+
+To run just those pairs without Go, Ruby or the word list, use the standalone runner.
+It also accepts `--blood /path/to/blood` and `--runs N`. For [small map drains](blood/README.md#small-map-drains),
+`--drain` adds an empty input and a million removals per process across
+200 fresh 5,000-key maps or 100 fresh 10,000-key maps.
+The [CLI startup comparison](blood/README.md#cli-startup) times a version command
+and the same unchanged test as the full suite.
+
+```sh
+python3 bench/blood/compare.py --check
+python3 bench/blood/compare.py --startup --runs 201  # version and unchanged tests
+python3 bench/blood/compare.py --edit --runs 51  # checks, edited tests and unchanged reruns
+python3 bench/blood/compare.py --fibonacci --runs 21  # sums below 30, 34, 37 and 38
+python3 bench/blood/compare.py --mandelbrot --runs 15 # serial and 8 lanes at 400, 800 and 1201
+python3 bench/blood/compare.py --hex      # count digits and compare complete hex strings
+python3 bench/blood/compare.py --encode   # check JSON quoting on ASCII and multilingual text
+python3 bench/blood/compare.py --events   # just typed JSON in both field orders
+python3 bench/blood/compare.py --maps     # just ordered map deletion and churn
+python3 bench/blood/compare.py --drain --runs 201  # single and repeated drains
+python3 bench/blood/compare.py --samples /tmp/mori-blood.json
+```
+
+### Legacy CPU results
+
 The [Ruby](ruby/), [Go](go/) and [Python](python/) versions also run independently.
 They take the same arguments as Mori.
 
@@ -68,7 +118,8 @@ is ASCII, so comparing bytes in C gives the same distances as comparing characte
 Wall-clock seconds, best of three, on a Ryzen AI MAX+ 395 (32 threads) running x86-64
 Linux. Mori at `eae4a16` used OCaml 5.5.2 and Dune's release profile. GCC 16.2.1
 compiled Mori's output at `-O3` and the C programs at `-O2`. The other columns used
-CPython 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11.
+CPython 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11. These Linux results
+predate the [native recursion optimization](blood/README.md#recursive-fibonacci).
 
 | Benchmark   | Input               | `mori run` | Python |   Ruby | `mori build` |      C |     Go |
 | ----------- | ------------------- | ---------: | -----: | -----: | -----------: | -----: | -----: |
@@ -256,12 +307,11 @@ by a fifth, so it is the best of thirty, whose ratio over three such runs was 2.
 - **An `Int` is a plain integer in the C** (D0095), and a list of them is copied and freed
   without counting its elements; once a list is known to hold none, without even looking.
   Before that, fibonacci ran at 4.4× and levenshtein at 20×.
-- **fibonacci's C version is fast because its `+` may overflow.** gcc turns one of the two
-  recursive calls into a loop with an accumulator, which is sound only when `+` cannot
-  fail. Mori checks every `+`, as the interpreter does, so its recursion stays a recursion:
-  plain C recursion runs in about 0.12 s, and C built with `-ftrapv`, which checks `+` as
-  Mori does, in 0.176 s. At `-O3` gcc inlines the checked recursion into itself instead,
-  which is why `mori build` uses it.
+- **At M14, Mori checked every Fibonacci addition at runtime.** GCC could assume
+  signed addition in C never overflowed and turn one recursive call into a loop with
+  an accumulator. Plain C recursion took about 0.12 s, and C built with `-ftrapv`
+  took 0.176 s. At `-O3` GCC inlined Mori's checked recursion into itself, which
+  is why `mori build` uses it. Mori can now prove some inputs safe at compile time.
 - **levenshtein's inner loop checks its bounds once, as it starts** (D0097). Each cell
   reads `curr[j - 1]`, which the cell before wrote, and gcc keeps that value in a
   register only when nothing between the read and the write can leave the loop, or call
@@ -285,8 +335,9 @@ joined them, each with a C and a Go version of the same loops in `bench/c/` and 
 - `nbody.mori STEPS`: five bodies, each a record of `Float`s in a list.
 - `matmul.mori SIZE`: two matrices multiplied, each a `List[List[Float]]`.
 
-`compare.py` times the three against C and Go. Milliseconds, the best of thirteen or more
-on one core of the Linux machine above, C at `-O2`:
+`compare.py` times the three against C and Go. The following Linux measurements predate
+the [vectorized search loop](blood/README.md#mandelbrot). Times are milliseconds,
+the best of thirteen or more on one core of the Linux machine above, with C at `-O2`.
 
 | Program         | `mori build` |    C |   Go | To C | To Go |
 | --------------- | -----------: | ---: | ---: | ---: | ----: |

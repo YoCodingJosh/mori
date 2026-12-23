@@ -58,14 +58,13 @@ typedef struct {
   uint32_t watcher;
 } mori_monitor;
 
-/* A map's keys and values, each key followed by its value (rt_map.c). */
-mv *mori_map_pairs(mv v);
+/* The words to walk, skipping the removed prefix but including placeholders for holes. */
+mv *mori_map_pairs(mv v, uint32_t *n);
 /* A map with `v`'s entries, which are not counted again: the caller gives them their counts. */
 mv mori_map_clone(mv v);
 
 int mori_argc(void);
 char **mori_argv(void);
-void mori_random_seed(void);
 /* Makes the static one-character strings, before any process runs (rt_text.c). */
 void mori_text_start(void);
 
@@ -78,9 +77,21 @@ static inline mv mori_con1(uint16_t tag, mv x) {
 static inline mv mori_ok(mv x) { return mori_con1(0, x); }
 static inline mv mori_err(mv x) { return mori_con1(1, x); }
 
+/* Set only when the producer already knows the scalar count equals the byte count. */
+#define MORI_ASCII 1
+
 /* A string's text, or the text a crash shows for a value that should have been one. */
 static inline const char *mori_text(mv s) { return MORI_STRING(s)->data; }
 static inline size_t mori_text_len(mv s) { return MORI_STRING(s)->len; }
+
+/* A short result that cannot escape its frame can have a literal's count of zero. */
+static inline mv mori_text_alloc(size_t len, mori_short_string *local) {
+  if (!local || len >= sizeof local->data) return mori_string_alloc(len);
+  local->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
+  local->len = len;
+  local->data[len] = 0;
+  return MORI_VALUE(local);
+}
 
 /* Says, as a crash, that a primitive met a value of a kind it does not take. The checker
    rules this out, so reaching it is a bug in the compiler. */
@@ -270,13 +281,13 @@ void mori_buffer_add(mori_buffer *b, const char *data, size_t len);
 static inline void mori_buffer_text(mori_buffer *b, mv s) { mori_buffer_add(b, mori_text(s), mori_text_len(s)); }
 mv mori_buffer_string(mori_buffer *b);
 
-/* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries by position,
+/* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries in order,
    and what equality, order and freeing need. */
 uint64_t mori_hash(mv v);
 mv mori_map_new(void);
 uint32_t mori_map_length(mv m);
-mv mori_map_key(mv m, uint32_t i);
-mv mori_map_value(mv m, uint32_t i);
+/* Start cursor at zero. Each call borrows the next key/value pair, or NULL at the end. */
+const mv *mori_map_next(mv m, uint32_t *cursor);
 mv mori_map_find(mv m, mv k);
 bool mori_map_equal(mv a, mv b);
 int mori_map_compare(mv a, mv b, bool keys);

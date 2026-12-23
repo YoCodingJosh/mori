@@ -39,21 +39,22 @@ static __m128i hex_digits(__m128i n) {
 }
 #endif
 
-mv mori_p_bytes_to_hex(mv b) {
+mv mori_bytes_to_hex_local(mv b, mori_short_string *local) {
   static const char digits[] = "0123456789abcdef";
   size_t n = mori_text_len(b), i = 0;
-  mv s = mori_string_alloc(2 * n);
+  mv s = mori_text_alloc(2 * n, local);
+  MORI_BLOCK(s)->aux = MORI_ASCII;
   const uint8_t *bytes = (const uint8_t *)mori_text(b);
   char *out = MORI_STRING(s)->data;
-  /* Translate high and low nibbles separately, then interleave their digits. */
 #if MORI_NEON
+  /* Interleave before the lookup so the digits can be stored as a pair of vectors. */
   uint8x16_t table = vld1q_u8((const uint8_t *)digits);
   for (; n - i >= 16; i += 16) {
     uint8x16_t v = vld1q_u8(bytes + i);
-    uint8x16x2_t pair;
-    pair.val[0] = vqtbl1q_u8(table, vshrq_n_u8(v, 4));
-    pair.val[1] = vqtbl1q_u8(table, vandq_u8(v, vdupq_n_u8(15)));
-    vst2q_u8((uint8_t *)out + 2 * i, pair);
+    uint8x16_t hi = vshrq_n_u8(v, 4);
+    uint8x16_t lo = vandq_u8(v, vdupq_n_u8(15));
+    vst1q_u8((uint8_t *)out + 2 * i, vqtbl1q_u8(table, vzip1q_u8(hi, lo)));
+    vst1q_u8((uint8_t *)out + 2 * i + 16, vqtbl1q_u8(table, vzip2q_u8(hi, lo)));
   }
 #elif MORI_SSE2
   __m128i mask = _mm_set1_epi8(15);
@@ -71,6 +72,8 @@ mv mori_p_bytes_to_hex(mv b) {
   }
   return s;
 }
+
+mv mori_p_bytes_to_hex(mv b) { return mori_bytes_to_hex_local(b, NULL); }
 
 static int hex_digit(char c) {
   if (c >= '0' && c <= '9') return c - '0';

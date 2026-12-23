@@ -1,6 +1,7 @@
 (* Forward: a field read out of a record or tuple that the same function just made is the
-   value that went into it (D0128). `let (a, b) = (x, y)` then binds `x` and `y`, and
-   Simplify leaves out the tuple when nothing else uses it.
+   value that went into it (D0128). `let (a, b) = (x, y)` then binds `x` and `y`, and the
+   tuple goes when nothing else uses it. It must go here, before Rep, which would make a block of
+   an `Option` stored in it, as `Map.remove` gives one beside the map (D0135).
 
    It runs before Rep, so a `Float` that only passed through a tuple stays a double. A
    constructor's fields are left alone: a branch for another constructor reads its own.
@@ -55,11 +56,19 @@ let program (p : Nir.program) =
     | Some s when not (Ints.mem y.id !statics) -> statics := Ints.add y.id s !statics
     | Some _ | None -> ()
   in
+  (* The variables that the code rewritten so far reads. A variable's reads all come after its let,
+     so once the rest is rewritten, one that is not here has none. *)
+  let read = Hashtbl.create 256 in
+  let reads vs = List.iter (fun (v : Nir.var) -> Hashtbl.replace read v.id ()) vs in
   let rec body known (b : Nir.body) : Nir.body =
-    let v = rename known in
+    let v old =
+      let y = rename known old in
+      reads [ y ];
+      y
+    in
     match b with
     | Let (x, e, rest) -> (
-        let e = constant literals (Nir.rename_expr v e) in
+        let e = constant literals (Nir.rename_expr (rename known) e) in
         match field known e with
         | Some y ->
             note x y;
@@ -73,7 +82,19 @@ let program (p : Nir.program) =
               | Global _ | Captured _ | Vacate _ | Reset _ | Reuse _ ->
                   known.made
             in
-            Let (x, e, body { known with made } rest))
+            let rest = body { known with made } rest in
+            let unread_block =
+              match e with
+              | Make _ -> not (Hashtbl.mem read x.id)
+              | Lit _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
+              | Global _ | Captured _ | Vacate _ | Reset _ | Reuse _ ->
+                  false
+            in
+            if unread_block then rest
+            else begin
+              reads (Nir.expr_vars e);
+              Let (x, e, rest)
+            end)
     | Join j -> Join { j with handler = body known j.handler; body = body known j.body }
     | Jump j -> Jump { j with args = List.map v j.args }
     | If i -> If { cond = v i.cond; then_ = body known i.then_; else_ = body known i.else_ }

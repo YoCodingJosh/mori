@@ -24,10 +24,21 @@ let has_errors = List.exists Diagnostic.is_error
     it is code `Mori.eval` checks, whose last statement must have the host's type [returns], written
     as module [here] writes it. Its comptime phase runs with [load], in [rt]'s run if given
     (Comptime). *)
-let check ~load ?rt ?(examples = false) ?plugin ?returns ~read ~root ~first_file ~path text =
-  let resolved = Resolver.resolve ~examples ?plugin ~read ~root ~first_file ~path text in
+let check ~load ?rt ?(examples = false) ?plugin ?returns ?prelude ~read ~root ~first_file ~path text
+    =
+  (* Plugins have their own std/script. A later file in a combined report
+     also needs its own range of source ids for every embedded span. *)
+  let prelude =
+    match (prelude, plugin, first_file) with Some fresh, None, 0 -> Some (fresh ()) | _ -> None
+  in
+  let resolved =
+    Resolver.resolve ~examples ?plugin
+      ?prelude:(Option.map (fun (p : Checker.prelude) -> p.checked.prog) prelude)
+      ~read ~root ~first_file ~path text
+  in
   let typed =
-    if has_errors resolved.diagnostics then None else Some (Checker.check ?returns resolved)
+    if has_errors resolved.diagnostics then None
+    else Some (Checker.check ?returns ?prelude resolved)
   in
   let comptime =
     match typed with

@@ -436,8 +436,8 @@ The interpreter and native binaries share value semantics. Their storage and sch
 | --- | --- | --- |
 | List indexing and replacement | A persistent vector follows a path through 32-way nodes. Replacement copies that path. | A contiguous array gives constant-time indexing. Replacement writes in place for a unique list and copies a shared list. |
 | List append | Usually copies a tail of at most 32 elements. A full tail moves into the tree. | Amortized constant time for a unique list, with occasional growth. A shared list needs a copy. |
-| Map lookup and assignment | A balanced tree indexes entries in insertion order. Lookup and update take logarithmic time. | A hash table indexes a dense array of entries. Lookup and unique updates take expected constant time, amortized over growth. Updating a shared map copies it. |
-| Map removal | Leaves a gap in the order and periodically compacts it. | Moves later entries and rebuilds the index in linear time. |
+| Map lookup and assignment | A balanced tree indexes entries in insertion order. Lookup and update take logarithmic time. | A hash table indexes entries in insertion order. Lookup and unique updates take expected constant time, amortized over growth. Updating a shared map copies it. |
+| Map removal | Leaves a gap in the order and periodically compacts it. | Leaves a gap and periodically compacts entries in order. Removal takes expected amortized constant time on a unique map. A hit on a shared map copies it. A reinserted key goes last. |
 
 These costs assume constant-time key comparison and hashing. A string or composite key can require visiting its contents. Repeatedly keeping snapshots across updates can force a full copy on every native update. The [benchmarks](../bench/README.md) measure complete programs.
 

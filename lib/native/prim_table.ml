@@ -40,7 +40,7 @@ let widths : (string * Mori_core.Ir.sized option) list =
 let sized_types = List.map fst widths
 
 (* Showing a built-in type: the same text for `show` and `debug`, as Prims.show writes it. *)
-let shows =
+let shows () =
   List.concat_map
     (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
     ([ "Int"; "Float"; "Bool"; "Range"; "Decimal"; "BigInt"; "Duration" ] @ sized_types)
@@ -57,7 +57,7 @@ let conversions t =
 let on_two = [ "wrapping_add"; "wrapping_sub"; "wrapping_mul"; "bit_and"; "bit_or"; "bit_xor" ]
 let shifts = [ "shl"; "shr" ]
 
-let bits =
+let bits () =
   List.concat_map
     (fun t ->
       List.map (fun name -> prim (t ^ "." ^ name ^ "(_:)") ("mori_p_" ^ name)) on_two
@@ -78,16 +78,16 @@ let on_integer name =
 
 (* The C integer types (D0054) are each a sized integer, or an Int, as wide as the platform's C
    type. *)
-let integers =
+let integers () =
   List.concat_map conversions (sized_types @ [ "CInt"; "CUInt"; "CLong"; "CULong"; "CSize" ])
   @ List.map (fun t -> prim (t ^ ".to_float()") "mori_p_sized_to_float") sized_types
-  @ bits
+  @ bits ()
   @ [
       prim "CFloat.from(_:)" "mori_p_cfloat_from"; prim "CFloat.to_float()" "mori_p_cfloat_to_float";
     ]
 
 (* The prelude's sigils have a checked literal, a parser, and Show and Json dictionaries. *)
-let sigils =
+let sigils () =
   List.concat_map
     (fun (t, sigil) ->
       let c = "mori_p_" ^ String.lowercase_ascii t in
@@ -105,7 +105,7 @@ let sigils =
 
 (* Integer member names are their digits. Conversion back checks the key type's
    range just as for a JSON number (D0076). *)
-let integer_json =
+let integer_json () =
   List.concat_map
     (fun t ->
       let read = "mori_p_" ^ String.lowercase_ascii t ^ "_from_json" in
@@ -132,8 +132,9 @@ let room_for = prim ~site:true "List.room_for" "mori_list_room_for"
 let trace_enter = prim ~site:true "trace.enter" "mori_enter"
 let trace_leave = prim "trace.leave" "mori_leave"
 
-let entries =
-  shows @ integers @ sigils
+(* Interpreted commands never need to construct the native primitive table. *)
+let entries () =
+  shows () @ integers () @ sigils ()
   @ [
       (* Operators: the checked arithmetic and the comparisons have inline paths for two
          small Ints (mori.h). *)
@@ -302,7 +303,6 @@ let entries =
       prim "Map.keys()" "mori_p_map_keys";
       prim "Map.values()" "mori_p_map_values";
       prim "Map.entries()" "mori_p_map_entries";
-      prim "Map.remove(_:)" ~consumes:(Positions [ 0 ]) "mori_p_map_remove";
       prim ~callback:true "Map.show" "mori_p_map_show";
       prim ~callback:true "Map.debug" "mori_p_map_show";
       (* Ranges. *)
@@ -363,12 +363,15 @@ let entries =
       prim ~callback:true "Map.to_json" "mori_p_map_to_json";
       prim ~callback:true "Map.from_json" "mori_p_map_from_json";
     ]
-  @ integer_json
+  @ integer_json ()
 
 module Smap = Map.Make (String)
 
-let table = List.fold_left (fun m e -> Smap.add e.name e m) Smap.empty entries
-let find name = Smap.find_opt name table
+let table =
+  Lazy.Mutexed.from_fun (fun () ->
+      List.fold_left (fun m e -> Smap.add e.name e m) Smap.empty (entries ()))
+
+let find name = Smap.find_opt name (Lazy.Mutexed.force table)
 
 (** The loop steps Lower emits for a `for` (mori.h). *)
 let iter_empty = prim "iter.empty" "mori_iter_empty"
@@ -377,7 +380,16 @@ let iter_first = prim "iter.first" "mori_iter_first"
 let iter_last = prim "iter.last" "mori_iter_last"
 let iter_at = prim "iter.at" "mori_iter_at"
 let iter_succ = prim "iter.succ" "mori_iter_succ"
+let line_last = prim "line.last" "mori_line_last"
+let line_stop = prim "line.stop" "mori_line_stop"
+let line_at = prim "line.at" "mori_line_at"
 let equal = prim "==" "mori_eq"
+
+(** The two results of Map.remove. Prepare consumes the map. Take transfers the removed value out of
+    the prepared map, as an Option that is held as its fields unless a block is needed (D0135). *)
+let map_prepare = prim ~consumes:(Positions [ 0 ]) "Map.prepare" "mori_map_prepare"
+
+let map_take = prim ~option:true "Map.take" "mori_map_take"
 
 (** What Lower emits for actors (rt_proc.c): a spawn takes the actor's behavior and its header's
     values as a tuple, and a send takes the target, the message's name and its arguments as a tuple,

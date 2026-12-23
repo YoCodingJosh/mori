@@ -1,0 +1,5 @@
+(executable
+ (name cli_link))
+
+(cram
+ (deps cli_link.exe))

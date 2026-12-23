@@ -1,5 +1,8 @@
 # Scans and parallel work
 
+For newer measurements with vectorized searches and fewer scheduler lock acquisitions,
+see [Mandelbrot on the M4 Pro](blood/README.md#mandelbrot).
+
 On Apple silicon, eight actors running on eight native threads cut the 800 × 800
 Mandelbrot benchmark from **107 to 27 ms**. On one thread the same actors added
 2 ms. For text, the useful change depends on the input. Splitting a string gained
@@ -50,6 +53,9 @@ The compact object below has a 24-byte or 4,096-byte note.
 separator, field count and repeat count. These runs use 256 fields of 256 bytes.
 `encode` quotes a single string with embedded newlines. `replace` changes each LF to
 a space. Both include counting the output's scalar values, as does `hex`.
+These results predate the [hex](blood/README.md#hex-encoding) and
+[JSON string](blood/README.md#json-string-encoding) encoder updates.
+The newer measurements also include comparisons of complete outputs.
 
 | Native workload | Before | Now, explicit SIMD off | Now, default |
 |---|---:|---:|---:|

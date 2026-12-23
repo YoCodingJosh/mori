@@ -98,6 +98,97 @@ limbs, of either sign, agree with the interpreter's.
   $ grep -c true built.txt
   10
 
+Branching recursion preserves signed arguments and operand order. The sum in
+`total(2)` overflows after both children return. Its callers took two left
+branches and then a right branch. At the lower bound the first subtraction
+fails before either recursive call starts.
+
+  $ cat > branches.mori <<'MORI'
+  > fn delta(_ n: Int) -> Int {
+  >   return n if n <= 1
+  >   delta(n - 2) - delta(n - 1)
+  > }
+  > fn total(_ n: Int) -> Int {
+  >   return 9223372036854775807 if n == 0
+  >   return 1 if n == 1
+  >   total(n - 2) + total(n - 1)
+  > }
+  > let lo = -9223372036854775807 - 1
+  > print("#{delta(lo)} #{delta(-3)} #{delta(12)} #{total(0)}")
+  > let n = if env.args.length() == 0 { 7 } else { lo }
+  > print("#{total(n)}")
+  > MORI
+  $ mori build --release --check-leaks branches.mori
+  $ mori run branches.mori > run.txt 2>&1
+  [101]
+  $ ./branches > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ cat built.txt
+  -9223372036854775808 -3 -144 9223372036854775807
+  crash: integer overflow
+    at branches.mori:8:3 in total(_:)
+    at branches.mori:8:18 in total(_:)
+    at branches.mori:8:3 in total(_:) (2 times)
+    at branches.mori:13:10
+  $ mori run branches.mori low > run.txt 2>&1
+  [101]
+  $ ./branches low > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ tail -3 built.txt
+  crash: integer overflow
+    at branches.mori:8:9 in total(_:)
+    at branches.mori:13:10
+
+A match and two single-call recursions can all use the fast copy. The
+product fits through 20. The sum in the parentheses overflows at 5 even
+though subtracting the constant would bring it back into range.
+
+  $ cat > guard.mori <<'MORI'
+  > fn paths(_ n: Int) -> Int {
+  >   match n {
+  >     0 -> 2
+  >     1 -> 3
+  >     _ -> paths(n - 1) + paths(n - 2)
+  >   }
+  > }
+  > fn product(_ n: Int) -> Int {
+  >   return 1 if n <= 1
+  >   n * product(n - 1)
+  > }
+  > fn accumulate(_ n: Int) -> Int {
+  >   return 0 if n <= 0
+  >   accumulate(n - 1) + (n + 9223372036854775803 - 9223372036854775803)
+  > }
+  > print("#{paths(15)} #{product(20)} #{accumulate(4)}")
+  > if env.args.length() == 0 { print("#{product(21)}") }
+  > print("#{accumulate(6)}")
+  > MORI
+  $ mori build --release --emit-c guard.mori | grep -c 'return .*_recur('
+  3
+  $ mori build --release --check-leaks guard.mori
+  $ mori run guard.mori > run.txt 2>&1
+  [101]
+  $ ./guard > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ cat built.txt
+  2584 2432902008176640000 10
+  crash: integer overflow
+    at guard.mori:10:3 in product(_:)
+    at guard.mori:17:38
+  $ mori run guard.mori sum > run.txt 2>&1
+  [101]
+  $ ./guard sum > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ tail -4 built.txt
+  crash: integer overflow
+    at guard.mori:14:24 in accumulate(_:)
+    at guard.mori:14:3 in accumulate(_:)
+    at guard.mori:18:10
+
 Integer powers check the base's width. Decimal powers keep every place, and
 raising a value to zero produces one even when the base is zero.
 
@@ -213,6 +304,121 @@ The first rows order NaNs, whose sign the processor picks, so they are only comp
   Some("z") Some("a")
   Some(7.0) 1.3100000000000003 7.999999999999999
   $ diff run.txt built.txt
+
+Each point in a row can escape on a different iteration. The first two points
+below would escape at 2 and 3, respectively, if the multiply and add in the
+update of y were fused. At exactly radius 2 the search must continue.
+The second search uses Float's total order, including both zeros and NaNs.
+In the third a hit becomes a miss on the next step. It must stay finished,
+even in a range whose final index is the largest Int.
+The last sum reads its own previous result, so only its first call adds 7.
+Its iterations must stay sequential.
+
+  $ cp ../../bench/mandelbrot.mori .
+  $ cat > searches.mori <<'MORI'
+  > import mandelbrot.{steps}
+  > fn row(_ cr: Float, _ width: Int) -> Int {
+  >   var total = 0
+  >   for j in 0..<width {
+  >     total += steps(cr, ci: j.to_float() * 0.125 - 0.993009555593394, limit: 7)
+  >   }
+  >   total
+  > }
+  > fn cross(_ start: Float, _ rate: Float, _ limit: Int) -> Int {
+  >   var x = start
+  >   for i in 0..<limit {
+  >     return i if x > -0.0
+  >     x += rate
+  >   }
+  >   limit
+  > }
+  > fn crossings(_ start: Float, _ width: Int) -> Int {
+  >   var total = 0
+  >   for j in 0..<width {
+  >     total += cross(start, j.to_float() * 0.125 - 1.0, 7)
+  >   }
+  >   total
+  > }
+  > fn flip(_ start: Float, _ limit: Int) -> Int {
+  >   var x = start
+  >   for i in 0..<limit {
+  >     return i if x < 0.0
+  >     x = -x
+  >   }
+  >   limit
+  > }
+  > fn flips(_ lo: Int, _ hi: Int) -> Int {
+  >   var total = 0
+  >   for j in lo..=hi {
+  >     total += flip(j.to_float(), 5)
+  >   }
+  >   total
+  > }
+  > fn dependent(_ width: Int) -> Int {
+  >   var total = 0
+  >   for j in 0..<width {
+  >     total += cross(total.to_float() - 1.0, j.to_float() * 0.125, 7)
+  >   }
+  >   total
+  > }
+  > let left = steps(-1.5, ci: 0.993009555593394, limit: 7)
+  > let right = steps(0.9, ci: 0.4809481501645897, limit: 7)
+  > print("#{left} #{right}")
+  > for limit in [-1, 0, 1, 2, 3, 7] {
+  >   print("#{steps(-2.0, ci: 0.0, limit: limit)} #{steps(2.0, ci: 0.0, limit: limit)}")
+  > }
+  > let nan = 0.0 / 0.0
+  > let high = if nan > 0.0 { nan } else { -nan }
+  > for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31] {
+  >   let zeros = "#{crossings(-0.0, width)} #{crossings(0.0, width)}"
+  >   let nans = "#{crossings(-high, width)} #{crossings(high, width)}"
+  >   print("#{row(-1.5, width)} #{crossings(-0.5, width)} #{zeros} #{nans}")
+  > }
+  > print("#{flips(-4, 12)} #{flips(9223372036854775791, 9223372036854775807)} #{dependent(17)}")
+  > MORI
+  $ mori build --release --emit-c searches.mori | grep -c 'vi count'
+  3
+  $ mori run searches.mori > run.txt
+  $ mori build --release --check-leaks searches.mori && ./searches > built.txt
+  $ diff run.txt built.txt
+  $ head -7 built.txt
+  3 2
+  -1 -1
+  0 0
+  1 1
+  2 2
+  3 2
+  7 2
+  $ tail -2 built.txt
+  83 90 79 0 217 0
+  13 17 7
+
+The first three points each take three steps. The first two additions fit,
+then the third must overflow at the addition in the row and keep its caller.
+
+  $ cat > row-overflow.mori <<'MORI'
+  > import mandelbrot.{steps}
+  > fn row(_ cr: Float, _ width: Int) -> Int {
+  >   var total = 9223372036854775800
+  >   for j in 0..<width {
+  >     total += steps(cr, ci: j.to_float() * 0.125 - 0.993009555593394, limit: 7)
+  >   }
+  >   total
+  > }
+  > print("#{row(-1.5, 2)}")
+  > print("#{row(-1.5, 17)}")
+  > MORI
+  $ mori run row-overflow.mori > run.txt 2>&1
+  [101]
+  $ mori build --release --check-leaks row-overflow.mori
+  $ ./row-overflow > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt
+  $ cat built.txt
+  9223372036854775806
+  crash: integer overflow
+    at row-overflow.mori:5:5 in row(_:_:)
+    at row-overflow.mori:10:10
 
 A record's Float is a double in its field (D0127), so `swap` moves doubles, as `area`
 computes with them. Each is marked `:float`.

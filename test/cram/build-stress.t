@@ -159,15 +159,27 @@ is always set before the crash. OneForAll ends that life while the timer is pend
 The next life sleeps on its own, shorter timer and replies. On eight threads a crash
 can also race the start of the sleep.
 
+With `busy`, the sibling sleeps briefly before crashing. The first worker now
+spends its slices in a bounded loop. On one thread a slice must wake the sibling
+when its timer expires. On eight threads a slice may have to stop for a restart
+on another thread. Reaching the print would mean the loop finished first.
+
   $ cat > restart.mori <<'MORI'
   > import std/supervisor.{Supervisor, OneForAll}
-  > actor Worker(clock: Clock) {
+  > actor Worker(clock: Clock, busy: Bool, out: Stdio) {
   >   on crash() {
+  >     if busy { clock.sleep(for: 1ms) }
   >     panic("restart")
   >   }
   >   on wait(_ other: Ref[Worker]) -> Bool {
   >     other.crash()
-  >     clock.sleep(for: 60s)
+  >     if busy {
+  >       var total = 0
+  >       for i in 0..<100_000_000 { total += i }
+  >       out.print("missed restart at #{total}")
+  >     } else {
+  >       clock.sleep(for: 60s)
+  >     }
   >     true
   >   }
   >   on ping() -> Int {
@@ -175,10 +187,11 @@ can also race the start of the sleep.
   >     1
   >   }
   > }
+  > let busy = env.args.length() > 0
   > var replies = 0
   > for _ in 0..<16 {
-  >   let a = spawn Worker(clock: env.clock)
-  >   let b = spawn Worker(clock: env.clock)
+  >   let a = spawn Worker(clock: env.clock, busy: busy, out: env.stdio)
+  >   let b = spawn Worker(clock: env.clock, busy: busy, out: env.stdio)
   >   let _ = Supervisor.start(strategy: OneForAll, children: [a, b])
   >   let Err(Ended(Stopped)) = try a.wait(b) else { panic("missed restart") }
   >   replies += a.ping()
@@ -191,6 +204,14 @@ can also race the start of the sleep.
   $ grep -c "^crash in Worker" crashes
   16
   $ MORI_THREADS=8 ./restart 2>crashes
+  16 replies
+  $ grep -c "^crash in Worker" crashes
+  16
+  $ MORI_THREADS=1 ./restart busy 2>crashes
+  16 replies
+  $ grep -c "^crash in Worker" crashes
+  16
+  $ MORI_THREADS=8 ./restart busy 2>crashes
   16 replies
   $ grep -c "^crash in Worker" crashes
   16

@@ -35,7 +35,9 @@ def compiled(name, out):
     """The columns that are binaries, which are all that the Float benchmarks have."""
     native, go = build(name, out)
     c = out / f"{name}-c"
-    subprocess.run(["cc", "-O2", "-o", c, BENCH / "c" / f"{name}.c", "-lm"], check=True)
+    # Match Mori's rounding after each product on CPUs with fused multiply-add (D0123).
+    flags = ["-ffp-contract=off"] if name in ("mandelbrot", "nbody") else []
+    subprocess.run(["cc", "-O2", *flags, "-o", c, BENCH / "c" / f"{name}.c", "-lm"], check=True)
     return {"mori build": ([native], {}), "C": ([c], {}), "Go": ([go], {})}
 
 
@@ -113,12 +115,27 @@ def print_row(label, values):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", nargs="?", type=Path, help="upstream levenshtein/input.txt")
+    blood = parser.add_mutually_exclusive_group()
+    blood.add_argument(
+        "--blood", action="store_const", const="blood", help="include the paired Mori/Blood suite"
+    )
+    blood.add_argument(
+        "--blood-bin", dest="blood", metavar="PATH", help="include Blood using this executable"
+    )
     args = parser.parse_args()
     words = args.input.read_text().split() if args.input else []
     if args.input and len(words) != 88:
         parser.error("expected the 88 words of the legacy input.txt")
     if not MORI.is_file():
         parser.error("build Mori first with dune build --profile release")
+
+    if args.blood:
+        command = [sys.executable, BENCH / "blood" / "compare.py", "--blood", args.blood]
+        if not words:
+            command.append("--check")
+        result = subprocess.run(command)
+        if result.returncode:
+            sys.exit(result.returncode)
 
     with tempfile.TemporaryDirectory() as tmp:
         names = ("fibonacci", "loops", "levenshtein")

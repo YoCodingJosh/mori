@@ -94,6 +94,7 @@ mv mori_p_string_concat(uint32_t n, const mv *parts) {
   mv s;
   if (mori_unique(parts[0])) {
     s = string_room(parts[0], len);
+    MORI_BLOCK(s)->aux = 0; /* The appended pieces may contain multibyte text. */
     MORI_STRING(s)->len = len;
     MORI_STRING(s)->data[len] = '\0';
   } else {
@@ -110,6 +111,7 @@ mv mori_p_string_concat(uint32_t n, const mv *parts) {
 }
 
 mv mori_p_string_length(mv s) {
+  if (MORI_BLOCK(s)->aux == MORI_ASCII) return mori_int((int64_t)mori_text_len(s));
   int64_t n = 0;
   const char *t = mori_text(s);
   for (size_t i = 0; i < mori_text_len(s); i++) n += scalar_start(t[i]);
@@ -323,19 +325,44 @@ mv mori_p_string_replace(mv s, mv target, mv replacement) {
   return mori_buffer_string(&out);
 }
 
-/* The lines of [t], without their line ends, as Rt.lines: "\r\n" ends a line as "\n"
-   does, and a last line without a newline counts. */
+/* For both lines() and a loop directly over it. A final line consisting only
+   of CR counts as the empty line after the last newline, which is omitted. */
+static size_t line_limit(const char *text, size_t len) {
+  if (len && text[len - 1] == '\r' && (len == 1 || text[len - 2] == '\n')) return len - 1;
+  return len;
+}
+
+static size_t line_stop(const char *text, size_t start, size_t len) {
+  const char *lf = memchr(text + start, '\n', len - start);
+  return lf ? (size_t)(lf - text) : len;
+}
+
+static mv line_at(const char *text, size_t start, size_t stop, mori_short_string *local) {
+  if (stop > start && text[stop - 1] == '\r') stop--;
+  size_t len = stop - start;
+  mv s = mori_text_alloc(len, local);
+  memcpy(MORI_STRING(s)->data, text + start, len);
+  return s;
+}
+
+int64_t mori_line_last(mv s) {
+  return (int64_t)line_limit(mori_text(s), mori_text_len(s)) - 1;
+}
+
+int64_t mori_line_stop(mv s, int64_t start) {
+  return (int64_t)line_stop(mori_text(s), (size_t)start, mori_text_len(s));
+}
+
+mv mori_line_at(mv s, int64_t start, int64_t stop, mori_short_string *local) {
+  return line_at(mori_text(s), (size_t)start, (size_t)stop, local);
+}
+
 static mv lines_of(const char *text, size_t len) {
   mv lines = mori_list_new(0);
-  size_t start = 0;
-  while (start < len) {
-    const char *lf = memchr(text + start, '\n', len - start);
-    size_t stop = lf ? (size_t)(lf - text) : len;
-    size_t end = stop;
-    if (end > start && text[end - 1] == '\r') end--;
-    /* A last line that was only "\r" is the empty line after the last newline. */
-    if (stop == len && end == start) break;
-    lines = mori_list_push(lines, mori_string_new(text + start, end - start));
+  size_t start = 0, limit = line_limit(text, len);
+  while (start < limit) {
+    size_t stop = line_stop(text, start, len);
+    lines = mori_list_push(lines, line_at(text, start, stop, NULL));
     start = stop + 1;
   }
   return lines;
@@ -446,22 +473,28 @@ mv mori_p_stdio_print(mv stdio, mv s) {
   return MORI_UNIT;
 }
 
-/* All of standard input, read once and kept, as Rt.input keeps it, so reading it again
-   gives it again. The first process to read it reads it all, and any other waits. */
-static char *input;
-static size_t input_len;
+/* As Rt.input does, keep standard input for the whole program. Read straight
+   into a String and publish it once with a static count, like a literal. A
+   caller can share it across processes but cannot grow it in place. */
+static mori_string *input;
 static pthread_once_t input_once = PTHREAD_ONCE_INIT;
 
 static void read_all_input(void) {
   size_t cap = 4096;
-  char *text = mori_grow(NULL, cap);
+  mori_string *s = mori_grow(NULL, sizeof *s + cap + 1);
   size_t len = 0, got;
-  while ((got = fread(text + len, 1, cap - len, stdin)) > 0) {
+  while ((got = fread(s->data + len, 1, cap - len, stdin)) > 0) {
     len += got;
-    if (len == cap) text = mori_grow(text, cap *= 2);
+    if (len == cap) {
+      if (cap > (PTRDIFF_MAX - sizeof *s - 1) / 2) mori_crash(NULL, "out of memory");
+      cap *= 2;
+      s = mori_grow(s, sizeof *s + cap + 1);
+    }
   }
-  input = text;
-  input_len = len;
+  s->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
+  s->len = len;
+  s->data[len] = '\0';
+  input = s;
 }
 
 static void read_input(void) { pthread_once(&input_once, read_all_input); }
@@ -469,13 +502,13 @@ static void read_input(void) { pthread_once(&input_once, read_all_input); }
 mv mori_p_stdio_lines(mv stdio) {
   (void)stdio;
   read_input();
-  return lines_of(input, input_len);
+  return lines_of(input->data, input->len);
 }
 
 mv mori_p_stdio_read_all(mv stdio) {
   (void)stdio;
   read_input();
-  return mori_string_new(input, input_len);
+  return MORI_VALUE(input);
 }
 
 _Noreturn mv mori_p_main_failed(mv message) {
@@ -513,9 +546,12 @@ mv mori_p_script_env(void) {
 
    SplitMix64, seeded from the system's entropy. Only `Random.string` draws from it. */
 
+/* Programs that never draw a character need no entropy at startup. The
+   first draw can come from any worker, before the atomic updates below. */
+static pthread_once_t random_once = PTHREAD_ONCE_INIT;
 static uint64_t random_state;
 
-void mori_random_seed(void) {
+static void seed_random(void) {
   int fd = open("/dev/urandom", O_RDONLY);
   if (fd < 0 || read(fd, &random_state, sizeof random_state) != sizeof random_state)
     random_state = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 32);
@@ -539,6 +575,7 @@ mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site) {
   if (n < 0) n = 0;
   if ((uint64_t)n > PTRDIFF_MAX - sizeof(mori_string) - 1) mori_crash(site, "out of memory");
   mv s = mori_string_alloc((size_t)n);
+  if (n > 0) pthread_once(&random_once, seed_random);
   for (int64_t i = 0; i < n; i++) MORI_STRING(s)->data[i] = url_safe[next_random() % 64];
   return s;
 }

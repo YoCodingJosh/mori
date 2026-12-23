@@ -40,7 +40,7 @@ enum mori_kind {
                    is MORI_FLAT when it is known that no element is a block, or says what
                    numbers it holds in place of values (mori_raw) */
   MK_CLOSURE,   /* fields[0] is the code, the rest are the values it captured */
-  MK_STRING,    /* UTF-8 text */
+  MK_STRING,    /* UTF-8 text; `aux` is MORI_ASCII when known to contain only ASCII */
   MK_BYTES,     /* bytes */
   MK_FLOAT,     /* a Float */
   MK_WIDE,      /* an Int that does not fit in 63 bits */
@@ -168,6 +168,7 @@ typedef struct { mori_block h; int64_t now; } mori_manual;
 #define MORI_UNIT ((mv)0x2)
 #define MORI_FALSE ((mv)0x6)
 #define MORI_TRUE ((mv)0xA)
+#define MORI_MAP_GAP ((mv)0xE) /* private, never a Mori value */
 #define MORI_BOOL(b) ((b) ? MORI_TRUE : MORI_FALSE)
 
 #define MORI_SMALL_MIN (-((int64_t)1 << 62))
@@ -459,6 +460,17 @@ static inline mv mori_tick(void) {
   mori_here_t *here = mori_here();
   if (MORI_UNLIKELY(--here->reductions <= 0)) mori_yield();
   return MORI_UNIT;
+}
+
+/* A bounded run of pure arithmetic has no observable work between ticks.
+   Charge the exact number before using the result, yielding at each boundary. */
+static inline void mori_ticks(int32_t ticks) {
+  mori_here_t *here = mori_here();
+  while (MORI_UNLIKELY(ticks >= here->reductions)) {
+    ticks -= here->reductions;
+    mori_yield();
+  }
+  here->reductions -= ticks;
 }
 
 /* {1 Globals}

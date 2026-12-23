@@ -66,3 +66,22 @@ A self tail call restarts its function without adding another frame (D0020).
     at trace.mori:9:15 in down(_:)
     at trace.mori:12:11 in main(_:)
   [101]
+
+The argument can be small enough for the fast copy while the remaining call
+budget is too small. Keep the last allowed frame and the full repeated site.
+
+  $ cat > depth.mori <<'MORI'
+  > fn count(_ n: Int) -> Int {
+  >   return 0 if n == 0
+  >   count(n - 1) + 1
+  > }
+  > print("#{count(999999)}")
+  > print("#{count(1000000)}")
+  > MORI
+  $ mori build --release --check-leaks depth.mori
+  $ ./depth
+  999999
+  crash: the stack overflowed: more than 1000000 calls inside one another
+    at depth.mori:3:3 in count(_:) (1000000 times)
+    at depth.mori:6:10
+  [101]

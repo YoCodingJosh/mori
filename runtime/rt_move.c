@@ -97,8 +97,7 @@ static bool values_of(mori_block *b, mv **values, uint32_t *n) {
     *n = b->n - 1;
     break;
   case MK_MAP:
-    *values = mori_map_pairs(MORI_VALUE(b));
-    *n = 2 * b->n;
+    *values = mori_map_pairs(MORI_VALUE(b), n);
     break;
   case MK_STRING:
   case MK_BYTES:
