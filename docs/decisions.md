@@ -2558,7 +2558,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 - **Status:** accepted; Josh approved it at the M17 gate. It settles M17's processes, stacks
   and switching. D0111 gives every process, the main one included, a 1 GiB stack, and
-  moves processes between threads.
+  moves processes between threads. D0138 leaves an actor between messages without a stack.
 - **Context:** PLAN.md gives each process a stack with a guard page and a few instructions
   of assembly to switch between them, so a process that waits parks and no function is
   colored. It does not say how large a stack is, how the next process is chosen, or what
@@ -2699,7 +2699,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Status:** accepted; Josh approved it at the M18 gate. It settles M18's scheduler threads,
   run queues and stealing, and replaces D0107's stacks. D0116 revises which work an idle
   thread takes, and when one is woken for it; D0117 takes the one lock off casts and waits
-  between messages.
+  between messages, and D0138 off spawns.
 - **Context:** D0107 runs every process on one thread. M18 runs them on a scheduler thread
   for each core, each with a queue of its own, taking work from the others when idle. The
   runtime was written for one thread: the current process, its reductions and its trace
@@ -2903,7 +2903,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 - **Status:** accepted; Josh approved it after M18, before M19. It does what D0111's
   consequences left for a program that needs it, a lock per queue and per mailbox, for the
-  path a message takes from a cast to the handler that receives it.
+  path a message takes from a cast to the handler that receives it. D0138 does it for spawns.
 - **Context:** After D0116, one token around 1,000 actors ran as fast on 32 threads as on one,
   but many tokens at once did not gain from threads: 1,000 tokens around 8,000 actors took
   0.51 s on one thread, 0.25 on four and 0.56 on 32, where Go took 0.12 on one and 0.027 on
@@ -3397,7 +3397,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0135 · A small value that nothing needs whole is held as its fields
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the speed work that followed D0134
 - **Context:** `Ok(n)` returned to a caller that matched on it took a block for the `Ok`, and
   one more for a `UInt64` or a `Float` in it, and freed both a moment later. So did a tuple
   that gave two results, and a small record a loop kept its state in. Errors as values, which
@@ -3424,7 +3424,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0136 · A small value stored in a list is written over the one there
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the speed work that followed D0134
 - **Context:** `ps[i] = P { x, y, vx, vy }` built its record in the memory of the one it replaced
   (D0134). To do so it first emptied that record, put `()` in its place in the list, filled in
   a new header and then stored it back, which was half the time of a loop that moves particles.
@@ -3442,7 +3442,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0137 · A list is sorted by numbers that stand for its keys
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it after the speed work that followed D0134
 - **Context:** `sorted_by` called its block through a closure for each element, which D0132 left
   for later, and a `UInt64` or `Float` key took a block for that call. It then merged, and on
   keys in no order the processor guessed about half of the comparisons wrong. Sorting 4,096
@@ -3463,8 +3463,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0138 · An actor between messages has no stack
 
-- **Status:** proposed (awaiting Josh). It changes D0107 and D0111, which gave each life of an
-  actor a stack of its own, and D0117, which left spawns under the runtime's lock.
+- **Status:** accepted; Josh approved it after the speed work that followed D0134. It changes
+  D0107 and D0111, which gave each life of an actor a stack of its own, and D0117, which left
+  spawns under the runtime's lock.
 - **Context:** An actor waiting for its next message holds nothing on its stack, but kept it
   until 8,192 were mapped, when the oldest such actor's was taken. So each actor cost two pages
   and four system calls, each hop switched to a stack that had left the processor's caches, and
