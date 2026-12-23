@@ -88,4 +88,4 @@ jobs:
       - run: opam install . --deps-only --with-test --locked
       - run: opam install --assume-depexts js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
       - run: opam exec -- node playground/site.mjs
-      - run: node --test playground/test/
+      - run: node --test "playground/test/*.test.mjs"

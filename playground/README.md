@@ -12,7 +12,7 @@ later on the `PATH`:
 ```sh
 opam install js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
 node playground/site.mjs
-node --test playground/test/
+node --test "playground/test/*.test.mjs"
 ```
 
 `site.mjs` puts the site in `_build/site`. The tests run in Chrome, which `CHROME` can name, and need Node 22 or later but no packages.

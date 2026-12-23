@@ -1,5 +1,5 @@
 // Mori in a real browser's worker, against what the `mori` command prints (D0142):
-//   node playground/site.mjs && node --test playground/test/
+//   node playground/site.mjs && node --test "playground/test/*.test.mjs"
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
