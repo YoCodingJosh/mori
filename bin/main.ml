@@ -231,12 +231,20 @@ let build_cmd name =
             "Make a binary to ship: each $(b,dbg) call gives its value and writes nothing. \
              Overflow, bounds and the other checks stay, as do crash traces.")
   in
-  let run output emit_c check_leaks release path =
-    Build_command.run { output; emit_c; dump = false; check_leaks; release } path
+  let explain_loops =
+    Arg.(
+      value & flag
+      & info [ "explain-loops" ]
+          ~doc:
+            "Instead of building, print each loop that adds up searches over Floats, and whether \
+             the binary would run them several at a time. If not, say why.")
+  in
+  let run output emit_c check_leaks release explain_loops path =
+    Build_command.run { output; emit_c; dump = false; check_leaks; release; explain_loops } path
   in
   Cmd.v
     (Cmd.info name ~doc ~man ~exits:build_exits)
-    Term.(const run $ output $ emit_c $ check_leaks $ release $ path)
+    Term.(const run $ output $ emit_c $ check_leaks $ release $ explain_loops $ path)
 
 let bindgen_cmd name =
   let doc = "Write Mori declarations for the functions a C header declares." in
@@ -281,7 +289,14 @@ let dump_cmd name =
     in
     let run path =
       Build_command.run
-        { output = None; emit_c = false; dump = true; check_leaks = false; release = false }
+        {
+          output = None;
+          emit_c = false;
+          dump = true;
+          check_leaks = false;
+          release = false;
+          explain_loops = false;
+        }
         path
     in
     Cmd.v (Cmd.info "native" ~doc ~exits:parse_exits) Term.(const run $ path)

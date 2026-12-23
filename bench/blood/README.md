@@ -210,6 +210,7 @@ eight searches together. Each point stops counting at its first hit. Products
 and sums still round separately. The checked integer additions run in order.
 Short tails, dependent sums and programs that call foreign code use the scalar
 loop. Build with `CFLAGS=-DMORI_NO_SIMD` to disable explicit vector operations.
+`mori build --explain-loops` says which loops are batched, and why others are not.
 On x86-64 the program uses AVX2 if the processor has it
 ([D0139](../../docs/decisions.md)). On a Ryzen AI Max+ 395 the 800² image took 21 ms
 with gcc 16, from 96 with the scalar loop, and 19 ms with clang, from 43 with SSE2.

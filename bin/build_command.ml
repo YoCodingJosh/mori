@@ -11,6 +11,7 @@ type options = {
   check_leaks : bool;  (** make a binary that fails if any block outlives the program *)
   release : bool;
       (** make a binary to ship: no `dbg`, and no unused runtime code or symbol table (D0105) *)
+  explain_loops : bool;  (** print which loops are batched, and why not, instead (D0141) *)
 }
 
 open C_compiler
@@ -177,8 +178,9 @@ let library_files (r : Mori_resolve.Resolver.result) =
 let run options path =
   match Run_command.checked ~command:"build" path with
   | Error code -> code
-  | Ok (_, r) when Option.is_some (Run_command.idle r.main) && not (options.dump || options.emit_c)
-    ->
+  | Ok (_, r)
+    when Option.is_some (Run_command.idle r.main)
+         && not (options.dump || options.emit_c || options.explain_loops) ->
       Printf.eprintf
         "mori build: %s has no `main` and no statements, so there is nothing to build\n%!"
         (Filename.basename path);
@@ -195,13 +197,15 @@ let run options path =
       let file = Filename.basename path in
       let compiled =
         if options.dump then Mori_native.Native.dump ~position ~written program
+        else if options.explain_loops then
+          Mori_native.Native.explain_loops ~release:options.release ~position ~written ~file program
         else Mori_native.Native.compile ~release:options.release ~position ~written ~file program
       in
       match compiled with
       | Error diagnostics ->
           Report.print Human ~sources diagnostics;
           1
-      | Ok text when options.dump || options.emit_c ->
+      | Ok text when options.dump || options.emit_c || options.explain_loops ->
           print_string text;
           0
       | Ok c ->

@@ -42,6 +42,8 @@ type ctx = {
   tags : (int, int) Hashtbl.t;
       (** which constructor each of those has, where a switch around the current code says so *)
   can_speculate_floats : bool;  (** foreign code can observe FP exception flags or enable traps *)
+  mutable searches : Float_search.finding list;
+      (** each loop that calls something like a search, latest first *)
   mutable local_json : int option;  (** the decode whose result can use this frame *)
   mutable local_text : int option;  (** the string whose text can use this frame *)
 }
@@ -1336,11 +1338,18 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           body ctx f targets (Fast p) handler
       | (Plain | General _ | Fast _), _ ->
           pr ctx " %s:;\n" (label_name copy label);
-          (match copy with
-          | Plain when ctx.can_speculate_floats ->
-              Option.iter (float_search ctx)
-                (Float_search.plan ~reps:ctx.reps ~find:(find_fn ctx) label params handler)
-          | Plain | General _ | Fast _ -> ());
+          let blocked =
+            match copy with
+            | General _ | Fast _ -> Some "it is in a loop that goes through a list by position"
+            | Plain when not ctx.can_speculate_floats ->
+                Some "the program uses C functions, which could see Floats computed ahead of time"
+            | Plain -> None
+          in
+          Option.iter
+            (fun (found : Float_search.finding) ->
+              ctx.searches <- found :: ctx.searches;
+              Result.iter (float_search ctx) found.outcome)
+            (Float_search.examine ~reps:ctx.reps ~find:(find_fn ctx) ~blocked label params handler);
           recur handler)
   | Jump { label; args = vs } ->
       let targets_of =
@@ -1492,7 +1501,7 @@ let fn ctx (f : Nir.fn) =
   body ctx f (labels [] f.body) Plain f.body;
   pr ctx "}\n"
 
-(** The C for [p], whose source was [file]. *)
+(** The C for [p], whose source was [file], and what became of each loop that adds up searches. *)
 
 (** {1 C functions} *)
 
@@ -1844,6 +1853,7 @@ let program ~file (p : Nir.program) =
       loose = Loose.create ();
       tags = Hashtbl.create 16;
       can_speculate_floats = p.externs = [] && p.pointer_fns = [];
+      searches = [];
       local_json = None;
       local_text = None;
     }
@@ -1875,4 +1885,4 @@ let program ~file (p : Nir.program) =
   Printf.bprintf b
     "}\n\nint main(int argc, char **argv) {\n  mori_start(argc, argv, %s, release_globals);\n}\n"
     (fn_name (find_fn ctx p.entry));
-  Buffer.contents b
+  (Buffer.contents b, List.rev ctx.searches)

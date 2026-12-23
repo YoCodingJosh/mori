@@ -48,6 +48,7 @@
   (alias build-io)
   (alias build-json)
   (alias build-links)
+  (alias build-loops)
   (alias build-maps)
   (alias build-numbers)
   (alias build-regex)

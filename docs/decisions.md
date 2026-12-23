@@ -3491,7 +3491,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0139 · A built program uses AVX2 where the processor has it
 
-- **Status:** proposed
+- **Status:** accepted; Josh approved it once it was measured
 - **Context:** The backend runs the Float searches that a loop adds up, as `mandelbrot` does,
   eight at a time. A binary is built for plain x86-64, whose vectors hold two doubles. There
   gcc's code for eight took 3.7 times as long as the scalar loop, so it used that loop, and
@@ -3508,3 +3508,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** `mandelbrot` takes 21 ms rather than 96 built with gcc, and 19 rather than
   43 with clang. A program holds one more copy of each such search. AVX-512 is not yet chosen
   as the program runs.
+
+## D0141 · `mori build --explain-loops` says which loops are batched
+
+- **Status:** accepted; Josh asked for it after D0139
+- **Context:** Whether a loop's Float searches run eight at a time turns on details, such as
+  whether the limit is written as a number. A small edit could make a program four times
+  slower, and only the generated C showed it.
+- **Decision:**
+  - `--explain-loops` prints a line for each loop that calls something like a search, a function
+    that loops and gives an `Int` for `Float`s, in place of building. The line has the call's
+    position, and says that it is batched or gives the first reason that it is not.
+  - The lines are what the backend did, not a second analysis that could disagree with it.
+  - Loops that call nothing of the kind are left out, since they were never candidates.
+  - They are not diagnostics: nothing is wrong with a loop that is not batched, so they have no
+    codes, and `mori check`, which does not run the backend, does not give them.
+- **Consequences:** It covers batching alone, not other ways the backend speeds up a loop, such
+  as the fast copies of D0097.
