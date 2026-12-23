@@ -43,6 +43,7 @@ type t = {
   mutable next_var : int;
   mutable next_param : int;
   values : (int, Ty.scheme) Hashtbl.t;  (** each value definition's type, by its id *)
+  primitives : (int, unit) Hashtbl.t;  (** built-ins whose syntax the checked prelude omits *)
   decls : (int, Decl.t) Hashtbl.t;  (** each type declaration, by the type's id *)
   arities : (int, int) Hashtbl.t;  (** how many arguments each generic type takes *)
   protocols : (int, Def.t list) Hashtbl.t;  (** the protocols each actor declares (D0041) *)
@@ -104,6 +105,7 @@ let create prog =
     next_var = 0;
     next_param = -1;
     values = Hashtbl.create 256;
+    primitives = Hashtbl.create 16;
     decls = Hashtbl.create 64;
     arities = Hashtbl.create 64;
     protocols = Hashtbl.create 16;

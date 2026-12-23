@@ -1,4 +1,4 @@
-"""Compare release programs and a one-line edit with a local Blood toolchain."""
+"""Compare release programs, CLI startup and one-line edits with a local Blood toolchain."""
 
 import argparse
 import json
@@ -218,7 +218,7 @@ def edits(blood, path, count, *, test=False, unchanged=False):
         elapsed, output = timed(commands[lang], cwd=path)
         if test:
             if lang == "Mori":
-                passed = b"1 passed, 0 failed" in output
+                passed = b'test "increases" ... ok' in output and b"1 passed, 0 failed" in output
             else:
                 status = b"cached=1" if unchanged and i else b"executed=1"
                 passed = b"passed=1" in output and status in output
@@ -242,6 +242,7 @@ def main():
     parser.add_argument("--blood", default="blood", help="Blood executable (default: on PATH)")
     group = parser.add_mutually_exclusive_group()
     for name, workloads in [
+        ("startup", "CLI version and unchanged test reruns"),
         ("edit", "CLI checks, tests after editing and unchanged test reruns"),
         ("fibonacci", "recursive Fibonacci at several sizes"),
         ("mandelbrot", "serial and parallel Mandelbrot at several grid sizes"),
@@ -269,10 +270,8 @@ def main():
     if not binary:
         parser.error(f"cannot find Blood executable {args.blood!r}")
     blood = Path(binary).absolute()
-    versions = {
-        "Mori": subprocess.check_output([MORI, "version"], text=True).strip(),
-        "Blood": subprocess.check_output([blood, "--version"], text=True).strip(),
-    }
+    commands = {"Mori": [MORI, "version"], "Blood": [blood, "--version"]}
+    versions = {k: subprocess.check_output(v, text=True).strip() for k, v in commands.items()}
     print(*versions.values(), sep="\n", flush=True)
     rng = random.Random(912)
     results = {}
@@ -304,6 +303,14 @@ def main():
         sizes = {n: {k: p.stat().st_size for k, p in pair.items()} for n, pair in binaries.items()}
         if not args.check:
             print(f"{'Median wall time (ms)':<32} {'Mori':>9} {'Blood':>9} {'M/B':>9}")
+        if args.only == "startup":
+            def version(lang, _):
+                elapsed, output = timed(commands[lang])
+                if output.decode().strip() != versions[lang]:
+                    raise ValueError(f"{lang} version: {output!r}")
+                return elapsed
+
+            results["version"] = measure("version", runs, rng, version)
         for name, inputs, threads, expected in suite:
             label = f"{name} {inputs}".rstrip() + f" ({threads}T)"
             stdin = fixtures.get((name, inputs), Path(os.devnull))
@@ -316,7 +323,8 @@ def main():
                 label = f"check after edit (n={count})"
                 trial = edits(blood, tmp / f"edit{count}", count)
                 results[label] = measure(label, runs, rng, trial)
-            for unchanged in (False, True):
+        if args.only in (None, "edit", "startup"):
+            for unchanged in ([True] if args.only == "startup" else [False, True]):
                 label = "test unchanged" if unchanged else "test after edit"
                 trial = edits(blood, tmp / label, 1, test=True, unchanged=unchanged)
                 results[label] = measure(label, runs, rng, trial)

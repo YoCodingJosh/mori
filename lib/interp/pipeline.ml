@@ -33,7 +33,7 @@ let check ~load ?rt ?(examples = false) ?plugin ?returns ?prelude ~read ~root ~f
   in
   let resolved =
     Resolver.resolve ~examples ?plugin
-      ?prelude:(Option.map (fun (e : Mori_types.Env.t) -> e.prog) prelude)
+      ?prelude:(Option.map (fun (p : Checker.prelude) -> p.checked.prog) prelude)
       ~read ~root ~first_file ~path text
   in
   let typed =

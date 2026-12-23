@@ -358,9 +358,9 @@ let built_in st (d : Def.t) =
   | Some
       ( Fn_src (_, { fn_body = Some _; _ })
       | Const_src (_, Some _)
-      | Actor_src _ | Actor_fn_src _ | Extern_src _ | Struct_ptr_src _ )
-  | None ->
+      | Actor_src _ | Actor_fn_src _ | Extern_src _ | Struct_ptr_src _ ) ->
       false
+  | None -> Hashtbl.mem st.env.primitives d.id
 
 (** Whether [d] is C the program can only call, which a value of it must wrap in a function. *)
 let c_only st (d : Def.t) =

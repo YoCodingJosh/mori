@@ -24,7 +24,39 @@ in the compiler, and the program holds its value as data, which `mori dump core`
     (%script.print(_:)
       (%String.concat ((.0 (@Show[List] @Show[Int])) (%List.of 1 4 9 16)) " " @greeting)))
 
-Its arguments must be constants (E0094).
+Literal constants, including the prelude's pi, have the same values in a
+comptime call and in ordinary code. The call folds to true in Core.
+
+  $ cat > literals.mori <<'MORI'
+  > const ratio: Float = 1.25
+  > const enabled = true
+  > const greeting = "hi\n"
+  > const path = r"hi\n"
+  > const delay = 2s
+  > const nothing = ()
+  > comptime fn matches(_ x: Float) -> Bool {
+  >   enabled && x == 1.25 && pi > 3.0 && greeting != path && delay == 2000ms && nothing == ()
+  > }
+  > let _ = (enabled, ratio, pi, greeting, path, delay, nothing)
+  > if matches(ratio) { print("matched") }
+  > MORI
+  $ mori run literals.mori
+  matched
+  $ mori dump core literals.mori
+  (def @enabled true)
+  (def @ratio 0x1.4p+0)
+  (def @pi 0x1.921fb54442d18p+1)
+  (def @greeting "hi\n")
+  (def @path "hi\\n")
+  (def @delay 2000000000ns)
+  (def @nothing ())
+  (main
+    (let
+      (scrutinee/0 _)
+      (tuple @enabled @ratio @pi @greeting @path @delay @nothing)
+      (if true (%script.print(_:) "matched") ())))
+
+Arguments to a comptime call must be constants (E0094).
 
   $ cat > runtime.mori <<'MORI'
   > comptime fn checked(_ n: Int) -> Int {

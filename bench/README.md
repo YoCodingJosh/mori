@@ -79,9 +79,12 @@ legacy tables below report the best of three in seconds.
 To run just those pairs without Go, Ruby or the word list, use the standalone runner.
 It also accepts `--blood /path/to/blood` and `--runs N`. For [small map drains](blood/README.md#small-map-drains),
 `--drain` adds an empty input and repeats the work with 100 fresh maps per process.
+The [CLI startup comparison](blood/README.md#cli-startup) times a version command
+and the same unchanged test as the full suite.
 
 ```sh
 python3 bench/blood/compare.py --check
+python3 bench/blood/compare.py --startup --runs 201  # version and unchanged tests
 python3 bench/blood/compare.py --edit --runs 51  # checks, edited tests and unchanged reruns
 python3 bench/blood/compare.py --fibonacci --runs 21  # sums below 30, 34, 37 and 38
 python3 bench/blood/compare.py --mandelbrot --runs 15 # serial and 8 lanes at 400, 800 and 1201

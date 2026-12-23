@@ -14,7 +14,7 @@ let parse_exits =
   Cmd.Exit.info exit_errors ~doc:"when a file has errors or cannot be read, or none is given."
   :: Cmd.Exit.defaults
 
-let parse_cmd =
+let parse_cmd name =
   let doc = "Print a file's syntax tree, its tokens, or its diagnostics as JSON." in
   let tokens =
     Arg.(
@@ -29,10 +29,10 @@ let parse_cmd =
   let run tokens json paths =
     Parse_command.run (if json then Json else if tokens then Tokens else Tree) paths
   in
-  Cmd.v (Cmd.info "parse" ~doc ~exits:parse_exits) Term.(const run $ tokens $ json $ paths)
+  Cmd.v (Cmd.info name ~doc ~exits:parse_exits) Term.(const run $ tokens $ json $ paths)
 
 (* Checking reads the syntax, resolves every name and checks types. *)
-let check_cmd =
+let check_cmd name =
   let doc = "Check files and report diagnostics." in
   let json =
     Arg.(
@@ -83,10 +83,10 @@ let check_cmd =
             exit_errors)
   in
   Cmd.v
-    (Cmd.info "check" ~doc ~exits:parse_exits)
+    (Cmd.info name ~doc ~exits:parse_exits)
     Term.(const run $ json $ plugin $ grant $ returns $ paths)
 
-let query_cmd =
+let query_cmd name =
   let doc = "Answer questions about a program, as a language server would." in
   let def_cmd =
     let doc = "Print where the name at FILE:LINE:COL is defined." in
@@ -119,9 +119,9 @@ let query_cmd =
     in
     Cmd.v (Cmd.info "type" ~doc ~exits:type_exits) Term.(const Query_command.type_ $ position)
   in
-  Cmd.group (Cmd.info "query" ~doc) [ def_cmd; type_cmd ]
+  Cmd.group (Cmd.info name ~doc) [ def_cmd; type_cmd ]
 
-let fmt_cmd =
+let fmt_cmd name =
   let doc = "Format files in Mori's canonical style." in
   let check =
     Arg.(
@@ -143,7 +143,7 @@ let fmt_cmd =
     :: Cmd.Exit.defaults
   in
   let run check paths = Fmt_command.run ~check paths in
-  Cmd.v (Cmd.info "fmt" ~doc ~exits:fmt_exits) Term.(const run $ check $ paths)
+  Cmd.v (Cmd.info name ~doc ~exits:fmt_exits) Term.(const run $ check $ paths)
 
 (* A seed as a failing simulated run prints it: 16 hex digits, maybe after 0x (D0083). *)
 let seed_conv =
@@ -166,7 +166,7 @@ let seed =
     & info [ "seed" ] ~docv:"SEED"
         ~doc:"Run each $(b,simulate) once, with the seed a failing run printed, to replay that run.")
 
-let run_cmd =
+let run_cmd name =
   let doc = "Run a program or script." in
   let run_exits =
     Cmd.Exit.info exit_errors ~doc:"when the program has errors, or its $(b,main) returns an error."
@@ -179,10 +179,10 @@ let run_cmd =
       & info [] ~docv:"FILE" ~doc:"The program to run, then its arguments.")
   in
   Cmd.v
-    (Cmd.info "run" ~doc ~exits:run_exits)
+    (Cmd.info name ~doc ~exits:run_exits)
     Term.(const (fun replay args -> Run_command.run ?replay args) $ seed $ args)
 
-let build_cmd =
+let build_cmd name =
   let doc = "Compile a program to a native binary, through C." in
   let man =
     [
@@ -235,10 +235,10 @@ let build_cmd =
     Build_command.run { output; emit_c; dump = false; check_leaks; release } path
   in
   Cmd.v
-    (Cmd.info "build" ~doc ~man ~exits:build_exits)
+    (Cmd.info name ~doc ~man ~exits:build_exits)
     Term.(const run $ output $ emit_c $ check_leaks $ release $ path)
 
-let bindgen_cmd =
+let bindgen_cmd name =
   let doc = "Write Mori declarations for the functions a C header declares." in
   let man =
     [
@@ -263,9 +263,9 @@ let bindgen_cmd =
              the header's name; $(b,c) is C's own library.")
   in
   let run from header = Bindgen_command.run ~from header in
-  Cmd.v (Cmd.info "bindgen" ~doc ~man) Term.(const run $ from $ header)
+  Cmd.v (Cmd.info name ~doc ~man) Term.(const run $ from $ header)
 
-let dump_cmd =
+let dump_cmd name =
   let doc = "Print what the compiler makes of a program, for tests." in
   let core_cmd =
     let doc = "Print the program's Core IR." in
@@ -286,33 +286,33 @@ let dump_cmd =
     in
     Cmd.v (Cmd.info "native" ~doc ~exits:parse_exits) Term.(const run $ path)
   in
-  Cmd.group (Cmd.info "dump" ~doc) [ core_cmd; native_cmd ]
+  Cmd.group (Cmd.info name ~doc) [ core_cmd; native_cmd ]
 
-let test_cmd =
+let test_cmd name =
   let doc = "Run test blocks, property tests and doc examples." in
   let test_exits =
     Cmd.Exit.info exit_errors ~doc:"when a test fails or a file has errors." :: Cmd.Exit.defaults
   in
   Cmd.v
-    (Cmd.info "test" ~doc ~exits:test_exits)
+    (Cmd.info name ~doc ~exits:test_exits)
     Term.(
       const (fun replay paths -> Run_command.test ?replay paths)
       $ seed
       $ files ~doc:"The Mori source files to test.")
 
-let explain_cmd =
+let explain_cmd name =
   let doc = "Explain an error code, such as E0005, in long form." in
   let codes = Arg.(value & pos_all string [] & info [] ~docv:"CODE" ~doc:"The error code.") in
   let explain_exits = Cmd.Exit.info 1 ~doc:"when a code does not exist." :: Cmd.Exit.defaults in
-  Cmd.v (Cmd.info "explain" ~doc ~exits:explain_exits) Term.(const Explain_command.run $ codes)
+  Cmd.v (Cmd.info name ~doc ~exits:explain_exits) Term.(const Explain_command.run $ codes)
 
-let version_cmd =
+let version_cmd name =
   let doc = "Print the version of mori." in
   let run () =
     print_endline ("mori " ^ Build_info.version);
     0
   in
-  Cmd.v (Cmd.info "version" ~doc) Term.(const run $ const ())
+  Cmd.v (Cmd.info name ~doc) Term.(const run $ const ())
 
 let main_cmd =
   let doc = "the Mori compiler and interpreter" in
@@ -327,19 +327,29 @@ let main_cmd =
   let info = Cmd.info "mori" ~version:Build_info.version ~doc ~man ~exits:Cmd.Exit.defaults in
   (* With no subcommand, show the help instead of a usage error. *)
   let default = Term.(ret (const (`Help (`Auto, None)))) in
-  Cmd.group info ~default
+  (* With an exact subcommand Cmdliner only needs its option terms.
+     Keep the entire group for top-level help, abbreviations and errors. *)
+  let commands =
     [
-      parse_cmd;
-      check_cmd;
-      fmt_cmd;
-      query_cmd;
-      run_cmd;
-      build_cmd;
-      bindgen_cmd;
-      test_cmd;
-      dump_cmd;
-      explain_cmd;
-      version_cmd;
+      ("parse", parse_cmd);
+      ("check", check_cmd);
+      ("fmt", fmt_cmd);
+      ("query", query_cmd);
+      ("run", run_cmd);
+      ("build", build_cmd);
+      ("bindgen", bindgen_cmd);
+      ("test", test_cmd);
+      ("dump", dump_cmd);
+      ("explain", explain_cmd);
+      ("version", version_cmd);
     ]
+  in
+  let selected = if Array.length Sys.argv < 2 then None else List.assoc_opt Sys.argv.(1) commands in
+  let terms =
+    match selected with
+    | Some make -> [ make Sys.argv.(1) ]
+    | None -> List.map (fun (name, make) -> make name) commands
+  in
+  Cmd.group info ~default terms
 
 let () = exit (Cmd.eval' main_cmd)
