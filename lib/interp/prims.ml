@@ -542,7 +542,7 @@ let entries : entry list =
            (fun message ->
              flush stdout;
              prerr_endline ("error: " ^ V.to_string message);
-             exit 1));
+             raise (V.Ended 1)));
       (* Strings. *)
       pure "String.length()" (A1 (fun s -> int (scalar_count (V.to_string s))));
       pure "String.lower()" (A1 (fun s -> str (String.lowercase_ascii (V.to_string s))));

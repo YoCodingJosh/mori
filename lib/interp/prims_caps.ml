@@ -34,14 +34,6 @@ let inside name =
   in
   depth >= 0
 
-let rec make_dirs path =
-  if path <> "" && path <> "." && path <> "/" && not (Sys.file_exists path) then begin
-    make_dirs (Filename.dirname path);
-    Sys.mkdir path 0o755
-  end
-
-let read_file path = In_channel.with_open_bin path In_channel.input_all
-
 (* `UrlSafe`: the characters a URL carries without escaping (RFC 4648's base64url). *)
 let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -100,39 +92,36 @@ let entries : entry list =
                    url_safe.[Random.State.int rng (String.length url_safe)]))));
     pure "Fs.dir(_:)"
       (A2 (fun _ path -> V.Handle (Dir { path = V.to_string path; writable = true })));
-    pure "fs.Dir[ReadWrite].create()"
-      (A1
-         (fun d ->
-           let path = writable_dir "create" d in
-           match make_dirs path with
-           | () -> V.ok V.Unit
-           | exception Sys_error _ -> V.err (not_found path)));
+    with_rt "fs.Dir[ReadWrite].create()" (fun rt ->
+        A1
+          (fun d ->
+            let path = writable_dir "create" d in
+            match rt.st.files.make_dir path with
+            | () -> V.ok V.Unit
+            | exception Sys_error _ -> V.err (not_found path)));
     pure "fs.Dir.read_only()"
       (A1
          (fun d ->
            let path, _ = dir_of d in
            V.Handle (Dir { path; writable = false })));
-    pure "fs.Dir.read(_:)"
-      (A2
-         (fun d name ->
-           let path, _ = dir_of d and name = V.to_string name in
-           if not (inside name) then V.err (outside name path)
-           else
-             match read_file (Filename.concat path name) with
-             | text -> V.ok (V.Str text)
-             | exception Sys_error _ -> V.err (not_found name)));
-    pure "fs.Dir[ReadWrite].write(_:text:)"
-      (A3
-         (fun d name text ->
-           let path = writable_dir "write" d and name = V.to_string name in
-           if not (inside name) then V.err (outside name path)
-           else
-             match
-               Out_channel.with_open_bin (Filename.concat path name) (fun oc ->
-                   output_string oc (V.to_string text))
-             with
-             | () -> V.ok V.Unit
-             | exception Sys_error _ -> V.err (not_found name)));
+    with_rt "fs.Dir.read(_:)" (fun rt ->
+        A2
+          (fun d name ->
+            let path, _ = dir_of d and name = V.to_string name in
+            if not (inside name) then V.err (outside name path)
+            else
+              match rt.st.files.read (Filename.concat path name) with
+              | text -> V.ok (V.Str text)
+              | exception Sys_error _ -> V.err (not_found name)));
+    with_rt "fs.Dir[ReadWrite].write(_:text:)" (fun rt ->
+        A3
+          (fun d name text ->
+            let path = writable_dir "write" d and name = V.to_string name in
+            if not (inside name) then V.err (outside name path)
+            else
+              match rt.st.files.write (Filename.concat path name) (V.to_string text) with
+              | () -> V.ok V.Unit
+              | exception Sys_error _ -> V.err (not_found name)));
     pure "Vars.get(_:)"
       (A2 (fun _ name -> V.of_option (Option.map str (Sys.getenv_opt (V.to_string name)))));
   ]

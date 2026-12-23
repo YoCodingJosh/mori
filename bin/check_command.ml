@@ -33,7 +33,7 @@ let check_one ?(examples = false) ?plugin ~first_file path =
       match plugin with
       | None ->
           Some
-            (Pipeline.check ~prelude:Checked_prelude.fresh ~load ~examples ~read
+            (Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load ~examples ~read
                ~root:(Filename.dirname path) ~first_file ~path text)
       | Some p ->
           Some

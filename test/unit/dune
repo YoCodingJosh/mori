@@ -25,6 +25,8 @@
   mori_interp
   mori_native
   mori_bindgen
+  mori_playground
   re
+  yojson
   zarith
   qcheck-core))

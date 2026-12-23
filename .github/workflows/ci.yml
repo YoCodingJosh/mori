@@ -68,3 +68,24 @@ jobs:
           sudo cmake --install "$RUNNER_TEMP/raylib"
           sudo ldconfig
       - run: opam exec -- dune build @test/cram/game
+
+  # The playground's WebAssembly (D0142), in the runner's Chrome.
+  playground:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.5.2
+          opam-pin: false
+      # Ubuntu's Binaryen may be older than wasm_of_ocaml needs, so this fetches a release and
+      # tells opam not to install the system's.
+      - run: |
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+        env:
+          BINARYEN: version_134.a
+      - run: opam install . --deps-only --with-test --locked
+      - run: opam install --assume-depexts js_of_ocaml.6.5.0 wasm_of_ocaml-compiler.6.5.0
+      - run: opam exec -- dune build . @playground
+      - run: node --test playground/test/

@@ -6,9 +6,9 @@
 // isolated; without it, this spins.
 function mori_sleep(seconds) {
   const until = performance.now() + seconds * 1000;
-  if (typeof SharedArrayBuffer !== "undefined") {
-    const never = new Int32Array(new SharedArrayBuffer(4));
-    Atomics.wait(never, 0, 0, seconds * 1000);
+  if (globalThis.SharedArrayBuffer) {
+    const never = new Int32Array(new globalThis.SharedArrayBuffer(4));
+    globalThis.Atomics.wait(never, 0, 0, seconds * 1000);
   }
   while (performance.now() < until);
 }

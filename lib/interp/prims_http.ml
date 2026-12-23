@@ -192,7 +192,12 @@ let start (rt : Rt.t) ~at net port handler =
       Life.start_process rt ~name:"server" (fun () ->
           Option.iter (fun sv -> serve rt sv handler) !server)
     in
-    match Sockets.listen s ~holder:acceptor (Int64.to_int port) with
+    let listening =
+      match rt.st.offline with
+      | Some why -> Error why
+      | None -> Sockets.listen s ~holder:acceptor (Int64.to_int port)
+    in
+    match listening with
     | Error why -> Error (failed why)
     | Ok (listener, port) ->
         let sv = { listener; port; failure = None; waiting = [] } in
@@ -235,7 +240,12 @@ let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
             | (Error Timed_out | Ok _) as r -> r)
       in
       let outcome =
-        match Sockets.connect s ~host:t.host ~port:t.port ~deadline with
+        let connected =
+          match rt.st.offline with
+          | Some why -> Error (Sockets.Failed why)
+          | None -> Sockets.connect s ~host:t.host ~port:t.port ~deadline
+        in
+        match connected with
         | Error e -> Error e
         | Ok socket ->
             Fun.protect ~finally:(fun () -> Sched.close_socket s socket) (fun () -> exchange socket)

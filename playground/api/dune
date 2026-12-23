@@ -1,0 +1,14 @@
+; What the playground asks of Mori, with no JavaScript in it, so `dune runtest` tests it
+; natively.
+
+(library
+ (name mori_playground)
+ (libraries
+  mori_diag
+  mori_syntax
+  mori_fmt
+  mori_resolve
+  mori_core
+  mori_interp
+  mori_driver
+  yojson))

@@ -3560,18 +3560,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Zarith stays. `playground/bigint/` gives the C primitives Mori reaches over JavaScript's
     `BigInt`, since `zarith_stubs_js` covers only js_of_ocaml.
   - `playground/system/` gives what else the runtime lacks, such as sleeping. Sockets and C
-    calls are refused with a message that says the playground has neither.
+    calls are refused with a message that says the playground has neither. A program's files
+    are in memory, and last as long as its run.
+  - The command and the playground share `lib/driver/`, which runs a checked program and makes
+    the compiler's views, so they print the same. It sits above every stage, as `bin/` does.
   - The compiler and interpreter assume no more than a 31-bit OCaml `int`, which is what
     WebAssembly has. Three places assumed 63: the fast path of `*`, the limit on a `Decimal`'s
     places, and the numbering of the prelude's definitions.
   - The toolchain is needed only to build the playground: a plain `dune build` does not use it.
 - **Consequences:**
-  - The download is 2.8 MB, or 0.9 MB compressed, and starts in about 60 ms in Node. Once
+  - The download is 2.2 MB, or 0.7 MB compressed. The trial's, with the whole command, started in about 60 ms in Node. Once
     started, two small programs ran about 3 and 6 times slower than under the native `mori run`.
   - A `Mori.eval` budget's `bytes` is not enforced, since the runtime does not sample memory
     (D0085). Its `reductions` still are. The page must say so, and the worker's own limits
     protect the reader.
   - url-shortener and http-retry need sockets, and zlib-crc and firefly-jar need C, so none of
     the four runs there.
-  - A program that recurses without end stops with JavaScript's stack error rather than Mori's
-    crash and trace. The worker has to turn that into a crash report.
+  - A program that recurses without end crashes with its trace, as it does natively, now that
+    making a trace takes no stack for each call.

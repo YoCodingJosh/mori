@@ -148,14 +148,9 @@ let fmt_cmd name =
 (* A seed as a failing simulated run prints it: 16 hex digits, maybe after 0x (D0083). *)
 let seed_conv =
   let parse text =
-    let digits =
-      if String.starts_with ~prefix:"0x" text then String.sub text 2 (String.length text - 2)
-      else text
-    in
-    match Int64.of_string_opt ("0x" ^ digits) with
-    | Some seed when digits <> "" && String.length digits <= 16 -> Ok seed
-    | Some _ | None ->
-        Error (`Msg (Printf.sprintf "`%s` is not a seed: give up to 16 hex digits" text))
+    match Mori_driver.Running.seed_of_string text with
+    | Some seed -> Ok seed
+    | None -> Error (`Msg (Printf.sprintf "`%s` is not a seed: give up to 16 hex digits" text))
   in
   Arg.conv (parse, fun ppf seed -> Format.fprintf ppf "%016Lx" seed)
 
@@ -170,7 +165,7 @@ let run_cmd name =
   let doc = "Run a program or script." in
   let run_exits =
     Cmd.Exit.info exit_errors ~doc:"when the program has errors, or its $(b,main) returns an error."
-    :: Cmd.Exit.info Run_command.exit_crash ~doc:"when the program crashes."
+    :: Cmd.Exit.info Mori_driver.Running.exit_crash ~doc:"when the program crashes."
     :: Cmd.Exit.defaults
   in
   let args =

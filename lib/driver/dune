@@ -1,0 +1,23 @@
+; What the `mori` command and the playground share (D0142): running a checked program and
+; showing what the compiler makes of it. Like the command, it sits above every stage, so it
+; may use both interp and native.
+
+(library
+ (name mori_driver)
+ (libraries
+  mori_diag
+  mori_syntax
+  mori_resolve
+  mori_types
+  mori_core
+  mori_interp
+  mori_native))
+
+; Each check starts with a private copy of the implicit standard modules.
+
+(rule
+ (target checked_prelude.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../../tools/prelude/prelude.exe}))))

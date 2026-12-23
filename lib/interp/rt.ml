@@ -48,6 +48,9 @@ type state = {
   c : C_library.t option;
       (** the program's C functions, loaded for `mori run` and `mori test` (D0122); [None] where
           code cannot call C, as comptime code cannot *)
+  files : Files.t;  (** what its `Fs` capability reaches *)
+  offline : string option;
+      (** why the program cannot reach the network, where it cannot: the playground's (D0142) *)
   mutable callbacks : int;
       (** how many callbacks from C the running process is inside, which do not yield (D0121) *)
 }
@@ -72,7 +75,7 @@ let first_evaluated_file = 1_000_000
 let any_rerun seed = Printf.sprintf "mori test --seed %016Lx" seed
 
 let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ?c
-    ~args () =
+    ?(files = Files.system) ?offline ?input ~args () =
   let started = Unix.gettimeofday () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
@@ -82,7 +85,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
     granted = None;
     st =
       {
-        input = None;
+        input;
         apply = (fun _ _ _ -> Ice.fail "Rt.apply: called before the evaluator was ready");
         test_name = "";
         cases = 0;
@@ -108,6 +111,8 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         sampled = 0;
         profile = None;
         c;
+        files;
+        offline;
         callbacks = 0;
       };
   }

@@ -16,6 +16,7 @@ type options = {
 }
 
 open C_compiler
+open Mori_driver
 
 (* Whether the target of [cc], the compiler's command, names [part], as in
    `x86_64-linux-gnu`. *)
@@ -188,24 +189,11 @@ let compile_c ~options ~output ~libraries ~actors c =
           in
           match built with Ok () -> 0 | Error code -> code))
 
-(* The files of the standard library, and the derive copies made from them: code the program
-   did not write, so E0108 points at where the program reached it instead (D0094). *)
-let library_files (r : Mori_resolve.Resolver.result) =
-  let ids = Hashtbl.create 16 in
-  Hashtbl.iter
-    (fun _ (m : Mori_resolve.Program.module_) -> if m.std then Hashtbl.replace ids m.src.id ())
-    r.program.modules;
-  Hashtbl.iter
-    (fun id (c : Mori_resolve.Program.copy) ->
-      if Hashtbl.mem ids c.origin.id then Hashtbl.replace ids id ())
-    r.program.copies;
-  ids
-
 let run options path =
   match Run_command.checked ~command:"build" path with
   | Error code -> code
   | Ok (_, r)
-    when Option.is_some (Run_command.idle r.main)
+    when Option.is_some (Running.idle r.main)
          && not (options.dump || options.emit_c || options.explain_loops) ->
       Printf.eprintf
         "mori build: %s has no `main` and no statements, so there is nothing to build\n%!"
@@ -213,19 +201,10 @@ let run options path =
       1
   | Ok (program, r) -> (
       let sources = r.sources in
-      let position = Run_command.position sources in
-      (* A span the program wrote: not in the standard library, and not an empty one that
-         lowering made for code it derived. *)
-      let library = library_files r in
-      let written (at : Mori_diag.Span.t) =
-        Mori_diag.Span.length at > 0 && not (Hashtbl.mem library at.file)
-      in
-      let file = Filename.basename path in
       let compiled =
-        if options.dump then Mori_native.Native.dump ~position ~written program
-        else if options.explain_loops then
-          Mori_native.Native.explain_loops ~release:options.release ~position ~written ~file program
-        else Mori_native.Native.compile ~release:options.release ~position ~written ~file program
+        if options.dump then Views.nir ~path program r
+        else if options.explain_loops then Views.loops ~release:options.release ~path program r
+        else Views.c ~release:options.release ~path program r
       in
       match compiled with
       | Error diagnostics ->

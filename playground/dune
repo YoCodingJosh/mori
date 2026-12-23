@@ -1,0 +1,28 @@
+; `dune build @playground` builds the playground, and needs wasm_of_ocaml and Binaryen. A
+; plain `dune build` leaves it out.
+
+(rule
+ (alias default)
+ (action (progn)))
+
+(executable
+ (name main)
+ (optional)
+ (modes wasm)
+ (libraries mori_playground js_of_ocaml zarith)
+ (wasm_of_ocaml
+  (compilation_mode whole_program)
+  (flags
+   (:standard --effects=cps))
+  (javascript_files bigint/bigint.js system/system.js)
+  (wasm_files bigint/bigint.wat system/system.wat)))
+
+(rule
+ (alias playground)
+ (deps
+  main.bc.wasm.js
+  (glob_files *.js)
+  (glob_files *.html)
+  (glob_files *.css)
+  test/blank.html)
+ (action (progn)))
