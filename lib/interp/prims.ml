@@ -231,7 +231,7 @@ let arith at op (a : V.t) (b : V.t) : V.t =
       | `Add -> Decimal (Decimal.add x y)
       | `Sub -> Decimal (Decimal.sub x y)
       | `Mul ->
-          if x.places > Int32.to_int Int32.max_int - y.places then V.crash at "out of memory";
+          if x.places > Num.max_count - y.places then V.crash at "out of memory";
           Decimal (Decimal.mul x y)
       | `Div -> ( match Decimal.div x y with Some q -> Decimal q | None -> zero ())
       | `Rem -> ( match Decimal.rem x y with Some r -> Decimal r | None -> zero ()))
@@ -276,8 +276,8 @@ let arith at op (a : V.t) (b : V.t) : V.t =
 
 (* The commonest operators, with a path for two [Int]s that fit in 63 bits. A sum or a
    difference of two such fits in 64, so when it leaves 63 bits it is made again as a
-   [Wide] one; a product of two under 2^30 fits in 63, and any other goes through [arith],
-   which checks 64. *)
+   [Wide] one; a product of two under [small_limit] fits, and any other goes through [arith],
+   which checks 64. An OCaml int has 63 bits here, and 31 in the playground's WebAssembly. *)
 
 let add at a b =
   match (a, b) with
@@ -296,7 +296,9 @@ let sub at a b =
       else V.Int r
   | a, b -> arith at `Sub a b
 
-let small n = n >= -0x4000_0000 && n <= 0x4000_0000
+(* 2^30 when an int has 63 bits, 2^14 when it has 31. *)
+let small_limit = 1 lsl ((Sys.int_size - 2) / 2)
+let small n = n >= -small_limit && n <= small_limit
 
 let mul at a b =
   match (a, b) with
@@ -338,7 +340,7 @@ let pow (rt : Rt.t) at (a : V.t) (b : V.t) : V.t =
   in
   let exact x n places =
     Rt.reserve rt.st (Float.of_int places +. (Float.of_int (Z.numbits x) *. Float.of_int n /. 8.0));
-    if places > Int32.to_int Int32.max_int then V.crash at "out of memory";
+    if places > Num.max_count then V.crash at "out of memory";
     Z.pow x n
   in
   match a with

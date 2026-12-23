@@ -37,4 +37,4 @@ let allocation_count (rt : Rt.t) at ~limit ~bytes count =
 
 (* Match the native bound for the precision passed to printf and Decimal.round. *)
 let fixed_places rt at ~bytes n =
-  allocation_count rt at ~limit:(Int32.to_int Int32.max_int / 2) ~bytes (V.to_int n)
+  allocation_count rt at ~limit:(Num.max_count / 2) ~bytes (V.to_int n)

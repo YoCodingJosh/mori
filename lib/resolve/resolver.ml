@@ -97,8 +97,9 @@ let prelude () =
   let prog = start ~read:(fun _ -> None) ~root:"." ~first_file:0 () in
   (* Normally all top-level definitions are numbered before walking any
      bodies. Keep that numbering (including protocol candidate order and
-     C wrapper names) by giving the precomputed locals a disjoint range. *)
-  let locals = { prog with next_def = Int.max_int / 2 } in
+     C wrapper names) by giving the precomputed locals a disjoint range. It starts at half
+     the largest 31-bit int, since the playground's WebAssembly reads the result too. *)
+  let locals = { prog with next_def = 0x2000_0000 } in
   resolve_modules locals (List.rev locals.order);
   { locals with next_def = prog.next_def }
 

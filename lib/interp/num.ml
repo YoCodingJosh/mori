@@ -5,6 +5,9 @@
 
 module V = Value
 
+(* The most digits or elements a value may count: C's largest [int], as in a built program, or
+   OCaml's where that is smaller, as in the playground's WebAssembly. *)
+let max_count = if Sys.int_size > 32 then Int32.to_int Int32.max_int else Int.max_int
 let overflow at = V.crash at "integer overflow"
 
 let add at a b =
