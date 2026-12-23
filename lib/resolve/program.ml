@@ -33,7 +33,6 @@ type copy = {
     text is the derive's file's, so its offsets point into the derive. *)
 
 type t = {
-  read : string -> string option;  (** reads a project module's text, by path *)
   root : string;  (** the source root that project imports are relative to (D0037) *)
   mutable next_def : int;
   mutable next_file : int;
@@ -75,9 +74,8 @@ and plugin = {
   script : string;  (** the text of its std/script, whose [env] holds only those (Plugin) *)
 }
 
-let create ?plugin ~read ~root ~first_file () =
+let create ?plugin ~root ~first_file () =
   {
-    read;
     root;
     plugin;
     next_def = 0;

@@ -77,22 +77,48 @@ let walk prog ~prelude ~script (m : P.module_) =
   in
   List.iter (function Ast.Top_item i -> Items.item ctx i | Top_stmt _ -> ()) m.file.top
 
+(* Reserve the first source id for the main file. *)
+let start ?plugin ~read ~root ~first_file () =
+  let prog = P.create ?plugin ~root ~first_file:(first_file + 1) () in
+  ignore (Load.load prog ~read ~stack:[] "std/prelude");
+  ignore (Load.load prog ~read ~stack:[] "std/script");
+  prog
+
+let resolve_modules prog modules =
+  List.iter (fun (m : P.module_) -> m.items <- Imports.frame prog m) modules;
+  check_headers prog;
+  Derive_expand.run prog ~pending:modules;
+  let prelude = public_frame Prelude (P.find_module prog "std/prelude") in
+  let script = public_frame Script (P.find_module prog "std/script") in
+  List.iter (walk prog ~prelude ~script) modules
+
+(** The implicit imports, resolved once when building the CLI. *)
+let prelude () =
+  let prog = start ~read:(fun _ -> None) ~root:"." ~first_file:0 () in
+  (* Normally all top-level definitions are numbered before walking any
+     bodies. Keep that numbering (including protocol candidate order and
+     C wrapper names) by giving the precomputed locals a disjoint range. *)
+  let locals = { prog with next_def = Int.max_int / 2 } in
+  resolve_modules locals (List.rev locals.order);
+  { locals with next_def = prog.next_def }
+
 (** Resolves the file [path], whose text is [text], with imports read through [read] relative to
     [root] (D0037). Source ids start at [first_file], so several results can be shown together. With
     [plugin], the file is code that `Mori.eval` checks, with what was granted to it (D0085). *)
-let resolve ?(examples = false) ?plugin ~read ~root ?(first_file = 0) ~path text =
-  let prog = P.create ?plugin ~read ~root ~first_file () in
-  let src = Source.make ~id:(P.fresh_file prog) ~path text in
-  let prelude = Load.load prog ~stack:[] "std/prelude" in
-  let script = Load.load prog ~stack:[] "std/script" in
+let resolve ?(examples = false) ?plugin ?prelude ~read ~root ?(first_file = 0) ~path text =
+  let prog =
+    match prelude with
+    | None -> start ?plugin ~read ~root ~first_file ()
+    | Some (p : P.t) -> { p with root }
+  in
+  let src = Source.make ~id:first_file ~path text in
   let module_path = Filename.remove_extension (Filename.basename path) in
-  let main = Load.add ~examples prog ~stack:[] ~path:module_path ~std:false src in
+  let main = Load.add ~examples prog ~read ~stack:[] ~path:module_path ~std:false src in
   let modules = List.rev prog.order in
-  List.iter (fun (m : P.module_) -> m.items <- Imports.frame prog m) modules;
-  check_headers prog;
-  Derive_expand.run prog;
-  let prelude = public_frame Prelude prelude and script = public_frame Script script in
-  List.iter (walk prog ~prelude ~script) modules;
+  let pending =
+    match prelude with None -> modules | Some p -> List.drop (List.length p.order) modules
+  in
+  resolve_modules prog pending;
   let copies = Hashtbl.fold (fun _ (c : P.copy) acc -> c.copy_src :: acc) prog.copies [] in
   {
     program = prog;

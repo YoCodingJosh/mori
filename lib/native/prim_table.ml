@@ -23,13 +23,13 @@ let prim ?(consumes = Positions []) ?(site = false) ?(callback = false) ?(variad
 let sized_types = [ "Int8"; "Int16"; "Int32"; "Int64"; "UInt8"; "UInt16"; "UInt32"; "UInt64" ]
 
 (* Showing a built-in type: the same text for `show` and `debug`, as Prims.show writes it. *)
-let shows =
+let shows () =
   List.concat_map
     (fun t -> [ prim (t ^ ".show") "mori_p_show"; prim (t ^ ".debug") "mori_p_show" ])
     ([ "Int"; "Float"; "Bool"; "Range"; "Decimal"; "BigInt"; "Duration" ] @ sized_types)
 
 (* Each sized type's conversions; an Int64 is an Int at run time. *)
-let sized_methods =
+let sized_methods () =
   List.concat_map
     (fun t ->
       [
@@ -41,7 +41,7 @@ let sized_methods =
 
 (* The C integer types (D0054): each is a sized integer, or an Int, as wide as the platform's C
    type, so converting back is a sized integer's conversion. *)
-let c_integers =
+let c_integers () =
   List.concat_map
     (fun t ->
       [
@@ -54,7 +54,7 @@ let c_integers =
     ]
 
 (* The prelude's sigils have a checked literal, a parser, and Show and Json dictionaries. *)
-let sigils =
+let sigils () =
   List.concat_map
     (fun (t, sigil) ->
       let c = "mori_p_" ^ String.lowercase_ascii t in
@@ -72,7 +72,7 @@ let sigils =
 
 (* Integer member names are their digits. Conversion back checks the key type's
    range just as for a JSON number (D0076). *)
-let integer_json =
+let integer_json () =
   List.concat_map
     (fun t ->
       let read = "mori_p_" ^ String.lowercase_ascii t ^ "_from_json" in
@@ -87,8 +87,9 @@ let integer_json =
       ])
     ("Int" :: "BigInt" :: sized_types)
 
-let entries =
-  shows @ sized_methods @ c_integers @ sigils
+(* Interpreted commands never need to construct the native primitive table. *)
+let entries () =
+  shows () @ sized_methods () @ c_integers () @ sigils ()
   @ [
       (* Operators: the checked arithmetic and the comparisons have inline paths for two
          small Ints (mori.h). *)
@@ -318,12 +319,15 @@ let entries =
       prim ~callback:true "Map.to_json" "mori_p_map_to_json";
       prim ~callback:true "Map.from_json" "mori_p_map_from_json";
     ]
-  @ integer_json
+  @ integer_json ()
 
 module Smap = Map.Make (String)
 
-let table = List.fold_left (fun m e -> Smap.add e.name e m) Smap.empty entries
-let find name = Smap.find_opt name table
+let table =
+  Lazy.Mutexed.from_fun (fun () ->
+      List.fold_left (fun m e -> Smap.add e.name e m) Smap.empty (entries ()))
+
+let find name = Smap.find_opt name (Lazy.Mutexed.force table)
 
 (** The loop steps Lower emits for a `for` (mori.h). *)
 let iter_empty = prim "iter.empty" "mori_iter_empty"

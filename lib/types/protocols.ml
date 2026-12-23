@@ -450,7 +450,7 @@ let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name lis
 
 (* Protocols first, over every module, since an impl in one module may implement a
    protocol of another. *)
-let declare_all (env : Env.t) (modules : P.module_ list) =
+let declare_all ~builtins (env : Env.t) (modules : P.module_ list) =
   List.iter
     (fun (m : P.module_) ->
       List.iter
@@ -466,7 +466,7 @@ let declare_all (env : Env.t) (modules : P.module_ list) =
               ())
         (items m))
     modules;
-  Builtins.register env;
+  if builtins then Builtins.register env;
   List.iter
     (fun (m : P.module_) ->
       List.iter

@@ -6,7 +6,6 @@
 open Mori_diag
 module V = Value
 open Prim
-module Smap = Map.Make (String)
 
 (** {1 Text} *)
 
@@ -805,13 +804,26 @@ let entries : entry list =
              V.Tuple [| V.Map (Vmap.remove m k); V.of_option (map_find m k) |]));
     ]
 
-let table =
-  List.fold_left
-    (fun m (name, make) -> Smap.add name make m)
-    Smap.empty
-    (entries @ Prims_regex.entries @ Prims_json.entries @ Prims_caps.entries @ Prims_bytes.entries
-   @ Prims_sigils.entries @ Prims_numbers.entries @ Prims_actors.entries @ Simulate.entries
-   @ Sandbox.entries @ Prims_http.entries)
+(* Only the lookup function escapes initialization. Direct operators
+   bypass this table. *)
+let lookup =
+  let table = Hashtbl.create 512 in
+  List.iter
+    (List.iter (fun (name, make) -> Hashtbl.replace table name make))
+    [
+      entries;
+      Prims_regex.entries;
+      Prims_json.entries;
+      Prims_caps.entries;
+      Prims_bytes.entries;
+      Prims_sigils.entries;
+      Prims_numbers.entries;
+      Prims_actors.entries;
+      Simulate.entries;
+      Sandbox.entries;
+      Prims_http.entries;
+    ];
+  Hashtbl.find_opt table
 
 (** {1 Direct code}
 
@@ -957,10 +969,14 @@ let test ~value ~test name (args : Mori_core.Ir.expr list) : (V.frame -> bool) o
 
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
-  match (operator at name args, Smap.find_opt name table) with
-  | Some code, _ -> code
-  | None, None -> Ice.fail "primitive `%s` is not implemented" name
-  | None, Some make -> (
+  match operator at name args with
+  | Some code -> code
+  | None -> (
+      let make =
+        match lookup name with
+        | None -> Ice.fail "primitive `%s` is not implemented" name
+        | Some make -> make
+      in
       match (make (Rt.at_site rt at) at, args) with
       | A0 f, [] -> fun _ -> f ()
       | A1 f, [ a ] -> fun fr -> f (a fr)
@@ -982,4 +998,4 @@ let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
 
 (** Whether the interpreter provides primitive [name]. `Mori.eval`'s takes a type before its values,
     so the evaluator compiles it (Sandbox). *)
-let mem name = Smap.mem name table || name = Mori_core.Lexpr.eval_prim
+let mem name = Option.is_some (lookup name) || name = Mori_core.Lexpr.eval_prim

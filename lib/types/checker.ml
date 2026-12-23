@@ -6,22 +6,42 @@ module Def = Mori_resolve.Def
 
 type result = { env : Env.t; diagnostics : Diagnostic.t list  (** in file order *) }
 
-(** Checks the program [r] resolved. With [returns], it is code that `Mori.eval` checks, whose last
-    statement must have the host's type [T], which messages name as module [here] does (D0085). *)
-let check ?returns (r : Mori_resolve.Resolver.result) =
-  let env = Env.create r.program in
-  Option.iter (fun (t, here) -> env.returns <- Some (Plugin_result.translate env ~here t)) returns;
-  let modules = List.rev r.program.order in
+let check_modules ~builtins env modules =
   List.iter (Items.arities env) modules;
   List.iter (Items.declarations env) modules;
   List.iter (Items.signatures env) modules;
   List.iter (Externs.signatures env) modules;
   List.iter (Externs.structs env) modules;
-  Protocols.declare_all env modules;
+  Protocols.declare_all ~builtins env modules;
   List.iter (Derives.check env) modules;
   List.iter (Actors.check env) modules;
   List.iter (Items.bodies env) modules;
-  List.iter (Holes.report env) modules;
+  List.iter (Holes.report env) modules
+
+let prelude () =
+  let env = Env.create (Mori_resolve.Resolver.prelude ()) in
+  check_modules ~builtins:true env (List.rev env.prog.order);
+  env
+
+(** Checks the program [r] resolved. With [returns], it is code that `Mori.eval` checks, whose last
+    statement must have the host's type [T], which messages name as module [here] does (D0085). *)
+let check ?returns ?prelude (r : Mori_resolve.Resolver.result) =
+  let modules = List.rev r.program.order in
+  let env, pending, builtins =
+    match prelude with
+    | Some (env : Env.t) ->
+        let pending = List.drop (List.length env.prog.order) modules in
+        (* Additional std modules can add built-in impls (e.g. json.Error).
+           User derives can change how a prelude type derives a protocol. *)
+        if
+          List.exists (fun (m : Mori_resolve.Program.module_) -> m.std) pending
+          || Hashtbl.length r.program.user_derives <> 0
+        then (Env.create r.program, modules, true)
+        else ({ env with prog = r.program }, pending, false)
+    | None -> (Env.create r.program, modules, true)
+  in
+  Option.iter (fun (t, here) -> env.returns <- Some (Plugin_result.translate env ~here t)) returns;
+  check_modules ~builtins env pending;
   { env; diagnostics = Diagnostic.sort env.diagnostics }
 
 (** {1 Queries} *)

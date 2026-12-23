@@ -242,6 +242,7 @@ def main():
     parser.add_argument("--blood", default="blood", help="Blood executable (default: on PATH)")
     group = parser.add_mutually_exclusive_group()
     for name, workloads in [
+        ("edit", "CLI checks, tests after editing and unchanged test reruns"),
         ("fibonacci", "recursive Fibonacci at several sizes"),
         ("mandelbrot", "serial and parallel Mandelbrot at several grid sizes"),
         ("maps", "drain and churn"),
@@ -310,7 +311,7 @@ def main():
             args_text = inputs.partition(" ")[2] if name in ("events", "encode") else inputs
             trial = run_programs(binaries[name], args_text, threads, expected, stdin)
             results[label] = measure(label, runs, rng, trial)
-        if not args.only:
+        if args.only in (None, "edit"):
             for count in (1, 1000):
                 label = f"check after edit (n={count})"
                 trial = edits(blood, tmp / f"edit{count}", count)

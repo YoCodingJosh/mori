@@ -16,20 +16,20 @@ let project_file prog path =
   if prog.P.root = "." then path ^ ".mori" else Filename.concat prog.P.root (path ^ ".mori")
 
 (* A std module's embedded text, or a project module's file. *)
-let read_file prog path =
+let read_file prog ~read path =
   if String.starts_with ~prefix:std_prefix path then
     List.assoc_opt (std_name path) Std_sources.all
     |> Option.map (fun text -> (text, "stdlib/" ^ std_name path ^ ".mori", true))
   else
     let file = project_file prog path in
-    prog.read file |> Option.map (fun text -> (text, file, false))
+    read file |> Option.map (fun text -> (text, file, false))
 
 (* Code that `Mori.eval` checks has a std/script of its own, whose `env` holds only what was
    granted to it (D0085). *)
-let read_source prog path =
+let read_source prog ~read path =
   match prog.P.plugin with
   | Some plugin when path = "std/script" -> Some (plugin.script, "stdlib/script.mori", true)
-  | Some _ | None -> read_file prog path
+  | Some _ | None -> read_file prog ~read path
 
 (* Each C struct an extern block declares becomes a type item of its own after the block,
    marked as a C struct and public when the block is (D0109, D0118). So the passes that read
@@ -135,22 +135,22 @@ let cycle prog (import : Ast.import) ~stack path =
 
 (** Loads the module at [path] and everything it imports, unless already loaded. [stack] holds the
     paths being loaded, innermost first. *)
-let rec load prog ~stack ?import path =
+let rec load prog ~read ~stack ?import path =
   match P.find_module prog path with
   | Some m ->
       if List.mem path stack then Option.iter (fun i -> cycle prog i ~stack path) import;
       Some m
   | None -> (
-      match read_source prog path with
+      match read_source prog ~read path with
       | None ->
           Option.iter (fun i -> unknown_module prog i path) import;
           None
       | Some (text, file_path, std) ->
           let src = Source.make ~id:(P.fresh_file prog) ~path:file_path text in
-          Some (add prog ~stack ~path ~std src))
+          Some (add prog ~read ~stack ~path ~std src))
 
 (** Adds an already-read module, such as the file being checked, and loads its imports. *)
-and add ?(examples = false) prog ~stack ~path ~std src =
+and add ?(examples = false) prog ~read ~stack ~path ~std src =
   let m = make prog ~path ~std ~examples src in
   Hashtbl.replace prog.P.modules path m;
   prog.order <- m :: prog.order;
@@ -158,6 +158,6 @@ and add ?(examples = false) prog ~stack ~path ~std src =
   let stack = path :: stack in
   m.imports <-
     List.filter_map
-      (fun (import : Ast.import) -> load prog ~stack ~import (path_text import))
+      (fun (import : Ast.import) -> load prog ~read ~stack ~import (path_text import))
       m.file.imports;
   m

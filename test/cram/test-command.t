@@ -30,6 +30,77 @@ name, so every run draws the same ones.
   test "double of zero" ... ok
   3 passed, 0 failed
 
+An unchanged file still reads the current environment at compile time and
+again in the test body. Each invocation must run both.
+
+  $ cat > live.mori <<'MORI'
+  > import std/script.{env, print}
+  > comptime fn greeting() -> String { env.vars.get("GREETING") ?? "none" }
+  > test "live inputs" {
+  >   print("#{greeting()} #{env.vars.get("GREETING") ?? "none"}")
+  > }
+  > MORI
+  $ GREETING=hello mori test live.mori
+  hello hello
+  test "live inputs" ... ok
+  1 passed, 0 failed
+  $ GREETING=again mori test live.mori
+  again again
+  test "live inputs" ... ok
+  1 passed, 0 failed
+
+A same-size edit to a transitive import changes the result. The failure
+still points to the assertion in the unchanged test file. Each following
+file gets a fresh program, even if the same path is given twice.
+
+  $ printf 'module Factor\npub fn value() -> Int { 2 }\n' > factor.mori
+  $ cat > scale.mori <<'MORI'
+  > module Scale
+  > import factor
+  > pub fn scale(_ n: Int) -> Int { n * factor.value() }
+  > MORI
+  $ cat > size.mori <<'MORI'
+  > import scale.{scale}
+  > test "doubles" {
+  >   assert scale(3) == 6
+  > }
+  > MORI
+  $ mori test size.mori
+  test "doubles" ... ok
+  1 passed, 0 failed
+  $ printf 'module Factor\npub fn value() -> Int { 3 }\n' > factor.mori
+  $ GREETING=next mori test size.mori live.mori live.mori
+  test "doubles" ... FAILED
+    assertion failed: scale(3) == 6
+    left:  9
+    right: 6
+    at size.mori:3:10
+  0 passed, 1 failed
+  next next
+  test "live inputs" ... ok
+  1 passed, 0 failed
+  next next
+  test "live inputs" ... ok
+  1 passed, 0 failed
+  [1]
+
+The preloaded and source versions of the prelude must produce the same
+candidate order and fix when two protocol methods have different labels.
+Checking a second file in the same command uses fresh source ids.
+
+  $ cat > labels.mori <<'MORI'
+  > protocol Left { fn pick(self, left x: Int) -> Int }
+  > protocol Right { fn pick(self, right x: Int) -> Int }
+  > fn choose[T: Left + Right](_ v: T) -> Int { v.pick(wrong: 1) }
+  > MORI
+  $ mori test labels.mori 2> test.err
+  [1]
+  $ mori check maths.mori labels.mori 2> check.err
+  [1]
+  $ diff check.err test.err
+  $ grep 'the candidates' test.err
+    = note: the candidates are `pick(right:)`, `pick(left:)`
+
 A failing comparison shows both sides. A failing `forall` is shrunk to a smallest case
 that still fails, which the report names with the seed. A doc example says what it
 expected.

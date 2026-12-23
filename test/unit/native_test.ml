@@ -18,7 +18,7 @@ let steps =
 let%expect_test "every primitive is one the interpreter has" =
   List.iter
     (fun (e : P.entry) -> if not (Mori_interp.Prims.mem e.name) then print_endline e.name)
-    P.entries;
+    (P.entries ());
   [%expect {| |}]
 
 let%expect_test "every C function is declared in the runtime's headers" =
@@ -26,5 +26,5 @@ let%expect_test "every C function is declared in the runtime's headers" =
   List.iter
     (fun (e : P.entry) ->
       if not (contains headers (" " ^ e.c ^ "(")) then Printf.printf "%s (%s)\n" e.c e.name)
-    (P.entries @ steps);
+    (P.entries () @ steps);
   [%expect {| |}]

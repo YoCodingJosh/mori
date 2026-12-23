@@ -72,7 +72,7 @@ text scans, [hex encoding](blood/README.md#hex-encoding),
 [JSON string encoding](blood/README.md#json-string-encoding),
 [typed JSON events](blood/README.md#typed-json) in two field orders and [ordered map
 deletion](blood/README.md#ordered-maps) at 5,000 through one million keys. It also
-measures a moving window of 4,096 keys and checks the edit and test loop. Its
+measures a moving window of 4,096 keys and checks the [edit and test loop](blood/README.md#the-edit-loop). Its
 table reports median milliseconds across 11 shuffled pairs after a warm-up. The
 legacy tables below report the best of three in seconds.
 
@@ -82,6 +82,7 @@ It also accepts `--blood /path/to/blood` and `--runs N`. For [small map drains](
 
 ```sh
 python3 bench/blood/compare.py --check
+python3 bench/blood/compare.py --edit --runs 51  # checks, edited tests and unchanged reruns
 python3 bench/blood/compare.py --fibonacci --runs 21  # sums below 30, 34, 37 and 38
 python3 bench/blood/compare.py --mandelbrot --runs 15 # serial and 8 lanes at 400, 800 and 1201
 python3 bench/blood/compare.py --hex      # count digits and compare complete hex strings

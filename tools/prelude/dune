@@ -1,0 +1,3 @@
+(executable
+ (name prelude)
+ (libraries mori_diag mori_resolve mori_types))
