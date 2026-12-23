@@ -3542,3 +3542,36 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     codes, and `mori check`, which does not run the backend, does not give them.
 - **Consequences:** It covers batching alone, not other ways the backend speeds up a loop, such
   as the fast copies of D0097.
+
+## D0142 · The playground is the compiler as WebAssembly, by wasm_of_ocaml
+
+- **Status:** accepted; Josh approved it after the trial
+- **Context:** `PLAN.md` puts the front end, interpreter and standard library in the browser. A
+  trial compiled the whole `mori` command, unchanged but for the fixes below, and ran it in
+  Node. The counter race of simulate.t replays seed `b9c770958d86303f` byte for byte. All five
+  compiler views (`parse`, `check --json`, `dump core`, `dump native` and `build --emit-c`) of
+  45 corpus and benchmark programs match, and 42 of the 48 golden test files it ran pass. The
+  other six differ only for the reasons under Consequences.
+- **Decision:**
+  - wasm_of_ocaml compiles it, with `--effects=cps`. Its default, `jspi`, is a quarter smaller,
+    but a function that called itself up to 128,000 deep overflowed its stack, where `cps`
+    reached 999,000 in Node. `cps` also needs nothing newer of a browser than WebAssembly's GC,
+    tail calls and exceptions. Actor calls take about as long in either.
+  - Zarith stays. `playground/bigint/` gives the C primitives Mori reaches over JavaScript's
+    `BigInt`, since `zarith_stubs_js` covers only js_of_ocaml.
+  - `playground/system/` gives what else the runtime lacks, such as sleeping. Sockets and C
+    calls are refused with a message that says the playground has neither.
+  - The compiler and interpreter assume no more than a 31-bit OCaml `int`, which is what
+    WebAssembly has. Three places assumed 63: the fast path of `*`, the limit on a `Decimal`'s
+    places, and the numbering of the prelude's definitions.
+  - The toolchain is needed only to build the playground: a plain `dune build` does not use it.
+- **Consequences:**
+  - The download is 2.8 MB, or 0.9 MB compressed, and starts in about 60 ms in Node. Once
+    started, two small programs ran about 3 and 6 times slower than under the native `mori run`.
+  - A `Mori.eval` budget's `bytes` is not enforced, since the runtime does not sample memory
+    (D0085). Its `reductions` still are. The page must say so, and the worker's own limits
+    protect the reader.
+  - url-shortener and http-retry need sockets, and zlib-crc and firefly-jar need C, so none of
+    the four runs there.
+  - A program that recurses without end stops with JavaScript's stack error rather than Mori's
+    crash and trace. The worker has to turn that into a crash report.
