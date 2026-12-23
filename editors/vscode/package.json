@@ -1,0 +1,99 @@
+{
+  "name": "mori",
+  "displayName": "Mori",
+  "description": "Mori in VS Code: errors as you type, fixes, formatting, definitions and types.",
+  "version": "0.1.0",
+  "publisher": "yocodingjosh",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YoCodingJosh/mori.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "A workspace you do not trust cannot choose which `mori` to run.",
+      "restrictedConfigurations": [
+        "mori.path"
+      ]
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "mori",
+        "aliases": [
+          "Mori"
+        ],
+        "extensions": [
+          ".mori"
+        ],
+        "firstLine": "^#!.*\\bmori\\b",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mori",
+        "scopeName": "source.mori",
+        "path": "./syntaxes/mori.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Mori",
+      "properties": {
+        "mori.path": {
+          "type": "string",
+          "default": "mori",
+          "scope": "machine-overridable",
+          "markdownDescription": "The `mori` command to run as the language server: a name on your `PATH`, or a full path."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[mori]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true
+      }
+    },
+    "commands": [
+      {
+        "command": "mori.restart",
+        "title": "Restart Language Server",
+        "category": "Mori"
+      }
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --minify",
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:editor": "npm run build && node test/editor/run.mjs",
+    "vscode:prepublish": "npm run check && npm run build",
+    "package": "cp ../../LICENSE . && vsce package --no-dependencies --out mori.vsix"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/vscode": "1.91.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Mori",
+  "scopeName": "source.mori",
+  "patterns": [
+    { "name": "comment.line.shebang.mori", "match": "\\A#!.*$" },
+    { "include": "#code" }
+  ],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#regex" },
+        { "include": "#numbers" },
+        { "include": "#declarations" },
+        { "include": "#keywords" },
+        { "include": "#names" },
+        { "include": "#operators" },
+        { "include": "#braces" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.documentation.mori", "match": "///.*$" },
+        { "name": "comment.line.double-slash.mori", "match": "//.*$" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.mori",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [{ "include": "#escape" }, { "include": "#interpolation" }]
+        },
+        {
+          "name": "string.quoted.other.sigil.mori",
+          "match": "(~[a-z_][A-Za-z0-9_]*)\"[^\"]*(\"|$)",
+          "captures": { "1": { "name": "entity.name.function.sigil.mori" } }
+        },
+        { "name": "string.quoted.other.raw.mori", "match": "\\br\"[^\"]*(\"|$)" },
+        {
+          "name": "string.quoted.double.mori",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [{ "include": "#escape" }, { "include": "#interpolation" }]
+        }
+      ]
+    },
+    "escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.mori",
+          "match": "\\\\(?:[\"\\\\ntr0#]|u\\{[0-9a-fA-F]+\\})"
+        },
+        { "name": "invalid.illegal.escape.mori", "match": "\\\\." }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.mori",
+      "contentName": "meta.embedded.line.mori",
+      "begin": "#\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.mori" } },
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.mori" } },
+      "patterns": [{ "include": "#code" }]
+    },
+    "regex": {
+      "comment": "A `/` starts a regex where a value may start, and otherwise divides (D0002).",
+      "match": "(?<=^|[=(\\[{,:|&!?~<>+\\-*%]|\\bmatch|\\bin|\\breturn|\\bassert|\\bif)\\s*(/(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+/)([a-z]*)",
+      "captures": {
+        "1": { "name": "string.regexp.mori" },
+        "2": { "name": "keyword.other.regexp-flags.mori" }
+      }
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.mori", "match": "\\b0x[0-9a-fA-F][0-9a-fA-F_]*\\b" },
+        {
+          "name": "constant.numeric.mori",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(ns|us|ms|s|m|h|d)?\\b",
+          "captures": { "1": { "name": "keyword.other.unit.mori" } }
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(fn|on)\\s+(?:([A-Z][A-Za-z0-9_]*)(\\.))?(~?[a-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.mori" },
+            "2": { "name": "entity.name.type.mori" },
+            "3": { "name": "punctuation.accessor.mori" },
+            "4": { "name": "entity.name.function.mori" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.mori",
+          "match": "\\b(?:assert|async|break|continue|else|for|if|import|in|match|panic|return|send|spawn|todo|try)\\b"
+        },
+        {
+          "name": "storage.type.mori",
+          "match": "\\b(?:actor|const|derive|extend|fn|forall|impl|let|module|on|protocol|state|test|type|var)\\b"
+        },
+        {
+          "name": "storage.modifier.mori",
+          "match": "\\b(?:comptime|extern|opaque|pub|unsafe)\\b"
+        },
+        { "name": "constant.language.boolean.mori", "match": "\\b(?:false|true)\\b" },
+        { "name": "variable.language.self.mori", "match": "\\bself\\b" }
+      ]
+    },
+    "names": {
+      "patterns": [
+        { "name": "entity.name.type.mori", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+        { "name": "entity.name.function.call.mori", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\()" },
+        { "name": "variable.other.mori", "match": "\\b[a-z_][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.mori",
+          "match": "->|=>|\\|>|<<|>>|\\.\\.[<=]?|\\?\\?|\\?\\.|=~|==|!=|<=|>=|&&|\\|\\||[-+*/]=|\\*\\*|[-+*/%=<>!?|~]"
+        }
+      ]
+    },
+    "braces": {
+      "comment": "Braces nest, so that a `}` inside an interpolation does not end it early.",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [{ "include": "#code" }]
+    }
+  }
+}

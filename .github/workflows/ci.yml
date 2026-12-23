@@ -69,6 +69,19 @@ jobs:
           sudo ldconfig
       - run: opam exec -- dune build @test/cram/game
 
+  # The VS Code extension (D0144). The server it starts is tested with the rest of Mori.
+  editor:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run package
+
   # The playground's WebAssembly (D0142), in the runner's Chrome.
   playground:
     runs-on: ubuntu-latest
