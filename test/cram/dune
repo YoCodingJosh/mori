@@ -42,6 +42,7 @@
   (alias build-actors)
   (alias build-binary)
   (alias build-corpus)
+  (alias build-cpu)
   (alias build-ffi)
   (alias build-fields)
   (alias build-http)

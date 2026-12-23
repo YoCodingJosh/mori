@@ -542,7 +542,7 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori explain CODE` | Prints a diagnostic's explanation and suggested fixes |
 | `mori fmt` | Formats canonically, with `--check` for CI |
 | `mori query def`, `mori query type` | Find a definition or type at `FILE:LINE:COL` |
-| `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, `--release` for a binary to ship, and `--explain-loops` to see which loops over Floats run several steps at once, and why others do not (D0141). |
+| `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, `--release` for a binary to ship, `--cpu=native` to build for this machine's processor (D0140), and `--explain-loops` to see which loops over Floats run several steps at once, and why others do not (D0141). |
 | `mori bindgen HEADER` | Writes an `extern "C"` block for the functions a C header declares |
 | `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
 

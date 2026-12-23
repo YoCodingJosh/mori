@@ -3509,6 +3509,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   43 with clang. A program holds one more copy of each such search. AVX-512 is not yet chosen
   as the program runs.
 
+## D0140 · `mori build --cpu` names the processor to build for
+
+- **Status:** accepted; Josh asked for it after D0139
+- **Context:** A binary runs on any processor of its architecture, so the C compiler uses only
+  what the oldest has. D0139 chooses as the program runs, for one kind of loop. Whoever builds
+  for a machine they know can let the C compiler use all of it, but had to know that
+  `CFLAGS=-march=native` does so.
+- **Decision:**
+  - `--cpu=CPU` passes the name to the C compiler, as `-march` or, on Arm, `-mcpu`. `native` is
+    the machine that builds. The names are the C compiler's, so Mori keeps no list of them.
+  - One the C compiler does not know is refused before anything is compiled.
+  - `CFLAGS` still comes after it. The kept runtime (D0125) differs for each processor.
+  - No option forces a loop to be batched. The compiler batches one only when that cannot
+    change what the program prints, and D0139 chooses the fastest way to do it.
+- **Consequences:** Such a binary may crash with an illegal instruction on another processor.
+  What it prints is the same, since `-ffp-contract=off` still keeps each `*` and `+` apart.
+
 ## D0141 · `mori build --explain-loops` says which loops are batched
 
 - **Status:** accepted; Josh asked for it after D0139

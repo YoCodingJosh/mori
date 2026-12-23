@@ -12,6 +12,7 @@ type options = {
   release : bool;
       (** make a binary to ship: no `dbg`, and no unused runtime code or symbol table (D0105) *)
   explain_loops : bool;  (** print which loops are batched, and why not, instead (D0141) *)
+  cpu : string option;  (** the processor to build for, as the C compiler names it (D0140) *)
 }
 
 open C_compiler
@@ -48,6 +49,18 @@ let release_flags has =
    one, and the system never turns it on. Indirect branches are still checked. *)
 let stack_flags has = if has "x86_64" || has "amd64" then [ "-fcf-protection=branch" ] else []
 
+(* How the C compiler is told which processor to build for (D0140). On Arm `-mcpu` names one, where
+   `-march` names a version of the architecture. *)
+let cpu_flag has cpu = (if has "aarch64" || has "arm64" then "-mcpu=" else "-march=") ^ cpu
+
+(* Whether [cc] can build with [flag]. *)
+let accepts ~in_dir cc flag =
+  write (in_dir "empty.c") "";
+  Sys.command
+    (Filename.quote_command (List.hd cc) ~stdout:Filename.null ~stderr:Filename.null
+       (List.tl cc @ [ flag; "-c"; in_dir "empty.c"; "-o"; in_dir "empty.o" ]))
+  = 0
+
 (* What decides an object file beside its source and the command line: the macros [compiler]
    predefines, which give its version, its target and what its flags turn on, even what
    `-march=native` means on this machine, and the variables that add header directories.
@@ -81,7 +94,9 @@ let compile_c ~options ~output ~libraries ~actors c =
         List.filter (fun name -> Filename.check_suffix name ".c") (List.map fst Runtime_files.all)
       in
       let cc = cc () in
-      let has = if options.release || actors then targets ~dir cc else fun _ -> false in
+      let has =
+        if options.release || actors || options.cpu <> None then targets ~dir cc else fun _ -> false
+      in
       let compiling, linking = if options.release then release_flags has else ([], []) in
       (* -O3 rather than -O2 (D0095): with overflow checked, gcc gets recursion like
          fibonacci's fast only by inlining it into itself. Without -ffp-contract=off it may
@@ -91,76 +106,87 @@ let compile_c ~options ~output ~libraries ~actors c =
       let base =
         cc
         @ [ "-std=gnu11"; "-O3"; "-ffp-contract=off"; "-ftrapping-math"; "-pthread" ]
-        @ if actors then stack_flags has else []
+        @ (if actors then stack_flags has else [])
+        @ Option.to_list (Option.map (cpu_flag has) options.cpu)
       in
-      let cflags = env_words "CFLAGS" [] in
-      let command ~log words =
-        Filename.quote_command (List.hd words) ~stderr:(in_dir log) (List.tl words)
-      in
-      let compiler =
-        base @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else []) @ compiling @ cflags
-      in
-      let log name = name ^ ".log" and obj name = name ^ ".o" in
-      let failed log status =
-        prerr_string (In_channel.with_open_bin (in_dir log) In_channel.input_all);
-        Printf.eprintf "mori build: `%s` failed with status %d\n%!" (String.concat " " cc) status;
-        Error 1
-      in
-      (* The first failure is enough: a compiler that fails on one file often does on all. *)
-      let compile names =
-        let one name =
-          command ~log:(log name)
-            (compiler @ [ "-I"; dir; "-c"; in_dir name; "-o"; in_dir (obj name) ])
-        in
-        match
-          List.find_opt
-            (fun (_, status) -> status <> 0)
-            (List.combine names (run_all (List.map one names)))
-        with
-        | Some (name, status) -> failed (log name) status
-        | None -> Ok ()
-      in
-      let link ~runtime_in =
-        command ~log:"link.log"
-          (base @ linking @ cflags
-          @ in_dir (obj "program.c")
-            :: List.map (fun name -> Filename.concat runtime_in (obj name)) runtime
-          @ [ "-o"; output ]
-          @ List.map (fun l -> "-l" ^ l) libraries
-          @ [ "-lm" ])
-        |> Sys.command
-      in
-      let key =
-        match Runtime_cache.dir () with
-        | None -> None
-        | Some _ ->
-            Option.map
-              (fun identity ->
-                Runtime_cache.key
-                  (identity @ compiler @ List.concat_map (fun (n, t) -> [ n; t ]) Runtime_files.all))
-              (compiler_identity ~in_dir compiler)
-      in
-      let objects = List.map obj runtime in
-      let ( let* ) = Result.bind in
-      let fresh ~also =
-        let* () = compile (also @ runtime) in
-        Option.iter (fun key -> Runtime_cache.store key ~from:dir objects) key;
-        match link ~runtime_in:dir with 0 -> Ok () | status -> failed "link.log" status
-      in
-      let built =
-        match Option.bind key (fun key -> Runtime_cache.find key objects) with
-        | None -> fresh ~also:[ "program.c" ]
-        | Some entry -> (
-            let* () = compile [ "program.c" ] in
-            match link ~runtime_in:entry with
-            | 0 -> Ok ()
-            | _ ->
-                (* The program may be at fault, for a library it lacks, or the entry, if
+      match options.cpu with
+      | Some cpu when not (accepts ~in_dir cc (cpu_flag has cpu)) ->
+          Printf.eprintf "mori build: `%s` cannot build for the processor `%s`\n%!"
+            (String.concat " " cc) cpu;
+          1
+      | Some _ | None -> (
+          let cflags = env_words "CFLAGS" [] in
+          let command ~log words =
+            Filename.quote_command (List.hd words) ~stderr:(in_dir log) (List.tl words)
+          in
+          let compiler =
+            base
+            @ (if options.check_leaks then [ "-DMORI_CHECK_LEAKS" ] else [])
+            @ compiling @ cflags
+          in
+          let log name = name ^ ".log" and obj name = name ^ ".o" in
+          let failed log status =
+            prerr_string (In_channel.with_open_bin (in_dir log) In_channel.input_all);
+            Printf.eprintf "mori build: `%s` failed with status %d\n%!" (String.concat " " cc)
+              status;
+            Error 1
+          in
+          (* The first failure is enough: a compiler that fails on one file often does on all. *)
+          let compile names =
+            let one name =
+              command ~log:(log name)
+                (compiler @ [ "-I"; dir; "-c"; in_dir name; "-o"; in_dir (obj name) ])
+            in
+            match
+              List.find_opt
+                (fun (_, status) -> status <> 0)
+                (List.combine names (run_all (List.map one names)))
+            with
+            | Some (name, status) -> failed (log name) status
+            | None -> Ok ()
+          in
+          let link ~runtime_in =
+            command ~log:"link.log"
+              (base @ linking @ cflags
+              @ in_dir (obj "program.c")
+                :: List.map (fun name -> Filename.concat runtime_in (obj name)) runtime
+              @ [ "-o"; output ]
+              @ List.map (fun l -> "-l" ^ l) libraries
+              @ [ "-lm" ])
+            |> Sys.command
+          in
+          let key =
+            match Runtime_cache.dir () with
+            | None -> None
+            | Some _ ->
+                Option.map
+                  (fun identity ->
+                    Runtime_cache.key
+                      (identity @ compiler
+                      @ List.concat_map (fun (n, t) -> [ n; t ]) Runtime_files.all))
+                  (compiler_identity ~in_dir compiler)
+          in
+          let objects = List.map obj runtime in
+          let ( let* ) = Result.bind in
+          let fresh ~also =
+            let* () = compile (also @ runtime) in
+            Option.iter (fun key -> Runtime_cache.store key ~from:dir objects) key;
+            match link ~runtime_in:dir with 0 -> Ok () | status -> failed "link.log" status
+          in
+          let built =
+            match Option.bind key (fun key -> Runtime_cache.find key objects) with
+            | None -> fresh ~also:[ "program.c" ]
+            | Some entry -> (
+                let* () = compile [ "program.c" ] in
+                match link ~runtime_in:entry with
+                | 0 -> Ok ()
+                | _ ->
+                    (* The program may be at fault, for a library it lacks, or the entry, if
                    something damaged it: making the entry again settles which. *)
-                Option.iter Runtime_cache.forget key;
-                fresh ~also:[])
-      in
-      match built with Ok () -> 0 | Error code -> code)
+                    Option.iter Runtime_cache.forget key;
+                    fresh ~also:[])
+          in
+          match built with Ok () -> 0 | Error code -> code))
 
 (* The files of the standard library, and the derive copies made from them: code the program
    did not write, so E0108 points at where the program reached it instead (D0094). *)

@@ -239,12 +239,24 @@ let build_cmd name =
             "Instead of building, print each loop that adds up searches over Floats, and whether \
              the binary would run them several at a time. If not, say why.")
   in
-  let run output emit_c check_leaks release explain_loops path =
-    Build_command.run { output; emit_c; dump = false; check_leaks; release; explain_loops } path
+  let cpu =
+    Arg.(
+      value
+      & opt (some string) None
+      & info [ "cpu" ] ~docv:"CPU"
+          ~doc:
+            "Build for processor $(docv), as the C compiler names it: $(b,native) for this \
+             machine's, or $(b,x86-64-v3), say. The binary may be faster, and may crash on a \
+             processor that lacks what $(docv) has.")
+  in
+  let run output emit_c check_leaks release explain_loops cpu path =
+    Build_command.run
+      { output; emit_c; dump = false; check_leaks; release; explain_loops; cpu }
+      path
   in
   Cmd.v
     (Cmd.info name ~doc ~man ~exits:build_exits)
-    Term.(const run $ output $ emit_c $ check_leaks $ release $ explain_loops $ path)
+    Term.(const run $ output $ emit_c $ check_leaks $ release $ explain_loops $ cpu $ path)
 
 let bindgen_cmd name =
   let doc = "Write Mori declarations for the functions a C header declares." in
@@ -296,6 +308,7 @@ let dump_cmd name =
           check_leaks = false;
           release = false;
           explain_loops = false;
+          cpu = None;
         }
         path
     in
