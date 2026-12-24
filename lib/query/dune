@@ -3,4 +3,11 @@
 
 (library
  (name mori_query)
- (libraries mori_diag mori_syntax mori_resolve mori_types mori_interp unix))
+ (libraries
+  mori_diag
+  mori_project
+  mori_syntax
+  mori_resolve
+  mori_types
+  mori_interp
+  unix))

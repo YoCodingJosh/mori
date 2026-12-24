@@ -23,9 +23,8 @@ let native backend ~path program (r : Mori_resolve.Resolver.result) =
   in
   backend ~position:(Running.position r.sources) ~written ~file:(Filename.basename path) program
 
-let core ~path program =
-  let here = Filename.remove_extension (Filename.basename path) in
-  Mori_core.Core_dump.program ~here program
+let core program (r : Mori_resolve.Resolver.result) =
+  Mori_core.Core_dump.program ~here:r.main.path program
 
 (** The program's Nir, or why it cannot be compiled (E0108), as the two below give too. *)
 let nir ~path program r =

@@ -16,7 +16,7 @@ The help lists every subcommand.
          bindgen [--from=LIBRARY] [OPTION]… HEADER
              Write Mori declarations for the functions a C header declares.
   
-         build [OPTION]… FILE
+         build [OPTION]… [FILE]
              Compile a program to a native binary, through C.
   
          check [OPTION]… [FILE]…
@@ -33,6 +33,9 @@ The help lists every subcommand.
   
          lsp [--stdio] [OPTION]…
              Run the language server, which an editor starts and talks to.
+  
+         new [OPTION]… NAME
+             Make a project: a directory with a mori.toml and a first program.
   
          parse [--json] [--tokens] [OPTION]… [FILE]…
              Print a file's syntax tree, its tokens, or its diagnostics as

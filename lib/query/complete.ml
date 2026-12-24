@@ -360,8 +360,8 @@ let plain_name ~declared (c : Pipeline.checked) k ~upper =
 (** {1 Imports} *)
 
 (* `import std/js`: the modules and directories that start as the path does. [entries] lists a
-   directory of the project. *)
-let import_path k ~entries before =
+   directory of the project, without the file itself. *)
+let import_path ~entries before =
   let dir =
     match String.rindex_opt before '/' with Some i -> String.sub before 0 i | None -> ""
   in
@@ -379,11 +379,7 @@ let import_path k ~entries before =
         if String.starts_with ~prefix:"." name || String.starts_with ~prefix:"_" name then None
         else if is_dir then Some (plain ~rank:1 Folder (name ^ "/"))
         else if Filename.extension name <> ".mori" then None
-        else
-          let path = Filename.concat dir (Filename.remove_extension name) in
-          (* A file cannot import itself. *)
-          if Filename.concat (Filename.dirname k.src.path) (path ^ ".mori") = k.src.path then None
-          else Some (plain ~rank:0 Module (Filename.remove_extension name)))
+        else Some (plain ~rank:0 Module (Filename.remove_extension name)))
       (if dir = "std" then [] else entries dir)
   in
   let top = if dir = "" then [ plain ~rank:0 Folder "std/" ] else [] in
@@ -448,7 +444,7 @@ let at ~check ~entries (src : Source.t) ~offset =
   let starts test = written <> "" && test written.[0] in
   let try_ ~upper = check (with_stand_in k ~upper) in
   match (import_of k, before_dot k) with
-  | Some (Path (before, start)), _ -> result ~start (import_path k ~entries before)
+  | Some (Path (before, start)), _ -> result ~start (import_path ~entries before)
   | Some (Names path), _ -> result (import_names ~declared (try_ ~upper:false) path)
   | None, _ when starts Chars.is_digit -> result []
   | None, Some target -> (

@@ -77,5 +77,5 @@ A missing file is an error, and so is giving no path at all.
   mori fmt: cannot read missing.mori: No such file or directory
   [1]
   $ mori fmt
-  mori fmt: give one or more files or directories
+  mori fmt: give one or more files or directories, or run it in a project, which has a `mori.toml`
   [1]

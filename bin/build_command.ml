@@ -189,7 +189,7 @@ let compile_c ~options ~output ~libraries ~actors c =
           in
           match built with Ok () -> 0 | Error code -> code))
 
-let run options path =
+let build options ~name path =
   match Run_command.checked ~command:"build" path with
   | Error code -> code
   | Ok (_, r)
@@ -214,12 +214,12 @@ let run options path =
           print_string text;
           0
       | Ok c ->
-          let output =
-            match options.output with
-            | Some o -> o
-            | None -> Filename.remove_extension (Filename.basename path)
-          in
-          if output = path then begin
+          let output = match options.output with Some o -> o | None -> name in
+          if Sys.file_exists output && Sys.is_directory output then begin
+            Printf.eprintf "mori build: %s is a directory; name the binary with -o\n%!" output;
+            1
+          end
+          else if output = path then begin
             Printf.eprintf "mori build: the binary would replace %s; name it with -o\n%!" path;
             1
           end
@@ -227,3 +227,16 @@ let run options path =
             compile_c ~options ~output
               ~libraries:(Mori_core.C_abi.libraries program.externs)
               ~actors:(program.actors <> []) c)
+
+(** Builds the program at [path], or with none the project here, whose name the binary has. *)
+let run options = function
+  | Some path -> build options ~name:(Filename.remove_extension (Filename.basename path)) path
+  | None -> (
+      let ( let* ) = Result.bind in
+      match
+        let* project = Project_command.here ~command:"build" ~wanted:"give the program to build" in
+        let* path = Project_command.main ~command:"build" project in
+        Ok (project.name, path)
+      with
+      | Error code -> code
+      | Ok (name, path) -> build options ~name path)

@@ -1,9 +1,10 @@
 (* The programs that a question about every use of a name must ask.
 
-   A file is a program when run and a module when imported, and the imports of a program are read
-   from its own directory (D0037). So what may import a file is in the file's directory or in one
-   above it, and nowhere else. Checking takes a few milliseconds a program, so a program is only
-   checked when its text says that it could matter. *)
+   A file is a program when run and a module when imported. In a project, any file may import any
+   module of it (D0147). Elsewhere the imports of a program are read from its own directory
+   (D0037), so what may import a file is in the file's directory or in one above it. Checking takes
+   a few milliseconds a program, so a program is only checked when its text says that it could
+   matter. *)
 
 module Pipeline = Mori_interp.Pipeline
 
@@ -28,7 +29,7 @@ let list dir =
 
 let is_directory path = try Sys.is_directory path with Sys_error _ -> false
 
-(** The files in [path]'s directory and those above it. *)
+(* The files in [path]'s directory and those above it. *)
 let above path =
   let rec go dir =
     let here = List.map (under dir) (List.filter is_mori (list dir)) in
@@ -53,6 +54,12 @@ let rec below dir =
       else if is_mori name then [ path ]
       else [])
     (list dir)
+
+(** The files that may import the one at [path], and it: any of its project's (D0147). *)
+let importers path =
+  match Mori_project.Project.around (Filename.dirname path) with
+  | Some project -> below project.dir
+  | None -> above path
 
 (** {1 Imports} *)
 
@@ -80,7 +87,7 @@ let imports text =
 
 (* The files a program is made of, itself first. *)
 let files t entry =
-  let root = Filename.dirname entry in
+  let root = (Mori_project.Project.place entry).root in
   let rec go seen = function
     | [] -> List.rev seen
     | path :: rest when List.mem_assoc path seen -> go seen rest
@@ -106,10 +113,9 @@ let mentions name text =
   in
   n > 0 && from 0
 
-(** The fewest programs that hold every use of [name] in [entries]' files. With [about], only those
-    that have the file there, and one at least if any has it. A file that a larger program imports
-    is not one of its own: checked alone it might not find its imports. *)
-let programs t ?about ~name entries =
+(* The fewest of [entries] whose programs hold every file, with those files. A file that a larger
+   program imports is not one of its own: checked alone it might not find its imports. *)
+let covering t ?about entries =
   let all =
     List.sort_uniq String.compare entries
     |> List.filter_map (fun entry ->
@@ -122,10 +128,13 @@ let programs t ?about ~name entries =
     |> List.stable_sort (fun (_, a) (_, b) -> Int.compare (List.length b) (List.length a))
   in
   let covered taken entry = List.exists (fun (_, fs) -> List.mem_assoc entry fs) taken in
-  let tops =
-    List.fold_left (fun taken (e, fs) -> if covered taken e then taken else (e, fs) :: taken) [] all
-    |> List.rev
-  in
+  List.fold_left (fun taken (e, fs) -> if covered taken e then taken else (e, fs) :: taken) [] all
+  |> List.rev
+
+(** The fewest programs that hold every use of [name] in [entries]' files. With [about], only those
+    that have the file there, and one at least if any has it. *)
+let programs t ?about ~name entries =
+  let tops = covering t ?about entries in
   let uses (_, fs) =
     List.exists (fun (path, text) -> Some path <> about && mentions name text) fs
   in
@@ -148,3 +157,16 @@ let remembering t =
         text
   in
   { t with read }
+
+(** The fewest programs that between them check every one of [entries], read by [read]. *)
+let entry_points ~read entries =
+  let t =
+    remembering
+      {
+        read;
+        check = (fun ~path ~read:_ _ -> Mori_diag.Ice.fail "Workspace: %s is not checked" path);
+        near = (fun _ -> []);
+        everywhere = (fun () -> []);
+      }
+  in
+  List.sort String.compare (List.map fst (covering t entries))

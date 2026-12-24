@@ -1,6 +1,6 @@
 (* `mori check`: checks each file (Pipeline) and reports the diagnostics, in the human form
-   or with --json as one JSON array. Each file is its own program, whose imports are read
-   relative to the file's directory (D0037). *)
+   or with --json as one JSON array. Each file is its own program, whose imports are
+   read from its project's `src/`, or its own directory outside a project (D0037, D0147). *)
 
 open Mori_diag
 module Pipeline = Mori_interp.Pipeline
@@ -32,9 +32,10 @@ let check_one ?(examples = false) ?plugin ~first_file path =
   | Some text -> (
       match plugin with
       | None ->
+          let { Mori_project.Project.root; name } = Mori_project.Project.place path in
           Some
-            (Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load ~examples ~read
-               ~root:(Filename.dirname path) ~first_file ~path text)
+            (Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load ~examples ?name ~read
+               ~root ~first_file ~path text)
       | Some p ->
           Some
             (Pipeline.check ~load
@@ -72,24 +73,55 @@ let returns_type text =
           | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> Error "it is not a type")
       | _ -> Error "it is not a type")
 
+(* Two programs of a project that import one module both report what is wrong in it. *)
+let once ~(sources : Source.t list) diagnostics =
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun (d : Diagnostic.t) ->
+      let path =
+        Option.map
+          (fun (s : Source.t) -> s.path)
+          (List.find_opt (fun (s : Source.t) -> s.id = d.span.file) sources)
+      in
+      let key = (path, d.span.start, d.span.stop, d.code.id, d.message) in
+      (not (Hashtbl.mem seen key))
+      && begin
+        Hashtbl.replace seen key ();
+        true
+      end)
+    diagnostics
+
+let check_files ~json ?plugin ~project paths =
+  (* Source ids run on from one file to the next, so one report can show them all. *)
+  let first_file = ref 0 in
+  let results =
+    List.map
+      (fun path ->
+        let c = check_one ?plugin ~first_file:!first_file path in
+        Option.iter (fun c -> first_file := !first_file + List.length c.resolved.sources) c;
+        c)
+      paths
+  in
+  let found = List.filter_map Fun.id results in
+  let sources = List.concat_map (fun c -> c.resolved.sources) found in
+  let diagnostics = List.concat_map (fun c -> c.diagnostics) found in
+  let diagnostics = if project then once ~sources diagnostics else diagnostics in
+  Report.print (if json then Json else Human) ~sources diagnostics;
+  if List.mem None results || List.exists Diagnostic.is_error diagnostics then 1 else 0
+
+(** Checks the files at [paths], or with none the project here: each file that no other imports, and
+    so every file. *)
 let run ~json ?plugin paths =
-  if paths = [] then begin
-    prerr_endline "mori check: give one or more files";
-    1
-  end
-  else
-    (* Source ids run on from one file to the next, so one report can show them all. *)
-    let first_file = ref 0 in
-    let results =
-      List.map
-        (fun path ->
-          let c = check_one ?plugin ~first_file:!first_file path in
-          Option.iter (fun c -> first_file := !first_file + List.length c.resolved.sources) c;
-          c)
-        paths
-    in
-    let found = List.filter_map Fun.id results in
-    let sources = List.concat_map (fun c -> c.resolved.sources) found in
-    let diagnostics = List.concat_map (fun c -> c.diagnostics) found in
-    Report.print (if json then Json else Human) ~sources diagnostics;
-    if List.mem None results || List.exists Diagnostic.is_error diagnostics then 1 else 0
+  match (paths, plugin) with
+  | _ :: _, _ -> check_files ~json ?plugin ~project:false paths
+  | [], Some _ ->
+      prerr_endline "mori check: give one or more files";
+      1
+  | [], None -> (
+      let ( let* ) = Result.bind in
+      match
+        let* project = Project_command.here ~command:"check" ~wanted:"give one or more files" in
+        Project_command.files ~command:"check" project
+      with
+      | Error code -> code
+      | Ok files -> check_files ~json ~project:true (Mori_query.Workspace.entry_points ~read files))

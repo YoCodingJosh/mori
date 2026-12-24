@@ -186,6 +186,10 @@ let blocking_callback = { id = "E0120"; title = "a `blocking fn` that takes a fu
 (* Where a module program starts (D0027). *)
 let main_signature = { id = "E0121"; title = "a `main` that a program cannot start at" }
 
+(* A project's `mori.toml` (D0147). *)
+let manifest_syntax = { id = "E0122"; title = "a mistake in how `mori.toml` is written" }
+let manifest = { id = "E0123"; title = "a `mori.toml` that does not describe a package" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -320,6 +324,8 @@ let all =
     var_param;
     blocking_callback;
     main_signature;
+    manifest_syntax;
+    manifest;
     plain_string_braces;
     unreachable_arm;
     catch_all;

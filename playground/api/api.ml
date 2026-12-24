@@ -148,7 +148,7 @@ let answer r =
   | "check" -> check r
   | "run" -> run r
   | "test" -> test r
-  | "core" -> lowered r (fun program _ -> Ok (text (Views.core ~path program)))
+  | "core" -> lowered r (fun program found -> Ok (text (Views.core program found)))
   | "nir" -> lowered r (fun program found -> Result.map text (Views.nir ~path program found))
   | "c" ->
       lowered r (fun program found -> Result.map text (Views.c ~release:false ~path program found))

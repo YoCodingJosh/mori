@@ -20,17 +20,18 @@ type checked = {
 
 let has_errors = List.exists Diagnostic.is_error
 
-(** Checks [text], the file at [path], whose imports [read] reads relative to [root] (D0037). Source
-    ids start at [first_file]. With [examples], its doc examples are tests (D0040). With [plugin],
-    it is code `Mori.eval` checks, whose last statement must have the host's type [returns], written
-    as module [here] writes it. Its comptime phase runs with [load], in [rt]'s run if given
-    (Comptime). Without [comptime], code that runs while compiling does not.
+(** Checks [text], the file at [path], whose imports [read] reads relative to [root] (D0037), where
+    the file is the module [name]. Source ids start at [first_file]. With [examples], its doc
+    examples are tests (D0040). With [plugin], it is code `Mori.eval` checks, whose last statement
+    must have the host's type [returns], written as module [here] writes it. Its comptime phase runs
+    with [load], in [rt]'s run if given (Comptime). Without [comptime], code that runs while
+    compiling does not.
 
     With [partial], a program whose names do not all resolve is typed too, as far as it can be, for
     an editor to ask about (D0145). The diagnostics are the same, since what the types say of such a
     program may only follow from the names. [partial] is given a bug that stops the typing. *)
-let check ~load ?rt ?(comptime = true) ?partial ?(examples = false) ?plugin ?returns ?prelude ~read
-    ~root ~first_file ~path text =
+let check ~load ?rt ?(comptime = true) ?partial ?(examples = false) ?plugin ?returns ?prelude ?name
+    ~read ~root ~first_file ~path text =
   (* Plugins have their own std/script. A later file in a combined report
      also needs its own range of source ids for every embedded span. *)
   let prelude =
@@ -39,7 +40,7 @@ let check ~load ?rt ?(comptime = true) ?partial ?(examples = false) ?plugin ?ret
   let resolved =
     Resolver.resolve ~examples ?plugin
       ?prelude:(Option.map (fun (p : Checker.prelude) -> p.checked.prog) prelude)
-      ~read ~root ~first_file ~path text
+      ?name ~read ~root ~first_file ~path text
   in
   let typed =
     let check () = Checker.check ?returns ?prelude resolved in

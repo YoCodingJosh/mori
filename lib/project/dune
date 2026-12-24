@@ -1,0 +1,6 @@
+; What a project is (D0147): the `mori.toml` that marks one, what it says, and where a file's
+; imports start. The commands and the language server ask it; the stages that compile do not.
+
+(library
+ (name mori_project)
+ (libraries mori_diag mori_syntax mori_resolve))

@@ -678,6 +678,26 @@ Zed waits for the tree-sitter grammar.
 
 A scripted editing session passes in CI: type a broken program, complete a field after `xs.`, apply a fix, and rename across two files. For every example, the server's errors match `mori check --json`. Each answer takes under 50 ms.
 
+### Packages
+
+A project has a `mori.toml`, and a package is a project that others can depend on. Josh approved this plan and its choices on 2026-12-24. Stop after each step.
+
+1. **Projects.** A `mori.toml` marks a project, and its files read their imports from `src/`, wherever they are. `mori new NAME` makes a project. In one, `check`, `run`, `test` and `build` need no file name. A file in no project works as before.
+2. **Dependencies.** `mori add` takes a folder or a git repository, and `mori.lock` records exact versions and content hashes. `import shapes/circle` reads from the package `shapes`; a local folder with that name is an error. The compiler checks a package's `uses`, its declaration of FFI and `unsafe`, against its code, and `mori add` asks before installing a package that uses either. Only package commands download anything; checking a file or opening it in an editor never does. Two packages can each have a `util` module, and only the package that owns a protocol or a type can implement it.
+3. **Registry**, with publishing and enforced semver. It needs hosting, accounts and rules for names, so it gets its own plan once step 2 has been used for real.
+
+Choices:
+- Code lives in `src/`.
+- The manifest is TOML, read by a small parser of our own, so its mistakes are Mori diagnostics.
+- Git dependencies come before a registry.
+- When packages disagree on a version, the lowest one that satisfies them all is used, as in Go. Needing two major versions of one package is an error at first.
+
+#### Packages gate, for steps 1 and 2
+
+In CI, a new project adds one git package and one local one, then checks, runs, tests and builds with the network off. A tampered package is refused. The editor shows no false errors in nested files.
+
+**Step 1 done 2026-12-24** (D0147). Its part of the gate passes in [project.t](test/cram/project.t) and the language server's unit tests. The editor does not show mistakes in `mori.toml` yet.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.

@@ -43,7 +43,7 @@ An empty file list reaches Mori's own diagnostic.
   [124]
   $ grep -q -- '--unknown' err
   $ mori test > out
-  mori test: give one or more files
+  mori test: give one or more files, or run it in a project, which has a `mori.toml`
   [1]
   $ test ! -s out
 

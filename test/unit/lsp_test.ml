@@ -1176,6 +1176,57 @@ let%expect_test "a program is written: broken, completed, fixed" =
     file:///p/use.mori: 1:16 2:11
     |}]
 
+(* A project on the disk, since a `mori.toml` is looked for there. *)
+let%expect_test "a nested file of a project finds its imports, and so does a rename" =
+  let dir = Filename.temp_dir "mori" "" in
+  let file name = Filename.concat dir name in
+  let write name text = Out_channel.with_open_bin (file name) (fun oc -> output_string oc text) in
+  List.iter (fun d -> Sys.mkdir (file d) 0o755) [ "src"; "src/lib" ];
+  let b = "module B\n\npub fn two() -> Int { 2 }\n" in
+  let a = "module A\n\nimport lib/b\n\npub fn four() -> Int { b.two() + b.two() }\n" in
+  write "src/lib/b.mori" b;
+  write "src/lib/a.mori" a;
+  write "src/main.mori" "import lib/a\nimport lib/b\nprint(\"#{a.four() + b.two()}\")\n";
+  let server = start () in
+  open_ server (file "src/lib/a.mori") a;
+  settle server;
+  (* Then the project gets its manifest, which the editor says. *)
+  write "mori.toml" "[package]\nname = \"forest\"\nversion = \"0.1.0\"\n";
+  note server "workspace/didChangeWatchedFiles"
+    (`Assoc [ ("changes", `List [ `Assoc [ ("uri", uri (file "mori.toml")); ("type", `Int 1) ] ]) ]);
+  settle server;
+  let edit =
+    ask server "textDocument/rename"
+      (with_field "newName" (`String "pair") (position (file "src/lib/a.mori") 4 28))
+  in
+  (match field "changes" edit with
+  | `Assoc files -> List.iter (fun (uri, _) -> print_endline uri) (List.sort compare files)
+  | _ -> print_endline (Yojson.Safe.to_string edit));
+  change server (file "src/lib/a.mori") "module A\n\nimport lib/\n";
+  let offered = ask server "textDocument/completion" (position (file "src/lib/a.mori") 2 11) in
+  (match field "items" offered with
+  | `List items -> List.iter (fun i -> print_endline (text (field "label" i))) items
+  | _ -> print_endline (Yojson.Safe.to_string offered));
+  let shown = Re.replace_string (Re.compile (Re.str dir)) ~by:"DIR" [%expect.output] in
+  List.iter
+    (fun name -> Sys.remove (file name))
+    [ "src/lib/a.mori"; "src/lib/b.mori"; "src/main.mori"; "mori.toml" ];
+  List.iter (fun name -> Sys.rmdir (file name)) [ "src/lib"; "src"; "" ];
+  print_string shown;
+  [%expect
+    {|
+    file://DIR/src/lib/a.mori
+      2:7 E0043 there is no module `lib/b` | note: looked for DIR/src/lib/lib/b.mori
+      4:23 E0041 unknown name `b`
+      4:33 E0041 unknown name `b`
+    file://DIR/src/lib/a.mori
+      nothing
+    file://DIR/src/lib/a.mori
+    file://DIR/src/lib/b.mori
+    file://DIR/src/main.mori
+    b
+    |}]
+
 (** {1 Positions} *)
 
 let%expect_test "characters are UTF-16 units, or bytes when the editor offers them" =

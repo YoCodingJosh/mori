@@ -10,6 +10,7 @@
 
 open Mori_diag
 open Mori_query
+open Mori_project
 
 (* FILE:LINE:COL, splitting from the right so a path may hold colons. *)
 let parse_position text =
@@ -102,11 +103,15 @@ let files ~query paths =
     else Some (if Sys.is_directory path then Workspace.below path else [ path ])
   in
   let found = List.map one paths in
-  if List.mem None found then None else Some (List.concat (List.filter_map Fun.id found))
+  (* A project's imports are read from its `src/`, which may be above the working directory, so
+     one file has one path only if it is absolute. *)
+  if List.mem None found then None
+  else Some (List.map Project.absolute (List.concat (List.filter_map Fun.id found)))
 
 let check ~path ~read text =
+  let { Project.root; name } = Project.place path in
   Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Check_command.load
-    ~comptime:false ~partial:raise ~read ~root:(Filename.dirname path) ~first_file:0 ~path text
+    ~comptime:false ~partial:raise ?name ~read ~root ~first_file:0 ~path text
 
 let workspace files =
   Workspace.remembering
@@ -114,7 +119,8 @@ let workspace files =
 
 let position (src : Source.t) offset =
   let p = Source.position src offset in
-  Printf.sprintf "%s:%d:%d" src.path p.line p.column
+  let path = if Filename.is_relative src.path then src.path else Project.from_here src.path in
+  Printf.sprintf "%s:%d:%d" path p.line p.column
 
 (* What a use is in, by its innermost function, test or type. *)
 let within src offset =

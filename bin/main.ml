@@ -206,7 +206,10 @@ let run_cmd name =
   let args =
     Arg.(
       value & pos_all string []
-      & info [] ~docv:"FILE" ~doc:"The program to run, then its arguments.")
+      & info [] ~docv:"FILE"
+          ~doc:
+            "The program to run, then its arguments. In a project, arguments alone are for its \
+             $(b,src/main.mori).")
   in
   Cmd.v
     (Cmd.info name ~doc ~exits:run_exits)
@@ -236,13 +239,20 @@ let build_cmd name =
          compiler fails."
     :: Cmd.Exit.defaults
   in
-  let path = Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE" ~doc:"The program.") in
+  let path =
+    Arg.(
+      value
+      & pos 0 (some string) None
+      & info [] ~docv:"FILE" ~doc:"The program: by default, the project's $(b,src/main.mori).")
+  in
   let output =
     Arg.(
       value
       & opt (some string) None
       & info [ "o"; "output" ] ~docv:"PATH"
-          ~doc:"Where to write the binary: by default, the program's name without $(b,.mori).")
+          ~doc:
+            "Where to write the binary: by default, the program's name without $(b,.mori), or the \
+             project's.")
   in
   let emit_c = Arg.(value & flag & info [ "emit-c" ] ~doc:"Print the C instead of compiling it.") in
   let check_leaks =
@@ -340,7 +350,7 @@ let dump_cmd name =
           explain_loops = false;
           cpu = None;
         }
-        path
+        (Some path)
     in
     Cmd.v (Cmd.info "native" ~doc ~exits:parse_exits) Term.(const run $ path)
   in
@@ -356,13 +366,27 @@ let test_cmd name =
     Term.(
       const (fun replay paths -> Run_command.test ?replay paths)
       $ seed
-      $ files ~doc:"The Mori source files to test.")
+      $ files ~doc:"The Mori source files to test: by default, the project's.")
 
 let explain_cmd name =
   let doc = "Explain an error code, such as E0005, in long form." in
   let codes = Arg.(value & pos_all string [] & info [] ~docv:"CODE" ~doc:"The error code.") in
   let explain_exits = Cmd.Exit.info 1 ~doc:"when a code does not exist." :: Cmd.Exit.defaults in
   Cmd.v (Cmd.info name ~doc ~exits:explain_exits) Term.(const Explain_command.run $ codes)
+
+let new_cmd name =
+  let doc = "Make a project: a directory with a $(b,mori.toml) and a first program." in
+  let package =
+    Arg.(
+      required
+      & pos 0 (some string) None
+      & info [] ~docv:"NAME" ~doc:"The package's name, such as $(b,tree_house).")
+  in
+  let exits =
+    Cmd.Exit.info exit_errors ~doc:"when the name cannot be a package's or is taken here."
+    :: Cmd.Exit.defaults
+  in
+  Cmd.v (Cmd.info name ~doc ~exits) Term.(const Project_command.new_ $ package)
 
 let version_cmd name =
   let doc = "Print the version of mori." in
@@ -393,6 +417,7 @@ let main_cmd =
       ("check", check_cmd);
       ("fmt", fmt_cmd);
       ("query", query_cmd);
+      ("new", new_cmd);
       ("lsp", lsp_cmd);
       ("run", run_cmd);
       ("build", build_cmd);

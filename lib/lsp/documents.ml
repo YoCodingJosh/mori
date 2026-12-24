@@ -5,6 +5,7 @@
 
 open Mori_diag
 module Pipeline = Mori_interp.Pipeline
+module Project = Mori_project.Project
 
 type checked = {
   program : Pipeline.checked;
@@ -40,7 +41,9 @@ let touched t path =
   Hashtbl.iter
     (fun _ d ->
       match d.checked with
-      | Some c when List.mem path c.reads -> d.checked <- None
+      (* A `mori.toml` that comes or goes changes where imports are read from. *)
+      | Some c when List.mem path c.reads || Filename.basename path = Mori_project.Manifest.file ->
+          d.checked <- None
       | Some _ | None -> ())
     t.open_
 
@@ -107,14 +110,14 @@ let read_open t path =
 (* A document in no file has no directory for its imports. *)
 let place t d =
   match d.path with
-  | Some path -> (path, Filename.dirname path, read_open t)
-  | None -> ("untitled.mori", ".", fun _ -> None)
+  | Some path -> (path, Project.place path, read_open t)
+  | None -> ("untitled.mori", { Project.root = "."; name = None }, fun _ -> None)
 
 (** Checks [text] as if it were [d]'s, to answer a question about it. No code runs. *)
 let check_text t d text =
-  let path, root, read = place t d in
+  let path, { Project.root; name }, read = place t d in
   Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
-    ~comptime:false ~partial:(on_bug t path) ~read ~root ~first_file:0 ~path text
+    ~comptime:false ~partial:(on_bug t path) ?name ~read ~root ~first_file:0 ~path text
 
 (** The programs around the open documents and the files on the disk, for a question about every use
     of a name. [folders] are the directories the editor has open. *)
@@ -125,18 +128,18 @@ let workspace t ~folders : Mori_query.Workspace.t =
     read = read_open t;
     check =
       (fun ~path ~read text ->
+        let { Project.root; name } = Project.place path in
         Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
-          ~comptime:false ~partial:(on_bug t path) ~read ~root:(Filename.dirname path) ~first_file:0
-          ~path text);
+          ~comptime:false ~partial:(on_bug t path) ?name ~read ~root ~first_file:0 ~path text);
     (* A document may be open that is not saved yet. *)
-    near = (fun path -> Mori_query.Workspace.above path @ List.filter project (open_paths ()));
+    near = (fun path -> Mori_query.Workspace.importers path @ List.filter project (open_paths ()));
     everywhere =
       (fun () ->
         List.concat_map Mori_query.Workspace.below folders @ List.filter project (open_paths ()));
   }
 
 let run_check t d =
-  let path, root, read = place t d in
+  let path, { Project.root; name }, read = place t d in
   let reads = ref [] in
   let read path =
     reads := path :: !reads;
@@ -144,7 +147,7 @@ let run_check t d =
   in
   let check ~comptime () =
     Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load ~comptime
-      ~partial:(on_bug t path) ~read ~root ~first_file:0 ~path d.text
+      ~partial:(on_bug t path) ?name ~read ~root ~first_file:0 ~path d.text
   in
   let program =
     match within comptime_seconds (check ~comptime:true) with
@@ -176,15 +179,16 @@ let stale t =
       && match d.path with Some path -> not (t.is_std path) | None -> true)
     (all t)
 
-(** What the directory [dir], from the document's own, holds: each name, and whether it is a
-    directory. *)
+(** What the directory [dir], from where the document's imports start, holds: each name, and whether
+    it is a directory. The document is left out, since a file cannot import itself. *)
 let entries d dir =
   match d.path with
   | None -> []
   | Some path -> (
-      let dir = Filename.concat (Filename.dirname path) dir in
+      let dir = Filename.concat (Project.place path).root dir in
       try
         Sys.readdir dir |> Array.to_list
+        |> List.filter (fun name -> Filename.concat dir name <> path)
         |> List.map (fun name -> (name, Sys.is_directory (Filename.concat dir name)))
       with Sys_error _ -> [])
 

@@ -31,15 +31,24 @@ let format_file ~check id path =
           if check then print_endline path else write path formatted;
           (Changed, None))
 
-let run ~check paths =
-  if paths = [] then begin
-    prerr_endline "mori fmt: give one or more files or directories";
-    1
-  end
-  else
-    let outcomes = List.mapi (format_file ~check) (List.concat_map expand paths) in
-    flush stdout;
-    let failed = List.filter_map snd outcomes in
-    Report.print Human ~sources:(List.map fst failed) (List.concat_map snd failed);
-    let any outcome = List.exists (fun (o, _) -> o = outcome) outcomes in
-    if any Failed || (check && any Changed) then 1 else 0
+let format_all ~check paths =
+  let outcomes = List.mapi (format_file ~check) (List.concat_map expand paths) in
+  flush stdout;
+  let failed = List.filter_map snd outcomes in
+  Report.print Human ~sources:(List.map fst failed) (List.concat_map snd failed);
+  let any outcome = List.exists (fun (o, _) -> o = outcome) outcomes in
+  if any Failed || (check && any Changed) then 1 else 0
+
+(** Formats what is at [paths], or with none the project here. *)
+let run ~check = function
+  | _ :: _ as paths -> format_all ~check paths
+  | [] -> (
+      let ( let* ) = Result.bind in
+      match
+        let* project =
+          Project_command.here ~command:"fmt" ~wanted:"give one or more files or directories"
+        in
+        Project_command.files ~command:"fmt" project
+      with
+      | Error code -> code
+      | Ok files -> format_all ~check files)

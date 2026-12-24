@@ -3689,3 +3689,34 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     and crash traces. No check can tell whether that matters.
   - Comments, and the code in doc examples, keep the old name.
   - In a program that already has errors, a use that means nothing yet is not renamed.
+
+## D0147 · A `mori.toml` marks a project, whose imports start in `src/`
+
+- **Status:** accepted; step 1 of the packages plan that Josh approved
+- **Context:** A program's imports were read from its own directory (D0037). So a module in
+  `lib/` that imports `lib/other` was fine when imported and wrong when checked, run or opened
+  alone, and an editor showed errors in it that the program does not have.
+- **Decision:**
+  - The nearest `mori.toml` in a file's directory or above it marks its project. Every file of the
+    project reads its imports from `src/` beside the `mori.toml`, those outside `src/` too. A file
+    in no project reads them from its own directory, as before.
+  - A file under `src/` is the same module whether it is the program or imported, so a cycle back
+    to the program is reported (E0046). A file outside `src/` can be imported by none.
+  - The manifest has a `[package]` table with a `name` and a `version`, and nothing else until
+    there are dependencies. A name is written like a module's, since imports will start with it. A
+    version is three numbers. Anything else in the file is an error, not ignored.
+  - It is written in the part of TOML that it uses: strings, lists, inline tables, comments and
+    `[table]` headers. Mori reads it itself, so a mistake has a code, a span and a fix (E0122,
+    E0123).
+  - `mori new NAME` makes a directory with a manifest, a `src/main.mori` with a test, and a
+    `.gitignore` for the binary. It never writes into a directory that exists.
+  - With no file, `check` and `fmt` take every file under `src/`, `test` runs the tests of each,
+    and `run` and `build` take `src/main.mori`. `run` takes its first word for a program only if it
+    ends in `.mori`, so `mori run fern` gives the project's program an argument. The binary has the
+    package's name and goes in the current directory.
+- **Consequences:**
+  - A `mori.toml` changes what the imports of every file below it mean, so a stray one in a home
+    directory would be felt. The error for a missing module says where it was looked for.
+  - A command given a file only needs to know where the project is, so it works while the manifest
+    is wrong. A command given none reports what is wrong with it. An editor does not show that yet.
+  - Files outside `src/` are checked only when named.

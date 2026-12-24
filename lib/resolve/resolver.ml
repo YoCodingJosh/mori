@@ -104,16 +104,19 @@ let prelude () =
   { locals with next_def = prog.next_def }
 
 (** Resolves the file [path], whose text is [text], with imports read through [read] relative to
-    [root] (D0037). Source ids start at [first_file], so several results can be shown together. With
-    [plugin], the file is code that `Mori.eval` checks, with what was granted to it (D0085). *)
-let resolve ?(examples = false) ?plugin ?prelude ~read ~root ?(first_file = 0) ~path text =
+    [root] (D0037). [name] is the module it is, as an import would name it: by default, its file's.
+    Source ids start at [first_file], so several results can be shown together. With [plugin], the
+    file is code that `Mori.eval` checks, with what was granted to it (D0085). *)
+let resolve ?(examples = false) ?plugin ?prelude ?name ~read ~root ?(first_file = 0) ~path text =
   let prog =
     match prelude with
     | None -> start ?plugin ~read ~root ~first_file ()
     | Some (p : P.t) -> { p with root }
   in
   let src = Source.make ~id:first_file ~path text in
-  let module_path = Filename.remove_extension (Filename.basename path) in
+  let module_path =
+    Option.value name ~default:(Filename.remove_extension (Filename.basename path))
+  in
   let main = Load.add ~examples prog ~read ~stack:[] ~path:module_path ~std:false src in
   let modules = List.rev prog.order in
   let pending =

@@ -28,39 +28,61 @@ let c_library ~command ~sources (program : Mori_core.Ir.program) =
       Report.print Human ~sources errors;
       None
 
-let run ?replay = function
-  | [] ->
-      prerr_endline "mori run: give the program to run";
-      1
-  | path :: args -> (
-      match checked ~command:"run" path with
-      | Error code -> code
-      | Ok (program, found) -> (
-          match c_library ~command:"run" ~sources:found.sources program with
-          | None -> 1
-          | Some c -> Running.run ?replay ?c ~path ~args program found))
+let run_file ?replay path args =
+  match checked ~command:"run" path with
+  | Error code -> code
+  | Ok (program, found) -> (
+      match c_library ~command:"run" ~sources:found.sources program with
+      | None -> 1
+      | Some c -> Running.run ?replay ?c ~path ~args program found)
 
 (** Runs each file's tests, and exits with 1 if any fail or a file has errors. With [replay], each
-    `simulate` makes only the run with that seed (D0083). *)
-let test ?replay paths =
-  if paths = [] then begin
-    prerr_endline "mori test: give one or more files";
-    1
-  end
-  else
-    let ok path =
-      match checked ~tests:true ~command:"test" path with
-      | Error _ -> false
-      | Ok (program, found) -> (
-          match c_library ~command:"test" ~sources:found.sources program with
-          | None -> false
-          | Some c -> Running.test ?replay ?c ~path program found)
-    in
-    if List.for_all Fun.id (List.map ok paths) then 0 else 1
+    `simulate` makes only the run with that seed (D0083). In a [project], each file's path comes
+    before its tests, and a file without any is only checked. *)
+let test_files ?replay ?(project = false) paths =
+  let ok path =
+    match checked ~tests:true ~command:"test" path with
+    | Error _ -> false
+    | Ok ({ tests = []; _ }, _) when project -> true
+    | Ok (program, found) -> (
+        if project then Printf.printf "%s\n%!" path;
+        match c_library ~command:"test" ~sources:found.sources program with
+        | None -> false
+        | Some c -> Running.test ?replay ?c ~path program found)
+  in
+  if List.for_all Fun.id (List.map ok paths) then 0 else 1
+
+let ( let* ) = Result.bind
+
+(** Runs the program that [words] start with, with the rest as its arguments. In a project, words
+    that do not start with a `.mori` file are all arguments for its own program. *)
+let run ?replay words =
+  let project = Option.is_some (Mori_project.Project.around ".") in
+  match words with
+  | path :: args when Filename.check_suffix path ".mori" || not project ->
+      run_file ?replay path args
+  | args -> (
+      match
+        let* project = Project_command.here ~command:"run" ~wanted:"give the program to run" in
+        Project_command.main ~command:"run" project
+      with
+      | Error code -> code
+      | Ok path -> run_file ?replay path args)
+
+(** [test_files], or with no files the tests of each in the project here. *)
+let test ?replay = function
+  | _ :: _ as paths -> test_files ?replay paths
+  | [] -> (
+      match
+        let* project = Project_command.here ~command:"test" ~wanted:"give one or more files" in
+        Project_command.files ~command:"test" project
+      with
+      | Error code -> code
+      | Ok files -> test_files ?replay ~project:true files)
 
 let dump_core path =
   match checked ~command:"dump core" path with
   | Error code -> code
-  | Ok (program, _) ->
-      print_string (Views.core ~path program);
+  | Ok (program, r) ->
+      print_string (Views.core program r);
       0
