@@ -415,6 +415,18 @@ let import_names ~declared (c : Pipeline.checked) path =
       |> List.filter (fun (d : Def.t) -> d.pub)
       |> List.map (of_def ~declared c ~rank:0)
 
+(* Whether the name declares a function or constant, where a capitalized one is the type it is for:
+   `fn Point.shift`. *)
+let names_owner k =
+  let before = String.trim (line_before k) in
+  List.exists (fun word -> String.ends_with ~suffix:word before) [ "fn"; "const" ]
+
+(* The types that a module's own functions may be for (D0013). *)
+let owners ~declared (c : Pipeline.checked) =
+  Hashtbl.fold (fun _ d acc -> d :: acc) c.resolved.main.types []
+  |> List.map (of_def ~declared c ~rank:0)
+  |> List.filter (fun i -> i.kind <> Protocol)
+
 (** {1 Completion} *)
 
 (** What could be written at [offset] in [src]. [check] checks a text in the file's place, and
@@ -466,6 +478,7 @@ let at ~check ~entries (src : Source.t) ~offset =
       let first = try_ ~upper in
       match plain_name ~declared first k ~upper with
       | Some items -> result items
+      | None when names_owner k && (upper || written = "") -> result (owners ~declared first)
       | None when upper -> result []
       | None -> (
           (* A pattern or a type wants a capitalized name. A lowercase one in a pattern names a new

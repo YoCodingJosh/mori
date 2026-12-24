@@ -543,11 +543,12 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori fmt` | Formats canonically, with `--check` for CI |
 | `mori lsp` | Run the language server, which an editor starts (D0144) |
 | `mori query def`, `mori query type` | Find a definition or type at `FILE:LINE:COL` |
+| `mori query callers NAME`, `mori query impls PROTOCOL` | Find every use of a function, and what implements a protocol, under this directory or the paths given (D0146) |
 | `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, `--release` for a binary to ship, `--cpu=native` to build for this machine's processor (D0140), and `--explain-loops` to see which loops over Floats run several steps at once, and why others do not (D0141). |
 | `mori bindgen HEADER` | Writes an `extern "C"` block for the functions a C header declares |
 | `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
 
-Planned tooling includes project and package management (`new`, `add`), live development (`dev`, `repl`, `attach`), automatic edits (`fix`), more queries (`callers`, `impls`), documentation (`doc`, `spec --compact`) and WASM output.
+Planned tooling includes project and package management (`new`, `add`), live development (`dev`, `repl`, `attach`), automatic edits (`fix`), documentation (`doc`, `spec --compact`) and WASM output.
 
 ### Testing
 

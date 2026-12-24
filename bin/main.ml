@@ -119,7 +119,32 @@ let query_cmd name =
     in
     Cmd.v (Cmd.info "type" ~doc ~exits:type_exits) Term.(const Query_command.type_ $ position)
   in
-  Cmd.group (Cmd.info name ~doc) [ def_cmd; type_cmd ]
+  let by_name command ~doc ~docv ~about run =
+    let asked = Arg.(required & pos 0 (some string) None & info [] ~docv ~doc:about) in
+    let paths =
+      Arg.(
+        value & pos_right 0 string [ "." ]
+        & info [] ~docv:"PATH" ~doc:"The files and directories to look in.")
+    in
+    let exits =
+      Cmd.Exit.info exit_errors ~doc:"when nothing has that name or a path cannot be read."
+      :: Cmd.Exit.defaults
+    in
+    Cmd.v (Cmd.info command ~doc ~exits) Term.(const run $ asked $ paths)
+  in
+  let callers_cmd =
+    by_name "callers" ~doc:"Print each use of the function NAME, and what it is used in."
+      ~docv:"NAME"
+      ~about:
+        "The function, method, message, constructor or actor, as $(b,parse), $(b,Store.resolve) or \
+         $(b,json.parse). With labels, as $(b,parse(_:base:)), only that overload."
+      Query_command.callers
+  in
+  let impls_cmd =
+    by_name "impls" ~doc:"Print what implements PROTOCOL." ~docv:"PROTOCOL"
+      ~about:"The protocol, such as $(b,Show)." Query_command.impls
+  in
+  Cmd.group (Cmd.info name ~doc) [ def_cmd; type_cmd; callers_cmd; impls_cmd ]
 
 let lsp_cmd name =
   let doc = "Run the language server, which an editor starts and talks to." in

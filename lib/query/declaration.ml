@@ -14,6 +14,9 @@ type t = {
   docs : string;  (** its doc comments' text, which is Markdown; [""] when it has none *)
   params : (int * int) list;
       (** where in [text] each parameter is, but [self]: what a call's arguments fill *)
+  labels : Span.t option list;
+      (** what gives each of those its label at a call (D0007), if it has one: the label written, or
+          else the parameter's name *)
 }
 
 let slice (src : Source.t) start stop = String.trim (String.sub src.text start (stop - start))
@@ -46,8 +49,27 @@ let param_spans params =
     (fun (p : param) -> match p.param with Self_param _ -> None | Param _ -> Some p.span)
     params
 
-let of_fn name text docs (span : Span.t) params =
-  { name; text; docs; params = within span.start (param_spans params) }
+(* As Def.param_labels has it, and with [spawned], Collect.header_labels: every argument to
+   [spawn] has a label. *)
+let label_spans ~spawned params =
+  List.filter_map
+    (fun (p : param) ->
+      match p.param with Self_param _ -> None | Param { label; name; _ } -> Some (label, name))
+    params
+  |> List.mapi (fun i (label, (name : name)) ->
+      match label with
+      | Some (Label l) -> Some l.span
+      | Some (No_label _) -> None
+      | None -> if i = 0 && not spawned then None else Some name.span)
+
+let of_fn ?(spawned = false) name text docs (span : Span.t) params =
+  {
+    name;
+    text;
+    docs;
+    params = within span.start (param_spans params);
+    labels = label_spans ~spawned params;
+  }
 
 (* Up to a body, if there is one. *)
 let before src (span : Span.t) (body : body option) =
@@ -64,18 +86,30 @@ let in_type src (t : type_def) =
           text = slice src name.start v.span.stop;
           docs = "";
           params = within name.start (List.map (fun (f : variant_field) -> f.span) v.fields);
+          (* Building one never writes the first field's label. *)
+          labels =
+            List.mapi
+              (fun i (f : variant_field) ->
+                if i = 0 then None else Option.map (fun (l : name) -> l.span) f.field_label)
+              v.fields;
         }
       in
       List.map variant variants
   | Record fields ->
       let field (f : record_field) =
-        { name = f.field_name.span; text = whole src f.span; docs = ""; params = [] }
+        { name = f.field_name.span; text = whole src f.span; docs = ""; params = []; labels = [] }
       in
       List.map field fields
   | Alias _ | Built_in -> []
 
 let of_type src span docs (t : type_def) =
-  { name = t.type_name.span; text = whole src span; docs = docs_text docs; params = [] }
+  {
+    name = t.type_name.span;
+    text = whole src span;
+    docs = docs_text docs;
+    params = [];
+    labels = [];
+  }
   :: in_type src t
 
 let of_member src (m : member) =
@@ -85,7 +119,13 @@ let of_member src (m : member) =
   | M_handler h -> [ of_fn h.handler_name.span (before src m.span h.body) docs m.span h.params ]
   | M_state { state_name; annot; _ } ->
       [
-        { name = state_name.span; text = slice src m.span.start annot.span.stop; docs; params = [] };
+        {
+          name = state_name.span;
+          text = slice src m.span.start annot.span.stop;
+          docs;
+          params = [];
+          labels = [];
+        };
       ]
   | M_type t -> of_type src m.span m.docs t
   | M_error -> []
@@ -97,9 +137,11 @@ let of_item src (i : item) =
   | I_fn f -> [ of_fn (fn_name f).span (before src i.span f.fn_body) docs i.span f.params ]
   | I_type t -> of_type src i.span i.docs t
   | I_protocol { protocol_name; members = ms; _ } ->
-      { name = protocol_name.span; text = before_brace src i.span; docs; params = [] } :: members ms
+      { name = protocol_name.span; text = before_brace src i.span; docs; params = []; labels = [] }
+      :: members ms
   | I_actor { actor_name; header; members = ms; _ } ->
-      of_fn actor_name.span (before_brace src i.span) docs i.span (Option.value header ~default:[])
+      of_fn ~spawned:true actor_name.span (before_brace src i.span) docs i.span
+        (Option.value header ~default:[])
       :: members ms
   | I_const { const_name; annot; value; _ } ->
       let stop =
@@ -107,16 +149,26 @@ let of_item src (i : item) =
         | Some t, (Some _ | None) -> t.span.stop
         | None, Some _ | None, None -> i.span.stop
       in
-      [ { name = const_name.span; text = slice src i.span.start stop; docs; params = [] } ]
+      [
+        {
+          name = const_name.span;
+          text = slice src i.span.start stop;
+          docs;
+          params = [];
+          labels = [];
+        };
+      ]
   | I_impl { members = ms; _ } | I_derive { members = ms; _ } | I_extend { members = ms; _ } ->
       members ms
   | I_extern { functions; _ } -> members functions
   | I_test _ | I_error -> []
 
-(** Every declaration in [src] but its local bindings, in no particular order. *)
-let all (src : Source.t) =
-  let file = (Parser.parse src).file in
+(** Every declaration in [file], whose source is [src], but its local bindings. *)
+let of_file src (file : file) =
   List.concat_map (function Top_item i -> of_item src i | Top_stmt _ -> []) file.top
+
+(** [of_file] for a source not parsed yet. *)
+let all (src : Source.t) = of_file src (Parser.parse src).file
 
 (** [all], but parsing each source once, for a question about many names. *)
 let remembering () =

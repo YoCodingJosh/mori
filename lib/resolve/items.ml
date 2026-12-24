@@ -127,41 +127,45 @@ let into_extension (i : item) (f : fn_def) ~(owner : name) ~(name : name) =
   else []
 
 let fn_in_type (ctx : Ctx.t) (i : item) (f : fn_def) ~(owner : name) ~(name : name) =
-  if not (Hashtbl.mem ctx.m.types owner.text) then
-    match Scope.find_type ctx.scope owner.text with
-    | Some (_, d) ->
-        P.use ctx.prog owner.span (One d);
-        Ctx.report ctx
-          (Diagnostic.error Codes.foreign_type owner.span
-             (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
-             ~notes:
-               [
-                 Printf.sprintf
-                   "`fn %s.name` is only for the module's own types; add methods to another \
-                    module's type with `extend %s { ... }` (D0013)"
-                   owner.text owner.text;
-               ]
-             ~fixes:(into_extension i f ~owner ~name))
-    | None -> Hints.unknown_type ctx owner.text owner.span
+  match Hashtbl.find_opt ctx.m.types owner.text with
+  | Some d -> P.use ctx.prog owner.span (One d)
+  | None -> (
+      match Scope.find_type ctx.scope owner.text with
+      | Some (_, d) ->
+          P.use ctx.prog owner.span (One d);
+          Ctx.report ctx
+            (Diagnostic.error Codes.foreign_type owner.span
+               (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
+               ~notes:
+                 [
+                   Printf.sprintf
+                     "`fn %s.name` is only for the module's own types; add methods to another \
+                      module's type with `extend %s { ... }` (D0013)"
+                     owner.text owner.text;
+                 ]
+               ~fixes:(into_extension i f ~owner ~name))
+      | None -> Hints.unknown_type ctx owner.text owner.span)
 
 (* `const T.name` is for the module's own types, as `fn T.name` is; an extension holds only
    methods, so another module's type cannot take one (D0070). *)
 let const_owner_check (ctx : Ctx.t) (owner : name) =
-  if not (Hashtbl.mem ctx.m.types owner.text) then
-    match Scope.find_type ctx.scope owner.text with
-    | Some (_, d) ->
-        P.use ctx.prog owner.span (One d);
-        Ctx.report ctx
-          (Diagnostic.error Codes.foreign_type owner.span
-             (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
-             ~notes:
-               [
-                 Printf.sprintf
-                   "`const %s.name` is only for the module's own types; another module's constant \
-                    goes in a plain `const` (D0070)"
-                   owner.text;
-               ])
-    | None -> Hints.unknown_type ctx owner.text owner.span
+  match Hashtbl.find_opt ctx.m.types owner.text with
+  | Some d -> P.use ctx.prog owner.span (One d)
+  | None -> (
+      match Scope.find_type ctx.scope owner.text with
+      | Some (_, d) ->
+          P.use ctx.prog owner.span (One d);
+          Ctx.report ctx
+            (Diagnostic.error Codes.foreign_type owner.span
+               (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
+               ~notes:
+                 [
+                   Printf.sprintf
+                     "`const %s.name` is only for the module's own types; another module's \
+                      constant goes in a plain `const` (D0070)"
+                     owner.text;
+                 ])
+      | None -> Hints.unknown_type ctx owner.text owner.span)
 
 (* An extension of the module's own type becomes `fn T.name` items: the `extend T {` line
    and its `}` go, and each function's name gains `T.`. *)
