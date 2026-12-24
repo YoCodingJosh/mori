@@ -22,6 +22,15 @@ let clash prog ~(here : P.module_) ~(span : Span.t) name (first : Def.t) =
          (Option.to_list (Option.map (fun s -> Diagnostic.label s "first defined here") first.site))
        ~notes:[ "name it through its module instead, or rename one of them" ])
 
+(* Whether [a] and [b] are overloads that one module declares, whose labels it has checked (D0007). *)
+let overloads (a : Def.t) (b : Def.t) =
+  match (a.kind, b.kind) with
+  | Fn _, Fn _ -> a.module_path = b.module_path
+  | ( ( Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil
+      | Local _ | Field ),
+      _ ) ->
+      false
+
 (* Binds an imported definition, unless the frame already has that very definition. *)
 let bind prog ~here (frame : Scope.frame) ~(span : Span.t) (d : Def.t) =
   let existing =
@@ -34,8 +43,9 @@ let bind prog ~here (frame : Scope.frame) ~(span : Span.t) (d : Def.t) =
   if List.exists (fun (e : Def.t) -> e.id = d.id) existing then ()
   else
     match existing with
-    | first :: _ -> clash prog ~here ~span d.name first
-    | [] -> (
+    | first :: _ when not (List.for_all (overloads d) existing) ->
+        clash prog ~here ~span d.name first
+    | [] | _ :: _ -> (
         match d.kind with
         | Type _ | Protocol | Actor _ | Type_param -> Hashtbl.replace frame.types d.name d
         | Module _ | Constructor _ | Fn _ | Const | Sigil | Local _ | Field ->

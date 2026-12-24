@@ -235,3 +235,38 @@ An extension cannot add a method its type already has (D0038).
     = note: an extension adds methods a type does not have (D0038)
   
   [1]
+
+Overloads are functions of their own that share a name (D0007), so an import of the name brings
+in each. Another module's function of that name still clashes.
+
+  $ mkdir -p over/lib
+  $ cat > over/lib/pad.mori <<'MORI'
+  > module Pad
+  > 
+  > pub fn pad(_ text: String) -> String { pad(text, with: " ") }
+  > pub fn pad(_ text: String, with fill: String) -> String { "#{fill}#{text}" }
+  > MORI
+  $ cat > over/lib/other.mori <<'MORI'
+  > module Other
+  > 
+  > pub fn pad(_ n: Int) -> Int { n }
+  > MORI
+  $ cat > over/main.mori <<'MORI'
+  > import lib/pad.{pad}
+  > 
+  > print(pad("a"))
+  > print(pad("a", with: "-"))
+  > MORI
+  $ mori run over/main.mori
+   a
+  -a
+  $ sed -i '1a import lib/other.{pad}' over/main.mori
+  $ mori check over/main.mori
+  error[E0047]: `pad` is already imported from `lib/pad`
+   --> over/main.mori:2:19
+    |
+  2 | import lib/other.{pad}
+    |                   ^^^
+    = note: name it through its module instead, or rename one of them
+  
+  [1]
