@@ -20,6 +20,7 @@ type t = {
       (** where a copy of a standard module's source is, by its name and text, to open it *)
   mutable phase : phase;
   mutable encoding : Position.encoding;
+  mutable folders : string list;  (** the directories the editor has open *)
   mutable published : (string * json) list;
       (** by URI, the diagnostics the editor shows, but for the URIs that have none *)
   mutable exit : int option;  (** set once the editor asks the server to end *)
@@ -32,6 +33,7 @@ let create ?(is_std = fun _ -> false) ?(std_file = fun _ _ -> None) ?(log = igno
     std_file;
     phase = New;
     encoding = Utf16;
+    folders = [];
     published = [];
     exit = None;
   }
@@ -39,6 +41,9 @@ let create ?(is_std = fun _ -> false) ?(std_file = fun _ _ -> None) ?(log = igno
 (** {1 Reading messages} *)
 
 exception Bad_params of string
+
+exception Cannot of string
+(** Why a request that is well formed cannot be done, for the reader. *)
 
 let member name : json -> json = function
   | `Assoc fields -> Option.value (List.assoc_opt name fields) ~default:`Null
@@ -185,6 +190,52 @@ let definition t params =
       in
       `List (List.filter_map location (Query.meanings_at c ~offset)))
 
+(* Asks [answer] about the name at the position, in every program that may use it. A document in no
+   file is no program that others can import, and Mori's own source is not the reader's. *)
+let everywhere t params answer : json =
+  let d = document t params in
+  match d.path with
+  | Some path when not (t.documents.is_std path) ->
+      let src = D.source d in
+      let offset = Position.to_offset t.encoding src (position [ "position" ] params) in
+      answer src (D.workspace t.documents ~folders:t.folders) ~path ~offset
+  | Some _ | None -> `Null
+
+let references t params =
+  let declares = path [ "context"; "includeDeclaration" ] params <> `Bool false in
+  everywhere t params (fun _ ws ~path ~offset ->
+      match References.at ws ~path ~offset with
+      | None -> `Null
+      | Some found ->
+          let location (m : Mentions.mention) =
+            if m.declares && not declares then None
+            else
+              Option.map
+                (fun src -> Show.location t.encoding ~uri:(Uri.of_path m.path) src m.span)
+                (References.source found m.path)
+          in
+          `List (List.filter_map location (References.places found)))
+
+let or_refuse f = try f () with Rename.Refused why -> raise (Cannot why)
+
+let prepare_rename t params =
+  everywhere t params (fun src ws ~path ~offset ->
+      match or_refuse (fun () -> Rename.target ws ~path ~offset) with
+      | None -> `Null
+      | Some (found, span) ->
+          `Assoc
+            [ ("range", Position.range t.encoding src span); ("placeholder", `String found.name) ])
+
+let rename t params =
+  let name = string [ "newName" ] params in
+  everywhere t params (fun _ ws ~path ~offset ->
+      match or_refuse (fun () -> Rename.edits ws ~path ~offset name) with
+      | None -> `Null
+      | Some edits ->
+          Show.renaming t.encoding
+            ~source:(fun path -> Option.map (Source.make ~id:0 ~path) (ws.read path))
+            edits)
+
 (* What fits at the cursor. The text is checked again with a stand-in for the name there
    (D0145), so this needs no check of the document itself. *)
 let completion t params : json =
@@ -243,6 +294,15 @@ let code_actions t params : json =
       in
       `List (List.concat_map actions (List.filter touches c.diagnostics))
 
+(* The directories an editor has open, as newer editors and older ones say it. *)
+let folders params =
+  let uris =
+    match (member "workspaceFolders" params, member "rootUri" params) with
+    | `List (_ :: _ as folders), _ -> List.map (member "uri") folders
+    | _, uri -> [ uri ]
+  in
+  List.filter_map (function `String uri -> Uri.to_path uri | _ -> None) uris
+
 let initialize t params : json =
   let offered =
     match path [ "capabilities"; "general"; "positionEncodings" ] params with
@@ -251,6 +311,7 @@ let initialize t params : json =
   in
   t.encoding <- (if List.mem (`String "utf-8") offered then Utf8 else Utf16);
   t.phase <- Running;
+  t.folders <- folders params;
   `Assoc
     [
       ( "capabilities",
@@ -261,6 +322,8 @@ let initialize t params : json =
             ("textDocumentSync", `Assoc [ ("openClose", `Bool true); ("change", `Int 1) ]);
             ("hoverProvider", `Bool true);
             ("definitionProvider", `Bool true);
+            ("referencesProvider", `Bool true);
+            ("renameProvider", `Assoc [ ("prepareProvider", `Bool true) ]);
             ( "completionProvider",
               `Assoc [ ("triggerCharacters", `List [ `String "."; `String "/" ]) ] );
             ( "signatureHelpProvider",
@@ -277,6 +340,9 @@ let request t name : (json -> json) option =
   match name with
   | "textDocument/hover" -> Some (hover t)
   | "textDocument/definition" -> Some (definition t)
+  | "textDocument/references" -> Some (references t)
+  | "textDocument/prepareRename" -> Some (prepare_rename t)
+  | "textDocument/rename" -> Some (rename t)
   | "textDocument/completion" -> Some (completion t)
   | "textDocument/signatureHelp" -> Some (signature_help t)
   | "textDocument/documentSymbol" -> Some (symbols t)
@@ -362,6 +428,7 @@ let handle t text : json list =
           match answer t id name params with
           | reply -> [ reply ]
           | exception Bad_params why -> [ refuse id (-32602) why ]
+          | exception Cannot why -> [ refuse id (-32803) why ]
           | exception e -> [ refuse id (-32603) (Printexc.to_string e) ])
       (* An answer to a request, of which this server makes none. *)
       | _, _ -> [])

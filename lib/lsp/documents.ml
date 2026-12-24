@@ -116,6 +116,25 @@ let check_text t d text =
   Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
     ~comptime:false ~partial:(on_bug t path) ~read ~root ~first_file:0 ~path text
 
+(** The programs around the open documents and the files on the disk, for a question about every use
+    of a name. [folders] are the directories the editor has open. *)
+let workspace t ~folders : Mori_query.Workspace.t =
+  let open_paths () = List.filter_map (fun d -> d.path) (all t) in
+  let project path = not (t.is_std path) in
+  {
+    read = read_open t;
+    check =
+      (fun ~path ~read text ->
+        Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
+          ~comptime:false ~partial:(on_bug t path) ~read ~root:(Filename.dirname path) ~first_file:0
+          ~path text);
+    (* A document may be open that is not saved yet. *)
+    near = (fun path -> Mori_query.Workspace.above path @ List.filter project (open_paths ()));
+    everywhere =
+      (fun () ->
+        List.concat_map Mori_query.Workspace.below folders @ List.filter project (open_paths ()));
+  }
+
 let run_check t d =
   let path, root, read = place t d in
   let reads = ref [] in

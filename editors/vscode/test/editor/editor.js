@@ -77,6 +77,22 @@ exports.run = async function () {
     assert.match(document.getText(), /\nlet z = 1\n/);
     await document.save();
 
+    // A rename that reaches a file that is not open.
+    const other = vscode.Uri.file(join(dir, "other.mori"));
+    await writeFile(join(dir, "shelf.mori"), "module Shelf\n\npub fn width() -> Int { 2 }\n");
+    await writeFile(other.fsPath, "import shelf.{width}\nprint(\"#{width()}\")\n");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(other));
+    const at = new vscode.Position(1, 10);
+    const uses = await run("vscode.executeReferenceProvider", other, at);
+    assert.equal(uses.length, 3);
+    const renaming = await run("vscode.executeDocumentRenameProvider", other, at, "breadth");
+    assert.equal(renaming.size, 2);
+    await vscode.workspace.applyEdit(renaming);
+    const shelf = await vscode.workspace.openTextDocument(join(dir, "shelf.mori"));
+    assert.match(shelf.getText(), /pub fn breadth\(\)/);
+    await vscode.workspace.saveAll();
+    await assert.rejects(run("vscode.executeDocumentRenameProvider", other, new vscode.Position(1, 1), "say"));
+
     await run("mori.restart");
     const again = await run("vscode.executeHoverProvider", file, use);
     assert.equal(again.length, 1);

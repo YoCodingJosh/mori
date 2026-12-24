@@ -42,6 +42,27 @@ let diagnostic encoding ~locate src (d : Diagnostic.t) : json =
       ("relatedInformation", `List (List.filter_map related d.labels));
     ]
 
+let location encoding ~uri src span : json =
+  `Assoc [ ("uri", `String uri); ("range", Position.range encoding src span) ]
+
+(* Edits as the protocol has them: a list for each file, by its URI. *)
+let changes edits : json =
+  let uris = List.sort_uniq String.compare (List.map fst edits) in
+  let of_uri uri = List.filter_map (fun (u, e) -> if u = uri then Some e else None) edits in
+  `Assoc [ ("changes", `Assoc (List.map (fun u -> (u, `List (of_uri u))) uris)) ]
+
+(** A rename's edits, where [source] gives a file's text. *)
+let renaming encoding ~source edits : json =
+  let edit (e : Rename.edit) =
+    Option.map
+      (fun src ->
+        ( Uri.of_path e.path,
+          (`Assoc [ ("range", Position.range encoding src e.span); ("newText", `String e.text) ]
+            : json) ))
+      (source e.path)
+  in
+  changes (List.filter_map edit edits)
+
 (** A fix as an edit of files; [None] when it would change one that [locate] does not give. *)
 let workspace_edit encoding ~locate (fix : Diagnostic.fix) : json option =
   let edit (e : Diagnostic.edit) =
@@ -54,11 +75,7 @@ let workspace_edit encoding ~locate (fix : Diagnostic.fix) : json option =
       (locate e.span)
   in
   let edits = List.filter_map edit fix.edits in
-  if List.length edits < List.length fix.edits then None
-  else
-    let uris = List.sort_uniq String.compare (List.map fst edits) in
-    let of_uri uri = List.filter_map (fun (u, e) -> if u = uri then Some e else None) edits in
-    Some (`Assoc [ ("changes", `Assoc (List.map (fun u -> (u, `List (of_uri u))) uris)) ])
+  if List.length edits < List.length fix.edits then None else Some (changes edits)
 
 let markdown text : json = `Assoc [ ("kind", `String "markdown"); ("value", `String text) ]
 

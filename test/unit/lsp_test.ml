@@ -502,6 +502,7 @@ let%expect_test "a name is completed from what is in scope there" =
       "xs.map { ^ }";
       "fn f(_ later: Int) {\n  ^\n  let last = 1\n}";
       "let q: ^";
+      "fn Po^";
       "let q: po^";
       "add(1, ^)";
       "Point { x: 1, ^ }";
@@ -533,6 +534,10 @@ let%expect_test "a name is completed from what is in scope there" =
     Point  type Point = { x: Int, y: Int }
     Shape  type Shape = | Circle(radius: Float) | Dot
     ...
+    --- fn Po^
+    Pen  actor Pen
+    Point  type Point = { x: Int, y: Int }
+    Shape  type Shape = | Circle(radius: Float) | Dot
     --- let q: po^
     Pen  actor Pen
     Point  type Point = { x: Int, y: Int }
@@ -744,10 +749,11 @@ let%expect_test "code cut off or broken anywhere is still typed" =
         let check text =
           incr runs;
           ignore
-            (Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh
-               ~load:Mori_interp.Eval.load ~comptime:false ~partial:raise
-               ~read:(fun _ -> None)
-               ~root:dir ~first_file:0 ~path:file text)
+          @@ Mori_query.Mentions.of_checked
+               (Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh
+                  ~load:Mori_interp.Eval.load ~comptime:false ~partial:raise
+                  ~read:(fun _ -> None)
+                  ~root:dir ~first_file:0 ~path:file text)
         in
         let rec at offset =
           if offset < String.length source then begin
@@ -771,6 +777,347 @@ let%expect_test "code cut off or broken anywhere is still typed" =
   Printf.printf "checked enough: %b\n" (!runs > 300);
   [%expect {| checked enough: true |}]
 
+(** {1 Every use of a name} *)
+
+(* Opens [files], paths with their texts, one of which has a `^`; gives the server and the position
+   it marks. *)
+let project files =
+  let server = start () in
+  let at = ref `Null in
+  List.iter
+    (fun (path, source) ->
+      if String.contains source '^' then begin
+        let source, line, character = marked source in
+        open_ server path source;
+        at := position path line character
+      end
+      else open_ server path source)
+    files;
+  (server, !at)
+
+let with_field name value : json -> json = function
+  | `Assoc fields -> `Assoc ((name, value) :: fields)
+  | json -> json
+
+let references files =
+  let server, at = project files in
+  match ask server "textDocument/references" at with
+  | `List places ->
+      List.iter
+        (fun p -> Printf.printf "%s %s\n" (text (field "uri" p)) (line_char (field "range" p)))
+        places
+  | json -> print_endline (text json)
+
+(* Prints what [files] are once the name at the `^` is [name]. *)
+let rename files name =
+  let server, at = project files in
+  let edit = ask server "textDocument/rename" (with_field "newName" (`String name) at) in
+  match path [ "changes" ] edit with
+  | `Assoc changes ->
+      List.iter
+        (fun (path_, source) ->
+          match List.assoc_opt ("file://" ^ path_) changes with
+          | None -> ()
+          | Some edits ->
+              let source =
+                if String.contains source '^' then
+                  let source, _, _ = marked source in
+                  source
+                else source
+              in
+              let src = Mori_diag.Source.make ~id:0 ~path:path_ source in
+              let offset edge e =
+                match (path [ "range"; edge; "line" ] e, path [ "range"; edge; "character" ] e) with
+                | `Int l, `Int c -> Position.to_offset Utf16 src (l, c)
+                | _ -> failwith "a position"
+              in
+              let edits = match edits with `List es -> List.rev es | _ -> [] in
+              let apply source e =
+                let start = offset "start" e and stop = offset "end" e in
+                String.sub source 0 start
+                ^ text (field "newText" e)
+                ^ String.sub source stop (String.length source - stop)
+              in
+              Printf.printf "-- %s\n%s" path_ (List.fold_left apply source edits))
+        files
+  | _ -> print_endline (text (if field "message" edit = `Null then edit else field "message" edit))
+
+let main_ = "/p/main.mori"
+let one source = [ (main_, source) ]
+
+let two =
+  [
+    ( main_,
+      "import lib/bird.{Bird, sing}\n\
+       import lib/bird\n\n\
+       let b = Bird { name: \"wren\" }\n\
+       print(sing(b, times: 2))\n\
+       print(bird.sing(b, times: 3))\n\
+       print(b.name)\n" );
+    ( "/p/lib/bird.mori",
+      "module Bird\n\n\
+       pub type Bird = { name: String }\n\n\
+       pub fn si^ng(_ bird: Bird, times: Int) -> String {\n\
+      \  if times == 0 { \"\" } else { \"#{bird.name} #{sing(bird, times: times - 1)}\" }\n\
+       }\n" );
+    ("/p/other.mori", "let sing = 1\nprint(sing)\n");
+  ]
+
+let%expect_test "references are found in every program that imports the file" =
+  references two;
+  [%expect
+    {|
+    file:///p/lib/bird.mori 4:7
+    file:///p/lib/bird.mori 5:46
+    file:///p/main.mori 0:23
+    file:///p/main.mori 4:6
+    file:///p/main.mori 5:11
+    |}]
+
+let%expect_test "a rename changes the files that use the name" =
+  rename two "chirp";
+  [%expect
+    {|
+    -- /p/main.mori
+    import lib/bird.{Bird, chirp}
+    import lib/bird
+
+    let b = Bird { name: "wren" }
+    print(chirp(b, times: 2))
+    print(bird.chirp(b, times: 3))
+    print(b.name)
+    -- /p/lib/bird.mori
+    module Bird
+
+    pub type Bird = { name: String }
+
+    pub fn chirp(_ bird: Bird, times: Int) -> String {
+      if times == 0 { "" } else { "#{bird.name} #{chirp(bird, times: times - 1)}" }
+    }
+    |}]
+
+let%expect_test "a rename keeps what a name written once stands for" =
+  (* A record's field and its value. *)
+  rename (one "type P = { x: Int }\nlet x^ = 1\nlet p = P { x }\nprint(p.x)\n") "y";
+  rename (one "type P = { x^: Int }\nlet x = 1\nlet p = P { x }\nprint(p.x)\n") "y";
+  (* A label and its argument. *)
+  rename (one "fn f(_ a: Int, by: Int) -> Int { a + by }\nlet by^ = 1\nprint(f(2, by))\n") "n";
+  rename (one "fn f(_ a: Int, by^: Int) -> Int { a + by }\nlet by = 1\nprint(f(2, by))\n") "n";
+  (* Both at once, in a function that calls itself. *)
+  rename (one "fn f(_ a: Int, by^: Int) -> Int { if a > 9 { a } else { f(a + by, by) } }\n") "n";
+  (* A label of the standard library's. *)
+  rename (one "let to^ = 3\nprint((1..9).step(by: 2))\nprint(\"a\".pad_left(to))\n") "n";
+  [%expect
+    {|
+    -- /p/main.mori
+    type P = { x: Int }
+    let y = 1
+    let p = P { x: y }
+    print(p.x)
+    -- /p/main.mori
+    type P = { y: Int }
+    let x = 1
+    let p = P { y: x }
+    print(p.y)
+    -- /p/main.mori
+    fn f(_ a: Int, by: Int) -> Int { a + by }
+    let n = 1
+    print(f(2, by: n))
+    -- /p/main.mori
+    fn f(_ a: Int, n: Int) -> Int { a + n }
+    let by = 1
+    print(f(2, n: by))
+    -- /p/main.mori
+    fn f(_ a: Int, n: Int) -> Int { if a > 9 { a } else { f(a + n, n) } }
+    -- /p/main.mori
+    let n = 3
+    print((1..9).step(by: 2))
+    print("a".pad_left(n))
+    |}]
+
+let%expect_test "a rename follows a protocol to what implements it" =
+  rename
+    (one
+       "protocol Sing { fn sing(self, times: Int) -> String }\n\
+        type Bird = { name: String }\n\
+        impl Sing for Bird { fn si^ng(self, times: Int) -> String { self.name } }\n\
+        fn all[T: Sing](_ t: T) -> String { t.sing(1) }\n\
+        print(Bird { name: \"wren\" }.sing(2))\n")
+    "chirp";
+  rename
+    (one
+       "protocol Store { on get(_ key: String, or other: Int) -> Int }\n\
+        actor Table: Store { on get(_ key: String, or other: Int) -> Int { other } }\n\
+        let t = spawn Table()\n\
+        let s: Ref[Store] = t\n\
+        print(t.get(\"a\", or: 1))\n\
+        print(s.get(\"a\", o^r: 1))\n")
+    "else_";
+  [%expect
+    {|
+    -- /p/main.mori
+    protocol Sing { fn chirp(self, times: Int) -> String }
+    type Bird = { name: String }
+    impl Sing for Bird { fn chirp(self, times: Int) -> String { self.name } }
+    fn all[T: Sing](_ t: T) -> String { t.chirp(1) }
+    print(Bird { name: "wren" }.chirp(2))
+    -- /p/main.mori
+    protocol Store { on get(_ key: String, else_ other: Int) -> Int }
+    actor Table: Store { on get(_ key: String, else_ other: Int) -> Int { other } }
+    let t = spawn Table()
+    let s: Ref[Store] = t
+    print(t.get("a", else_: 1))
+    print(s.get("a", else_: 1))
+    |}]
+
+let%expect_test "a rename knows overloads, sigils, captures, C functions and types' own names" =
+  let lib =
+    ( "/p/lib.mori",
+      "module Lib\n\npub fn f^(_ a: Int) -> Int { a }\npub fn f(_ a: Int, by: Int) -> Int { a }\n"
+    )
+  in
+  rename [ (main_, "import lib.{f}\nprint(f(1))\nprint(f(1, by: 2))\n"); lib ] "g";
+  rename [ (main_, "import lib.f\nprint(f(1))\nprint(f(1, by: 2))\n"); lib ] "g";
+  rename (one "comptime fn ~por^t(text: String) -> Int { 1 }\nlet p = ~port\"80\"\n") "door";
+  rename (one "let m = /(?<year>\\d+)/.find(\"1970\")\nprint(m?.ye^ar ?? \"\")\n") "y";
+  rename (one "extern \"C\" {\n  fn ab^s(_ n: CInt) -> CInt\n}\nlet n = unsafe { abs(1) }\n") "size";
+  rename
+    (one
+       "type Poi^nt = { x: Int }\n\
+        fn Point.zero() -> Point { Point { x: 0 } }\n\
+        let p: Point = Point.zero()\n")
+    "Spot";
+  [%expect
+    {|
+    -- /p/main.mori
+    import lib.{f, g}
+    print(g(1))
+    print(f(1, by: 2))
+    -- /p/lib.mori
+    module Lib
+
+    pub fn g(_ a: Int) -> Int { a }
+    pub fn f(_ a: Int, by: Int) -> Int { a }
+    -- /p/main.mori
+    import lib.{f, g}
+    print(g(1))
+    print(f(1, by: 2))
+    -- /p/lib.mori
+    module Lib
+
+    pub fn g(_ a: Int) -> Int { a }
+    pub fn f(_ a: Int, by: Int) -> Int { a }
+    -- /p/main.mori
+    comptime fn ~door(text: String) -> Int { 1 }
+    let p = ~door"80"
+    -- /p/main.mori
+    let m = /(?<y>\d+)/.find("1970")
+    print(m?.y ?? "")
+    -- /p/main.mori
+    extern "C" {
+      fn size(_ n: CInt) -> CInt = "abs"
+    }
+    let n = unsafe { size(1) }
+    -- /p/main.mori
+    type Spot = { x: Int }
+    fn Spot.zero() -> Spot { Spot { x: 0 } }
+    let p: Spot = Spot.zero()
+    |}]
+
+let%expect_test "a rename that would change what a program means is refused" =
+  let refused name source = rename (one source) name in
+  refused "b" "let a^ = 1\nlet b = 2\n";
+  (* The new name would be hidden where the old one is used, or hide another. *)
+  refused "x"
+    "let total^ = 1\nfn f(_ x: Int) -> Int { x }\nif true {\n  let x = 2\n  print(total + x)\n}\n";
+  refused "x" "let x = 1\nif true {\n  let y^ = 2\n  print(x + y)\n}\n";
+  refused "" "let a^ = 1\n";
+  refused "B" "let a^ = 1\n";
+  refused "let" "let a^ = 1\n";
+  refused "a-b" "let a^ = 1\n";
+  refused "most" "print(ma^x(1, 2))\n";
+  refused "other" "print([1].map { i^t })\n";
+  refused "other" "import std/json\nprint(js^on.parse(\"1\"))\n";
+  refused "start" "module Main\n\npub fn ma^in(env: Env) -> Result[(), String] { Ok(()) }\n";
+  refused "x" "// no^thing\n";
+  [%expect
+    {|
+    renaming `a` to `b` would be an error at main.mori:2:5: `b` is already bound in this scope
+    renaming `total` to `x` would change what the name at main.mori:5:9 means
+    renaming `y` to `x` would change what the name at main.mori:4:9 means
+    `` is not a name: one like `a` starts with a lowercase letter and has only letters, digits and `_`
+    `B` is not a name: one like `a` starts with a lowercase letter and has only letters, digits and `_`
+    `let` is a keyword
+    `a-b` is not a name: one like `a` starts with a lowercase letter and has only letters, digits and `_`
+    `max` is declared in the standard library
+    `it` is a name of the language
+    a module is named by its file: rename `json.mori` and its imports
+    `main` cannot be renamed: a program starts at its `main`
+    null
+    |}]
+
+let%expect_test "a rename says first what it would change" =
+  let prepare source =
+    let server, at = project (one source) in
+    print_endline (text (ask server "textDocument/prepareRename" at))
+  in
+  prepare "let nam^e = 1\n";
+  prepare "print(1^)\n";
+  prepare "prin^t(1)\n";
+  [%expect
+    {|
+    {"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":8}},"placeholder":"name"}
+    null
+    {"code":-32803,"message":"`print` is declared in the standard library"}
+    |}]
+
+(* A rename must take whatever the corpus writes. A use it does not know of would be an error or
+   mean something else once the rest are renamed, so it would refuse. *)
+let%expect_test "names all over the corpus can be renamed" =
+  let dir = "../../examples" in
+  let read p =
+    try Some (In_channel.with_open_bin p In_channel.input_all) with Sys_error _ -> None
+  in
+  let check ~path ~read text =
+    Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh
+      ~load:Mori_interp.Eval.load ~comptime:false ~partial:raise ~read ~root:(Filename.dirname path)
+      ~first_file:0 ~path text
+  in
+  let files = Mori_query.Workspace.below dir in
+  let ws =
+    { Mori_query.Workspace.read; check; near = (fun _ -> files); everywhere = (fun () -> files) }
+  in
+  let renamed = ref 0 in
+  List.iter
+    (fun path ->
+      Option.iter
+        (fun (p : Mori_query.References.program) ->
+          List.filter (fun (m : Mori_query.Mentions.mention) -> m.path = path) p.names.mentions
+          |> List.iteri (fun i (m : Mori_query.Mentions.mention) ->
+              if i mod 60 = 30 then
+                let source = List.assoc path p.names.sources in
+                let old = String.sub source.text m.span.start (Mori_diag.Span.length m.span) in
+                let name = (if Mori_syntax.Chars.is_upper old.[0] then "New" else "new_") ^ old in
+                match Mori_query.Rename.edits ws ~path ~offset:m.span.start name with
+                | Some (_ :: _) -> incr renamed
+                | Some [] | None -> Printf.printf "%s: `%s` has no uses\n" path old
+                | exception Mori_query.Rename.Refused why ->
+                    let expected =
+                      List.exists
+                        (fun suffix -> String.ends_with ~suffix why)
+                        [
+                          "in the standard library";
+                          "a name of the language";
+                          "its imports";
+                          "its `main`";
+                        ]
+                    in
+                    if not expected then Printf.printf "%s: %s\n" path why))
+        (Mori_query.References.program ws path))
+    files;
+  Printf.printf "renamed enough: %b\n" (!renamed > 40);
+  [%expect {| renamed enough: true |}]
+
 (** {1 The gate's session} *)
 
 let%expect_test "a program is written: broken, completed, fixed" =
@@ -791,6 +1138,31 @@ let%expect_test "a program is written: broken, completed, fixed" =
   settle server;
   change server path_ (first ^ "let years = xs.map { it.year }\n");
   settle server;
+  (* Its field gets another name, from a second file that uses it. *)
+  let shelf = "/p/shelf.mori" in
+  open_ server shelf "module Shelf\n\npub type Shelf = { width: Int }\n";
+  let user = "import shelf.{Shelf}\nlet s = Shelf { width: 2 }\nprint(\"#{s.width}\")\n" in
+  open_ server "/p/use.mori" user;
+  settle server;
+  let edit =
+    ask server "textDocument/rename"
+      (with_field "newName" (`String "length") (position "/p/use.mori" 2 12))
+  in
+  (match field "changes" edit with
+  | `Assoc files ->
+      List.iter
+        (fun (uri, edits) ->
+          match edits with
+          | `List edits ->
+              Printf.printf "%s:%s\n" uri
+                (String.concat "" (List.map (fun e -> " " ^ line_char (field "range" e)) edits))
+          | _ -> ())
+        files
+  | json -> print_endline (text json));
+  change server shelf "module Shelf\n\npub type Shelf = { length: Int }\n";
+  change server "/p/use.mori"
+    "import shelf.{Shelf}\nlet s = Shelf { length: 2 }\nprint(\"#{s.length}\")\n";
+  settle server;
   [%expect
     {|
     file:///p/main.mori
@@ -800,6 +1172,8 @@ let%expect_test "a program is written: broken, completed, fixed" =
       2:24 E0050 `Book` has no field `yer` | did you mean `year`? | note: its fields are `title`, `year`
     file:///p/main.mori
       nothing
+    file:///p/shelf.mori: 2:19
+    file:///p/use.mori: 1:16 2:11
     |}]
 
 (** {1 Positions} *)
@@ -1020,7 +1394,7 @@ let%expect_test "messages that make no sense are refused, and the server goes on
     {|
     {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Line 1, bytes 0-1:\nUnexpected end of input"}}
     {"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"the server is not initialized"}}
-    {"jsonrpc":"2.0","id":"a","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":[".","/"]},"signatureHelpProvider":{"triggerCharacters":["(",","]},"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"test"}}}
+    {"jsonrpc":"2.0","id":"a","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":[".","/"]},"signatureHelpProvider":{"triggerCharacters":["(",","]},"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"test"}}}
     {"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"mori lsp has no `textDocument/dance`"}}
     {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"file:///x is not open"}}
     {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"textDocument.uri should be a string"}}

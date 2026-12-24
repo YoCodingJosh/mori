@@ -1,8 +1,8 @@
 # Mori in your editor
 
 `mori lsp` is Mori's language server. As you type, it completes names, shows what a call takes,
-and gives the errors of `mori check` with their fixes. It also formats, goes to definitions,
-shows types and docs, and outlines a file.
+and gives the errors of `mori check` with their fixes. It also renames across files,
+finds references and definitions, shows types and docs, formats, and outlines a file.
 
 Install [Mori](https://github.com/YoCodingJosh/mori) first. Either put `mori` on your `PATH`, or
 give your editor its full path. A build leaves it at `_build/default/bin/main.exe`.
@@ -36,9 +36,10 @@ vim.lsp.config("mori", { cmd = { "mori", "lsp" }, filetypes = { "mori" } })
 vim.lsp.enable("mori")
 ```
 
-`CTRL-X CTRL-O` completes a name, `K` shows a type, `gra` offers fixes, `gO` lists what the file declares and `CTRL-]` goes to a
-definition. `:lua vim.lsp.buf.format()` formats. There are no syntax colors yet, since those need
-a tree-sitter grammar.
+`CTRL-X CTRL-O` completes a name, `K` shows a type, `grr` finds references, `grn` renames, `gra`
+offers fixes, `gO` lists what the file declares and `CTRL-]` goes to a definition. `:lua
+vim.lsp.buf.format()` formats. There are no syntax colors yet, since those need a tree-sitter
+grammar.
 
 ## Working on the extension
 

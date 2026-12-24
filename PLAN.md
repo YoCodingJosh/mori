@@ -667,10 +667,12 @@ With its supplied input, [job-queue](examples/job-queue.mori) matches its `.out`
 
 Zed waits for the tree-sitter grammar.
 
-**Step 1 done 2026-12-23.** D0144 records it. **Step 2 done 2026-12-23**, with these notes (D0145):
+**Step 1 done 2026-12-23.** D0144 records it. **Step 2 done 2026-12-23** (D0145) and **step 3 done 2026-12-24** (D0146), with these notes:
 - The editor shows the errors that `mori check` gives and no others, so where names do not resolve, type errors stay hidden, as in the command. The half-typed mode gives types to hover, completion and hints alone.
 - A unit test asks for completion at names all over the corpus, and each time the name that is there must be offered.
 - Completion does not add imports, and offers nothing inside a sigil or for the name of a new binding.
+- A rename that would change what any name means, or cause an error, is refused with the reason. A unit test renames names all over the corpus.
+- Renaming a module, which is naming a file, is left out.
 
 #### Language server gate
 

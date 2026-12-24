@@ -3656,3 +3656,36 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     value stopped the compiler, and is now E0083. A smaller version of the same runs as a unit test.
   - A bug in the checker that only half-typed code meets is logged, and costs hover and completion
     their types until the next edit. It never costs the diagnostics.
+
+## D0146 · A name is known across programs by where it is declared, and a rename is tried first
+
+- **Status:** accepted; step 3 of the plan that Josh approved
+- **Context:** Finding every use of a name, or renaming it, concerns every program that imports
+  its file. Each check numbers definitions afresh, so those numbers say nothing between two
+  programs. A new name may also clash with another, hide it or be hidden by it.
+- **Decision:**
+  - What a name means is told by the file and place that declare it, which are the same in every
+    check. A protocol's method is told by the protocol and its name. The names of an
+    implementation's methods, of an actor's handlers for a protocol's messages, and of their
+    labels are one with the protocol's.
+  - Imports are read from the program's own directory (D0037), so only files in a file's directory
+    or above it can import it. The server checks those whose text has the name. For a name of the
+    standard library it looks in the folders that the editor has open. Hidden directories, `_build`
+    and `node_modules` are skipped.
+  - Renaming a parameter renames the label that it gives calls (D0007). A lone name that stands for
+    two things is written out: renaming the `x` that `Point { x }` uses gives `Point { x: y }`.
+    A C function keeps its symbol: `fn abs` becomes `fn size ... = "abs"` (D0119).
+  - Before its edits are given, a rename is tried: the programs are checked again with them. If
+    there is a new error, or any name means something else, it is refused with the reason. So are
+    names that the standard library, the language or the runtime gives, and modules, which are named
+    by their files.
+  - `mori query callers NAME` and `mori query impls PROTOCOL` take a name rather than a position,
+    as the design shows, and look in the paths given or the current directory. `callers` prints
+    every use but imports and the declaration, since a function passed as a value is called too.
+  - An import of an overloaded function's name brings in each overload. It was reported as a clash
+    of the name with itself (E0047), which D0061 does not ask for.
+- **Consequences:**
+  - A rename changes what a program prints where it shows names: a derived `Show` or `Json`, `dbg`
+    and crash traces. No check can tell whether that matters.
+  - Comments, and the code in doc examples, keep the old name.
+  - In a program that already has errors, a use that means nothing yet is not renamed.
