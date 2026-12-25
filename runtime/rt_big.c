@@ -7,7 +7,8 @@
 
    The arithmetic works on `big`s, magnitudes in arrays of their own, and makes a block only
    for the result. Division is Knuth's algorithm D, as Hacker's Delight writes it for 32-bit
-   digits. Nothing here needs to be fast: the corpus's numbers are small. */
+   digits. Long numbers divide, show and are read by halves, so that nearly all the work is
+   in multiplying (rt_limbs.c), which takes far less than the square of their length. */
 
 #include "mori.h"
 #include "rt_internal.h"
@@ -130,16 +131,7 @@ static big big_sub(big a, big b) {
 
 static big big_mul(big a, big b) {
   big r = big_alloc(a.n + b.n);
-  memset(r.d, 0, (size_t)(a.n + b.n) * sizeof(uint32_t));
-  for (uint32_t i = 0; i < a.n; i++) {
-    uint64_t carry = 0;
-    for (uint32_t j = 0; j < b.n; j++) {
-      uint64_t t = (uint64_t)a.d[i] * b.d[j] + r.d[i + j] + carry;
-      r.d[i + j] = (uint32_t)t;
-      carry = t >> 32;
-    }
-    r.d[i + b.n] = (uint32_t)carry;
-  }
+  mori_limbs_mul(r.d, a.d, a.n, b.d, b.n);
   r.n = a.n + b.n;
   r.neg = a.neg != b.neg;
   trim(&r);
@@ -222,6 +214,11 @@ static void divmnu(uint32_t *q, uint32_t *r, const uint32_t *u, const uint32_t *
   free(un);
 }
 
+/* The quotient's limbs from which dividing by halves is faster. */
+#define HALVES_MIN 128
+
+static void divrem_long(big a, big b, big *q, big *r);
+
 /* a / b truncated toward zero, and a % b with the dividend's sign, as Z.div_rem; b is not
    zero. */
 static void big_divrem(big a, big b, big *q, big *r) {
@@ -239,6 +236,10 @@ static void big_divrem(big a, big b, big *q, big *r) {
     r->neg = r->n > 0 && a.neg;
     return;
   }
+  if (b.n >= HALVES_MIN && a.n - b.n >= HALVES_MIN) {
+    divrem_long(a, b, q, r);
+    return;
+  }
   *q = big_alloc(a.n - b.n + 1);
   *r = big_alloc(b.n);
   divmnu(q->d, r->d, a.d, b.d, a.n, b.n);
@@ -250,13 +251,157 @@ static void big_divrem(big a, big b, big *q, big *r) {
   trim(r);
 }
 
+/* {1 Division by halves}
+
+   These work on numbers that are not negative. A part of one shares its limbs, so only what
+   big_alloc made is freed. */
+
+/* The limbs of [x] from [from] up to [to], without copying them. */
+static big part(big x, uint32_t from, uint32_t to) {
+  if (to > x.n) to = x.n;
+  if (from > to) from = to;
+  big r = {x.d + from, to - from, false};
+  trim(&r);
+  return r;
+}
+
+/* high * 2^(32 n) + low, for low below 2^(32 n). */
+static big joined(big high, big low, uint32_t n) {
+  big r = big_alloc(high.n + n);
+  memcpy(r.d, low.d, low.n * sizeof(uint32_t));
+  memset(r.d + low.n, 0, (size_t)(n - low.n) * sizeof(uint32_t));
+  memcpy(r.d + n, high.d, high.n * sizeof(uint32_t));
+  r.n = high.n + n;
+  trim(&r);
+  return r;
+}
+
+/* Puts [y] in [x]'s place. */
+static void become(big *x, big y) {
+  big_free(x);
+  *x = y;
+}
+
+/* a / b and a % b, for [b] whose top bit is set, and a quotient of no more limbs than [b]. The
+   quotient's high half comes first, then its low half from what that leaves. Each is guessed by
+   dividing by [b] without its low [k] limbs. The guess is at most a little too large, so what is
+   left is then below zero, and adding [b] back once or twice corrects both. */
+static void divrem_halves(big a, big b, big *q, big *r) {
+  if (a.n < b.n + HALVES_MIN) {
+    big_divrem(a, b, q, r);
+    return;
+  }
+  uint32_t k = (a.n - b.n) / 2;
+  big low = part(b, 0, k), high = part(b, k, b.n), one = big_of_i64(1);
+  big left = big_copy(a), quotient = big_alloc(1);
+  for (int half = 1; half >= 0; half--) {
+    /* This half counts in units of 2^(32 at), below which it leaves [left] alone. */
+    uint32_t at = half ? k : 0;
+    big guess, rest;
+    divrem_halves(part(left, at + k, left.n), high, &guess, &rest);
+    big above = joined(rest, part(left, at, at + k), k), over = big_mul(guess, low);
+    become(&above, big_sub(above, over));
+    big_free(&rest);
+    big_free(&over);
+    while (above.neg) {
+      become(&guess, big_sub(guess, one));
+      become(&above, big_add(above, b));
+    }
+    become(&left, joined(above, part(left, 0, at), at));
+    big_free(&above);
+    big shifted = joined(guess, part(guess, 0, 0), at);
+    become(&quotient, big_add(quotient, shifted));
+    big_free(&shifted);
+    big_free(&guess);
+  }
+  big_free(&one);
+  *q = quotient;
+  *r = left;
+}
+
+/* |a| shifted left by [s] < 32 bits. */
+static big shifted_left(big a, int s) {
+  big r = big_copy(a);
+  r.neg = false;
+  mag_mul_add(&r, (uint32_t)1 << s, 0);
+  return r;
+}
+
+/* big_divrem for a long quotient and divisor. [a] is divided in pieces as long as [b], from the
+   top, as by hand, with each piece a digit. */
+static void divrem_long(big a, big b, big *q, big *r) {
+  /* Both times a power of two, so that [b]'s top bit is set: the quotient is the same. */
+  int s = __builtin_clz(b.d[b.n - 1]);
+  big x = shifted_left(a, s), y = shifted_left(b, s);
+  uint32_t n = y.n, pieces = (x.n - 1) / n + 1;
+  big quotient = big_alloc(pieces * n), left = big_alloc(1);
+  memset(quotient.d, 0, (size_t)pieces * n * sizeof(uint32_t));
+  for (uint32_t i = pieces; i-- > 0;) {
+    big digit, rest;
+    become(&left, joined(left, part(x, i * n, (i + 1) * n), n));
+    divrem_halves(left, y, &digit, &rest);
+    become(&left, rest);
+    memcpy(quotient.d + i * n, digit.d, digit.n * sizeof(uint32_t));
+    big_free(&digit);
+  }
+  mag_div_small(&left, (uint32_t)1 << s);
+  big_free(&x);
+  big_free(&y);
+  quotient.n = pieces * n;
+  quotient.neg = a.neg != b.neg;
+  left.neg = a.neg;
+  trim(&quotient);
+  trim(&left);
+  *q = quotient;
+  *r = left;
+}
+
+/* {1 Powers of ten} */
+
+/* Text of more digits than this is read and written by halves. */
+#define DIGITS_MIN 1152
+/* As many halvings as any text could need. */
+#define LEVELS 52
+
+/* 10^(DIGITS_MIN * 2^i) for each i below [n], each the square of the one before. */
+typedef struct {
+  big at[LEVELS];
+  int n;
+} tens;
+
+static big big_scale(big a, int64_t k);
+
+static void tens_add(tens *t) {
+  if (t->n == 0) {
+    big one = big_of_i64(1);
+    t->at[0] = big_scale(one, DIGITS_MIN);
+    big_free(&one);
+  } else {
+    t->at[t->n] = big_mul(t->at[t->n - 1], t->at[t->n - 1]);
+  }
+  t->n++;
+}
+
+static void tens_free(tens *t) {
+  for (int i = 0; i < t->n; i++) big_free(&t->at[i]);
+}
+
 /* |a| * 10^k, keeping a's sign. */
 static big big_scale(big a, int64_t k) {
   big r = big_copy(a);
+  if (k >= 2 * DIGITS_MIN) {
+    tens t = {.n = 0};
+    for (int64_t units = k / DIGITS_MIN; units != 0 && r.n > 0; units >>= 1) {
+      tens_add(&t);
+      if (units & 1) become(&r, big_mul(r, t.at[t.n - 1]));
+    }
+    tens_free(&t);
+    k %= DIGITS_MIN;
+  }
   bool neg = r.neg;
   for (; k >= 9; k -= 9) mag_mul_add(&r, 1000000000u, 0);
-  static const uint32_t tens[] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
-  if (k > 0) mag_mul_add(&r, tens[k], 0);
+  static const uint32_t small[] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
+  if (k > 0) mag_mul_add(&r, small[k], 0);
   r.neg = neg;
   trim(&r);
   return r;
@@ -265,35 +410,93 @@ static big big_scale(big a, int64_t k) {
 static bool big_is_zero(big a) { return a.n == 0; }
 static bool big_is_even(big a) { return a.n == 0 || (a.d[0] & 1) == 0; }
 
-/* The decimal digits of |a|, most significant first, as a NUL-ended string to free. */
-static char *digits(big a) {
+/* Writes the last [len] decimal digits of [a], which is not negative, with zeros in front where it
+   has fewer. */
+static void write_short(big a, char *s, size_t len) {
   big t = big_copy(a);
-  /* 32 bits make under 9.7 digits, and the last chunk of 9 may be mostly zeros. */
-  size_t cap = (size_t)a.n * 10 + 12, len = 0;
-  char *s = mori_grow(NULL, cap);
-  do {
+  while (len > 0) {
     uint32_t chunk = mag_div_small(&t, 1000000000u);
-    for (int i = 0; i < 9; i++) {
-      s[len++] = (char)('0' + chunk % 10);
+    for (int i = 0; i < 9 && len > 0; i++) {
+      s[--len] = (char)('0' + chunk % 10);
       chunk /= 10;
     }
-  } while (t.n > 0);
-  big_free(&t);
-  while (len > 1 && s[len - 1] == '0') len--;
-  for (size_t i = 0; i < len / 2; i++) {
-    char c = s[i];
-    s[i] = s[len - 1 - i];
-    s[len - 1 - i] = c;
   }
-  s[len] = '\0';
+  big_free(&t);
+}
+
+/* The same for DIGITS_MIN * 2^level digits, when [a] has no more. */
+static void write_halves(big a, char *s, int level, const tens *t) {
+  size_t len = (size_t)DIGITS_MIN << level;
+  if (level == 0 || a.n == 0) {
+    write_short(a, s, len);
+    return;
+  }
+  big high, low;
+  big_divrem(a, t->at[level - 1], &high, &low);
+  write_halves(high, s, level - 1, t);
+  write_halves(low, s + len / 2, level - 1, t);
+  big_free(&high);
+  big_free(&low);
+}
+
+/* The decimal digits of |a|, most significant first, as a NUL-ended string to free. */
+static char *digits(big a) {
+  a.neg = false;
+  tens t = {.n = 0};
+  int level = 0;
+  /* 32 bits make under 9.64 digits. */
+  size_t len = (size_t)a.n * 241 / 25 + 1;
+  if (len > DIGITS_MIN) {
+    while ((size_t)DIGITS_MIN << level < len) {
+      tens_add(&t);
+      level++;
+    }
+    /* The top power may be past [a], which then has fewer digits. */
+    while (level > 0 && mag_cmp(a, t.at[level - 1]) < 0) level--;
+    len = (size_t)DIGITS_MIN << level;
+  }
+  char *s = mori_grow(NULL, len + 1);
+  if (len < DIGITS_MIN) write_short(a, s, len);
+  else write_halves(a, s, level, &t);
+  tens_free(&t);
+  size_t zeros = 0;
+  while (zeros + 1 < len && s[zeros] == '0') zeros++;
+  memmove(s, s + zeros, len - zeros);
+  s[len - zeros] = '\0';
   return s;
 }
 
-/* A magnitude from ASCII digits. */
-static big of_digits(const char *t, size_t n) {
-  big r = big_alloc(1);
-  for (size_t i = 0; i < n; i++) mag_mul_add(&r, 10, (uint32_t)(t[i] - '0'));
-  trim(&r);
+/* A magnitude from ASCII digits. [t] has powers for halving them. */
+static big read_digits(const char *s, size_t n, tens *t) {
+  if (n <= DIGITS_MIN) {
+    big r = big_alloc(1);
+    for (size_t i = 0; i < n;) {
+      uint32_t chunk = 0, scale = 1;
+      do {
+        chunk = chunk * 10 + (uint32_t)(s[i] - '0');
+        scale *= 10;
+        i++;
+      } while (i % 9 != 0 && i < n);
+      mag_mul_add(&r, scale, chunk);
+    }
+    trim(&r);
+    return r;
+  }
+  int level = 0;
+  while ((size_t)DIGITS_MIN << (level + 1) < n) level++;
+  while (t->n <= level) tens_add(t);
+  size_t below = (size_t)DIGITS_MIN << level;
+  big high = read_digits(s, n - below, t), low = read_digits(s + n - below, below, t);
+  become(&high, big_mul(high, t->at[level]));
+  become(&high, big_add(high, low));
+  big_free(&low);
+  return high;
+}
+
+static big of_digits(const char *s, size_t n) {
+  tens t = {.n = 0};
+  big r = read_digits(s, n, &t);
+  tens_free(&t);
   return r;
 }
 
@@ -378,9 +581,8 @@ mv mori_number_parse(const char *t, size_t n, uint8_t kind, int shift) {
   }
   mv r = 0;
   if (i == len && whole_len > 0 && (!point || frac_len > 0)) {
-    big u = of_digits(clean + whole, whole_len);
-    for (size_t k = 0; k < frac_len; k++) mag_mul_add(&u, 10, (uint32_t)(clean[frac + k] - '0'));
-    trim(&u);
+    if (point) memmove(clean + whole + whole_len, clean + frac, frac_len);
+    big u = of_digits(clean + whole, whole_len + frac_len);
     u.neg = negative && u.n > 0;
     int64_t places = (int64_t)frac_len - shift;
     if (places < 0) {

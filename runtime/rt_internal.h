@@ -293,6 +293,10 @@ bool mori_map_equal(mv a, mv b);
 int mori_map_compare(mv a, mv b, bool keys);
 void mori_map_release(mori_block *b, void (*drop)(mv));
 
+/* r = a * b, for magnitudes of [an] and [bn] 32-bit limbs, least significant first (rt_limbs.c).
+   [r] has room for an + bn and is neither of them. */
+void mori_limbs_mul(uint32_t *r, const uint32_t *a, size_t an, const uint32_t *b, size_t bn);
+
 /* BigInts and Decimals (rt_big.c), for the general arithmetic, order and hashing. `op` is
    0 to 4 for `+ - * / %`. */
 mv mori_number_arith(int op, mv a, mv b, const char *site);

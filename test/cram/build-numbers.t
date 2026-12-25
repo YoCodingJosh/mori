@@ -98,6 +98,77 @@ limbs, of either sign, agree with the interpreter's.
   $ grep -c true built.txt
   10
 
+Long numbers multiply by a transform, and divide, show and are read by halves (rt_limbs.c,
+rt_big.c). They agree with the interpreter's too, some with limbs all ones or zeros.
+
+  $ cat > long.mori <<'MORI'
+  > fn next(_ s: Int) -> Int { s * 48271 % 2147483647 }
+  > fn build(_ seed: Int, _ limbs: Int) -> BigInt {
+  >   var n = 0.to_big_int()
+  >   var s = seed
+  >   let base = 4294967296.to_big_int()
+  >   // Some limbs are all ones or all zeros, where carries and corrections are.
+  >   for _ in 0..<limbs {
+  >     s = next(s)
+  >     let limb = match s % 4 { 0 -> 0
+  >       1 -> 4294967295
+  >       _ -> s * 2 + s % 2 }
+  >     n = n * base + limb.to_big_int()
+  >   }
+  >   n
+  > }
+  > var s = 7919
+  > for i in 0..<12 {
+  >   s = next(s)
+  >   let a = build(s, 1 + s % 3000)
+  >   s = next(s)
+  >   let b = build(s, 1 + s % 1500) + 1.to_big_int()
+  >   let sa = if s % 3 == 0 { -a } else { a }
+  >   let sb = if s % 5 == 0 { -b } else { b }
+  >   let q = sa / sb
+  >   let r = sa % sb
+  >   panic("wrong #{i}") if q * sb + r != sa
+  >   let exact = (sa * sb) / sb
+  >   panic("inexact #{i}") if exact != sa
+  >   let less = (sa * sb - 1.to_big_int()) / sb
+  >   print("#{q} #{r} #{sa * sb} #{sa * sa} #{less == sa}")
+  > }
+  > MORI
+  $ mori run long.mori > run.txt
+  $ mori build --check-leaks long.mori && ./long > built.txt
+  $ cmp run.txt built.txt
+
+  $ cat > text.mori <<'MORI'
+  > import std/json
+  > fn whole(_ text: String) -> BigInt {
+  >   match json.decode[BigInt](text) { Ok(n) -> n
+  >     Err(_) -> panic("not a number") }
+  > }
+  > let digits = "1234567890"
+  > for n in [1, 8, 9, 10, 1151, 1152, 1153, 2304, 2305, 5000, 40000] {
+  >   let part = "#{digits.repeat(n / 10)}#{(1..=n % 10).map { "#{it}" }.join("")}"
+  >   let big = whole(part)
+  >   let d = "-#{part}.#{part}".to_decimal() ?? 0d
+  >   print("#{n} #{"#{big}" == part} #{d.places()} #{d} #{(d * d).to_fixed(3)} #{d.to_fixed(1)} #{d == -d}")
+  >   let zeros = whole("1#{"0".repeat(n)}")
+  >   print("#{zeros} #{zeros - 1.to_big_int()} #{big / zeros} #{(d / 7d)}")
+  > }
+  > MORI
+  $ mori run text.mori > run.txt
+  $ mori build --check-leaks text.mori && ./text > built.txt
+  $ cmp run.txt built.txt
+  $ grep -c ' true ' built.txt
+  11
+
+This power is five million bits long, and took 5 s before they did.
+
+  $ cat > power.mori <<'MORI'
+  > let x = 3.to_big_int() ** 630000
+  > print("#{(x ** 5) % 1000007} #{"#{x}".length()}")
+  > MORI
+  $ mori build --check-leaks power.mori && ./power
+  336865 300587
+
 Branching recursion preserves signed arguments and operand order. The sum in
 `total(2)` overflows after both children return. Its callers took two left
 branches and then a right branch. At the lower bound the first subtraction
