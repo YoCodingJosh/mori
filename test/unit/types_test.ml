@@ -1477,7 +1477,7 @@ let%expect_test "`Self` in an extend block is the extended type, arguments and a
   }
 }
 extend Map[K, V] {
-  fn merged(self, with other: Self) -> Self {
+  fn merged[K: Eq](self, with other: Self) -> Self {
     var all = self
     for (k, v) in other.entries() { all[k] = v }
     all
@@ -1491,8 +1491,8 @@ let m = %{ "a" => 1 }.merged(with: %{ "b" => 2 })
     2:6 doubled: (List[Int]) -> List[Int]
     2:14 self: List[Int]
     7:6 merged: [K, V] (Map[K, V], Map[K, V]) -> Map[K, V]
-    7:13 self: Map[K, V]
-    7:24 other: Map[K, V]
+    7:20 self: Map[K, V]
+    7:31 other: Map[K, V]
     8:9 all: Map[K, V]
     9:10 k: K
     9:13 v: V

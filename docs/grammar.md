@@ -242,7 +242,9 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
 - A protocol member written `on` is a message, which an actor declaring the protocol
   handles. Inside an actor, header parameters and `state` fields are in scope by name, and
   fields are places (D0041).
-- `extend T` adds methods to `T`; each takes `self` or `var self` first (D0038).
+- `extend T` adds methods to `T`; each takes `self` or `var self` first (D0038). One may
+  restate a type parameter the block names, to give it bounds: `fn has[T: Eq](self, _ x: T)`
+  in `extend List[T]` (D0066).
 - In a doc comment, `/// > expr` followed by a line holding the expected value is an
   example that `mori test` runs (D0040).
 - Every variant starts with `|`, including the first. A variant type's `derive` may go on

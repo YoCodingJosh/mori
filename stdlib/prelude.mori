@@ -305,7 +305,7 @@ pub type Map[K, V]
 pub type Range
 
 /// A map of the pairs in order. A repeated key keeps its first position and its last value.
-pub fn Map.from_list[K, V](_ pairs: List[(K, V)]) -> Map[K, V]
+pub fn Map.from_list[K: Eq, V](_ pairs: List[(K, V)]) -> Map[K, V]
 
 pub fn List.length(self) -> Int
 pub fn List.is_empty(self) -> Bool {

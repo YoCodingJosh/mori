@@ -1236,6 +1236,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     `fn List.get(self, _ index: Int) -> T?`.
   - A method may restate one of those parameters with bounds, `fn List.contains[T:
     Eq](self, _ item: T) -> Bool`. It then exists only where the argument meets them.
+    A method in an `extend` block may too, for a parameter the block names (D0154):
+    `extend List[T] { fn has[T: Eq](self, _ item: T) -> Bool { ... } }`.
   - In the module that declares a generic type, `extend T[Args] { ... }` adds methods
     that only that instantiation has: `extend List[String] { pub fn join(self, _
     separator: String) -> String }`. The arguments may name the type's parameters, as
@@ -3935,18 +3937,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0154 · What can be a map's key
 
-- **Status:** proposed; needs Josh's approval, since it breaks programs that work today
+- **Status:** accepted; Josh approved it, though it breaks programs that worked before
 - **Context:** Any type can be a map's key, even one with no `Eq`. A function is such a type, and
-  two functions cannot be compared. The checker lets `%{ { 1 } => 1 }` by, then a built program
-  stops with an internal error, and `mori run` does as soon as two such keys meet. The fuzzer found
-  it. `group_by` already needs `K: Eq`, so its map and one written out follow different rules.
+  two functions cannot be compared. The checker let `%{ { 1 } => 1 }` by, then a built program
+  stopped with an internal error, and `mori run` did as soon as two such keys met. The fuzzer found
+  it. `group_by` already needed `K: Eq`, so its map and one written out followed different rules.
 - **Decision:** putting a key into a map needs its type to have `Eq`: in `%{ k => v }`, `m[k] = v`
   and `Map.from_list`. One without it is E0075, with a fix that derives it. A generic function that
   makes a map with keys of its type parameter writes `K: Eq`, as it does to use `==`.
 - **Consequences:**
   - A map never meets a key it cannot compare, and the rule is the same everywhere.
-  - It breaks a map whose keys are a record or variant that does not derive `Eq`, which works now,
+  - It breaks a map whose keys are a record or variant that does not derive `Eq`, which worked before,
     and a generic function that makes a map without the bound. The fix is a word in each.
+  - An extension of `Map[K, V]` that adds keys needs the bound as well, and an `extend` block had
+    no way to give one. So its methods may restate `K` with bounds, `fn merged[K: Eq](self, ...)`,
+    as D0066 lets a method in the type's own module do.
+  - An empty `Option` or list as the only key, `%{ None => 1 }`, needs its type written, as
+    `None == None` does.
   - Maps still compare keys by their contents, whatever an `impl Eq` says, as now.
   - The smaller choice is to refuse only key types that hold a function. It breaks nothing that
     works, but leaves `group_by` stricter than the rest, and a generic function could still be

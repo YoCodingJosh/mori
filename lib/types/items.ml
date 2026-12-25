@@ -162,6 +162,29 @@ let sign (env : Env.t) ?(owner : Decl.t option) ~self (f : fn_def) =
       let body, captures = Captures.in_signature env (fn_type env ~self f) in
       Hashtbl.replace env.values d.id { Ty.quantified = quantified @ Option.to_list captures; body }
 
+let member_fns (ms : member list) =
+  List.filter_map
+    (fun (m : member) ->
+      match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_type _ | M_error -> None)
+    ms
+
+(* Runs [go] on each function of an `extend` block. One whose own `[K: Eq]` has the name of a
+   parameter of the extended type restates it, as a method in the type's module does (D0066). *)
+let each_extension (env : Env.t) ~extended members go =
+  let params = Ty.params (Annot.type_expr env extended) in
+  List.iter
+    (fun (f : fn_def) ->
+      let own = Annot.type_params env f.type_params in
+      let restated =
+        List.filter_map
+          (fun (p : Ty.param) ->
+            List.find_opt (fun (q : Ty.param) -> q.name = p.name) own
+            |> Option.map (fun q -> (p.pid, q)))
+          params
+      in
+      Env.restating env restated (fun () -> go f))
+    (member_fns members)
+
 let owner_decl (env : Env.t) (m : P.module_) (owner : name) =
   Option.bind (type_def m owner) (fun (d : Def.t) -> Hashtbl.find_opt env.decls d.id)
 
@@ -170,12 +193,6 @@ let self_of (owner : Decl.t option) =
 
 let mono_at (env : Env.t) (span : Mori_diag.Span.t) t =
   Option.iter (fun (d : Def.t) -> Hashtbl.replace env.values d.id (Ty.mono t)) (Env.def_at env span)
-
-let member_fns (ms : member list) =
-  List.filter_map
-    (fun (m : member) ->
-      match m.member with M_fn f -> Some f | M_handler _ | M_state _ | M_type _ | M_error -> None)
-    ms
 
 (** A handler's parameters and result, as a [Ref] sends to it; no [->] returns [()] (D0062). *)
 let handler_of (env : Env.t) ~owner (h : handler) : Proto.handler =
@@ -256,8 +273,8 @@ let signatures (env : Env.t) (m : P.module_) =
       | I_fn f -> sign env ~self:Ty.Error f
       | I_extern { functions; _ } -> List.iter (sign env ~self:Ty.Error) (member_fns functions)
       | I_extend { extended; members } ->
-          let self = Annot.type_expr env extended in
-          List.iter (sign env ~self) (member_fns members)
+          each_extension env ~extended members (fun f ->
+              sign env ~self:(Annot.type_expr env extended) f)
       | I_actor { header; members; protocols; actor_name } ->
           Option.iter
             (fun (a : Def.t) ->
@@ -365,7 +382,7 @@ let bodies (env : Env.t) (m : P.module_) =
     (fun (i : item) ->
       match i.item with
       | I_fn f -> defined_fn ctx f
-      | I_extend { members; _ } -> List.iter (defined_fn ctx) (member_fns members)
+      | I_extend { extended; members } -> each_extension env ~extended members (defined_fn ctx)
       | I_impl { target; members; protocol = _ } ->
           member_bodies ctx ~self:(Annot.type_expr env target) members
       | I_protocol { members; protocol_name; _ } ->

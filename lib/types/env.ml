@@ -86,6 +86,9 @@ type t = {
           thread (D0115) *)
   impls : (int, Proto.impl list) Hashtbl.t;  (** each protocol's implementations, by its id *)
   bounds : (int, Def.t list) Hashtbl.t;  (** the protocols each type parameter needs, by pid *)
+  mutable restated : (int * Ty.param) list;
+      (** in a method of an `extend` block, the parameters of the extended type that the method
+          restates with bounds, by pid, each with its own that stands for it (D0066) *)
   mutable wanted : Proto.wanted list;
       (** protocol needs on types not known yet, settled when the item is done *)
   evidence : (int * int, Proto.need * Def.t * Proto.evidence) Hashtbl.t;
@@ -134,6 +137,7 @@ let create prog =
     main_thread = Hashtbl.create 4;
     impls = Hashtbl.create 32;
     bounds = Hashtbl.create 32;
+    restated = [];
     wanted = [];
     evidence = Hashtbl.create 64;
     later = [];
@@ -156,6 +160,12 @@ let fresh_literal env ~level =
   let id = env.next_var in
   env.next_var <- id + 1;
   Ty.Var (ref (Ty.Unbound { id; level; literal = true }))
+
+(** Runs [f] in a method that restates the parameters [restated]. *)
+let restating env restated f =
+  let before = env.restated in
+  env.restated <- restated;
+  Fun.protect ~finally:(fun () -> env.restated <- before) f
 
 (** The definition the resolver bound the name at [span] to, if it bound one. *)
 let def_at env (span : Span.t) =

@@ -387,7 +387,8 @@ mv mori_p_map_set(mv m, mv k, mv x) {
   return m;
 }
 
-mv mori_p_map_from_list(mv pairs) {
+mv mori_p_map_from_list(mv dict, mv pairs) {
+  (void)dict;
   uint32_t n = mori_length(pairs);
   mv m = map_alloc(n);
   for (uint32_t i = 0; i < n; i++) {

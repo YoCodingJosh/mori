@@ -769,8 +769,8 @@ let entries : entry list =
                   | _ -> V.crash at "key is not in the map")));
       pure "Map.set" (A3 (fun m k v -> V.Map (map_set (to_map m) k v)));
       pure "Map.from_list(_:)"
-        (A1
-           (fun pairs ->
+        (A2
+           (fun _ pairs ->
              V.Map
                (map_of_pairs
                   (List.map

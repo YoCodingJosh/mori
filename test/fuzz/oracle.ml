@@ -12,21 +12,10 @@ type outcome =
   | Passed  (** it ran, or crashed or was stopped, as a program may *)
   | Raised of string  (** where, and what was raised *)
 
-(* What can be a map's key is an open question (D0154): a function cannot be compared, and each
-   backend finds that out only as the program runs. *)
-let key_messages =
-  [
-    "Compare.compare: values of different kinds, or functions";
-    "expected a value that can be a key, found a function";
-  ]
-
 let has text part =
   let n = String.length part in
   let rec at i = i + n <= String.length text && (String.sub text i n = part || at (i + 1)) in
   at 0
-
-(** Whether [text] reports a function as a map's key. *)
-let function_key text = List.exists (has text) key_messages
 
 exception Stopped
 exception Too_big
@@ -115,9 +104,7 @@ let outcome ?(seconds = 0.25) ?(also = fun _ _ -> None) text =
   | exception (Too_big | Out_of_memory) ->
       Gc.compact ();
       Passed
-  | exception e ->
-      let raised = Printexc.to_string e in
-      if function_key raised then Passed else Raised (!stage ^ ": " ^ raised)
+  | exception e -> Raised (!stage ^ ": " ^ Printexc.to_string e)
 
 (** A name for what [raised] says that two programs with the same bug should share: without its
     numbers, names and types. *)

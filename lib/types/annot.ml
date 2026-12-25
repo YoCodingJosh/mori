@@ -29,7 +29,9 @@ let wrong_arity (env : Env.t) (d : Def.t) (span : Span.t) ~expected ~given =
 (** The type a named definition makes with [args]. *)
 let named (env : Env.t) (d : Def.t) (args : Ty.t list) (span : Span.t) =
   match d.kind with
-  | Type_param -> Ty.Param { pid = d.id; name = d.name }
+  | Type_param ->
+      Ty.Param
+        (Option.value (List.assoc_opt d.id env.restated) ~default:{ Ty.pid = d.id; name = d.name })
   | Type _ when args = [] && Known.is d env.known.dir ->
       (* `Dir` alone can read and write (D0063). *)
       Ty.Con (d, [ Known.con env.known.read_write ])

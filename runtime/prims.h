@@ -243,7 +243,7 @@ static inline mv mori_map_set_i(mv v, int64_t key, mv x) {
   return mori_p_map_set(v, mori_box_int(key), x);
 }
 
-mv mori_p_map_from_list(mv pairs);
+mv mori_p_map_from_list(mv dict, mv pairs);
 mv mori_p_map_length(mv m);
 mv mori_p_map_get(mv m, mv k);
 mv mori_p_map_keys(mv m);

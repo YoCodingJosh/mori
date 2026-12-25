@@ -233,6 +233,10 @@ let require (ctx : Ctx.t) ?(args = []) ?(need = Proto.Plain) ?(both = false) ~(s
     ~because (protocol : Def.t) ty =
   attempt ctx { protocol; need; args; ty; span; because; both; level = ctx.level } ~final:false
 
+(** Needs [Eq] of [key], the type of the key at [span] that goes into a map (D0154). *)
+let map_key (ctx : Ctx.t) ~span key =
+  require ctx ~span (Ctx.known ctx).eq key ~because:"a map's key needs `Eq` (D0154)"
+
 (** Settles the needs that waited, once the item is done; one met may fix a type that another waits
     on, so this repeats while it makes progress. *)
 let finish (ctx : Ctx.t) =

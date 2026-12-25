@@ -296,7 +296,7 @@ counts bytes.
 - `get(_ key: K) -> V?` and `get(_ key: K, default: V) -> V`. (word-count)
 - `entries() -> List[(K, V)]` and `values() -> List[V]` in insertion order, and `length()`.
   (word-count, json-pretty, bank-transfer)
-- `Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]`. As with index assignment, an entry
+- `Map.from_list(_ pairs: List[(K, V)]) -> Map[K, V]`, whose `K` needs `Eq` (D0154). As with index assignment, an entry
   keeps its first position and takes the last key and value. For example, inserting
   `1.0d` then `1.00d` leaves one key, shown as `1.00`. (bank-transfer)
 - `contains_key(_ key: K) -> Bool`. (inventory)

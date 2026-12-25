@@ -114,6 +114,9 @@ and infer_kind ctx (e : expr) : Ty.t =
           check ctx entry.key key;
           check ctx entry.value value)
         entries;
+      Option.iter
+        (fun (first : map_entry) -> Solve.map_key ctx ~span:first.key.span key)
+        (List.nth_opt entries 0);
       Known.map k key value
   | E_record { type_name; base; fields } ->
       Records.literal ctx e ~type_name ~base ~given:fields ~expected:None

@@ -63,4 +63,5 @@
   (alias build-trace)
   (alias build-walks)
   (alias build-within)
-  (alias fuzz-found)))
+  (alias fuzz-found)
+  (alias map-keys)))
