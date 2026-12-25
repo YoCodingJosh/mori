@@ -2,7 +2,8 @@
 ; lowered, compiled to C and run. `dune runtest` tries a few thousand (test/unit/fuzz_test.ml);
 ; for a longer look, `dune exec test/fuzz/main.exe -- --seconds 60`. With `--built` it also builds
 ; each program that runs, and compares what it does with what the interpreter does.
-; That needs a C compiler with the address sanitizer: `$CC`, or clang.
+; That needs a C compiler with the address sanitizer: `$CC`, or clang. CI does it for the first
+; programs of one seed: `--programs` tries the same ones each time, where `--seconds` does not.
 
 (library
  (name mori_fuzz)

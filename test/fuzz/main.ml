@@ -4,10 +4,14 @@
 open Mori_fuzz
 
 type found = { raised : string; text : string; number : int; times : int }
-type report = { tried : int; passed : int; bugs : (string * found) list }
+type report = { tried : int; passed : int; built : int; bugs : (string * found) list }
 
-(* One process's share: every [jobs]th program from [first], until [deadline] or [last]. *)
-let explore ~seeds ~seed ~first ~last ~jobs ~deadline ~also =
+let also = function None -> fun _ _ -> None | Some b -> Built.compare b
+
+(* One process's share: every [jobs]th program from [first], until [deadline] or [last]. Each is
+   also built where there is a [runtime]. *)
+let explore ~seeds ~seed ~first ~last ~jobs ~deadline ~runtime =
+  let also = also runtime in
   let bugs = Hashtbl.create 16 in
   let rec go n tried passed =
     if n > last || Unix.gettimeofday () > deadline then (tried, passed)
@@ -31,7 +35,8 @@ let explore ~seeds ~seed ~first ~last ~jobs ~deadline ~also =
           go (n + jobs) (tried + 1) (passed + 1)
   in
   let tried, passed = go first 0 0 in
-  { tried; passed; bugs = List.of_seq (Hashtbl.to_seq bugs) }
+  let built = match runtime with Some (b : Built.t) -> b.builds | None -> 0 in
+  { tried; passed; built; bugs = List.of_seq (Hashtbl.to_seq bugs) }
 
 (* Runs [work] in a process of its own, whose output goes nowhere, and gives its result later. *)
 let start work =
@@ -60,10 +65,16 @@ let smaller a b =
 
 let () =
   let seconds = ref 60. and seed = ref 1 and jobs = ref 8 and root = ref "." in
-  let only = ref (-1) and built = ref false in
+  let only = ref (-1) and last = ref max_int and built = ref false in
   Arg.parse
     [
       ("--seconds", Set_float seconds, "N how long to look (60)");
+      ( "--programs",
+        Int
+          (fun n ->
+            last := n - 1;
+            seconds := infinity),
+        "N try this many, however long they take, instead of --seconds" );
       ("--seed", Set_int seed, "N which programs to try (1)");
       ("--jobs", Set_int jobs, "N how many processes (8)");
       ("--built", Set built, " also build each program, and compare what it does");
@@ -76,20 +87,20 @@ let () =
   let dir = Filename.temp_dir "mori-fuzz" "" in
   let runtime = if !built then Some (Built.make ~root:(Unix.realpath !root) ~dir) else None in
   (* Each process builds in a directory of its own. *)
-  let also job =
-    match runtime with
-    | None -> fun _ _ -> None
-    | Some b ->
+  let runtime job =
+    Option.map
+      (fun (b : Built.t) ->
         let dir = Filename.concat dir (string_of_int job) in
         Unix.mkdir dir 0o700;
-        Built.compare { b with dir }
+        { b with dir })
+      runtime
   in
   let finally () = ignore (Built.command [ "rm"; "-r"; dir ]) in
   Fun.protect ~finally @@ fun () ->
   if !only >= 0 then begin
     let text = Mutate.program ~seeds ~seed:!seed !only in
     print_endline text;
-    match Oracle.outcome ~also:(also 0) text with
+    match Oracle.outcome ~also:(also (runtime 0)) text with
     | Rejected -> print_endline "// rejected"
     | Passed -> print_endline "// passed"
     | Raised r -> print_endline ("// " ^ r)
@@ -97,7 +108,7 @@ let () =
   else begin
     let deadline = Unix.gettimeofday () +. !seconds in
     let share first () =
-      explore ~seeds ~seed:!seed ~first ~last:max_int ~jobs:!jobs ~deadline ~also:(also first)
+      explore ~seeds ~seed:!seed ~first ~last:!last ~jobs:!jobs ~deadline ~runtime:(runtime first)
     in
     let results = List.map (fun wait -> wait ()) (List.init !jobs (fun i -> start (share i))) in
     let bugs = Hashtbl.create 16 in
@@ -116,11 +127,14 @@ let () =
       bugs;
     let died = List.length (List.filter Option.is_none results) in
     if died > 0 then Printf.printf "%d processes died\n" died;
-    Printf.printf "%d programs, of which %d passed the check; %d ways to raise\n"
+    let builds = sum (fun r -> r.built) in
+    Printf.printf "%d programs, of which %d passed the check%s; %d ways to raise\n"
       (sum (fun r -> r.tried))
       (sum (fun r -> r.passed))
+      (if !built then Printf.sprintf " and %d were built" builds else "")
       (List.length bugs);
-    if bugs <> [] || died > 0 then begin
+    (* Finding nothing says nothing if no program was built. *)
+    if bugs <> [] || died > 0 || (!built && builds = 0) then begin
       finally ();
       exit 1
     end

@@ -55,6 +55,12 @@ jobs:
           CC: clang
           CFLAGS: -fsanitize=thread -fno-omit-frame-pointer
 
+      # Changed and generated programs do the same built as interpreted, and AddressSanitizer, UBSan
+      # and the leak check report nothing. A failure prints the smallest program found, and the
+      # `--seed` and `--show` that make it again.
+      - run: opam exec -- dune exec test/fuzz/main.exe -- --built --programs 1500 --seed 1 --jobs 4
+        timeout-minutes: 10
+
       # The M19 gate: firefly-jar plays a round drawn with raylib, in a virtual display that
       # xvfb-run starts and Mesa renders in software. Ubuntu's archive may lack raylib, so
       # this builds the release the game was written against, into /usr/local.

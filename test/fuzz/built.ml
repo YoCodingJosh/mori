@@ -14,6 +14,7 @@ type t = {
   objects : string list;  (** the runtime's *)
   dir : string;  (** where programs are built *)
   sandbox : string list;  (** the command that runs a program apart from the system *)
+  mutable builds : int;  (** how many programs have been built and run *)
 }
 
 let flags =
@@ -60,7 +61,7 @@ let make ~root ~dir =
     @ [ "--clearenv"; "--setenv"; "PATH"; Sys.getenv "PATH" ]
   in
   let sandbox = if command (bwrap @ [ "true" ]) = 0 then bwrap else [] in
-  { cc; objects = List.map finish started; dir; sandbox }
+  { cc; objects = List.map finish started; dir; sandbox; builds = 0 }
 
 let has = Oracle.has
 
@@ -119,6 +120,7 @@ let built t c =
         command ~input:(at "input") ~out:(at "out") ~err:(at "err")
           ([ "timeout"; "-s"; "KILL"; "10" ] @ run)
       in
+      t.builds <- t.builds + 1;
       Ok { code; out = read (at "out"); err = read (at "err") }
   | _ -> Error (read (at "cc.err"))
 
@@ -148,6 +150,15 @@ let telling err =
       match String.index_opt line '(' with Some i -> String.sub line 0 i | None -> line)
   | None -> ( match lines with first :: _ -> first | [] -> "")
 
+(* What the C compiler says first, without the place, which differs in every program. *)
+let complaint err =
+  let said line =
+    match String.split_on_char ':' line with
+    | _file :: _line :: _column :: " error" :: rest -> Some (String.trim (String.concat ":" rest))
+    | _ -> None
+  in
+  match List.find_map said (String.split_on_char '\n' err) with Some error -> error | None -> err
+
 (** What building [program] shows to be wrong, if anything. One with nothing to run is not built. *)
 let compare t (checked : Pipeline.checked) (program : Mori_core.Ir.program) =
   if Option.is_some (Running.idle checked.resolved.main) then None
@@ -162,7 +173,7 @@ let compare t (checked : Pipeline.checked) (program : Mori_core.Ir.program) =
         | Some i when ran_out i -> None
         | Some i -> (
             match built t c with
-            | Error message -> Some ("built: the C does not compile: " ^ message)
+            | Error message -> Some ("built: the C does not compile: " ^ complaint message)
             | Ok b when ran_out b -> None
             | Ok { code = 137; _ } -> Some "built: took too long"
             | Ok b when broken b ->
