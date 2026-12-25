@@ -95,6 +95,23 @@ let marked text =
   let start = match String.rindex_opt before '\n' with Some n -> n + 1 | None -> 0 in
   (before ^ String.sub text (i + 1) (String.length text - i - 1), line, i - start)
 
+(* Applies one document's edits, which are in order and apart. *)
+let apply source edits =
+  let src = Mori_diag.Source.make ~id:0 ~path:"a" source in
+  let offset json =
+    match (field "line" json, field "character" json) with
+    | `Int l, `Int c -> Position.to_offset Utf16 src (l, c)
+    | _ -> failwith "a position has a line and a character"
+  in
+  List.fold_left
+    (fun text edit ->
+      let start = offset (path [ "range"; "start" ] edit)
+      and stop = offset (path [ "range"; "end" ] edit) in
+      String.sub text 0 start
+      ^ Yojson.Safe.Util.to_string (field "newText" edit)
+      ^ String.sub text stop (String.length text - stop))
+    source (List.rev edits)
+
 let position path line character =
   `Assoc
     [
@@ -1288,6 +1305,106 @@ let%expect_test "a package's modules are completed, found and not renamed" =
     "sides"
     |}]
 
+let%expect_test "mistakes in a mori.toml show as it is typed, and imports follow the saved one" =
+  let dir = Filename.temp_dir "mori" "" in
+  let file name = Filename.concat dir name in
+  let write name text = Out_channel.with_open_bin (file name) (fun oc -> output_string oc text) in
+  let good = "[package]\nname = \"app\"\nversion = \"1.0.0\"\n" in
+  let misspelt = "[package]\nname = \"app\"\nversoin = \"1.0.0\"\n" in
+  Sys.mkdir (file "src") 0o755;
+  write "mori.toml" misspelt;
+  let server = start () in
+  let main = file "src/main.mori" and manifest = file "mori.toml" in
+  let say what =
+    print_endline ("-- " ^ what);
+    settle server
+  in
+  let save () =
+    note server "textDocument/didSave"
+      (`Assoc [ ("textDocument", `Assoc [ ("uri", uri manifest) ]) ])
+  in
+  open_ server main "import shapes/circle\n";
+  say "a program is open, and the manifest is not";
+  open_ server manifest misspelt;
+  say "now both are, which changes nothing";
+  let at = position manifest 2 3 in
+  let here = field "position" at in
+  let range = `Assoc [ ("start", here); ("end", here) ] in
+  (match ask server "textDocument/codeAction" (with_field "range" range at) with
+  | `List actions ->
+      List.iter
+        (fun action ->
+          print_endline (text (field "title" action));
+          match path [ "edit"; "changes"; text (uri manifest) ] action with
+          | `List edits -> print_string (apply misspelt edits)
+          | _ -> print_endline "no edits")
+        actions
+  | json -> print_endline (text json));
+  (* Nothing takes it for Mori code. *)
+  List.iter
+    (fun name -> Printf.printf "%s: %s\n" name (text (ask server ("textDocument/" ^ name) at)))
+    [
+      "hover";
+      "definition";
+      "references";
+      "prepareRename";
+      "completion";
+      "signatureHelp";
+      "documentSymbol";
+      "formatting";
+    ];
+  change server manifest good;
+  say "fixed, and not saved";
+  write "mori.toml" good;
+  save ();
+  say "saved";
+  change server manifest (good ^ "uses = [\"net\"]\n");
+  say "a mistake that is not saved";
+  close server manifest;
+  say "closed without saving";
+  Sys.remove manifest;
+  note server "workspace/didChangeWatchedFiles"
+    (`Assoc [ ("changes", `List [ `Assoc [ ("uri", uri manifest); ("type", `Int 3) ] ]) ]);
+  say "removed";
+  let shown = Re.replace_string (Re.compile (Re.str dir)) ~by:"DIR" [%expect.output] in
+  Sys.rmdir (file "src");
+  Sys.rmdir dir;
+  print_string shown;
+  [%expect
+    {|
+    -- a program is open, and the manifest is not
+    file://DIR/mori.toml
+      2:0 E0123 `mori.toml` has no key `versoin` | did you mean `version`? | note: it may have `name`, `version` and `uses`
+    file://DIR/src/main.mori
+      0:7 E0043 there is no module `shapes/circle` | note: looked for DIR/src/shapes/circle.mori | note: `mori.toml` has mistakes, so its packages are not known
+    -- now both are, which changes nothing
+    use `version`
+    [package]
+    name = "app"
+    version = "1.0.0"
+    hover: null
+    definition: null
+    references: null
+    prepareRename: null
+    completion: null
+    signatureHelp: null
+    documentSymbol: null
+    formatting: null
+    -- fixed, and not saved
+    file://DIR/mori.toml
+      nothing
+    -- saved
+    file://DIR/src/main.mori
+      0:7 E0043 there is no module `shapes/circle` | note: looked for DIR/src/shapes/circle.mori
+    -- a mistake that is not saved
+    file://DIR/mori.toml
+      3:8 E0123 a package cannot use `net` | note: `uses` may have "ffi", for code that calls C, and "unsafe"
+    -- closed without saving
+    file://DIR/mori.toml
+      nothing
+    -- removed
+    |}]
+
 (** {1 Positions} *)
 
 let%expect_test "characters are UTF-16 units, or bytes when the editor offers them" =
@@ -1335,23 +1452,6 @@ let%test_unit "paths survive a round trip through URIs" =
   assert (Uri.to_path "file://localhost/a%20b" = Some "/a b")
 
 (** {1 Edits} *)
-
-(* Applies one document's edits, which are in order and apart. *)
-let apply source edits =
-  let src = Mori_diag.Source.make ~id:0 ~path:"a" source in
-  let offset json =
-    match (field "line" json, field "character" json) with
-    | `Int l, `Int c -> Position.to_offset Utf16 src (l, c)
-    | _ -> failwith "a position has a line and a character"
-  in
-  List.fold_left
-    (fun text edit ->
-      let start = offset (path [ "range"; "start" ] edit)
-      and stop = offset (path [ "range"; "end" ] edit) in
-      String.sub text 0 start
-      ^ Yojson.Safe.Util.to_string (field "newText" edit)
-      ^ String.sub text stop (String.length text - stop))
-    source (List.rev edits)
 
 let%expect_test "a fix is offered where its diagnostic is" =
   let server = start () in
@@ -1506,7 +1606,7 @@ let%expect_test "messages that make no sense are refused, and the server goes on
     {|
     {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Line 1, bytes 0-1:\nUnexpected end of input"}}
     {"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"the server is not initialized"}}
-    {"jsonrpc":"2.0","id":"a","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":[".","/"]},"signatureHelpProvider":{"triggerCharacters":["(",","]},"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"test"}}}
+    {"jsonrpc":"2.0","id":"a","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":[".","/"]},"signatureHelpProvider":{"triggerCharacters":["(",","]},"documentSymbolProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"mori","version":"test"}}}
     {"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"mori lsp has no `textDocument/dance`"}}
     {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"file:///x is not open"}}
     {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"textDocument.uri should be a string"}}

@@ -20,6 +20,7 @@ async function start() {
       documentSelector: [
         { scheme: "file", language: "mori" },
         { scheme: "untitled", language: "mori" },
+        { scheme: "file", pattern: "**/mori.toml" },
       ],
       synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/{*.mori,mori.toml,mori.lock}") },
       revealOutputChannelOn: RevealOutputChannelOn.Never,

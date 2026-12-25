@@ -696,7 +696,7 @@ Choices:
 
 In CI, a new project adds one git package and one local one, then checks, runs, tests and builds with the network off. A tampered package is refused. The editor shows no false errors in nested files.
 
-**Step 1 done 2026-12-24** (D0147). Its part of the gate passes in [project.t](test/cram/project.t) and the language server's unit tests. The editor does not show mistakes in `mori.toml` yet.
+**Step 1 done 2026-12-24** (D0147). Its part of the gate passes in [project.t](test/cram/project.t) and the language server's unit tests. The editor shows mistakes in `mori.toml` since D0150.
 
 **Step 2 done 2026-12-24** (D0149). [packages.t](test/cram/packages.t) is the gate: it deletes the repository before it checks, runs, tests and builds, and then changes the installed files. Notes:
 - `mori add` without a package installs what the project lists, which the plan did not name. A clone needs it, since checking never downloads.

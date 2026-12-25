@@ -3786,3 +3786,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - As in Go, versions `0.x` count as one major version, though they often break what uses them.
   - A package without `uses` can still misuse what it is handed: a capability passed to it is its
     to use.
+
+## D0150 · The editor shows mistakes in `mori.toml`
+
+- **Status:** accepted
+- **Context:** `mori.toml` has diagnostics with spans and fixes (D0147, D0149), but only the commands
+  that read it showed them. A mistake there also hides a project's packages, and the editor
+  reported that at each import, without saying what the mistake was.
+- **Decision:**
+  - `mori lsp` takes a document named `mori.toml` as a manifest, and gives its mistakes and their
+    fixes as it is typed. Other requests about it, such as formatting, have no answer.
+  - While a file of a project is open, the mistakes in the project's `mori.toml` show even if it is
+    not open, as an imported file's do.
+  - Imports follow the saved `mori.toml`, not the text being typed. A half-typed line would
+    otherwise put errors in every open file. `mori add` reads the saved one too.
+- **Consequences:**
+  - The extension also starts when a folder has a `mori.toml`, in it or one level down.
+  - What needs more than the file is reported elsewhere: a package that is not installed is an
+    error at its imports, and a folder that is not there is one from `mori add`.

@@ -7,8 +7,13 @@ open Mori_diag
 module Pipeline = Mori_interp.Pipeline
 module Project = Mori_project.Project
 
+type manifest = { source : Source.t; mistakes : Diagnostic.t list }
+
 type checked = {
-  program : Pipeline.checked;
+  program : Pipeline.checked option;  (** [None] for a `mori.toml` *)
+  manifest : manifest option;
+      (** the document itself when it is a `mori.toml`, or else the one that its project has saved
+      *)
   reads : string list;  (** the paths its imports looked for, whether or not a file was there *)
 }
 
@@ -34,6 +39,10 @@ let all t =
   Hashtbl.fold (fun _ d acc -> d :: acc) t.open_ []
   |> List.sort (fun a b -> String.compare a.uri b.uri)
 
+(** Whether the document is a `mori.toml` (D0150). Any other is taken for a program. *)
+let is_manifest d =
+  Option.fold ~none:false ~some:(fun p -> Filename.basename p = Mori_project.Manifest.file) d.path
+
 (** {1 Changes} *)
 
 (* A `mori.toml` or `mori.lock` that comes, goes or changes decides where imports are read from. *)
@@ -52,8 +61,11 @@ let touched t path =
 
 let set t uri ~version text =
   let path = Uri.to_path uri in
-  Hashtbl.replace t.open_ uri { uri; path; version; text; checked = None };
-  Option.iter (touched t) path
+  let d = { uri; path; version; text; checked = None } in
+  Hashtbl.replace t.open_ uri d;
+  (* Imports are read as the saved `mori.toml` says: one that is half typed would put errors in
+     every file of the project. *)
+  if not (is_manifest d) then Option.iter (touched t) path
 
 let close t uri =
   match find t uri with
@@ -129,7 +141,8 @@ let check_text t d text =
 (** The programs around the open documents and the files on the disk, for a question about every use
     of a name. [folders] are the directories the editor has open. *)
 let workspace t ~folders : Mori_query.Workspace.t =
-  let open_paths () = List.filter_map (fun d -> d.path) (all t) in
+  let programs = List.filter (fun d -> not (is_manifest d)) in
+  let open_paths () = List.filter_map (fun d -> d.path) (programs (all t)) in
   let project path = not (t.is_std path) in
   {
     read = read_open t;
@@ -146,7 +159,19 @@ let workspace t ~folders : Mori_query.Workspace.t =
         List.concat_map Mori_query.Workspace.below folders @ List.filter project (open_paths ()));
   }
 
-let run_check t d =
+let read_manifest path text =
+  let source = Source.make ~id:0 ~path text in
+  { source; mistakes = snd (Mori_project.Manifest.read source) }
+
+(* The manifest of the project that the file at [path] is in. *)
+let saved_manifest path =
+  Option.bind
+    (Project.around (Filename.dirname path))
+    (fun project ->
+      let path = Project.manifest_path project in
+      Option.map (read_manifest path) (read_file path))
+
+let check_program t d =
   let path, { Project.root; name }, read = place t d in
   let reads = ref [] in
   let read path =
@@ -167,18 +192,30 @@ let run_check t d =
              comptime_seconds);
         check ~comptime:false ()
   in
-  { program; reads = !reads }
+  { program = Some program; manifest = Option.bind d.path saved_manifest; reads = !reads }
 
-(** What checking [d]'s text finds, checking it now if it changed. [None] for a copy of the standard
-    library's source, which only the compiler can check: it has built-in functions. *)
-let checked t d =
+let run_check t d =
+  match d.path with
+  | Some path when is_manifest d ->
+      { program = None; manifest = Some (read_manifest path d.text); reads = [] }
+  | Some _ | None -> check_program t d
+
+(* What checking [d]'s text finds, checking it now if it changed. [None] for a copy of the standard
+   library's source, which only the compiler can check: it has built-in functions. *)
+let found t d =
   match (d.path, d.checked) with
   | Some path, _ when t.is_std path -> None
-  | _, Some c -> Some c.program
+  | _, Some c -> Some c
   | _, None ->
       let c = run_check t d in
       d.checked <- Some c;
-      Some c.program
+      Some c
+
+(** The checked program that [d] is, if it is one of the reader's. *)
+let checked t d = Option.bind (found t d) (fun c -> c.program)
+
+(** The manifest that [d] is, or that its project has saved. *)
+let manifest t d = Option.bind (found t d) (fun c -> c.manifest)
 
 (** The documents that changed since they were checked. *)
 let stale t =

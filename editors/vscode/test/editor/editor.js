@@ -93,6 +93,18 @@ exports.run = async function () {
     await vscode.workspace.saveAll();
     await assert.rejects(run("vscode.executeDocumentRenameProvider", other, new vscode.Position(1, 1), "say"));
 
+    // A project's `mori.toml`, whose mistakes show before it is opened, and are fixed in it.
+    const manifest = vscode.Uri.file(join(dir, "mori.toml"));
+    await writeFile(manifest.fsPath, '[package]\nname = "shelf"\nversoin = "1.0.0"\n');
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(manifest));
+    const wrong = () => vscode.languages.getDiagnostics(manifest);
+    const [mistake] = await until("a mistake in mori.toml", () => wrong().length && wrong());
+    assert.equal(mistake.code.value, "E0123");
+    const [named] = await run("vscode.executeCodeActionProvider", manifest, mistake.range, "quickfix");
+    await vscode.workspace.applyEdit(named.edit);
+    await until("the fix to clear it", () => wrong().length === 0);
+    await vscode.workspace.saveAll();
+
     await run("mori.restart");
     const again = await run("vscode.executeHoverProvider", file, use);
     assert.equal(again.length, 1);

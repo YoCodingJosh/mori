@@ -2,7 +2,8 @@
 
 `mori lsp` is Mori's language server. As you type, it completes names, shows what a call takes,
 and gives the errors of `mori check` with their fixes. It also renames across files,
-finds references and definitions, shows types and docs, formats, and outlines a file.
+finds references and definitions, shows types and docs, formats, and outlines a file. In a project,
+it also shows mistakes in `mori.toml`, with their fixes.
 
 Install [Mori](https://github.com/YoCodingJosh/mori) first. Either put `mori` on your `PATH`, or
 give your editor its full path. A build leaves it at `_build/default/bin/main.exe`.
@@ -32,7 +33,17 @@ Neovim 0.11 or later needs no plugin. Put this in `init.lua`:
 
 ```lua
 vim.filetype.add({ extension = { mori = "mori" } })
-vim.lsp.config("mori", { cmd = { "mori", "lsp" }, filetypes = { "mori" } })
+vim.lsp.config("mori", {
+  cmd = { "mori", "lsp" },
+  filetypes = { "mori", "toml" },
+  -- Of the TOML files, only `mori.toml` is Mori's.
+  root_dir = function(buffer, start)
+    local path = vim.api.nvim_buf_get_name(buffer)
+    if vim.bo[buffer].filetype == "mori" or vim.fs.basename(path) == "mori.toml" then
+      start(vim.fs.root(buffer, "mori.toml") or vim.fs.dirname(path))
+    end
+  end,
+})
 vim.lsp.enable("mori")
 ```
 

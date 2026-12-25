@@ -86,8 +86,27 @@ let locate_own t d (r : Resolver.result) span =
 
 (** {1 Diagnostics} *)
 
+(* A manifest's fixes and labels are all in it. [d] is the manifest, or a program of its project. *)
+let locate_in_manifest (d : D.document) (m : D.manifest) _ =
+  Some ((if D.is_manifest d then d.uri else Uri.of_path m.source.path), m.source)
+
+(* The mistakes in the `mori.toml` of [d]'s project, which may be [d] itself (D0150). *)
+let mistakes_of t (d : D.document) =
+  match D.manifest t.documents d with
+  | None -> []
+  | Some m ->
+      let locate = locate_in_manifest d m in
+      List.filter_map
+        (fun (x : Diagnostic.t) ->
+          Option.map
+            (fun (uri, src) -> (uri, Show.diagnostic t.encoding ~locate src x))
+            (locate x.span))
+        m.mistakes
+
 (* What checking [d] found, as (URI, diagnostic) pairs. An imported file's are the import's. *)
 let diagnostics_of t (d : D.document) =
+  mistakes_of t d
+  @
   match D.checked t.documents d with
   | None -> []
   | Some c ->
@@ -190,10 +209,15 @@ let definition t params =
       in
       `List (List.filter_map location (Query.meanings_at c ~offset)))
 
+(* Answers about the text of a program. A `mori.toml` is not Mori code, so it has no answer. *)
+let about_program t params answer : json =
+  let d = document t params in
+  if D.is_manifest d then `Null else answer d
+
 (* Asks [answer] about the name at the position, in every program that may use it. A document in no
    file is no program that others can import, and Mori's own source is not the reader's. *)
 let everywhere t params answer : json =
-  let d = document t params in
+  about_program t params @@ fun d ->
   match d.path with
   | Some path when not (t.documents.is_std path) ->
       let src = D.source d in
@@ -239,7 +263,7 @@ let rename t params =
 (* What fits at the cursor. The text is checked again with a stand-in for the name there
    (D0145), so this needs no check of the document itself. *)
 let completion t params : json =
-  let d = document t params in
+  about_program t params @@ fun d ->
   let src = D.source d in
   let offset = Position.to_offset t.encoding src (position [ "position" ] params) in
   Complete.at ~check:(D.check_text t.documents d) ~entries:(D.entries d) src ~offset
@@ -252,47 +276,53 @@ let signature_help t params =
       | None -> `Null)
 
 let symbols t params : json =
-  let src = D.source (document t params) in
+  about_program t params @@ fun d ->
+  let src = D.source d in
   `List (List.map (Show.symbol t.encoding src) (Outline.of_source src))
 
 (* A file with errors is left as it is: its diagnostics already say why. *)
 let formatting t params : json =
-  let src = D.source (document t params) in
+  about_program t params @@ fun d ->
+  let src = D.source d in
   match Mori_fmt.Formatter.format src with
   | Ok text -> Show.rewrite t.encoding src text
   | Error _ -> `Null
 
-(* The fixes of the diagnostics that touch the range. *)
+(* The fixes of those of [diagnostics] in [src] that touch the range. [locate_own] finds only the
+   files that a fix may change. *)
+let fixes t params ~locate ~locate_own (src : Source.t) diagnostics : json =
+  let edge name = Position.to_offset t.encoding src (position [ "range"; name ] params) in
+  let start = edge "start" and stop = edge "end" in
+  let touches (x : Diagnostic.t) =
+    x.span.file = src.id && x.span.start <= stop && start <= x.span.stop
+  in
+  let actions (x : Diagnostic.t) =
+    List.filter_map
+      (fun (fix : Diagnostic.fix) ->
+        Option.map
+          (fun edit : json ->
+            `Assoc
+              [
+                ("title", `String fix.title);
+                ("kind", `String "quickfix");
+                ("diagnostics", `List [ Show.diagnostic t.encoding ~locate src x ]);
+                ("isPreferred", `Bool (List.length x.fixes = 1));
+                ("edit", edit);
+              ])
+          (Show.workspace_edit t.encoding ~locate:locate_own fix))
+      x.fixes
+  in
+  `List (List.concat_map actions (List.filter touches diagnostics))
+
 let code_actions t params : json =
   let d = document t params in
-  match D.checked t.documents d with
-  | None -> `List []
-  | Some c ->
-      let r = c.resolved in
-      let src = r.main.src in
-      let edge name = Position.to_offset t.encoding src (position [ "range"; name ] params) in
-      let start = edge "start" and stop = edge "end" in
-      let touches (x : Diagnostic.t) =
-        x.span.file = src.id && x.span.start <= stop && start <= x.span.stop
-      in
-      let actions (x : Diagnostic.t) =
-        List.filter_map
-          (fun (fix : Diagnostic.fix) ->
-            Option.map
-              (fun edit : json ->
-                `Assoc
-                  [
-                    ("title", `String fix.title);
-                    ("kind", `String "quickfix");
-                    ( "diagnostics",
-                      `List [ Show.diagnostic t.encoding ~locate:(locate t d r) src x ] );
-                    ("isPreferred", `Bool (List.length x.fixes = 1));
-                    ("edit", edit);
-                  ])
-              (Show.workspace_edit t.encoding ~locate:(locate_own t d r) fix))
-          x.fixes
-      in
-      `List (List.concat_map actions (List.filter touches c.diagnostics))
+  match (D.checked t.documents d, D.manifest t.documents d) with
+  | Some { resolved = r; diagnostics; _ }, _ ->
+      fixes t params ~locate:(locate t d r) ~locate_own:(locate_own t d r) r.main.src diagnostics
+  | None, Some m ->
+      let locate = locate_in_manifest d m in
+      fixes t params ~locate ~locate_own:locate m.source m.mistakes
+  | None, None -> `List []
 
 (* The directories an editor has open, as newer editors and older ones say it. *)
 let folders params =
@@ -319,7 +349,8 @@ let initialize t params : json =
           [
             ("positionEncoding", `String (Position.name t.encoding));
             (* An edit sends the whole document, which costs less than checking it. *)
-            ("textDocumentSync", `Assoc [ ("openClose", `Bool true); ("change", `Int 1) ]);
+            ( "textDocumentSync",
+              `Assoc [ ("openClose", `Bool true); ("change", `Int 1); ("save", `Bool true) ] );
             ("hoverProvider", `Bool true);
             ("definitionProvider", `Bool true);
             ("referencesProvider", `Bool true);
@@ -374,6 +405,8 @@ let notification t name params =
   | "textDocument/didChange" ->
       D.set t.documents (uri ()) ~version:(version ()) (changed_text params)
   | "textDocument/didClose" -> D.close t.documents (uri ())
+  (* Not every editor watches the disk, and imports follow the saved `mori.toml`. *)
+  | "textDocument/didSave" -> Option.iter (D.touched t.documents) (Uri.to_path (uri ()))
   | "workspace/didChangeWatchedFiles" -> (
       match path [ "changes" ] params with
       | `List changes ->
