@@ -3932,3 +3932,22 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     for one protocol, takes only functions of one shape, and leaves hand-written JSON impossible.
   - `Encode` and `Decode` were the names suggested. These two make and read a `json.Value`, so their
     names leave room for other formats.
+
+## D0154 · What can be a map's key
+
+- **Status:** proposed; needs Josh's approval, since it breaks programs that work today
+- **Context:** Any type can be a map's key, even one with no `Eq`. A function is such a type, and
+  two functions cannot be compared. The checker lets `%{ { 1 } => 1 }` by, then a built program
+  stops with an internal error, and `mori run` does as soon as two such keys meet. The fuzzer found
+  it. `group_by` already needs `K: Eq`, so its map and one written out follow different rules.
+- **Decision:** putting a key into a map needs its type to have `Eq`: in `%{ k => v }`, `m[k] = v`
+  and `Map.from_list`. One without it is E0075, with a fix that derives it. A generic function that
+  makes a map with keys of its type parameter writes `K: Eq`, as it does to use `==`.
+- **Consequences:**
+  - A map never meets a key it cannot compare, and the rule is the same everywhere.
+  - It breaks a map whose keys are a record or variant that does not derive `Eq`, which works now,
+    and a generic function that makes a map without the bound. The fix is a word in each.
+  - Maps still compare keys by their contents, whatever an `impl Eq` says, as now.
+  - The smaller choice is to refuse only key types that hold a function. It breaks nothing that
+    works, but leaves `group_by` stricter than the rest, and a generic function could still be
+    given a function as its key.

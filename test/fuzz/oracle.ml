@@ -12,6 +12,22 @@ type outcome =
   | Passed  (** it ran, or crashed or was stopped, as a program may *)
   | Raised of string  (** where, and what was raised *)
 
+(* What can be a map's key is an open question (D0154): a function cannot be compared, and each
+   backend finds that out only as the program runs. *)
+let key_messages =
+  [
+    "Compare.compare: values of different kinds, or functions";
+    "expected a value that can be a key, found a function";
+  ]
+
+let has text part =
+  let n = String.length part in
+  let rec at i = i + n <= String.length text && (String.sub text i n = part || at (i + 1)) in
+  at 0
+
+(** Whether [text] reports a function as a map's key. *)
+let function_key text = List.exists (has text) key_messages
+
 exception Stopped
 exception Too_big
 
@@ -60,8 +76,9 @@ let compile (c : Pipeline.checked) =
     (fun program -> ignore (Views.c ~release:true ~path:"main.mori" program c.resolved))
     (Pipeline.lower c)
 
-(** What happens to the program [text], given up to [seconds] for each stage. *)
-let outcome ?(seconds = 0.25) text =
+(** What happens to the program [text], given up to [seconds] for each stage. [also] looks for more
+    that is wrong with one that ran. *)
+let outcome ?(seconds = 0.25) ?(also = fun _ _ -> None) text =
   let stage = ref "check" in
   let go () =
     match
@@ -85,14 +102,22 @@ let outcome ?(seconds = 0.25) text =
         let compiled = briefly ~seconds:(20. *. seconds) (fun () -> compile c) in
         stage := "run";
         ignore (briefly ~seconds (fun () -> run c));
-        if compiled = None then Raised "compile: took too long" else Passed
+        if compiled = None then Raised "compile: took too long"
+        else begin
+          stage := "build";
+          match Option.bind (Pipeline.lower c) (also c) with
+          | Some wrong -> Raised wrong
+          | None -> Passed
+        end
   in
   match go () with
   | outcome -> outcome
   | exception (Too_big | Out_of_memory) ->
       Gc.compact ();
       Passed
-  | exception e -> Raised (!stage ^ ": " ^ Printexc.to_string e)
+  | exception e ->
+      let raised = Printexc.to_string e in
+      if function_key raised then Passed else Raised (!stage ^ ": " ^ raised)
 
 (** A name for what [raised] says that two programs with the same bug should share: without its
     numbers, names and types. *)

@@ -1,10 +1,12 @@
 ; Looks for programs that make the compiler raise: small changes to programs that work, checked,
 ; lowered, compiled to C and run. `dune runtest` tries a few thousand (test/unit/fuzz_test.ml);
-; for a longer look, `dune exec test/fuzz/main.exe -- --seconds 60`.
+; for a longer look, `dune exec test/fuzz/main.exe -- --seconds 60`. With `--built` it also builds
+; each program that runs, and compares what it does with what the interpreter does.
+; That needs a C compiler with the address sanitizer: `$CC`, or clang.
 
 (library
  (name mori_fuzz)
- (modules seeds mutate oracle shrink)
+ (modules seeds typed mutate oracle shrink built)
  (libraries
   unix
   mori_diag

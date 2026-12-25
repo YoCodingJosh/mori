@@ -33,6 +33,13 @@ let in_cram =
 
 let in_page = blocks ~strip:Fun.id ~opens:(( = ) "```mori") ~closes:(( = ) "```")
 
+type t = { programs : string array; fns : Typed.fn array  (** the prelude's *) }
+
+let prelude ~root =
+  let text = read (Filename.concat root "stdlib/prelude.mori") in
+  let src = Mori_diag.Source.make ~id:0 ~path:"prelude.mori" text in
+  Typed.functions (Mori_syntax.Parser.parse src).file
+
 (** Every program, given the repository's root. *)
 let all ~root =
   let at = Filename.concat root in
@@ -40,3 +47,4 @@ let all ~root =
   @ List.concat_map in_cram (files (at "test/cram") ".t")
   @ List.concat_map in_page (files (at "docs/errors") ".md")
   |> List.sort_uniq compare |> Array.of_list
+  |> fun programs -> { programs; fns = prelude ~root }

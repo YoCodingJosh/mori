@@ -7,13 +7,13 @@ type found = { raised : string; text : string; number : int; times : int }
 type report = { tried : int; passed : int; bugs : (string * found) list }
 
 (* One process's share: every [jobs]th program from [first], until [deadline] or [last]. *)
-let explore ~seeds ~seed ~first ~last ~jobs ~deadline =
+let explore ~seeds ~seed ~first ~last ~jobs ~deadline ~also =
   let bugs = Hashtbl.create 16 in
   let rec go n tried passed =
     if n > last || Unix.gettimeofday () > deadline then (tried, passed)
     else
       let text = Mutate.program ~seeds ~seed n in
-      match Oracle.outcome text with
+      match Oracle.outcome ~also text with
       | Rejected -> go (n + jobs) (tried + 1) passed
       | Passed -> go (n + jobs) (tried + 1) (passed + 1)
       | Raised raised ->
@@ -22,7 +22,7 @@ let explore ~seeds ~seed ~first ~last ~jobs ~deadline =
           | Some b -> Hashtbl.replace bugs kind { b with times = b.times + 1 }
           | None ->
               let bad text =
-                match Oracle.outcome text with
+                match Oracle.outcome ~also text with
                 | Raised r -> Oracle.kind r = kind
                 | Rejected | Passed -> false
               in
@@ -60,29 +60,45 @@ let smaller a b =
 
 let () =
   let seconds = ref 60. and seed = ref 1 and jobs = ref 8 and root = ref "." in
-  let only = ref (-1) in
+  let only = ref (-1) and built = ref false in
   Arg.parse
     [
       ("--seconds", Set_float seconds, "N how long to look (60)");
       ("--seed", Set_int seed, "N which programs to try (1)");
       ("--jobs", Set_int jobs, "N how many processes (8)");
+      ("--built", Set built, " also build each program, and compare what it does");
       ("--root", Set_string root, "DIR the repository (.)");
       ("--show", Set_int only, "N print program number N of the seed, and what happens to it");
     ]
     (fun word -> raise (Arg.Bad ("unexpected " ^ word)))
     "fuzz: look for programs that make the compiler raise";
   let seeds = Seeds.all ~root:!root in
+  let dir = Filename.temp_dir "mori-fuzz" "" in
+  let runtime = if !built then Some (Built.make ~root:(Unix.realpath !root) ~dir) else None in
+  (* Each process builds in a directory of its own. *)
+  let also job =
+    match runtime with
+    | None -> fun _ _ -> None
+    | Some b ->
+        let dir = Filename.concat dir (string_of_int job) in
+        Unix.mkdir dir 0o700;
+        Built.compare { b with dir }
+  in
+  let finally () = ignore (Built.command [ "rm"; "-r"; dir ]) in
+  Fun.protect ~finally @@ fun () ->
   if !only >= 0 then begin
     let text = Mutate.program ~seeds ~seed:!seed !only in
     print_endline text;
-    match Oracle.outcome text with
+    match Oracle.outcome ~also:(also 0) text with
     | Rejected -> print_endline "// rejected"
     | Passed -> print_endline "// passed"
     | Raised r -> print_endline ("// " ^ r)
   end
   else begin
     let deadline = Unix.gettimeofday () +. !seconds in
-    let share first () = explore ~seeds ~seed:!seed ~first ~last:max_int ~jobs:!jobs ~deadline in
+    let share first () =
+      explore ~seeds ~seed:!seed ~first ~last:max_int ~jobs:!jobs ~deadline ~also:(also first)
+    in
     let results = List.map (fun wait -> wait ()) (List.init !jobs (fun i -> start (share i))) in
     let bugs = Hashtbl.create 16 in
     let add (kind, b) =
@@ -104,5 +120,8 @@ let () =
       (sum (fun r -> r.tried))
       (sum (fun r -> r.passed))
       (List.length bugs);
-    if bugs <> [] || died > 0 then exit 1
+    if bugs <> [] || died > 0 then begin
+      finally ();
+      exit 1
+    end
   end

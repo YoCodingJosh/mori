@@ -125,10 +125,8 @@ let change r ~other text (file : Ast.file) =
   else if roll < 96 then on p.stmts (fun s -> s ^ "\n" ^ another p.stmts ())
   else on p.stmts (fun s -> s ^ "\n" ^ other)
 
-(** Program number [n] of those that [seed] gives: one of [seeds] with one to three changes. The
-    same numbers give the same program. *)
-let program ~seeds ~seed n =
-  let r = Random.State.make [| seed; n |] in
+(* One of [seeds] with one to three changes. *)
+let changed r seeds =
   let rec go text left =
     if left = 0 then text
     else
@@ -136,3 +134,9 @@ let program ~seeds ~seed n =
       go (change r ~other:(pick r seeds) text file) (left - 1)
   in
   go (pick r seeds) (1 + Random.State.int r 3)
+
+(** Program number [n] of those that [seed] gives: by turns a changed one of [seeds] and one made
+    from the prelude's functions. The same numbers give the same program. *)
+let program ~(seeds : Seeds.t) ~seed n =
+  let r = Random.State.make [| seed; n |] in
+  if Random.State.bool r then changed r seeds.programs else Typed.program r seeds.fns
