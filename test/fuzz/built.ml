@@ -175,7 +175,8 @@ let compare t (checked : Pipeline.checked) (program : Mori_core.Ir.program) =
             match built t c with
             | Error message -> Some ("built: the C does not compile: " ^ complaint message)
             | Ok b when ran_out b -> None
-            | Ok { code = 137; _ } -> Some "built: took too long"
+            (* What `timeout` exits with differs, though it kills either way. *)
+            | Ok { code = 124 | 137; _ } -> Some "built: took too long"
             | Ok b when broken b ->
                 Some (Printf.sprintf "built: status %d: %s" b.code (telling b.err))
             | Ok _ when varies program c -> None

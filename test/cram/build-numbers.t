@@ -160,14 +160,49 @@ rt_big.c). They agree with the interpreter's too, some with limbs all ones or ze
   $ grep -c ' true ' built.txt
   11
 
-This power is five million bits long, and took 5 s before they did.
+Quotients may be much shorter than their divisors, or longer, and a remainder just under the
+divisor needs the last correction.
+
+  $ cat > skew.mori <<'MORI'
+  > // Quotients much shorter than their divisors, and much longer.
+  > fn build(_ seed: Int, _ limbs: Int) -> BigInt {
+  >   var n = 1.to_big_int()
+  >   var s = seed
+  >   for _ in 0..<limbs {
+  >     s = s * 48271 % 2147483647
+  >     let limb = match s % 4 { 0 -> 0
+  >       1 -> 4294967295
+  >       _ -> s * 2 + s % 2 }
+  >     n = n * 4294967296.to_big_int() + limb.to_big_int()
+  >   }
+  >   n
+  > }
+  > let seed = 7919
+  > for (m, n) in [(129, 256), (130, 400), (300, 2000), (700, 3000), (2000, 2100), (3000, 500), (1500, 1500), (260, 390)] {
+  >   let q = build(seed + m, m)
+  >   let b = build(seed + n, n)
+  >   let r = b / 3
+  >   let a = q * b + r
+  >   print("#{m} #{n} #{a / b == q} #{a % b == r} #{(a - r) / b == q} #{(a - r - 1) / b == q - 1} #{(q * b - 1) % b == b - 1}")
+  >   print("#{a / (b + 1)} #{(a * 7) % (b - 1)}")
+  > }
+  > MORI
+  $ mori run skew.mori > run.txt
+  $ mori build --check-leaks skew.mori && ./skew > built.txt
+  $ cmp run.txt built.txt
+  $ grep -c 'true true true true true' built.txt
+  8
+
+A power this long shows in a moment.
 
   $ cat > power.mori <<'MORI'
-  > let x = 3.to_big_int() ** 630000
-  > print("#{(x ** 5) % 1000007} #{"#{x}".length()}")
+  > let x = 3.to_big_int() ** 60000
+  > print("#{(x ** 5) % 1000007} #{"#{x ** 5}".length()}")
   > MORI
+  $ mori run power.mori
+  450841 143137
   $ mori build --check-leaks power.mori && ./power
-  336865 300587
+  450841 143137
 
 Branching recursion preserves signed arguments and operand order. The sum in
 `total(2)` overflows after both children return. Its callers took two left

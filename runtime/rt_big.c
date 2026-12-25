@@ -282,41 +282,53 @@ static void become(big *x, big y) {
   *x = y;
 }
 
-/* a / b and a % b, for [b] whose top bit is set, and a quotient of no more limbs than [b]. The
-   quotient's high half comes first, then its low half from what that leaves. Each is guessed by
-   dividing by [b] without its low [k] limbs. The guess is at most a little too large, so what is
-   left is then below zero, and adding [b] back once or twice corrects both. */
+static void divrem_halves(big a, big b, big *q, big *r);
+
+/* a / b and a % b, dividing by [b] without its low [k] limbs. That guesses a quotient at most a
+   little too large, since [b]'s top bit is set. What is left is then below zero, and adding [b]
+   back once or twice corrects both. */
+static void divrem_by_top(big a, big b, uint32_t k, big *q, big *r) {
+  big guess, rest;
+  divrem_halves(part(a, k, a.n), part(b, k, b.n), &guess, &rest);
+  big left = joined(rest, part(a, 0, k), k), over = big_mul(guess, part(b, 0, k));
+  become(&left, big_sub(left, over));
+  big_free(&rest);
+  big_free(&over);
+  if (left.neg) {
+    big one = big_of_i64(1);
+    while (left.neg) {
+      become(&guess, big_sub(guess, one));
+      become(&left, big_add(left, b));
+    }
+    big_free(&one);
+  }
+  *q = guess;
+  *r = left;
+}
+
+/* a / b and a % b, for [b] whose top bit is set, and a quotient of no more limbs than [b]. */
 static void divrem_halves(big a, big b, big *q, big *r) {
   if (a.n < b.n + HALVES_MIN) {
     big_divrem(a, b, q, r);
     return;
   }
-  uint32_t k = (a.n - b.n) / 2;
-  big low = part(b, 0, k), high = part(b, k, b.n), one = big_of_i64(1);
-  big left = big_copy(a), quotient = big_alloc(1);
-  for (int half = 1; half >= 0; half--) {
-    /* This half counts in units of 2^(32 at), below which it leaves [left] alone. */
-    uint32_t at = half ? k : 0;
-    big guess, rest;
-    divrem_halves(part(left, at + k, left.n), high, &guess, &rest);
-    big above = joined(rest, part(left, at, at + k), k), over = big_mul(guess, low);
-    become(&above, big_sub(above, over));
-    big_free(&rest);
-    big_free(&over);
-    while (above.neg) {
-      become(&guess, big_sub(guess, one));
-      become(&above, big_add(above, b));
-    }
-    become(&left, joined(above, part(left, 0, at), at));
-    big_free(&above);
-    big shifted = joined(guess, part(guess, 0, 0), at);
-    become(&quotient, big_add(quotient, shifted));
-    big_free(&shifted);
-    big_free(&guess);
+  uint32_t m = a.n - b.n, k = m / 2;
+  /* A quotient of [m] limbs needs little more than as many of [b]'s. Dividing by the rest at each
+     halving would take the product of their lengths. */
+  if (b.n >= m + HALVES_MIN) {
+    divrem_by_top(a, b, b.n - m, q, r);
+    return;
   }
-  big_free(&one);
-  *q = quotient;
-  *r = left;
+  /* The quotient's high half, then its low half from what that leaves. */
+  big high, low, left;
+  divrem_by_top(part(a, k, a.n), b, k, &high, &left);
+  become(&left, joined(left, part(a, 0, k), k));
+  divrem_by_top(left, b, k, &low, r);
+  big_free(&left);
+  /* The low half is below 2^(32 k), as what was left is below [b]. */
+  *q = joined(high, low, k);
+  big_free(&high);
+  big_free(&low);
 }
 
 /* |a| shifted left by [s] < 32 bits. */
