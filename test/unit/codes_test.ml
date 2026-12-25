@@ -36,6 +36,18 @@ let%expect_test "every code has a page and a cram test" =
   List.iter print_endline (List.concat_map (problems ~crams) Codes.all);
   [%expect {| |}]
 
+(* The other way round: a code declared but left out of [Codes.all] would have a page that `mori
+   explain` cannot find. *)
+let%expect_test "every page is of a listed code" =
+  let known = Codes.retired @ List.map (fun (c : Codes.t) -> c.id) Codes.all in
+  Sys.readdir "../../docs/errors" |> Array.to_list |> List.sort String.compare
+  |> List.filter (fun name -> Filename.check_suffix name ".md")
+  |> List.iter (fun name ->
+      let id = Filename.chop_suffix name ".md" in
+      if id <> "README" && not (List.mem id known) then
+        print_endline (id ^ " has a page and is not in Codes.all"));
+  [%expect {| |}]
+
 (* Error codes start with E, warnings with W and holes with H; each prefix is numbered from
    1, in the order the registry lists them. A retired code keeps its number and its page. *)
 let%expect_test "codes are unique and numbered in order" =

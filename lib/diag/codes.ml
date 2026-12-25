@@ -340,6 +340,7 @@ let all =
     missing_package;
     shadowed_package;
     undeclared_use;
+    opaque_decoder;
     plain_string_braces;
     unreachable_arm;
     catch_all;
