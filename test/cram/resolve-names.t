@@ -143,3 +143,77 @@ interpolates with `#{...}`. A warning alone does not fail the check.
     = note: a string interpolates with `#{...}`
     = help: interpolate `name`
   
+
+A type is not a value, with its arguments or without. Its functions are called on its name
+alone, and leaving out the arguments is a fix when that name has the function or is a
+constructor.
+
+  $ cat > applied.mori <<'MORI'
+  > type Box[T] = { v: T }
+  > type Pair[T] = | Pair(T, T)
+  > fn Box.make[T](_ v: T) -> Box[T] { Box { v: v } }
+  > let a = List[Int]
+  > let b = List[Int].foo(1)
+  > let c = [1] |> Map[String, Int].foo()
+  > let d = Box[Int].make(1)
+  > let e = Pair[Int](1, 2)
+  > fn f[T](x: T) -> T { T[Int].foo(x) }
+  > MORI
+  $ mori check applied.mori
+  error[E0041]: `List[Int]` is a type, not a value
+   --> applied.mori:4:9
+    |
+  4 | let a = List[Int]
+    |         ^^^^^^^^^
+    = note: a type's functions are called on its name alone, `List.name(...)`, and its arguments are inferred
+  
+  error[E0041]: `List[Int]` is a type, not a value
+   --> applied.mori:5:9
+    |
+  5 | let b = List[Int].foo(1)
+    |         ^^^^^^^^^
+    = note: a type's functions are called on its name alone, `List.name(...)`, and its arguments are inferred
+  
+  error[E0041]: `Map[String, Int]` is a type, not a value
+   --> applied.mori:6:16
+    |
+  6 | let c = [1] |> Map[String, Int].foo()
+    |                ^^^^^^^^^^^^^^^^
+    = note: a type's functions are called on its name alone, `Map.name(...)`, and its arguments are inferred
+  
+  error[E0041]: `Box[Int]` is a type, not a value
+   --> applied.mori:7:9
+    |
+  7 | let d = Box[Int].make(1)
+    |         ^^^^^^^^
+    = note: a type's functions are called on its name alone, `Box.name(...)`, and its arguments are inferred
+    = help: leave out the type arguments
+  
+  error[E0041]: `Pair[Int]` is a type, not a value
+   --> applied.mori:8:9
+    |
+  8 | let e = Pair[Int](1, 2)
+    |         ^^^^^^^^^
+    = note: a type's functions are called on its name alone, `Pair.name(...)`, and its arguments are inferred
+    = help: leave out the type arguments
+  
+  error[E0041]: `T[Int]` is a type parameter, not a value
+   --> applied.mori:9:22
+    |
+  9 | fn f[T](x: T) -> T { T[Int].foo(x) }
+    |                      ^^^^^^
+    = note: a type's functions are called on its name alone, `T.name(...)`, and its arguments are inferred
+  
+  [1]
+  $ mori run applied.mori 2>&1 | grep -c 'internal'
+  0
+  [1]
+
+A generic function still takes its type arguments, and a list its index.
+
+  $ cat > applies.mori <<'MORI'
+  > fn same[T](_ x: T) -> T { x }
+  > print("#{same[Int](1)} #{[2, 3][1]}")
+  > MORI
+  $ mori run applies.mori
+  1 3

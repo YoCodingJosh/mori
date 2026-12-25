@@ -140,6 +140,18 @@ let static (ctx : Ctx.t) (t : Def.t) (field : Ast.name) =
           []
       | _ :: _ -> visible)
 
+(** Whether [t]'s own namespace has a function or constant [field] that [ctx] may use. *)
+let has_static (ctx : Ctx.t) (t : Def.t) (field : Ast.name) =
+  List.exists
+    (fun (d : Def.t) -> d.pub || d.module_path = ctx.m.path)
+    (P.values_of (P.namespace ctx.prog t) field.text)
+
+(** Whether [t]'s name is also a constructor's, as a newtype's is. *)
+let has_constructor (ctx : Ctx.t) (t : Def.t) =
+  match Scope.find_value ctx.scope t.name with
+  | Some (_, { kind = Constructor _; _ } :: _) -> true
+  | Some _ | None -> false
+
 (** The definitions named [name] in [target], for [target.name] in an expression. *)
 let in_module (ctx : Ctx.t) (target : P.module_) (name : Ast.name) =
   List.filter (fun d -> not (is_type d)) (Imports.member ctx.prog ~from:ctx.m target name)

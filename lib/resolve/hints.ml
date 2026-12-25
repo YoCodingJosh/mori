@@ -124,6 +124,33 @@ let not_a_module (ctx : Ctx.t) (d : Def.t) (span : Span.t) =
        (Printf.sprintf "`%s` is a %s, not a module" d.name (Def.describe d))
        ~notes:[ "only an imported module's name comes before `.` and a capitalized name" ])
 
+(** A type with its arguments, [List[Int]], where a value goes. [name] is the type's name in
+    [whole]; [bare] says whether the name alone is right there, which makes the edit clear. *)
+let applied_type (ctx : Ctx.t) (d : Def.t) ~(name : Span.t) ~(whole : Span.t) ~bare =
+  let brackets = Span.make ~file:whole.file ~start:name.stop ~stop:whole.stop in
+  let fixes =
+    if bare then
+      [ Diagnostic.fix "leave out the type arguments" [ Diagnostic.replace brackets "" ] ]
+    else []
+  in
+  Ctx.report ctx
+    (Diagnostic.error Codes.unknown_name whole
+       (Printf.sprintf "`%s` is %s, not a value"
+          (String.sub ctx.m.src.text whole.start (whole.stop - whole.start))
+          (match d.kind with
+          | Actor _ -> "an " ^ Def.describe d
+          | Type _ | Protocol | Type_param | Module _ | Constructor _ | Fn _ | Const | Sigil
+          | Local _ | Field ->
+              "a " ^ Def.describe d))
+       ~notes:
+         [
+           Printf.sprintf
+             "a type's functions are called on its name alone, `%s.name(...)`, and its arguments \
+              are inferred"
+             d.name;
+         ]
+       ~fixes)
+
 (** A value used where a constructor goes, or a type used as a value. *)
 let unknown_constructor (ctx : Ctx.t) name (span : Span.t) =
   match Scope.find_type ctx.scope name with

@@ -146,6 +146,10 @@ and field_access (ctx : Ctx.t) (target : expr) (field : name) : callee =
       | None ->
           expr ctx target;
           Other)
+  | E_index { target = { expr = E_constructor q; _ }; args }
+    when Option.is_some (type_in_scope ctx q) ->
+      applied_type ctx target q args ~names:(fun t -> Names.has_static ctx t field);
+      Other
   | E_literal _ | E_string _ | E_name _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _
   | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
   | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
@@ -181,6 +185,14 @@ and static_owner (ctx : Ctx.t) (q : qualified) =
           | _ :: _ -> Names.type_name ctx q
           | [] -> None))
 
+(* [e], which is [q[args]] for a type [q], where a value goes. [names] says whether [q] alone would
+   name something there. *)
+and applied_type (ctx : Ctx.t) (e : expr) (q : qualified) (args : arg list) ~names =
+  Hashtbl.replace ctx.prog.type_apps (e.span.file, e.id) ();
+  let t = Names.type_name ctx q in
+  List.iter (fun (a : arg) -> Annot.of_expr ctx a.value) args;
+  Option.iter (fun t -> Hints.applied_type ctx t ~name:q.name.span ~whole:e.span ~bare:(names t)) t
+
 (* [target[args]] applies types when [target] is a type or a generic function, and indexes
    otherwise (D0005). *)
 and index (ctx : Ctx.t) (e : expr) (target : expr) (args : arg list) : callee =
@@ -190,8 +202,7 @@ and index (ctx : Ctx.t) (e : expr) (target : expr) (args : arg list) : callee =
   in
   match target.expr with
   | E_constructor q when Option.is_some (type_in_scope ctx q) ->
-      ignore (Names.type_name ctx q);
-      apply ();
+      applied_type ctx e q args ~names:(fun t -> Names.has_constructor ctx t);
       Other
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
