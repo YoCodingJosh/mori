@@ -57,7 +57,7 @@ let reads_fields ~type_param (e : expr) =
   | E_field _ | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit
   | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
-  | E_message _ | E_binary _ | E_error ->
+  | E_message _ | E_within _ | E_binary _ | E_error ->
       false
 
 (* The loop variable and body of `comptime for field in T.fields { ... }`. *)
@@ -80,7 +80,7 @@ let field_use ~var (e : expr) =
     | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _
     | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
     | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
-    | E_binary _ | E_error ->
+    | E_within _ | E_binary _ | E_error ->
         false
   in
   match e.expr with
@@ -98,7 +98,7 @@ let field_use ~var (e : expr) =
   | E_field _ | E_call _ | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo
   | E_unit | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _
   | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_try _ | E_unary _
-  | E_message _ | E_binary _ | E_error ->
+  | E_message _ | E_within _ | E_binary _ | E_error ->
       None
 
 (** {1 Copying} *)
@@ -122,7 +122,7 @@ let pin_owner (prog : P.t) ~type_param ~(target : Def.t) (m : Ast_map.t) (e : ex
   | E_field _ | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit
   | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
-  | E_message _ | E_binary _ | E_error ->
+  | E_message _ | E_within _ | E_binary _ | E_error ->
       ());
   e
 

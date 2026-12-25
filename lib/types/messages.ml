@@ -145,3 +145,67 @@ let not_a_message (ctx : Ctx.t) ~(op : Ast.message_op) ~(span : Span.t) ~(operan
              (Printf.sprintf "remove `%s`" (keyword op))
              [ Diagnostic.replace keyword_span "" ];
          ])
+
+(** {1 Limits (D0152)} *)
+
+(** Whether the checker found [call] to be a message to an actor. *)
+let is_sent (ctx : Ctx.t) (call : Ast.expr) =
+  match call.expr with
+  | E_call { callee = { expr = E_field { field; _ }; _ }; _ } ->
+      Hashtbl.mem ctx.env.sends (field.span.file, field.span.start)
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
+      false
+
+(* `within limit` after [call], and the fix that removes it. *)
+let misplaced_within (ctx : Ctx.t) ~(call : Ast.expr) ~(limit : Ast.expr) ~label ~notes message =
+  let written = Span.make ~file:call.span.file ~start:call.span.stop ~stop:limit.span.stop in
+  Ctx.report ctx
+    (Diagnostic.error Codes.misplaced_within
+       (Span.make ~file:call.span.file ~start:(call.span.stop + 1) ~stop:limit.span.stop)
+       message ~label ~notes
+       ~fixes:[ Diagnostic.fix "remove the limit" [ Diagnostic.replace written "" ] ])
+
+(* Whether [call] is [task.await()], whose message has its limit already. *)
+let awaits (ctx : Ctx.t) (call : Ast.expr) =
+  match call.expr with
+  | E_call { callee = { expr = E_field { target; field; _ }; _ }; _ } -> (
+      field.text = "await"
+      &&
+      match Hashtbl.find_opt ctx.env.nodes (target.span.file, target.id) with
+      | Some (_, t) -> (
+          match Ty.repr t with
+          | Con (d, _) -> Known.is d (Ctx.known ctx).task
+          | Tuple _ | Fn _ | Var _ | Param _ | Error -> false)
+      | None -> false)
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
+      false
+
+(** Reports a limit on a call that is no message to an actor. *)
+let not_limited (ctx : Ctx.t) ~call ~limit =
+  misplaced_within ctx ~call ~limit "`within` needs a message to an actor"
+    ~label:"this call is not a message"
+    ~notes:
+      [
+        (if awaits ctx call then
+           "a task keeps the limit its message was sent with, as `async store.save() within 500ms` \
+            (D0152)"
+         else
+           "`within` says how long to wait for an actor to handle a message, as `store.save() \
+            within 500ms`; a function always runs to its end (D0152)");
+      ]
+
+(** Reports a limit on a [send], which waits for nothing. *)
+let nothing_waits (ctx : Ctx.t) ~call ~limit =
+  misplaced_within ctx ~call ~limit "`send` does not wait, so it takes no `within`"
+    ~label:"nothing waits here"
+    ~notes:
+      [
+        "`send` goes on at once, and never learns whether the message was handled; without `send`, \
+         the call waits (D0148)";
+      ]

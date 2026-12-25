@@ -113,6 +113,7 @@ let rec expr m (e : expr) : expr =
     | E_try inner -> E_try (ex inner)
     | E_unary { op; operand } -> E_unary { op; operand = ex operand }
     | E_message { op; send } -> E_message { op; send = ex send }
+    | E_within { call; limit } -> E_within { call = ex call; limit = ex limit }
     | E_binary { op; op_span; left; right } ->
         E_binary { op; op_span = m.span op_span; left = ex left; right = ex right }
     | (E_literal _ | E_name _ | E_self | E_todo | E_unit | E_error) as k -> k

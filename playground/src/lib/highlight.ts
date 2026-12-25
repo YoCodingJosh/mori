@@ -21,6 +21,9 @@ const rules: [Kind | "word" | "space", RegExp][] = [
 // A `/` starts a regex where a value may start, and otherwise divides.
 const beforeValue = /(?:^|[=(\[{,:|&!?~<>+\-*%]|\b(?:match|in|return|assert|if))\s*$/;
 
+// `within` is a word like any other, but after a call.
+const afterCall = /[)}][ \t]+$/;
+
 /** The tokens of `text`: `[kind, text]` pairs that join up to it. */
 export function tokens(text: string) {
   const found: [Kind, string][] = [];
@@ -64,7 +67,8 @@ export function tokens(text: string) {
       const piece = text.slice(i, pattern.lastIndex);
       if (kind === "word") {
         const upper = /^\p{Lu}/u.test(piece);
-        add(keywords.has(piece) ? "keyword" : upper ? "type" : "", piece);
+        const keyword = keywords.has(piece) || (piece === "within" && afterCall.test(text.slice(0, i)));
+        add(keyword ? "keyword" : upper ? "type" : "", piece);
       } else add(kind === "space" ? "" : kind, piece);
       i += piece.length;
     }

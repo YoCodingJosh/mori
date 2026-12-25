@@ -930,6 +930,15 @@ let%expect_test "a rename keeps what a name written once stands for" =
   (* Both at once, in a function that calls itself. *)
   rename (one "fn f(_ a: Int, by^: Int) -> Int { if a > 9 { a } else { f(a + by, by) } }\n") "n";
   (* A label of the standard library's. *)
+  rename
+    (one
+       "actor A {\n\
+       \  on put(_ a: Int, by: Int) {}\n\
+        }\n\
+        let a = spawn A()\n\
+        let by^ = 1\n\
+        2 |> a.put(by) within 1s\n")
+    "n";
   rename (one "let to^ = 3\nprint((1..9).step(by: 2))\nprint(\"a\".pad_left(to))\n") "n";
   [%expect
     {|
@@ -953,6 +962,13 @@ let%expect_test "a rename keeps what a name written once stands for" =
     print(f(2, n: by))
     -- /p/main.mori
     fn f(_ a: Int, n: Int) -> Int { if a > 9 { a } else { f(a + n, n) } }
+    -- /p/main.mori
+    actor A {
+      on put(_ a: Int, by: Int) {}
+    }
+    let a = spawn A()
+    let n = 1
+    2 |> a.put(by: n) within 1s
     -- /p/main.mori
     let n = 3
     print((1..9).step(by: 2))

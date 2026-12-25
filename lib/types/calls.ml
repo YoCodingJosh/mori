@@ -42,7 +42,7 @@ let rec call (ctx : Ctx.t) ?expected ?whole ~piped callee (args : arg list) trai
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-  | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       let t = apply ctx ?expected ~callee (callee_type ctx ?whole callee) supplied in
       var_arguments ctx callee supplied;
       t
@@ -56,7 +56,7 @@ and var_arguments (ctx : Ctx.t) (callee : expr) supplied =
     | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
     | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
     | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
-    | E_message _ | E_binary _ | E_error ->
+    | E_message _ | E_within _ | E_binary _ | E_error ->
         callee.span
   in
   match Env.def_at ctx.env site with
@@ -113,7 +113,7 @@ and callee_type (ctx : Ctx.t) ?whole (callee : expr) =
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-  | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       Ctx.infer ctx callee
 
 (* [T.name(args)], for a protocol's function without [self] (D0153). *)
@@ -178,6 +178,33 @@ and message_call (ctx : Ctx.t) ?message ~op ~callee ~field referent supplied lab
 
 (** [send r.m(...)], [try r.m(...)] or [async r.m(...)], written at [span] (D0041). *)
 and message (ctx : Ctx.t) ~(op : message_op) ~(span : Span.t) (operand : expr) =
+  let call, limit = limited operand in
+  let t = sent ctx ~op ~span call in
+  Option.iter
+    (fun (limit : expr) ->
+      Option.iter
+        (fun (_, t) -> Env.record ctx.env operand.span operand.id t)
+        (Hashtbl.find_opt ctx.env.nodes (call.span.file, call.id));
+      match op with
+      | Send ->
+          Messages.nothing_waits ctx ~call ~limit;
+          check_limit ctx limit
+      | Try_call | Async -> check_limit ctx limit)
+    limit;
+  t
+
+(* [call within limit], where [t] is what [call] gives. Only a message to an actor can take too
+   long (D0152). *)
+and within (ctx : Ctx.t) (call : expr) (limit : expr) t =
+  if not (Messages.is_sent ctx call || Known.has_error (Ctx.known ctx) t) then
+    Messages.not_limited ctx ~call ~limit;
+  check_limit ctx limit;
+  t
+
+and check_limit (ctx : Ctx.t) (limit : expr) =
+  Ctx.check ctx limit (Known.con (Ctx.known ctx).duration)
+
+and sent (ctx : Ctx.t) ~op ~span (operand : expr) =
   match operand.expr with
   | E_call
       {
@@ -207,7 +234,7 @@ and message (ctx : Ctx.t) ~(op : message_op) ~(span : Span.t) (operand : expr) =
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-  | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       Messages.not_a_message ctx ~op ~span ~operand;
       ignore (Ctx.infer ctx operand);
       Ty.Error
@@ -289,8 +316,8 @@ and type_apply (ctx : Ctx.t) target args =
     | E_field { field; _ } -> Env.def_at ctx.env field.span
     | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _
     | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
-    | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _ | E_message _ | E_binary _
-    | E_error ->
+    | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _ | E_message _ | E_within _
+    | E_binary _ | E_error ->
         None
   in
   let scheme (d : Def.t) = Option.map (fun s -> (d, s)) (Hashtbl.find_opt ctx.env.values d.id) in
@@ -312,13 +339,19 @@ and type_apply (ctx : Ctx.t) target args =
 (** {1 Pipes} *)
 
 (* [x |> f] is [f(x)], and [x |> f(y)] is [f(x, y)] (D0025). *)
-and pipe (ctx : Ctx.t) left right =
-  let piped = Ctx.infer ctx left in
+and pipe (ctx : Ctx.t) left right = piped_into ctx (Ctx.infer ctx left) left right
+
+(* [left |> right], where [left] has the type [piped]. *)
+and piped_into (ctx : Ctx.t) piped (left : expr) (right : expr) =
   match right.expr with
   | E_call { callee; args; trailing } ->
       let t =
         call ctx ~piped:(Some (piped, left.span)) callee (Option.value args ~default:[]) trailing
       in
+      Env.record ctx.env right.span right.id t;
+      t
+  | E_within { call; limit } ->
+      let t = within ctx call limit (piped_into ctx piped left call) in
       Env.record ctx.env right.span right.id t;
       t
   | E_block _ ->

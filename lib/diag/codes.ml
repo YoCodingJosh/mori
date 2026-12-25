@@ -199,6 +199,10 @@ let undeclared_use =
 
 let opaque_decoder = { id = "E0127"; title = "derived decoder for an opaque type" }
 
+(* Limits on calls (D0152). *)
+
+let misplaced_within = { id = "E0128"; title = "`within` on something nothing waits for" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -341,6 +345,7 @@ let all =
     shadowed_package;
     undeclared_use;
     opaque_decoder;
+    misplaced_within;
     plain_string_braces;
     unreachable_arm;
     catch_all;

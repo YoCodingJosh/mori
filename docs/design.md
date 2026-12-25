@@ -327,12 +327,13 @@ A plain send waits until its message is handled, whatever the handler returns, s
 | --- | --- | --- |
 | `limiter.try_acquire()` | A call. The caller waits for the reply (default 5 s) and crashes if the call fails. A handler without a result replies `()`. | `gen_server:call` |
 | `try limiter.try_acquire()` | The same call, with failure as a value: `Result[Bool, CallError]`. | `catch gen_server:call(...)` |
+| `limiter.try_acquire() within 50ms` | The same call, waiting 50 ms at most. It goes with `try` and `async` too (D0152). | `gen_server:call(..., 50)` |
 | `async limiter.try_acquire()` | Returns a `Task[Bool]` to await later, for fanning out. | spawn, then receive |
 | `send limiter.reset()` | A cast. It returns at once, and nothing says whether the message was handled. Any reply is discarded. | `gen_server:cast` |
 
 Messages from one sender to one actor arrive in the order they were sent. Two actors that call each other at once each wait for the other until a call times out, so an actor that only tells another something uses `send`. So does one that must outlive a crash of the other, as a chat room must a listener's.
 
-The five seconds start when the call is sent. A task from `async` keeps that deadline. A reply or failure that arrives before the deadline counts even if the caller awaits it later. At or after the deadline the outcome is `Timeout` (D0087). A timeout means only that the caller stopped waiting. The handler may still finish, so retrying a call that writes can write twice.
+A call that says nothing waits five seconds, since two actors that wait for each other with no limit would hang without a word, and a crash says so when that limit passes. The time starts when the call is sent. A task from `async` keeps that deadline. A reply or failure that arrives before the deadline counts even if the caller awaits it later. At or after the deadline the outcome is `Timeout` (D0087). A timeout means only that the caller stopped waiting. The handler may still finish, so retrying a call that writes can write twice.
 
 ### Typed protocols
 

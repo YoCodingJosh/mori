@@ -311,6 +311,7 @@ From tightest to loosest:
 | Level | Operators | Associativity |
 | --- | --- | --- |
 | Postfix | call `f(...)`, index-or-apply `e[...]`, `.name`, `?.name`, `?`, trailing block | left |
+| Limit | `within` after a message | none |
 | Power | `**` | right |
 | Prefix | `-`, `!`, `send`, `try`, `async` | right |
 | Multiplicative | `*`, `/`, `%` | left |
@@ -344,7 +345,8 @@ range       = sum [ ( "..<" | "..=" ) sum ] ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "!" | "send" | "try" | "async" ) unary | power ;
-power       = postfix [ "**" unary ] ;
+power       = limited [ "**" unary ] ;
+limited     = postfix [ "within" product ] ;
 head_expr   = expr without a top-level trailing block or record literal (D0003) ;
 
 postfix     = primary { call_suffix | "[" args "]" | "." LOWER_IDENT | "?." LOWER_IDENT | "?" } ;
@@ -398,6 +400,11 @@ arm         = pattern "->" ( body | jump | expr ) ;
   operators do, so `(try store.get(key))?` propagates the `CallError` and
   `try store.get(key)?` is an error. In `spawn`, every parameter has a label.
   A pun can supply it (D0041, D0046).
+- `store.save() within 500ms` says how long a message may take, as a `Duration` (D0152). It
+  belongs to the send, so `try store.save() within 500ms` and `async store.save() within 500ms`
+  limit the call they wait for. The limit is a product: `store.count() within limit * 2 + 1` adds
+  1 to the count. `within` is not a keyword: it means this only after a call, on the line where
+  the call ends. After a call that is no message, or in a `send`, it is E0128.
 - `.name` followed by `(` or a trailing block is a method call; otherwise it reads a field.
 - A field pun such as `tokens` in `Parser { tokens, next: 0 }` means `tokens: tokens`.
   An argument that is a bare name matching its label may also omit the label, as in

@@ -72,7 +72,7 @@ and check_kind ctx (e : expr) expected =
       t
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_unit | E_map _
   | E_binary_literal _ | E_spawn _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
-  | E_binary _ | E_error ->
+  | E_within _ | E_binary _ | E_error ->
       against ctx e expected
 
 and infer_kind ctx (e : expr) : Ty.t =
@@ -160,6 +160,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       check ctx operand bool;
       bool
   | E_message { send; op } -> Calls.message ctx ~op ~span:e.span send
+  | E_within { call; limit } -> Calls.within ctx call limit (Ctx.infer ctx call)
   | E_binary { op; left; right; op_span } -> Ops.binary ctx ~span:op_span op left right
   | E_error -> Ty.Error
 

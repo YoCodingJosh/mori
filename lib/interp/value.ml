@@ -64,6 +64,8 @@ and monitor_ref = {
 
 and reply = {
   mutable answer : answer;
+  limit : int64;  (** how long the call may take, in nanoseconds *)
+  chosen : bool;  (** whether the program chose the limit, with [within] (D0152) *)
   deadline : int64;  (** when the call times out, in nanoseconds on its run's clock *)
   clock : unit -> int64;
       (** reads the clock of the run that sent the call. Whoever answers may be running in another
@@ -253,6 +255,23 @@ let call_error_value = function
 
 (** A [CallError] as the prelude's [Show] writes it. *)
 let call_error_text = function Timeout -> "timed out" | Ended reason -> exit_reason_text reason
+
+(** A duration in the largest unit that holds it exactly (D0042). *)
+let duration_text ns =
+  if ns = 0L then "0s"
+  else
+    let units =
+      [
+        (3_600_000_000_000L, "h");
+        (60_000_000_000L, "m");
+        (1_000_000_000L, "s");
+        (1_000_000L, "ms");
+        (1_000L, "us");
+      ]
+    in
+    match List.find_opt (fun (u, _) -> Int64.rem ns u = 0L) units with
+    | Some (u, name) -> Int64.to_string (Int64.div ns u) ^ name
+    | None -> Int64.to_string ns ^ "ns"
 
 (** A [Ref] as its [Show] writes it: the actor's name and its process's number. *)
 let ref_text (r : proc_ref) = Printf.sprintf "%s#%d" r.actor r.pid

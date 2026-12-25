@@ -31,9 +31,10 @@ mv mori_p_clock_sleep(mv clock, mv duration, const char *site);
    when there are none. */
 mv mori_p_spawn(mv behavior, mv header);
 mv mori_p_cast(mv target, mv message, mv args);
-mv mori_p_call(mv target, mv message, mv args, const char *site);
-mv mori_p_try_call(mv target, mv message, mv args);
-mv mori_p_async(mv target, mv message, mv args);
+/* `limit` is a Duration, or () for the usual one. */
+mv mori_p_call(mv target, mv message, mv args, mv limit, const char *site);
+mv mori_p_try_call(mv target, mv message, mv args, mv limit);
+mv mori_p_async(mv target, mv message, mv args, mv limit);
 mv mori_p_task_await(mv task, const char *site);
 mv mori_p_task_await_all(mv tasks, const char *site);
 mv mori_p_ref_show(mv r);

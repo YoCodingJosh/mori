@@ -322,6 +322,7 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
         Dicts.call ctx span k.negate (Dicts.at ctx span k.negate t) "negated" [ expr ctx operand ]
   | E_unary { op = Not; operand } -> L.prim span "not" [ expr ctx operand ]
   | E_message { op; send = operand } -> message ctx span op operand
+  | E_within { call; limit } -> within ctx span ~piped:None call limit
   | E_binary { op; op_span; left; right } -> binary ctx e op op_span left right
   | E_error -> Ice.fail "Lexpr.expr: a parse error reached lowering"
 
@@ -474,13 +475,13 @@ and call ctx (e : expr) ~piped callee args trailing =
         | E_name _ | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit
         | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
         | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
-        | E_message _ | E_binary _ | E_error ->
+        | E_message _ | E_within _ | E_binary _ | E_error ->
             def_of ctx target.span
       in
       named_call ctx span ~evidence:target.span callee d ~piped args trailing
   | E_literal _ | E_string _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _ | E_list _ | E_map _
   | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
-  | E_call _ | E_index _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_call _ | E_index _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       let fn = expr ctx callee in
       L.app span fn (supplied ctx ~piped args trailing)
 
@@ -583,11 +584,18 @@ and actor_fn_call ctx span (d : Def.t) args =
 
 (* A message to the [Ref] [target], by its handler's name and labels. [?.] sends only when
    there is a [Ref], as it calls a method. *)
-and send ctx span ~reply ~callee ~target ~optional ~piped args trailing (h : Proto.handler) =
+and send ctx span ~reply ~limit ~callee ~target ~optional ~piped args trailing (h : Proto.handler) =
   let message = Messages.signature h in
   let make receiver =
     mk span
-      (Ir.Send { target = receiver; message; args = supplied ctx ~piped args trailing; reply })
+      (Ir.Send
+         {
+           target = receiver;
+           message;
+           args = supplied ctx ~piped args trailing;
+           limit = Option.map (expr ctx) limit;
+           reply;
+         })
   in
   if optional then
     let t = L.expr_type ctx target in
@@ -600,7 +608,8 @@ and send ctx span ~reply ~callee ~target ~optional ~piped args trailing (h : Pro
 (* [send r.m()], [try r.m()] or [async r.m()] (D0041, D0068). *)
 and message ctx span (op : message_op) (operand : expr) =
   let reply : Ir.reply = match op with Send -> Cast | Try_call -> Try | Async -> Async in
-  match operand.expr with
+  let call, limit = limited operand in
+  match call.expr with
   | E_call
       {
         callee = { expr = E_field { target; field; optional = false }; _ } as callee;
@@ -609,24 +618,45 @@ and message ctx span (op : message_op) (operand : expr) =
       } -> (
       match Hashtbl.find_opt ctx.st.env.sends (field.span.file, field.span.start) with
       | Some h ->
-          send ctx span ~reply ~callee ~target ~optional:false ~piped:None
+          send ctx span ~reply ~limit ~callee ~target ~optional:false ~piped:None
             (Option.value args ~default:[]) trailing h
       | None -> Ice.fail "Lexpr.message: the checker chose no handler at %s" (Lbasic.span_text span)
       )
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-  | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       Ice.fail "Lexpr.message: the checker let `%s` take what is not a message at %s"
         (match op with Send -> "send" | Try_call -> "try" | Async -> "async")
         (Lbasic.span_text span)
+
+(* [r.m() within limit] and [r?.m() within limit], with [piped] first when a value is piped in
+   (D0152). *)
+and within ctx span ~piped (call : expr) limit =
+  let not_sent () =
+    Ice.fail "Lexpr.within: the checker let `within` follow what is not a message at %s"
+      (Lbasic.span_text span)
+  in
+  match call.expr with
+  | E_call { callee = { expr = E_field { target; field; optional }; _ } as callee; args; trailing }
+    -> (
+      match Hashtbl.find_opt ctx.st.env.sends (field.span.file, field.span.start) with
+      | Some h ->
+          send ctx span ~reply:Call ~limit:(Some limit) ~callee ~target ~optional ~piped
+            (Option.value args ~default:[]) trailing h
+      | None -> not_sent ())
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
+      not_sent ()
 
 (* [x.m(args)]: the method the checker chose, with [x] first. A [var self] method gives back
    the changed receiver, which goes back where [x] came from (D0029). A [Ref]'s [r.m(args)] is
    a message, which waits for its handler (D0148). *)
 and method_call ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =
   match Hashtbl.find_opt ctx.st.env.sends (field.span.file, field.span.start) with
-  | Some h -> send ctx span ~reply:Call ~callee ~target ~optional ~piped args trailing h
+  | Some h -> send ctx span ~reply:Call ~limit:None ~callee ~target ~optional ~piped args trailing h
   | None -> method_on ctx span ~piped ~callee ~target ~field ~optional args trailing
 
 and method_on ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =
@@ -700,7 +730,7 @@ and index ctx (e : expr) target args =
       | E_name _ | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
       | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
       | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
-      | E_message _ | E_binary _ | E_error ->
+      | E_message _ | E_within _ | E_binary _ | E_error ->
           def_of ctx target.span
     in
     reference ctx span ~evidence:target.span ~ty:(L.expr_type ctx e) d
@@ -800,6 +830,7 @@ and pipe ctx (e : expr) left right =
   | E_call { callee; args; trailing } ->
       call ctx { right with span = e.span } ~piped:(Some piped) callee
         (Option.value args ~default:[]) trailing
+  | E_within { call; limit } -> within ctx e.span ~piped:(Some piped) call limit
   | E_name _ when is_actor_fn ctx right.span ->
       (* [x |> f] calls an actor's private function, which is never a value (D0077). *)
       actor_fn_call ctx e.span (def_of ctx right.span) [ piped ]
@@ -1105,7 +1136,7 @@ and is_place (e : expr) =
   | E_paren inner -> is_place inner
   | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _ | E_map _
   | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
-  | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       false
 
 (* The place [p] with its indexes computed, in order, passed to [k]. Nothing is read from
@@ -1144,7 +1175,8 @@ and place ctx (p : expr) (k : path -> Ir.expr) : Ir.expr =
               k (deeper path { span; holder = t; part = At_key key })))
   | E_index _ | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _
   | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _
-  | E_unsafe _ | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unsafe _ | E_call _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _
+  | E_error ->
       Ice.fail "Lexpr.place: the checker let a non-place be assigned at %s" (Lbasic.span_text span)
 
 (* What [path] holds now and how to store a new value there, passed to [k]. A field or an

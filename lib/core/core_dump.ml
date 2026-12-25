@@ -80,8 +80,9 @@ let rec expr ~here (e : expr) =
   | Return e -> tagged "return" [ expr e ]
   | Panic e -> tagged "panic" [ expr e ]
   | Spawn { actor; args } -> tagged "spawn" (atom ("@" ^ actor.gname) :: List.map expr args)
-  | Send { target; message; args; reply } ->
-      tagged (reply_tag reply) (expr target :: atom message :: List.map expr args)
+  | Send { target; message; args; limit; reply } ->
+      let limit = Option.to_list (Option.map (fun l -> tagged "within" [ expr l ]) limit) in
+      tagged (reply_tag reply) ((expr target :: atom message :: List.map expr args) @ limit)
 
 and reply_tag = function Cast -> "cast" | Call -> "call" | Try -> "try" | Async -> "async"
 

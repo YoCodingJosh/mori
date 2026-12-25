@@ -120,6 +120,9 @@ and expr_kind =
   | E_try of expr  (** postfix [?] *)
   | E_unary of { op : unary_op; operand : expr }
   | E_message of { op : message_op; send : expr }
+  | E_within of { call : expr; limit : expr }
+      (** [r.m() within 500ms]: the longest a message may take to be handled (D0152). [call] is an
+          [E_call] *)
   | E_binary of { op : binary_op; op_span : Span.t; left : expr; right : expr }
   | E_error
 
@@ -304,3 +307,13 @@ type file = {
   span : Span.t;
   end_comments : Token.comment list;  (** comments after the last token *)
 }
+
+(** A call, and its limit when [e] is one with [within]; any other expression as it is. *)
+let limited (e : expr) =
+  match e.expr with
+  | E_within { call; limit } -> (call, Some limit)
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_unary _ | E_message _ | E_binary _ | E_error ->
+      (e, None)

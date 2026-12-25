@@ -39,7 +39,7 @@ let shape (e : expr) =
   | E_try inner -> Try inner
   | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_paren _ | E_tuple _ | E_list _
   | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _
-  | E_unsafe _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unsafe _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       Other
 
 (* A place: a name or `self`, then any `[...]` and `.field` (grammar §5). *)
@@ -49,8 +49,9 @@ let rec is_place e =
   | Index target | Field { target; optional = false } -> is_place target
   | Field { optional = true; _ } | Call _ | Try _ | Other -> false
 
-(* A message send: `ref.name(args)` (D0041). *)
-let is_send e =
+(* A message send: `ref.name(args)` (D0041), and maybe how long it may take (D0152). *)
+let is_send (e : expr) =
+  let e, _ = limited e in
   match shape e with
   | Call { callee; has_args = true; _ } -> (
       match shape callee with
@@ -66,6 +67,15 @@ let takes_trailing e =
   | Name _ | Index _ | Field _ -> true
   | Call { has_trailing; _ } -> not has_trailing
   | Self_ref | Try _ | Other -> false
+
+let is_call e =
+  match shape e with
+  | Call _ -> true
+  | Name _ | Self_ref | Index _ | Field _ | Try _ | Other -> false
+
+(* At a `within` that says how long the call [e] may take (D0152). It is no keyword: nothing but an
+   operator or the end of the statement can follow a call on its line, so a name there is one. *)
+let at_within p e = match P.kind p with Lower "within" -> P.continues p && is_call e | _ -> false
 
 (** {1 Operators} *)
 
@@ -163,7 +173,7 @@ let bits_notes = function
    was itself a mistake is an [E_error] here. *)
 let binds_loosely (e : expr) =
   match e.expr with
-  | E_unary _ | E_message _ | E_binary _ | E_error -> true
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error -> true
   | E_literal _ | E_string _ | E_name _ | E_self | E_constructor _ | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_call _ | E_try _ ->
@@ -245,6 +255,12 @@ let statement_end_error p ~(first : Token.t) =
   let notes =
     match (first.kind, Option.map (fun (t : Token.t) -> t.kind) (P.previous p)) with
     | Lower "while", _ -> [ "Mori has no `while`; `for` is the only loop (D0020)" ]
+    | _ when P.kind p = Lower "within" ->
+        [
+          "`within` comes right after a message to an actor, before any `?`, as `(try \
+           store.get(key) within 1s)?` (D0152)";
+        ]
+    | Lower "within", _ -> [ "`within` goes on the line where its call ends (D0152)" ]
     | _, Some (Punct Question) ->
         [ "`?` passes an error up; a conditional is written `if c { a } else { b }`" ]
     | _ -> [ "a newline ends a statement; there are no `;` separators" ]
@@ -323,7 +339,7 @@ and message p start op =
    side may itself be negated: `2 ** -1`. *)
 and power p =
   let start = P.start_of p in
-  let base = postfix p in
+  let base = within p start (postfix p) in
   P.operator_position p;
   if P.at p Power && P.continues p then begin
     let op_token = P.advance p in
@@ -331,6 +347,15 @@ and power p =
     make p (E_binary { op = Pow; op_span = op_token.span; left = base; right = exponent }) start
   end
   else base
+
+(* `r.m() within limit * 2`: the limit is a product, so `r.count() within 1s + 2` adds to the count. *)
+and within p start e =
+  if at_within p e then begin
+    ignore (P.advance p);
+    let limit = binary p product_level in
+    make p (E_within { call = e; limit }) start
+  end
+  else e
 
 and postfix p =
   let start = P.start_of p in

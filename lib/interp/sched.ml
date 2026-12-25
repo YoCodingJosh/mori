@@ -355,15 +355,22 @@ let cast (rt : Rt.t) ~at ref_ message args =
   | _, Some ({ life = Alive; _ } as p) -> deliver p { message; args; reply = None }
   | _, (Some { life = Ended _; _ } | None) -> ()
 
-(** Sends a call, whose reply [await] waits for, until its deadline. One to an actor that has ended
-    fails at once with [Ended(Stopped)] (D0041). *)
-let call (rt : Rt.t) ~at ref_ message args : V.reply =
+(* [ns] nanoseconds after [now], or the last moment there is. *)
+let after now ns =
+  if Int64.compare ns (Int64.sub Int64.max_int now) > 0 then Int64.max_int else Int64.add now ns
+
+(** Sends a call, whose reply [await] waits for, until its deadline, [limit] from now. One to an
+    actor that has ended fails at once with [Ended(Stopped)] (D0041). *)
+let call (rt : Rt.t) ~at ?limit ref_ message args : V.reply =
   let s = rt.st.sched in
+  let wait = Option.value limit ~default:(Int64.of_float (rt.st.call_timeout *. 1e9)) in
   let r, p = target s ~at ref_ in
   let reply : V.reply =
     {
       answer = Pending [];
-      deadline = Int64.add (now s) (Int64.of_float (rt.st.call_timeout *. 1e9));
+      limit = wait;
+      chosen = Option.is_some limit;
+      deadline = after (now s) wait;
       clock = (fun () -> now s);
       callee = r;
       message;
@@ -407,10 +414,15 @@ let await (rt : Rt.t) ~at (reply : V.reply) =
   | Failed e -> Error e
   | Pending _ -> Ice.fail "Sched.await: woken before the reply"
 
-(** What a crash says when a call it waited for failed: the actor, the message and why. *)
-let failure (reply : V.reply) e =
-  Printf.sprintf "the call to %s's %s failed: %s" (V.ref_text reply.callee) reply.message
-    (V.call_error_text e)
+(** What a crash says when a call it waited for failed: the actor, the message and why. A limit the
+    program did not choose is explained, since nothing in the program shows it (D0152). *)
+let failure (reply : V.reply) (e : V.call_error) =
+  let call = Printf.sprintf "the call to %s's %s" (V.ref_text reply.callee) reply.message in
+  match e with
+  | Timeout ->
+      Printf.sprintf "%s timed out after %s%s" call (V.duration_text reply.limit)
+        (if reply.chosen then "" else "; `within` after a call sets another limit")
+  | Ended _ -> Printf.sprintf "%s failed: %s" call (V.call_error_text e)
 
 (** {1 Sleeping} *)
 

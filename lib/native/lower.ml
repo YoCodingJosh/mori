@@ -430,7 +430,7 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
                      let_ ctx env "spawned"
                        (Prim { prim = Prim_table.spawn; args = [ b; header ]; site = None })
                        k))))
-  | Send { target; message; args; reply } ->
+  | Send { target; message; args; limit; reply } ->
       let prim, at =
         match reply with
         | Cast -> (Prim_table.cast, None)
@@ -438,16 +438,26 @@ let rec conv ctx env (e : Ir.expr) k : Nir.body =
         | Try -> (Prim_table.try_call, None)
         | Async -> (Prim_table.async, None)
       in
-      (* The target, then the arguments, as the interpreter computes them. *)
+      (* A call takes its limit, or `()` for the usual one. *)
+      let limits =
+        match (reply, limit) with
+        | Cast, _ -> []
+        | (Call | Try | Async), Some limit -> [ limit ]
+        | (Call | Try | Async), None -> [ { e with e = Lit Unit } ]
+      in
+      (* The target, then the arguments, then the limit, as the interpreter computes them. *)
       conv ctx env target
         (K
            (fun env t ->
              conv_list ctx env args (fun env vs ->
-                 let_ ctx env "message" (Lit (String message))
-                   (K
-                      (fun env m ->
-                        packed ctx env vs (fun env a ->
-                            let_ ctx env "sent" (Prim { prim; args = [ t; m; a ]; site = at }) k))))))
+                 conv_list ctx env limits (fun env limits ->
+                     let_ ctx env "message" (Lit (String message))
+                       (K
+                          (fun env m ->
+                            packed ctx env vs (fun env a ->
+                                let_ ctx env "sent"
+                                  (Prim { prim; args = [ t; m; a ] @ limits; site = at })
+                                  k)))))))
 
 and conv_list ctx env es f =
   match es with
@@ -880,7 +890,7 @@ let rec globals_in acc (e : Ir.expr) =
       all (globals_in acc scrutinee) (List.map snd cases @ Option.to_list default)
   | Join { handler; body; _ } -> all acc [ handler; body ]
   | For { collection; body; _ } -> all acc [ collection; body ]
-  | Send { target; args; _ } -> all acc (target :: args)
+  | Send { target; args; limit; _ } -> all acc ((target :: args) @ Option.to_list limit)
 
 (* An actor's code: its initializer, then its handlers. *)
 let actor_code (a : Ir.actor) = a.init :: List.map (fun (h : Ir.handler) -> h.code) a.handlers

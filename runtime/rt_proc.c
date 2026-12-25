@@ -44,6 +44,8 @@ typedef struct {
   mori_proc *caller;  /* and its process */
   mv value;           /* the result, or the CallError, once answered */
   int64_t deadline;
+  int64_t limit;      /* how long it may take, in nanoseconds */
+  bool chosen;        /* whether the program chose the limit, with `within` (D0152) */
   mori_proc *callee;
   const char *message;
   waiter *waiters;
@@ -61,7 +63,7 @@ typedef struct sleeper {
   uint32_t gen;
 } sleeper;
 
-/* How long a call waits for its reply (D0087). */
+/* How long a call waits for its reply (D0087), unless it says. */
 #define CALL_TIMEOUT INT64_C(5000000000)
 
 /* The run's processes, and what ties them. */
@@ -189,7 +191,13 @@ uint32_t mori_ref_number(mv r) { return PROC(r)->pid; }
 
 /* {1 Replies} */
 
-static mv new_task(mori_proc *callee, const char *message) {
+/* `ns` nanoseconds from now on the run's clock, or the last moment there is. */
+static int64_t from_now(int64_t ns) {
+  int64_t at;
+  return __builtin_add_overflow(mori_run_clock(), ns, &at) ? INT64_MAX : at;
+}
+
+static mv new_task(mori_proc *callee, const char *message, mv limit) {
   mori_proc *me = running();
   mori_task *t = mori_alloc(sizeof *t);
   t->h = (mori_block){-1, MK_TASK, 0, 0, 0, 0};
@@ -197,7 +205,9 @@ static mv new_task(mori_proc *callee, const char *message) {
   t->owner = me->pid;
   t->caller = me;
   t->value = 0;
-  t->deadline = mori_run_clock() + CALL_TIMEOUT;
+  t->chosen = limit != MORI_UNIT;
+  t->limit = t->chosen ? mori_nanoseconds(limit) : CALL_TIMEOUT;
+  t->deadline = from_now(t->limit);
   t->callee = callee;
   t->message = message;
   t->waiters = NULL;
@@ -296,6 +306,30 @@ static mv answer_of(mori_task *t) {
   return t->owner == me ? mori_shared(t->value) : mori_copy(t->value, me);
 }
 
+static void add(mori_buffer *b, const char *text) { mori_buffer_add(b, text, strlen(text)); }
+
+/* What a crash says when the call `t` failed (Sched.failure). A limit the program did not choose is
+   explained, since nothing in the program shows it. */
+static void failure_text(mori_buffer *b, mori_task *t) {
+  char number[16];
+  add(b, "the call to ");
+  add(b, t->callee->name);
+  snprintf(number, sizeof number, "#%u", t->callee->pid);
+  add(b, number);
+  add(b, "'s ");
+  add(b, t->message);
+  if (MORI_BLOCK(t->value)->tag == 0) {
+    add(b, " timed out after ");
+    mv limit = mori_duration_show(t->limit);
+    mori_buffer_text(b, limit);
+    mori_drop(limit);
+    if (!t->chosen) add(b, "; `within` after a call sets another limit");
+  } else {
+    add(b, " failed: ");
+    call_error_text(b, t->value);
+  }
+}
+
 /* The call's result, or a crash at `site` saying which call failed and why. Consumes the task. */
 static mv result_of(mv task, const char *site) {
   mori_task *t = TASK(task);
@@ -305,11 +339,7 @@ static mv result_of(mv task, const char *site) {
     return v;
   }
   mori_buffer b = {0};
-  char head[160];
-  int len = snprintf(head, sizeof head, "the call to %s#%u's %s failed: ", t->callee->name,
-                     t->callee->pid, t->message);
-  mori_buffer_add(&b, head, (size_t)len);
-  call_error_text(&b, t->value);
+  failure_text(&b, t);
   mori_drop(task);
   mori_crash_owned(site, b.data, b.len);
 }
@@ -1048,9 +1078,9 @@ mv mori_p_cast(mv target, mv message, mv args) {
 }
 
 /* A call's task. One to an actor that has ended fails at once with Ended(Stopped). */
-static mv send_call(mv target, mv message, mv args) {
+static mv send_call(mv target, mv message, mv args, mv limit) {
   mori_proc *p = PROC(target);
-  mv task = new_task(p, mori_text(message));
+  mv task = new_task(p, mori_text(message), limit);
   if (p->alive) deliver(p, envelope_of(p, message, args, mori_shared(task)));
   else {
     mori_drop(args);
@@ -1060,19 +1090,19 @@ static mv send_call(mv target, mv message, mv args) {
   return task;
 }
 
-mv mori_p_call(mv target, mv message, mv args, const char *site) {
+mv mori_p_call(mv target, mv message, mv args, mv limit, const char *site) {
   mori_c_no_wait(site);
   mori_lock();
-  mv task = send_call(target, message, args);
+  mv task = send_call(target, message, args, limit);
   await_task(task);
   mv v = result_of(task, site);
   mori_unlock();
   return v;
 }
 
-mv mori_p_try_call(mv target, mv message, mv args) {
+mv mori_p_try_call(mv target, mv message, mv args, mv limit) {
   mori_lock();
-  mv task = send_call(target, message, args);
+  mv task = send_call(target, message, args, limit);
   await_task(task);
   mori_task *t = TASK(task);
   mv v = t->answer == REPLIED ? mori_ok(answer_of(t)) : mori_err(answer_of(t));
@@ -1081,9 +1111,9 @@ mv mori_p_try_call(mv target, mv message, mv args) {
   return v;
 }
 
-mv mori_p_async(mv target, mv message, mv args) {
+mv mori_p_async(mv target, mv message, mv args, mv limit) {
   mori_lock();
-  mv task = send_call(target, message, args);
+  mv task = send_call(target, message, args, limit);
   mori_unlock();
   return task;
 }

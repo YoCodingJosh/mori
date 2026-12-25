@@ -14,7 +14,7 @@ let rec root (e : expr) =
   | E_index { target; _ } | E_field { target; _ } | E_paren target -> root target
   | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _ | E_map _
   | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
-  | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_call _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       None
 
 let is_ident c = Chars.is_ident_char c
@@ -116,7 +116,8 @@ let rec after_optional (e : expr) =
       after_optional target
   | E_name _ | E_self | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _
   | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
-  | E_spawn _ | E_unsafe _ | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_spawn _ | E_unsafe _ | E_call _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _
+  | E_error ->
       None
 
 (* `?.` gives what it calls a copy of the value inside the option, which is stored nowhere,
@@ -202,7 +203,7 @@ let rec path (ctx : Ctx.t) (e : expr) =
       Option.map (fun (d, steps) -> (d, steps @ [ Index_step ])) (path ctx target)
   | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_list _ | E_map _
   | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
-  | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_call _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       None
 
 (* Whether one of two paths from one binding leads into the other. Two indexes may be the same

@@ -52,8 +52,8 @@ let rec constant (ctx : Ctx.t) (e : expr) =
   | E_field { field; optional = false; _ } -> is_const ctx field.span
   | E_record { base = Some _; _ }
   | E_call _ | E_unary _ | E_field _ | E_string _ | E_self | E_todo | E_block _ | E_if _ | E_match _
-  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_try _ | E_message _ | E_binary _
-  | E_error ->
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_try _ | E_message _ | E_within _
+  | E_binary _ | E_error ->
       false
 
 let record (ctx : Ctx.t) kind site =
@@ -68,7 +68,7 @@ let rec callee_def (ctx : Ctx.t) (callee : expr) =
   | E_paren inner -> callee_def ctx inner
   | E_literal _ | E_string _ | E_constructor _ | E_self | E_todo | E_unit | E_tuple _ | E_list _
   | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _
-  | E_unsafe _ | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unsafe _ | E_call _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       None
 
 (** A call [e]: when it calls a `comptime fn` from ordinary code, its arguments must be constants,
@@ -112,5 +112,5 @@ let const (ctx : Ctx.t) (d : Def.t) (value : expr) =
   | E_unit | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_field _ | E_index _ | E_try _
-  | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       record ctx (Comptime_const d) value

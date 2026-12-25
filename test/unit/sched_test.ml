@@ -50,7 +50,8 @@ let%expect_test "a plain call that times out crashes the caller" =
   run ~timeout:0.25 (slow ^ {|
 print("#{slow.answer(after: 500ms)}")
 |});
-  [%expect {| crash: the call to Slow#1's answer(after:) failed: timed out |}]
+  [%expect
+    {| crash: the call to Slow#1's answer(after:) timed out after 250ms; `within` after a call sets another limit |}]
 
 let%expect_test "two actors waiting on each other time out rather than hang" =
   run ~timeout:0.25

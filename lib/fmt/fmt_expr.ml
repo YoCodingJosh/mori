@@ -82,7 +82,7 @@ let binary_parts (e : expr) =
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-  | E_unary _ | E_message _ | E_error ->
+  | E_unary _ | E_message _ | E_within _ | E_error ->
       None
 
 (* An expression that can open on the end of a line and close on a line of its own,
@@ -94,7 +94,7 @@ let huggable (e : expr) =
   | E_list [] | E_map [] | E_block { body = []; _ } -> false
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _
-  | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_field _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       false
 
 (** {1 Postfix chains} *)
@@ -116,7 +116,8 @@ let rec unchain (e : expr) links =
   | E_try inner -> unchain inner (Try :: links)
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
-  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_unary _ | E_message _ | E_within _ | E_binary _
+  | E_error ->
       (e, links)
 
 let is_field = function Field _ -> true | Call _ | Index _ | Try -> false
@@ -199,6 +200,9 @@ and expr_kind ~force ctx (e : expr) =
   | E_message { op; send } ->
       text (match op with Send -> "send " | Try_call -> "try " | Async -> "async ")
       ^^ expr ctx send
+  | E_within { call; limit } ->
+      let call = expr ctx call in
+      call ^^ text " within " ^^ expr ctx limit
   | E_binary _ -> binary ctx e
   | E_error -> Leaf.ice "Fmt_expr.expr: an expression with a syntax error"
 
@@ -470,7 +474,7 @@ and if_expr ctx (i : if_expr) =
           | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit
           | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_match _
           | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-          | E_unary _ | E_message _ | E_binary _ | E_error ->
+          | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
               Leaf.ice "Fmt_expr.if_expr: an `else if` that is not an `if`")
     in
     text "if " ^^ condition ^^ text " " ^^ then_ ^^ else_

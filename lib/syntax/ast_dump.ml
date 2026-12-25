@@ -130,6 +130,7 @@ let rec expr (e : expr) =
   | E_try inner -> tagged "?" [ expr inner ]
   | E_unary { op; operand } -> tagged (match op with Neg -> "neg" | Not -> "!") [ expr operand ]
   | E_message { op; send } -> tagged (message_op op) [ expr send ]
+  | E_within { call; limit } -> tagged "within" [ expr call; expr limit ]
   | E_binary { op; left; right; _ } -> tagged (binary_op op) [ expr left; expr right ]
   | E_error -> error
 

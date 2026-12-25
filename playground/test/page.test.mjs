@@ -470,4 +470,9 @@ test("coloring loses nothing of any program", () => {
     highlight('let a = "x#{b}" // c'),
     '<span class="t-keyword">let</span> a = <span class="t-string">"x</span>#{b<span class="t-string">}"</span> <span class="t-comment">// c</span>',
   );
+  // `within` is a keyword only after a call.
+  assert.equal(
+    highlight("f(within) within 1s"),
+    'f(within) <span class="t-keyword">within</span> <span class="t-number">1s</span>',
+  );
 });

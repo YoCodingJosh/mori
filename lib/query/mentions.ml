@@ -303,7 +303,7 @@ let rec callee_name (e : expr) =
   | E_index { target; _ } | E_paren target -> callee_name target
   | E_literal _ | E_string _ | E_self | E_todo | E_unit | E_tuple _ | E_list _ | E_map _
   | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
-  | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+  | E_call _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       None
 
 (* Calls [f] with each call in [file]: the name of what it calls, and what it gives. *)
@@ -315,7 +315,7 @@ let iter_calls f (file : file) =
   Surround.iter_exprs
     (fun e ->
       match e.expr with
-      | E_binary { op = Pipe; right; _ } -> Hashtbl.replace piped right.id ()
+      | E_binary { op = Pipe; right; _ } -> Hashtbl.replace piped (fst (limited right)).id ()
       | E_call { callee; args; trailing } ->
           call e (callee_name callee) (Option.value args ~default:[])
             ~trailing:(Option.is_some trailing)
@@ -323,7 +323,7 @@ let iter_calls f (file : file) =
       | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
       | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
       | E_binary_literal _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
-      | E_binary _ | E_error ->
+      | E_within _ | E_binary _ | E_error ->
           ())
     file
 
@@ -338,7 +338,7 @@ let find_puns t (file : file) =
       | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
       | E_tuple _ | E_list _ | E_map _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
       | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _
-      | E_message _ | E_binary _ | E_error ->
+      | E_message _ | E_within _ | E_binary _ | E_error ->
           ())
     file
 

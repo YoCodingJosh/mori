@@ -110,6 +110,10 @@ and named (ctx : Ctx.t) (e : expr) : callee =
   | E_spawn { actor; args } ->
       spawn ctx actor args;
       Other
+  | E_within { call; limit } ->
+      expr ctx call;
+      expr ctx limit;
+      Other
   | E_unsafe b ->
       body ctx b;
       Other
@@ -145,7 +149,7 @@ and field_access (ctx : Ctx.t) (target : expr) (field : name) : callee =
   | E_literal _ | E_string _ | E_name _ | E_self | E_todo | E_unit | E_paren _ | E_tuple _
   | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
   | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _
-  | E_binary _ | E_error ->
+  | E_within _ | E_binary _ | E_error ->
       expr ctx target;
       Other
 
@@ -192,7 +196,7 @@ and index (ctx : Ctx.t) (e : expr) (target : expr) (args : arg list) : callee =
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
-  | E_unary _ | E_message _ | E_binary _ | E_error -> (
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error -> (
       match named ctx target with
       | Fns { defs; _ } as c when List.exists Def.generic defs ->
           apply ();
@@ -215,6 +219,9 @@ and call ctx ~piped callee args trailing =
 and pipe ctx (right : expr) =
   match right.expr with
   | E_call { callee; args; trailing } -> call ctx ~piped:true callee args trailing
+  | E_within { call; limit } ->
+      pipe ctx call;
+      expr ctx limit
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _

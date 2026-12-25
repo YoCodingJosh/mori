@@ -152,23 +152,6 @@ let parse_float s =
 
 (** {1 Showing} *)
 
-(* A duration in the largest unit that holds it exactly (D0042). *)
-let duration_text ns =
-  if ns = 0L then "0s"
-  else
-    let units =
-      [
-        (3_600_000_000_000L, "h");
-        (60_000_000_000L, "m");
-        (1_000_000_000L, "s");
-        (1_000_000L, "ms");
-        (1_000L, "us");
-      ]
-    in
-    match List.find_opt (fun (u, _) -> Int64.rem ns u = 0L) units with
-    | Some (u, name) -> Int64.to_string (Int64.div ns u) ^ name
-    | None -> Int64.to_string ns ^ "ns"
-
 let show (v : V.t) =
   match v with
   | Unit -> "()"
@@ -180,7 +163,7 @@ let show (v : V.t) =
   | Decimal d -> Decimal.to_string d
   | Big n -> Z.to_string n
   | Str s -> s
-  | Duration ns -> duration_text ns
+  | Duration ns -> V.duration_text ns
   | Range { start; stop; inclusive } ->
       Printf.sprintf "%Ld%s%Ld" start (if inclusive then "..=" else "..<") stop
   | v -> V.wrong "a value with a built-in Show" v

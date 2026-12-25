@@ -50,6 +50,13 @@ test("every keyword of the lexer has a keyword's color", async () => {
   assert.equal(scopeOf("fnord", "fnord"), "variable.other");
 });
 
+test("`within` is a keyword only after a call", () => {
+  assert.equal(scopeOf("store.save() within 1s", "within"), "keyword.control");
+  assert.equal(scopeOf("store.each { it } within 1s", "within"), "keyword.control");
+  assert.equal(scopeOf("let within = 1s", "within"), "variable.other");
+  assert.equal(scopeOf("f(within)", "within"), "variable.other");
+});
+
 test("names, numbers and strings", () => {
   const line = 'pub fn Point.scale(self, by k: Float) -> Point { k * 2.5 }';
   assert.equal(scopeOf(line, "pub"), "storage.modifier");

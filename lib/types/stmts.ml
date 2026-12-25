@@ -58,8 +58,8 @@ and discard ?(statement = false) ctx (e : expr) =
       Env.record ctx.env e.span e.id (match_ ctx scrutinee arms Discard)
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_binary_literal _ | E_spawn _
-  | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _
-  | E_error ->
+  | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_within _
+  | E_binary _ | E_error ->
       let t = Ctx.infer ctx e in
       let result = ctx.result in
       Env.later ctx.env (fun () -> unused_result ctx e t ~result ~statement)
@@ -83,7 +83,13 @@ and unused_result ctx (e : expr) t ~result ~statement =
         | Some outer when Solve.compatible outer error ->
             [
               Diagnostic.fix "propagate the error with `?`"
-                [ Diagnostic.replace (at e.span.stop) "?" ];
+                (* `?` binds tighter than `try` and `within`, so those need parentheses. *)
+                (if Mori_syntax.Parse_expr.binds_loosely e then
+                   [
+                     Diagnostic.replace (at e.span.start) "(";
+                     Diagnostic.replace (at e.span.stop) ")?";
+                   ]
+                 else [ Diagnostic.replace (at e.span.stop) "?" ]);
             ]
         | Some _ | None -> []
       in

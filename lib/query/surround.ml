@@ -90,7 +90,7 @@ let call_at (src : Source.t) file ~offset =
       | E_block _ | E_if _ | E_match _ | E_unsafe _ -> braces e.span
       | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
       | E_tuple _ | E_list _ | E_map _ | E_record _ | E_binary_literal _ | E_index _ | E_field _
-      | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+      | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
           ())
     file;
   match !best with Some (_, In_call c) -> Some c | Some (_, In_braces) | None -> None
@@ -113,7 +113,7 @@ let record_at file ~start =
       | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
       | E_tuple _ | E_list _ | E_map _ | E_block _ | E_if _ | E_match _ | E_binary_literal _
       | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _ | E_unary _
-      | E_message _ | E_binary _ | E_error ->
+      | E_message _ | E_within _ | E_binary _ | E_error ->
           ())
     file;
   !found

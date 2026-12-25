@@ -93,8 +93,15 @@ and expr_kind =
   | Panic of expr  (** crashes with the message, a [String] *)
   | Spawn of { actor : global; args : expr list }
       (** starts the actor with its header's values, in order, and gives its [Ref] *)
-  | Send of { target : expr; message : string; args : expr list; reply : reply }
-      (** a message to the [Ref] [target], by its handler's name and labels: [get(_:)] *)
+  | Send of {
+      target : expr;
+      message : string;
+      args : expr list;
+      limit : expr option;
+      reply : reply;
+    }
+      (** a message to the [Ref] [target], by its handler's name and labels: [get(_:)]. [limit] is
+          the [Duration] a call waits at most, if it says (D0152) *)
 
 (** What a send waits for (D0041, D0148). *)
 and reply =
@@ -253,9 +260,10 @@ let free_vars (e : expr) =
         go bound collection;
         go (Ids.add var.id bound) body
     | Spawn { args; actor = _ } -> List.iter (go bound) args
-    | Send { target; args; message = _; reply = _ } ->
+    | Send { target; args; limit; message = _; reply = _ } ->
         go bound target;
-        List.iter (go bound) args
+        List.iter (go bound) args;
+        Option.iter (go bound) limit
   in
   go Ids.empty e;
   List.rev !found

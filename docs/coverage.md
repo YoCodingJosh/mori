@@ -156,6 +156,7 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `send` (D0010) | rate-limiter, chat-room |
 | `try` returning `Result[T, CallError]` | kv-store |
 | `async` and `Task.await_all` | job-queue |
+| `within`, a call's limit (D0152) | job-queue |
 | Message protocols, `Ref[Protocol]` | rate-limiter, chat-room |
 | A panic crashes only its actor | kv-store, chat-room |
 | Supervisors, links and monitors (D0047) | chat-room |

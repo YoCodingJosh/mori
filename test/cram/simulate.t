@@ -252,7 +252,7 @@ at 7 s, and one at 6 s does not, though it too came before the await.
   > MORI
   $ mori run late.mori
   answered at 4 s, awaited at 7 s: 42
-  crash: the call to Worker#2's answer(after:) failed: timed out
+  crash: the call to Worker#2's answer(after:) timed out after 5s; `within` after a call sets another limit
     in run 1 of 1 (seed c3817c016ba4ff30); `mori run --seed c3817c016ba4ff30 late.mori` replays it
     at late.mori:12:3 in read(_:reply_after:await_after:)
     at late.mori:16:45 in a block
@@ -280,7 +280,7 @@ second was sent at 0 s, so its answer, also at 6 s, comes a second too late.
   > }
   > MORI
   $ mori run batch.mori
-  crash: the call to Worker#1's answer(after:) failed: timed out
+  crash: the call to Worker#1's answer(after:) timed out after 5s; `within` after a call sets another limit
     in run 1 of 1 (seed c3817c016ba4ff30); `mori run --seed c3817c016ba4ff30 batch.mori` replays it
     at batch.mori:13:12 in a block
     at batch.mori:7:1

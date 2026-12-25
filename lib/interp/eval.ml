@@ -264,17 +264,29 @@ let rec compile (ev : t) (sc : scope) (e : Ir.expr) : V.frame -> V.t =
       match Hashtbl.find_opt ev.behaviors actor.gid with
       | Some b -> fun f -> Life.spawn ev.rt b (Array.map (fun a -> a f) args)
       | None -> Mori_diag.Ice.fail "Eval.compile: actor `%s` was never defined" actor.gname)
-  | Send { target; message; args; reply } -> send ev sc e.span ~target ~message ~args reply
+  | Send { target; message; args; limit; reply } ->
+      send ev sc e.span ~target ~message ~args ~limit reply
 
 (* A message to an actor: the target, then the arguments, are computed first. A call waits for
    its reply, and a failed one crashes the sender with the actor, message and reason. *)
-and send ev sc at ~target ~message ~args reply =
+and send ev sc at ~target ~message ~args ~limit reply =
   let target = compile ev sc target in
   let args = Array.of_list (List.map (compile ev sc) args) in
+  let limit = Option.map (compile ev sc) limit in
   let rt = ev.rt in
   let values f =
     let t = target f in
     (t, Array.map (fun a -> a f) args)
+  in
+  let call f =
+    let t, args = values f in
+    let limit =
+      Option.map
+        (fun limit -> match limit f with V.Duration ns -> ns | v -> V.wrong "a Duration" v)
+        limit
+    in
+    (match reply with Call | Try -> Sched.no_wait rt ~at | Cast | Async -> ());
+    Sched.call rt ~at ?limit t message args
   in
   match reply with
   | Cast ->
@@ -284,23 +296,16 @@ and send ev sc at ~target ~message ~args reply =
         V.Unit
   | Call -> (
       fun f ->
-        let t, args = values f in
-        Sched.no_wait rt ~at;
-        let reply = Sched.call rt ~at t message args in
+        let reply = call f in
         match Sched.await rt ~at reply with
         | Ok v -> v
         | Error e -> V.crash at "%s" (Sched.failure reply e))
   | Try -> (
       fun f ->
-        let t, args = values f in
-        Sched.no_wait rt ~at;
-        match Sched.await rt ~at (Sched.call rt ~at t message args) with
+        match Sched.await rt ~at (call f) with
         | Ok v -> V.ok v
         | Error e -> V.err (V.call_error_value e))
-  | Async ->
-      fun f ->
-        let t, args = values f in
-        V.Task (Sched.call rt ~at t message args)
+  | Async -> fun f -> V.Task (call f)
 
 (* [return value] where it is not the body's last step. A value computed in steps returns
    from each place it finishes, so one that finishes with a call to the function itself

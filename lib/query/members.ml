@@ -179,5 +179,5 @@ let rec callable c : Surround.callee -> member list = function
               |> List.filter (fun m -> Option.is_none m.field_type && name m = field.text))
       | E_literal _ | E_string _ | E_self | E_todo | E_unit | E_tuple _ | E_list _ | E_map _
       | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
-      | E_call _ | E_try _ | E_unary _ | E_message _ | E_binary _ | E_error ->
+      | E_call _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
           [])

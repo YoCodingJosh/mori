@@ -642,7 +642,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0041 · Actors
 
 - **Status:** accepted; D0058 changes `CallError` to `Timeout | Ended(ExitReason)`, and D0148
-  makes every plain send a call
+  makes every plain send a call. D0152 lets a call set its limit
 - **Context:** rate-limiter, kv-store and job-queue are the first actor programs. The design
   shows an actor, the five ways to send to one, and a message protocol, and leaves the
   details open.
@@ -3831,7 +3831,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0152 · A call can say how long it waits: `within`
 
-- **Status:** accepted; not built yet
+- **Status:** accepted; changes the crash text of a call that times out (D0041)
 - **Context:** A call waits up to 5 s (D0041), and since D0148 every plain send is a call. So
   `store.save()` can crash its caller after five seconds, and nothing in the program says so. No
   program can choose another limit either: a cache that should answer in 50 ms and a report that
@@ -3858,8 +3858,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     clock, so `simulate` replays it. A limit of zero or less times out at once, with the message
     sent all the same.
   - A crash says how long the call waited, `the call to Store#1's save() timed out after 5s`, and
-    a call without `within` adds that `within` changes it. `Timeout` keeps no field, so a `match`
-    on a `CallError` stays as it is.
+    a call without `within` adds that `within` after a call sets another limit. `Timeout` keeps
+    no field, so a `match` on a `CallError` stays as it is.
 - **Consequences:**
   - A deadline stops the waiting and nothing else. The handler may still finish, and the calls it
     makes have limits of their own. So "timed out" never means "not saved".
