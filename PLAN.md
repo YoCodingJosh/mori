@@ -701,7 +701,7 @@ In CI, a new project adds one git package and one local one, then checks, runs, 
 **Step 2 done 2026-12-24** (D0149). [packages.t](test/cram/packages.t) is the gate: it deletes the repository before it checks, runs, tests and builds, and then changes the installed files. Notes:
 - `mori add` without a package installs what the project lists, which the plan did not name. A clone needs it, since checking never downloads.
 - A repository needs version tags, such as `v1.2.0`.
-- Not tested: getting a package over https or ssh. CI uses `file://` addresses.
+- The first package is [inflect](https://github.com/YoCodingJosh/inflect), from string-ext's module. Adding it over https and ssh was tried by hand; CI uses `file://` addresses.
 
 ## Testing strategy
 
