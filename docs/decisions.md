@@ -3804,3 +3804,26 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - The extension also starts when a folder has a `mori.toml`, in it or one level down.
   - What needs more than the file is reported elsewhere: a package that is not installed is an
     error at its imports, and a folder that is not there is one from `mori add`.
+
+## D0151 · The playground's editor completes and explains
+
+- **Status:** accepted
+- **Context:** `lib/query` answers an editor's questions, and was kept apart from the language server
+  so that the playground could use it too (D0144). A visitor who does not know Mori needs that
+  help most.
+- **Decision:**
+  - The playground's requests gain `complete` and `hover`, which give what the language server
+    does. They run no code.
+  - The editor stays a textarea with a colored copy behind it. The copy says where the text is on
+    the screen, so the lists need no editor library.
+  - A worker answers one request at a time, and a new one ends the last. So questions and checks
+    wait for each other, a question that a newer one replaced is dropped, and none is asked while
+    a program runs.
+  - Names complete as they are typed. Enter ends the line when the name is already whole, and
+    Escape closes the list for that name.
+- **Consequences:**
+  - The compiler's download grows by 2%, to 757 kB with gzip. An answer on the longest examples
+    takes about 10 ms.
+  - Showing a call's parameters, finding references and renaming are left to `mori lsp`.
+  - On-screen keyboards that compose words do not open the list, and touch has no way to ask for
+    an explanation.

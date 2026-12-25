@@ -4,6 +4,7 @@
 
 open Mori_diag
 open Mori_driver
+open Mori_query
 module Pipeline = Mori_interp.Pipeline
 
 type request = {
@@ -14,6 +15,7 @@ type request = {
   input : string;
   seed : int64 option;
   modules : (string * string) list;  (** the files an `import` can read, by path *)
+  offset : int;  (** where in [source] a question is about, in bytes *)
 }
 
 exception Bad_request of string
@@ -46,14 +48,22 @@ let request_of_json json =
     | text -> (
         match Running.seed_of_string text with Some seed -> Some seed | None -> bad "seed")
   in
+  let source = string ~default:"" "source" in
+  let offset =
+    match List.assoc_opt "offset" fields with
+    | None | Some `Null -> 0
+    | Some (`Int n) when n >= 0 && n <= String.length source -> n
+    | Some _ -> bad "offset"
+  in
   {
     op = string "op";
     file = Filename.basename (string ~default:"main.mori" "file");
-    source = string ~default:"" "source";
+    source;
     args;
     input = string ~default:"" "input";
     seed;
     modules;
+    offset;
   }
 
 (** {1 Answers} *)
@@ -82,7 +92,7 @@ let format r =
   | Ok formatted -> with_diagnostics ~sources:[ src ] [] (text formatted)
   | Error diagnostics -> with_diagnostics ~sources:[ src ] diagnostics []
 
-let checked ?(tests = false) r =
+let checked ?(tests = false) ?comptime ?partial r =
   let read path =
     let path =
       if String.starts_with ~prefix:"./" path then String.sub path 2 (String.length path - 2)
@@ -90,8 +100,8 @@ let checked ?(tests = false) r =
     in
     List.assoc_opt path r.modules
   in
-  Pipeline.check ~prelude:Checked_prelude.fresh ~load:Mori_interp.Eval.load ~examples:tests ~read
-    ~root:"." ~first_file:0 ~path:r.file r.source
+  Pipeline.check ~prelude:Checked_prelude.fresh ~load:Mori_interp.Eval.load ?comptime ?partial
+    ~examples:tests ~read ~root:"." ~first_file:0 ~path:r.file r.source
 
 let check r =
   let c = checked r in
@@ -140,12 +150,57 @@ let test r =
       then 0
       else 1)
 
+(** {1 Questions about the text}
+
+    An editor asks these while a program is being written, as it asks the language server (D0151).
+    So the text may have errors, no code runs, and a bug that only half-typed code meets costs an
+    answer, not the page. *)
+
+let asked r source = checked ~comptime:false ~partial:ignore { r with source }
+
+(* What a directory of the request's modules holds, but for the program itself. *)
+let entries r dir =
+  let inside = if dir = "" then "" else dir ^ "/" in
+  let n = String.length inside in
+  List.filter_map
+    (fun (path, _) ->
+      if path = r.file || not (String.starts_with ~prefix:inside path) then None
+      else
+        let rest = String.sub path n (String.length path - n) in
+        match String.index_opt rest '/' with
+        | Some i -> Some (String.sub rest 0 i, true)
+        | None -> Some (rest, false))
+    r.modules
+  |> List.sort_uniq compare
+
+let complete r : Yojson.Safe.t =
+  let src = Source.make ~id:0 ~path:r.file r.source in
+  let found = Complete.at ~check:(asked r) ~entries:(entries r) src ~offset:r.offset in
+  let item (i : Complete.item) =
+    `Assoc [ ("text", `String i.text); ("detail", `String i.detail); ("docs", `String i.docs) ]
+  in
+  `Assoc [ ("start", `Int found.replace.start); ("items", `List (List.map item found.items)) ]
+
+let hover r : Yojson.Safe.t =
+  match Query.summary_at (asked r r.source) ~offset:r.offset with
+  | None -> `Assoc []
+  | Some { span; code; docs } ->
+      `Assoc
+        [
+          ("start", `Int span.start);
+          ("end", `Int span.stop);
+          ("code", `String code);
+          ("docs", `String docs);
+        ]
+
 let answer r =
   let path = r.file in
   match r.op with
   | "version" -> `Assoc [ ("version", `String Build_info.version) ]
   | "format" -> format r
   | "check" -> check r
+  | "complete" -> complete r
+  | "hover" -> hover r
   | "run" -> run r
   | "test" -> test r
   | "core" -> lowered r (fun program found -> Ok (text (Views.core program found)))

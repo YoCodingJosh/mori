@@ -230,6 +230,183 @@ test("stopping an endless loop leaves the editor usable", async () => {
   assert.equal(after, "still here\n");
 });
 
+/** Opens a program in the editor, with `type` and `press`, which act as the keyboard does. */
+async function writing(source, viewport) {
+  const page = await visit("/play" + (await encode({ version: "0.1.0-dev", source, mode: "run" })), viewport);
+  await page(`
+    globalThis.area = document.querySelector("#editor textarea");
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+    globalThis.type = (text) => { for (const c of text) document.execCommand("insertText", false, c); };
+    globalThis.press = (key, more) =>
+      area.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
+    globalThis.offered = () => [...document.querySelectorAll("#completions li")].map((li) => li.textContent.trim());
+    // The page draws just after a key, and an old list may still be there.
+    globalThis.drawn = () => new Promise((resolve) => setTimeout(resolve));
+    globalThis.listed = async () => { await drawn(); await until(() => $("completions")); };
+    undefined`);
+  return page;
+}
+
+test("a name is completed as it is typed, by the keyboard or a click", async () => {
+  const page = await writing("// 森\ntype Leaf = { width: Int, height: Int }\nlet leaf = Leaf { width: 1, height: 2 }\n");
+  const seen = await page(`(async () => {
+    const seen = {};
+    type("print(leaf.");
+    await listed();
+    seen.fields = offered().slice(0, 2);
+    type("w");
+    await until(() => offered().length === 1);
+    seen.says = document.querySelector("#completions + div").textContent.trim();
+    seen.active = document.getElementById(area.getAttribute("aria-activedescendant")).textContent.trim();
+    press("Tab");
+    seen.tab = area.value.split("\\n").at(-1);
+    type(")\\nle");
+    await listed();
+    seen.names = offered();
+    press("ArrowDown");
+    press("ArrowUp");
+    press("Enter");
+    seen.enter = area.value.split("\\n").at(-1);
+    await drawn();
+    seen.closed = $("completions") === null;
+    type(".");
+    await listed();
+    document.querySelectorAll("#completions li")[1].click();
+    seen.click = area.value.split("\\n").at(-1);
+    return seen;
+  })()`);
+  assert.deepEqual(seen.fields, ["height", "width"]);
+  assert.equal(seen.says, "Int");
+  assert.equal(seen.active, "width");
+  assert.equal(seen.tab, "print(leaf.width");
+  assert.deepEqual(seen.names, ["leaf", "Leaf", "let"]);
+  assert.equal(seen.enter, "leaf");
+  assert.ok(seen.closed);
+  assert.equal(seen.click, "leaf.width");
+});
+
+test("an import is completed a directory at a time", async () => {
+  const page = await writing("");
+  const seen = await page(`(async () => {
+    type("import l");
+    await listed();
+    press("Enter");
+    await until(() => offered().includes("inflect"));
+    press("Tab");
+    return area.value;
+  })()`);
+  assert.equal(seen, "import lib/inflect");
+});
+
+test("completion keeps out of the way", async () => {
+  const page = await writing("let count = 1\nlet counter = 2\n");
+  const seen = await page(`(async () => {
+    const seen = {};
+    const settled = () => new Promise((r) => setTimeout(r, 400));
+    // A new name, a comment, a string, a number and a range have nothing to complete.
+    for (const text of ["let ne", "// co", '"co', "12", "1.", "0..", "a / "]) {
+      type(text);
+      await settled();
+      if ($("completions")) (seen.unwanted ??= []).push([text, offered().length]);
+      press("Escape");
+      area.select();
+      document.execCommand("insertText", false, "let count = 1\\nlet counter = 2\\n");
+    }
+    // Escape closes the list for that name, and Tab then indents rather than completes.
+    type("cou");
+    await listed();
+    press("Escape");
+    type("n");
+    await settled();
+    seen.dismissed = $("completions") === null;
+    // It can be asked for again.
+    press(" ", { code: "Space", ctrlKey: true });
+    await listed();
+    seen.again = offered();
+    // A whole name is no reason for Enter to do anything but end the line.
+    type("t");
+    await until(() => offered()[0] === "count");
+    press("Enter");
+    seen.enter = area.value.endsWith("\\ncount\\n");
+    // Undo takes back a completion.
+    type("coun");
+    await listed();
+    press("ArrowDown");
+    press("Tab");
+    const completed = area.value;
+    document.execCommand("undo");
+    seen.undone = [completed, area.value].map((text) => text.split("\\n").at(-1));
+    return seen;
+  })()`);
+  assert.deepEqual(seen, { dismissed: true, again: ["count", "counter"], enter: true, undone: ["counter", "coun"] });
+});
+
+test("the pointer explains the code it rests on, and Ctrl+I the code at the cursor", async () => {
+  const source = '/// Adds `n` to 森.\nfn bump(_ n: Int) -> Int { n + 1 }\n\nlet two = bump(1)\n';
+  const page = await writing(source);
+  const seen = await page(`(async () => {
+    const seen = {};
+    const copy = document.querySelector("#editor .color");
+    const at = area.value.lastIndexOf("bump") + 2;
+    // Where the page drew that letter.
+    const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+    let before = 0, node;
+    while ((node = walker.nextNode()) && before + node.length <= at) before += node.length;
+    const range = document.createRange();
+    range.setStart(node, at - before);
+    range.setEnd(node, at - before + 1);
+    const box = range.getBoundingClientRect();
+    const move = (x, y) => area.dispatchEvent(new PointerEvent("pointermove",
+      { pointerType: "mouse", clientX: x, clientY: y, bubbles: true }));
+    move(box.x + box.width / 2, box.y + box.height / 2);
+    await until(() => $("explanation"));
+    seen.bump = [...$("explanation").children].map((p) => p.textContent.trim());
+    const shown = $("explanation").getBoundingClientRect();
+    seen.above = shown.bottom <= box.top;
+    move(box.x + 400, box.y);
+    await until(() => !$("explanation"));
+    area.setSelectionRange(at - 6, at - 6);
+    press("i", { ctrlKey: true });
+    await until(() => $("explanation"));
+    press("Escape");
+    await until(() => !$("explanation"));
+    area.setSelectionRange(area.value.indexOf("two"), area.value.indexOf("two"));
+    press("i", { ctrlKey: true });
+    await until(() => $("explanation"));
+    seen.two = $("explanation").textContent.trim();
+    return seen;
+  })()`);
+  assert.deepEqual(seen, {
+    bump: ["fn bump(_ n: Int) -> Int", "Adds n to 森."], above: true, two: "two: Int",
+  });
+});
+
+test("questions neither stop a run nor lose a check", async () => {
+  const page = await writing('print("before")\nfor _ in 0..<9000000000 {\n}\n');
+  const seen = await page(`(async () => {
+    const seen = {};
+    $("run").click();
+    await until(() => $("pane").textContent === "before\\n");
+    type("pri");
+    press("i", { ctrlKey: true });
+    await new Promise((r) => setTimeout(r, 600));
+    seen.running = $("status").textContent;
+    seen.quiet = $("completions") === null;
+    $("stop").click();
+    await until(() => $("status").textContent === "Stopped");
+    area.select();
+    type('let n: Int = "a"');
+    for (let i = 0; i < 40; i++) {
+      press("i", { ctrlKey: true });
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await until(() => $("problems").children.length === 1);
+    return seen;
+  })()`);
+  assert.deepEqual(seen, { running: "Running", quiet: true });
+});
+
 test("a damaged link opens an example", async () => {
   const page = await visit("/play#p=notalink");
   assert.equal(await page(`$("file").value`), "counter.mori");

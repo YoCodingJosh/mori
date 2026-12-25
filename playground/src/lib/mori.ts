@@ -6,13 +6,23 @@ export type Mode = "run" | "test";
 export type CompilerView = "core" | "nir" | "c";
 
 export interface Request {
-  op: Mode | CompilerView | "check" | "format" | "version";
+  op: Mode | CompilerView | "check" | "format" | "version" | "complete" | "hover";
   file?: string;
   source?: string;
   args?: string[];
   input?: string;
   seed?: string;
   modules?: Record<string, string>;
+  /** Where in `source` a question is about, in bytes. */
+  offset?: number;
+}
+
+/** Something that could be written where the cursor is. */
+export interface Completion {
+  text: string;
+  /** Its type or declaration. */
+  detail: string;
+  docs: string;
 }
 
 interface Position {
@@ -51,6 +61,13 @@ export interface Answer {
   /** Number of tests when Run found neither statements nor a main function. */
   idleTests?: number;
   version?: string;
+  /** What `complete` found, to replace the text from `start` to the cursor. */
+  items?: Completion[];
+  /** What `hover` found: `code` and its `docs`, about the text from `start` to `end`. */
+  code?: string;
+  docs?: string;
+  start?: number;
+  end?: number;
   stopped?: "user" | "timeout" | "limit";
   error?: string;
   failed?: string;

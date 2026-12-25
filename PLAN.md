@@ -659,7 +659,7 @@ With its supplied input, [job-queue](examples/job-queue.mori) matches its `.out`
 
 ### Language server
 
-`mori lsp` lets an editor show what the compiler knows while a program is being written. It is a command of the same binary, so it always agrees with `mori check`. The queries behind it live in `lib/query`, which `mori query` shares and the playground's editor will use later (D0144).
+`mori lsp` lets an editor show what the compiler knows while a program is being written. It is a command of the same binary, so it always agrees with `mori check`. The queries behind it live in `lib/query`, which `mori query` shares and the playground's editor uses for completion and hover (D0144, D0151).
 
 1. **Answers about a whole program.** Diagnostics as the reader types, their fixes, formatting, go to definition, hover with types and docs, and a file outline. `editors/vscode` is a small extension with the syntax colors, and its README has a Neovim setup.
 2. **Help with a half-typed one.** A mode of the checker that gives types to what it can and hides the errors that follow from another; `mori check` prints exactly what it does now. Then completion and argument hints.

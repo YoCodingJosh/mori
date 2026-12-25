@@ -10,5 +10,9 @@ export function positions(text: string) {
   return (offset: number) => decoder.decode(bytes.subarray(0, offset)).length;
 }
 
+/** The byte offset in `text` of the string position `at`. */
+export const offsetOf = (text: string, at: number) =>
+  new TextEncoder().encode(text.slice(0, at)).length;
+
 /** The lines of `text`, where a last line may end or not. */
 export const lines = (text: string) => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));

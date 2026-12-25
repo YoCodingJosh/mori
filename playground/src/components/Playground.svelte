@@ -113,6 +113,8 @@
       marks={session.marks}
       label="Program"
       onedit={() => session.edited()}
+      complete={(text, at) => session.complete(text, at)}
+      explain={(text, at) => session.explain(text, at)}
     />
     <Problems
       diagnostics={session.diagnostics}

@@ -8,6 +8,9 @@ Switching examples keeps drafts in the current tab until you reset them or reloa
 **Copy link** shares the current editor contents. **Copy link to this run** shares the code,
 inputs and seed that produced the failure, even after you edit the program.
 
+The editor completes names as you type (**Ctrl+Space** asks for them), and explains the code
+under the pointer, or at the cursor with **Ctrl+I**.
+
 ## Building and testing
 
 The site is [Astro](https://astro.build), in TypeScript, with [Svelte](https://svelte.dev) for
@@ -50,6 +53,7 @@ npm run build && npm test && npm run deploy
   programs.
 - `src/lib/session.svelte.ts` is what the playground holds and does, and `src/components/` shows
   it. `src/pages/` has the pages.
+- `src/lib/place.ts` finds where the editor's text is on the screen, for what it shows beside it.
 - `src/samples/` is the front page's programs. Their colors and errors are made when the site is
   built, the errors by the compiler, so what the page shows is what Mori does.
 - `src/styles/site.css` names the site's colors, type and spaces for Tailwind.
@@ -63,12 +67,13 @@ npm run build && npm test && npm run deploy
 
 | Field | Meaning |
 | --- | --- |
-| `op` | `format`, `check`, `run`, `test`, or a view of the compiler: `core`, `nir` or `c` |
+| `op` | `format`, `check`, `run`, `test`, `complete`, `hover`, or a view of the compiler: `core`, `nir` or `c` |
 | `source` | the program |
 | `file` | its name, `main.mori` by default, which a `module` header must match |
 | `args`, `input` | its arguments, a list, and its standard input |
 | `seed` | for `run` and `test`, makes each `simulate` run once, with this seed (D0083) |
 | `modules` | the files an `import` can read, as an object from path to text |
+| `offset` | for `complete` and `hover`, the place in `source` that they are about, in bytes |
 
 and gives an object with some of these:
 
@@ -79,6 +84,8 @@ and gives an object with some of these:
 | `text` | what `format` or a view made, absent when there were errors |
 | `exit` | the program's exit code, absent when it did not run |
 | `idleTests` | the number of tests when `run` finds neither statements nor a `main` function |
+| `items` | for `complete`, what could be written from `start` to `offset`: each has a `text`, a `detail` and `docs` |
+| `code`, `docs` | for `hover`, what to show about the text from `start` to `end`, absent when there is nothing |
 | `stopped` | `user`, `timeout` or `limit` (1 MB of output), when it was stopped |
 | `error`, `failed` | what went wrong when Mori itself did |
 

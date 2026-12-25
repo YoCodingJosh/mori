@@ -13,7 +13,7 @@ import {
 } from "./mori.ts";
 import type { Example, Examples, Program } from "./programs.ts";
 import { decode, encode, type Shared } from "./share.ts";
-import { lines, positions } from "./text.ts";
+import { lines, offsetOf, positions } from "./text.ts";
 
 export type View = "output" | CompilerView;
 
@@ -101,8 +101,9 @@ export class Session {
   mori!: Mori;
   #modules: Record<string, string> = {};
   #version = "";
-  /** The check under way, which a run waits for, since asking for one stops the other. */
-  #checking: Promise<void> = Promise.resolve();
+  /** The last short request, which others wait for, since asking for one stops the other. */
+  #brief: Promise<unknown> = Promise.resolve();
+  #questions = { complete: 0, hover: 0 };
   #checkSoon: ReturnType<typeof setTimeout> | undefined;
   /** Counts runs, so that one that was replaced says nothing more. */
   #turn = 0;
@@ -220,15 +221,47 @@ export class Session {
     }, 350);
   }
 
-  check() {
+  async check() {
     clearTimeout(this.#checkSoon);
-    // A running program is not worth stopping for this. Its answer has what a check gives.
-    if (this.mori.busy) return this.#checking;
     const request = this.#request("check");
-    this.#checking = this.mori
-      .ask(request, { timeout: 3000 })
-      .then((answer) => this.#found(request, answer));
-    return this.#checking;
+    // A running program's answer has what a check gives.
+    const answer = await this.#briefly(request);
+    if (answer) this.#found(request, answer);
+  }
+
+  /**
+   * Asks for something short once the last such answer is in, if it is still `wanted` then. A
+   * running program is not worth stopping for one, so meanwhile the answer is `null`.
+   */
+  #briefly(request: Request, wanted = () => true) {
+    const answer = this.#brief.then(() =>
+      this.running || this.mori.busy || !wanted() ? null : this.mori.ask(request, { timeout: 3000 }),
+    );
+    this.#brief = answer;
+    return answer;
+  }
+
+  /** Asks about the place `at` in `source`. A newer question of its kind replaces one that waits. */
+  #question(op: "complete" | "hover", source: string, at: number) {
+    const mine = ++this.#questions[op];
+    const request = { ...this.#request(op), source, offset: offsetOf(source, at) };
+    return this.#briefly(request, () => mine === this.#questions[op]);
+  }
+
+  /** What could be written at `at` in `source`, and where the name it completes starts. */
+  async complete(source: string, at: number) {
+    const answer = await this.#question("complete", source, at);
+    if (!answer?.items || answer.start === undefined) return null;
+    return { start: positions(source)(answer.start), items: answer.items };
+  }
+
+  /** The declaration and docs of the name at `at` in `source`, or the type of the code there. */
+  async explain(source: string, at: number) {
+    const answer = await this.#question("hover", source, at);
+    if (answer?.code === undefined) return null;
+    const { code, docs = "", start = 0, end = 0 } = answer;
+    const position = positions(source);
+    return { code, docs, start: position(start), end: position(end) };
   }
 
   #found({ source = "" }: Request, { diagnostics }: Answer) {
@@ -254,7 +287,7 @@ export class Session {
 
   async format() {
     const turn = this.#turn;
-    await this.#checking;
+    await this.#brief;
     if (turn !== this.#turn) return;
     const request = this.#request("format");
     const answer = await this.mori.ask(request);
@@ -278,7 +311,7 @@ export class Session {
     this.output = [];
     this.failure = null;
     this.running = true;
-    await this.#checking;
+    await this.#brief;
     if (turn !== this.#turn) return false;
     this.usesEval = /\bMori\.eval\b/.test(this.source);
     this.status = mode === "test" ? "Testing" : "Running";
@@ -343,7 +376,7 @@ export class Session {
   async show(view: View) {
     this.view = view;
     if (view === "output") return;
-    await this.#checking;
+    await this.#brief;
     if (this.mori.busy) {
       this.compiled = "";
       return;

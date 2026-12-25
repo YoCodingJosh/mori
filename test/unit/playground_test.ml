@@ -38,6 +38,84 @@ let%expect_test "arguments that are not strings, seeds that are not hex and unkn
     {"error":"Line 1, bytes 0-8:\nInvalid token 'not json'"}
     |}]
 
+(* {1 Questions about the text} *)
+
+let at op ?(modules = []) marked =
+  let i = String.index marked '^' in
+  let source = String.sub marked 0 i ^ String.sub marked (i + 1) (String.length marked - i - 1) in
+  let request = ("offset", `Int i) :: ("modules", `Assoc modules) :: program op source in
+  Yojson.Safe.from_string (Mori_playground.Api.handle (Yojson.Safe.to_string (`Assoc request)))
+
+let field name = function
+  | `Assoc fields -> Option.value (List.assoc_opt name fields) ~default:`Null
+  | _ -> `Null
+
+(* The first few completions at the `^`, with what the first one says. *)
+let complete ?modules marked =
+  let answer = at "complete" ?modules marked in
+  match field "items" answer with
+  | `List items ->
+      let some = List.filteri (fun i _ -> i < 4) items in
+      Printf.printf "from %s, %d:"
+        (Yojson.Safe.to_string (field "start" answer))
+        (List.length items);
+      List.iter (fun i -> Printf.printf " %s" (Yojson.Safe.to_string (field "text" i))) some;
+      print_newline ();
+      Option.iter (fun i -> print_endline (Yojson.Safe.to_string i)) (List.nth_opt items 0)
+  | _ -> print_endline (Yojson.Safe.to_string answer)
+
+let%expect_test "a name is completed where the editor asks, in bytes" =
+  complete "type Leaf = { width: Int }\nlet leaf = Leaf { width: 1 }\nprint(\"森\" + leaf.^)\n";
+  complete "/// Adds one.\nfn bump(_ n: Int) -> Int { n + 1 }\nprint(bu^)\n";
+  [%expect
+    {|
+    from 75, 1: "width"
+    {"text":"width","detail":"Int","docs":""}
+    from 55, 105: "bump" "Clock" "Crashed" "Dir"
+    {"text":"bump","detail":"fn bump(_ n: Int) -> Int","docs":"Adds one."}
+    |}]
+
+let%expect_test "an import is completed from the request's modules" =
+  let greet = "module Greet\n\npub fn greeting() -> String { \"hi\" }\n" in
+  let modules = [ ("lib/greet.mori", `String greet); ("main.mori", `String "") ] in
+  complete ~modules "import ^\n";
+  complete ~modules "import lib/^\n";
+  complete ~modules "import lib/greet.{^}\n";
+  [%expect
+    {|
+    from 7, 2: "std/" "lib/"
+    {"text":"std/","detail":"","docs":""}
+    from 11, 1: "greet"
+    {"text":"greet","detail":"","docs":""}
+    from 18, 1: "greeting"
+    {"text":"greeting","detail":"pub fn greeting() -> String","docs":""}
+    |}]
+
+let%expect_test "a name shows its declaration and docs, and other code its type" =
+  let hover marked = print_endline (Yojson.Safe.to_string (at "hover" marked)) in
+  hover "/// Adds one.\nfn bump(_ n: Int) -> Int { n + 1 }\nprint(\"#{bu^mp(1)}\")\n";
+  hover "let ok = 1 ^< 2\nlet broken: Int = \"a\"\n";
+  hover "let a = 1\n^\n";
+  [%expect
+    {|
+    {"start":58,"end":62,"code":"fn bump(_ n: Int) -> Int","docs":"Adds one."}
+    {"start":9,"end":14,"code":"Bool","docs":""}
+    {}
+    |}]
+
+let%expect_test "asking runs no code, and an offset is in the text" =
+  complete
+    "comptime fn spin(n: Int) -> Int { if n < 0 { 0 } else { spin(n + 1) } }\n\
+     const forever = spin(0)\n\
+     let m = forever.^\n";
+  ask (("offset", `Int 9) :: program "hover" "let a");
+  [%expect
+    {|
+    from 112, 19: "bit_and" "bit_not" "bit_or" "bit_xor"
+    {"text":"bit_and","detail":"pub fn Int.bit_and(self, _ other: Int) -> Int","docs":""}
+    {"error":"`offset` is missing or malformed"}
+    |}]
+
 (* {1 Files in memory} *)
 
 module Files = Mori_interp.Files
