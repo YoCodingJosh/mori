@@ -53,7 +53,7 @@ name, and a `var self` method changes a place (D0029).
      |
   10 |   let size = { v -> v.length() }
      |                     ^ its type is not known yet here
-     = note: methods and fields are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
+     = note: methods, fields and indexes are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
   
   [1]
 

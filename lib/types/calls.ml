@@ -306,6 +306,9 @@ and index (ctx : Ctx.t) (e : expr) target args =
         value
     | (Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error), _ ->
         List.iter (fun (a : arg) -> ignore (Ctx.infer ctx a.value)) args;
+        Indexes.unfit ctx ~target:target.span
+          ~brackets:{ e.span with start = target.span.stop }
+          t ~given:(List.length args);
         Ty.Error
 
 and type_apply (ctx : Ctx.t) target args =

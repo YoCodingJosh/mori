@@ -6,7 +6,7 @@ open Ast
 
 let check (ctx : Ctx.t) (place : expr) (op : assign_op) (value : expr)
     ~(infer : Ctx.t -> expr -> Ty.t) ~(check : Ctx.t -> expr -> Ty.t -> unit) =
-  let t = infer ctx place in
+  let t = infer { ctx with assigning = true } place in
   Place.assignable ctx place;
   let arithmetic (op : binary_op) =
     let right =

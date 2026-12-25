@@ -1635,7 +1635,7 @@ fn f(p: P) -> Int {
        |
     11 |   let g = { v -> v.size() }
        |                  ^ its type is not known yet here
-       = note: methods and fields are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
+       = note: methods, fields and indexes are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
 
     error[E0083]: `Int` has no method `lenght`
       --> /p/main.mori:12:5

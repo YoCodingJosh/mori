@@ -85,3 +85,123 @@ directly, inside a list, through `dbg` or by a derive, points to the `Duration` 
     = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start` (D0082)
   
   [1]
+
+Only a list and a map have an index, and it is one value. A string and bytes have a list of
+their parts to index instead, though not to assign to.
+
+  $ cat > index.mori <<'MORI'
+  > let word = "abc"
+  > let a = word[0]
+  > let b = word.to_utf8()[0]
+  > let c = 5[0]
+  > let d = (1, 2)[0]
+  > let e = Some([1])[0]
+  > fn twice(x: Int) -> Int { x * 2 }
+  > let f = twice[0]
+  > fn first[T](xs: T) -> Int { xs[0] }
+  > let h = [[1]][0, 0]
+  > let i = %{ "a" => 1 }[]
+  > let j = { x -> x[0] }
+  > var text = "abc"
+  > text[0] = "x"
+  > var n = 5
+  > n[0] += 1
+  > MORI
+  $ mori check index.mori
+  error[E0129]: `String` has no index
+   --> index.mori:2:9
+    |
+  2 | let a = word[0]
+    |         ^^^^
+    = note: `.chars()` gives a list with one string per character (D0018)
+    = help: index `.chars()`
+  
+  error[E0129]: `Bytes` has no index
+   --> index.mori:3:9
+    |
+  3 | let b = word.to_utf8()[0]
+    |         ^^^^^^^^^^^^^^
+    = note: `.to_list()` gives a list with each byte as a `UInt8`
+    = help: index `.to_list()`
+  
+  error[E0129]: an integer has no index
+   --> index.mori:4:9
+    |
+  4 | let c = 5[0]
+    |         ^
+    = note: only a list and a map have one: `xs[0]` and `m[key]`
+  
+  error[E0129]: `(_, _)` has no index
+   --> index.mori:5:9
+    |
+  5 | let d = (1, 2)[0]
+    |         ^^^^^^
+    = note: a pattern takes a tuple apart: `let (first, second) = pair`
+  
+  error[E0129]: `List[_]?` has no index
+   --> index.mori:6:9
+    |
+  6 | let e = Some([1])[0]
+    |         ^^^^^^^^^
+    = note: it may hold no value; take the value out first, with `if let Some(x) = ...` or `?`
+  
+  error[E0129]: `(Int) -> Int` has no index
+   --> index.mori:8:9
+    |
+  8 | let f = twice[0]
+    |         ^^^^^
+    = note: parentheses call a function: `f(x)`
+  
+  error[E0129]: `T` has no index
+   --> index.mori:9:29
+    |
+  9 | fn first[T](xs: T) -> Int { xs[0] }
+    |                             ^^
+    = note: only a list and a map have one: `xs[0]` and `m[key]`
+  
+  error[E0129]: an index of `List[List[_]]` is one value, but 2 are given
+    --> index.mori:10:14
+     |
+  10 | let h = [[1]][0, 0]
+     |              ^^^^^^
+     = note: a list takes a position and a map a key; a list inside a list takes an index of its own, as `rows[0][1]`
+  
+  error[E0129]: an index of `Map[String, _]` is one value, but none is given
+    --> index.mori:11:22
+     |
+  11 | let i = %{ "a" => 1 }[]
+     |                      ^^
+     = note: a list takes a position and a map a key; a list inside a list takes an index of its own, as `rows[0][1]`
+  
+  error[E0084]: cannot tell the type of the value `[...]` is used on
+    --> index.mori:12:16
+     |
+  12 | let j = { x -> x[0] }
+     |                ^ its type is not known yet here
+     = note: methods, fields and indexes are found through the value's type, so that type must be known where they are used; give the binding that holds it a type, or pass a block where a function type is expected
+  
+  error[E0129]: `String` has no index
+    --> index.mori:14:1
+     |
+  14 | text[0] = "x"
+     | ^^^^
+     = note: `String` is never changed in place; make a new one and assign that
+  
+  error[E0129]: an integer has no index
+    --> index.mori:16:1
+     |
+  16 | n[0] += 1
+     | ^
+     = note: only a list and a map have one: `xs[0]` and `m[key]`
+  
+  [1]
+
+  $ cat > indexed.mori <<'MORI'
+  > var rows = [[1, 2], [3]]
+  > rows[0][1] += 1
+  > var ages = %{ "ada" => 36 }
+  > ages["bo"] = 7
+  > print("#{rows} #{ages["bo"]} #{"abc".chars()[0]} #{[[4]].map { it[0] }}")
+  > MORI
+  $ mori run indexed.mori
+  [[1, 3], [3]] 7 a [4]

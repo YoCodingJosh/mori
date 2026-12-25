@@ -418,7 +418,8 @@ arm         = pattern "->" ( body | jump | expr ) ;
   the values of the outer bindings it uses, and cannot assign them (D0043).
 - An arm whose body starts with `{` takes that brace as a statement body (D0011). Arms are
   separated by newlines.
-- `e[...]` is one node, read as indexing or type application by the resolver (D0005).
+- `e[...]` is one node, read as indexing or type application by the resolver (D0005). An index
+  is one value, on a list or a map; anything else is E0129.
 
 ## 7. Patterns
 

@@ -24,6 +24,7 @@ type t = {
   comptime : bool;
       (** inside a [comptime fn], whose calls run as part of it rather than on their own (D0033) *)
   unsafe : bool;  (** inside an `unsafe` block, where C functions may be called (D0054) *)
+  assigning : bool;  (** in the place an assignment changes, rather than a value it reads *)
   walk : walk;
 }
 
@@ -44,6 +45,7 @@ let make env m ~walk =
     depth = 0;
     comptime = false;
     unsafe = false;
+    assigning = false;
     walk;
   }
 
