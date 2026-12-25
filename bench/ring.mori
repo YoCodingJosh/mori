@@ -35,9 +35,9 @@ actor Relay(sink: Ref[Sink], hops: Int) {
 
   on pass(_ made: Int) {
     if made == hops {
-      sink.arrive(after: made)
+      send sink.arrive(after: made)
     } else if let Some(relay) = next {
-      relay.pass(made + 1)
+      send relay.pass(made + 1)
     }
   }
 }
@@ -60,15 +60,14 @@ pub fn main(env: Env) -> Result[(), String] {
   for _ in 0..<actors {
     relays.append(spawn Relay(sink: sink, hops: hops))
   }
-  // Each relay links before any token reaches it: the script's link to a relay is in its
-  // mailbox before the script casts the token that leads there.
+  // The script waits for each link, so every relay has one before any token reaches it.
   for i in 0..<actors {
     relays[i].link(to: relays[(i + 1) % actors])
   }
   for k in 0..<tokens {
-    relays[k * actors / tokens].pass(0)
+    send relays[k * actors / tokens].pass(0)
   }
-  // A script cannot wait for a cast, so it asks the sink every millisecond.
+  // Nothing says when a token has made its hops, so the script asks the sink every millisecond.
   for _ in 0..<3_600_000 {
     break if sink.arrived() == tokens
     env.clock.sleep(for: 1ms)

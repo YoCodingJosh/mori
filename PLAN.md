@@ -29,7 +29,7 @@ Locked decisions change only with Josh's approval.
 | Name | Mori (森); CLI `mori`; files end in `.mori` | Open-question answer |
 | Block syntax | Braces | Open-question answer |
 | Clause-head functions | None; `match` only until a real need appears | Open-question answer |
-| Cast versus call | Implicit by return type, plus an explicit `send` for casts | Open-question answer |
+| Cast versus call | A plain send is always a call; `send` casts | D0148, which Josh approved on 2026-12-24. It was implicit by return type. |
 | Metaprogramming | `comptime` and `derive` only | Open-question answer |
 | Records | Nominal only | Open-question answer |
 | Capabilities | Passed explicitly; no implicit context parameters | Open-question answer |

@@ -305,9 +305,9 @@ test when the log has it, and the relay's echo waits a second first.
   > 
   > actor Relay(next: Ref[Log], clock: Clock) {
   >   on pass(_ line: String) {
-  >     next.add(line)
+  >     send next.add(line)
   >     clock.sleep(for: 1s)
-  >     next.add("echo: #{line}")
+  >     send next.add("echo: #{line}")
   >   }
   > }
   > 
@@ -315,7 +315,7 @@ test when the log has it, and the relay's echo waits a second first.
   >   simulate(runs: 100) { sim ->
   >     let log = spawn Log()
   >     let relay = spawn Relay(next: log, clock: sim.clock)
-  >     relay.pass("hello")
+  >     send relay.pass("hello")
   >     sim.settle()
   >     assert log.all() == ["hello", "echo: hello"]
   >   }
@@ -354,14 +354,14 @@ reaches it: here through a link. A test that expects the crash monitors the acto
   > 
   > test "an unlinked worker's crash passes unseen" {
   >   simulate(runs: 1) { sim ->
-  >     spawn Worker().check()
+  >     send spawn Worker().check()
   >     sim.settle()
   >   }
   > }
   > 
   > test "a linked worker's crash fails the test" {
   >   simulate(runs: 1) { sim ->
-  >     link(spawn Worker()).check()
+  >     send link(spawn Worker()).check()
   >     sim.settle()
   >   }
   > }
@@ -372,7 +372,7 @@ reaches it: here through a link. A test that expects the crash monitors the acto
   >     let watcher = spawn Watcher()
   >     watcher.watch(worker)
   >     sim.settle()
-  >     worker.check()
+  >     send worker.check()
   >     sim.settle()
   >     assert watcher.downs() == 1
   >   }
@@ -389,7 +389,7 @@ reaches it: here through a link. A test that expects the crash monitors the acto
     left:  1
     right: 2
     in run 1 of 1 (seed 131315c26dd7b358); `mori test --seed 131315c26dd7b358 survived.mori` replays it
-    at survived.mori:32:5
+    at survived.mori:32:10
   test "a monitored worker's crash is the behavior checked" ... ok (1 run)
   2 passed, 1 failed
   [1]
@@ -414,7 +414,7 @@ fails, and that run's report shows.
   > test "a crash the test expects" {
   >   simulate(runs: 20) { sim ->
   >     let fragile = spawn Fragile()
-  >     fragile.poke()
+  >     send fragile.poke()
   >     assert (try fragile.alive()) == Err(Ended(Crashed("poked")))
   >   }
   > }
@@ -422,7 +422,7 @@ fails, and that run's report shows.
   > test "a crash the test does not expect" {
   >   simulate(runs: 20) { sim ->
   >     let fragile = spawn Fragile()
-  >     fragile.poke()
+  >     send fragile.poke()
   >     assert fragile.alive()
   >   }
   > }
@@ -508,7 +508,7 @@ outside it.
   > test "the task is left for its own run" {
   >   let task = async spawn Counter().tick()
   >   simulate(runs: 1) { sim ->
-  >     spawn Reader().read(task)
+  >     send spawn Reader().read(task)
   >     sim.settle()
   >   }
   >   assert task.await() == 1

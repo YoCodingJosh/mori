@@ -128,7 +128,7 @@ crashes its caller with a report naming the actor, the message and the span.
   >   Ok(n)    -> print("got #{n}")
   >   Err(why) -> print("after the crash: #{why}")
   > }
-  > fragile.poke()
+  > send fragile.poke()
   > print("counter: #{counter.bump()}")
   > print("#{fragile.divide(1, by: 1)}")
   > print("not reached")
@@ -213,7 +213,7 @@ in the tasks' order. A sleep on a manual clock waits until another process moves
   > 
   > let spinner = spawn Spinner()
   > let echo = spawn Echo()
-  > spinner.spin()
+  > send spinner.spin()
   > print(echo.echo("still answering while the spinner spins"))
   > 
   > let time = spawn ManualClock()

@@ -24,7 +24,7 @@ pub fn main(env: Env) -> Result[(), String] {
   return Err(usage) if actors < 0 || arm < 0 || arm > 1 || calls < 0
   for _ in 0..<actors {
     let worker = spawn Background()
-    worker.park(env.clock, arm == 1)
+    send worker.park(env.clock, arm == 1)
   }
   let echo = spawn Echo()
   var sum = echo.ping(0)

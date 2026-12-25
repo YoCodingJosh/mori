@@ -121,10 +121,7 @@ and method_call (ctx : Ctx.t) ?expected ?whole ~callee ~target ~field ~optional 
   let t = Ctx.infer ctx target in
   let receiver, wrap = if optional then Options.through ctx target field t else (t, Fun.id) in
   match Messages.referent ctx receiver with
-  | Some referent ->
-      wrap
-        (message_call ctx ~op:None ~span:callee.span ~operand:callee.span ~callee ~field referent
-           supplied labelled)
+  | Some referent -> wrap (message_call ctx ~op:None ~callee ~field referent supplied labelled)
   | None ->
       method_on ctx ?expected ?whole ~callee ~target ~field ~optional ~wrap receiver supplied
         labelled
@@ -152,8 +149,7 @@ and method_on (ctx : Ctx.t) ?expected ?whole ~callee ~target ~field ~optional ~w
 
 (* A message to the actor or protocol a `Ref` refers to (D0041); [None] when the `Ref`'s
    argument is not known, which a mismatch elsewhere has reported. *)
-and message_call (ctx : Ctx.t) ?message ~op ~span ~operand ~callee ~field referent supplied labelled
-    =
+and message_call (ctx : Ctx.t) ?message ~op ~callee ~field referent supplied labelled =
   match Option.map (fun d -> (d, Messages.find ctx d field labelled)) referent with
   | Some (_, Some h) when List.length h.params = List.length supplied ->
       Env.record ctx.env callee.span callee.id (Ty.Fn (h.params, h.result));
@@ -161,7 +157,7 @@ and message_call (ctx : Ctx.t) ?message ~op ~span ~operand ~callee ~field refere
       (* The message under `send`, `try` or `async` has the plain send's type. *)
       Option.iter (fun (m : expr) -> Env.record ctx.env m.span m.id h.result) message;
       List.iter2 (supply ctx) h.params supplied;
-      Messages.result ctx ~op ~span ~operand h
+      Messages.result ctx ~op h
   | Some (_, Some _) ->
       Ice.fail "Calls.message_call: a handler chosen by its labels takes other arguments"
   | Some (_, None) | None ->
@@ -189,8 +185,7 @@ and message (ctx : Ctx.t) ~(op : message_op) ~(span : Span.t) (operand : expr) =
       let t = Ctx.infer ctx target in
       match Messages.referent ctx t with
       | Some referent ->
-          message_call ctx ~message:operand ~op:(Some op) ~span ~operand:operand.span ~callee ~field
-            referent supplied labelled
+          message_call ctx ~message:operand ~op:(Some op) ~callee ~field referent supplied labelled
       | None ->
           Messages.not_a_message ctx ~op ~span ~operand;
           ignore

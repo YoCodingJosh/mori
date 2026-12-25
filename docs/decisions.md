@@ -641,7 +641,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0041 · Actors
 
-- **Status:** accepted; D0058 changes `CallError` to `Timeout | Ended(ExitReason)`
+- **Status:** accepted; D0058 changes `CallError` to `Timeout | Ended(ExitReason)`, and D0148
+  makes every plain send a call
 - **Context:** rate-limiter, kv-store and job-queue are the first actor programs. The design
   shows an actor, the five ways to send to one, and a message protocol, and leaves the
   details open.
@@ -1294,7 +1295,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0068 · What `send`, `try` and `async` apply to
 
-- **Status:** accepted (M6 default)
+- **Status:** accepted (M6 default); D0148 lets `try` and `async` take any message
 - **Context:** The design's sending-messages table gives `try limiter.try_acquire()` as "the
   same call, with failure as a value" and `async` as a call whose reply is awaited later. It
   does not say what `try` or `async` mean before a message whose handler returns nothing,
@@ -1963,7 +1964,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0091 · A script that ends on a cast is a warning
 
-- **Status:** accepted; Josh approved it after the M11 review
+- **Status:** superseded by D0148; Josh approved it after the M11 review
 - **Context:** A send to a handler that returns nothing is a cast, and a program stops its
   actors when its script ends (D0041). A script whose last line is
   `logger.log("done")`, with `on log(_ message: String)`, exits before the logger prints,
@@ -3720,3 +3721,28 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A command given a file only needs to know where the project is, so it works while the manifest
     is wrong. A command given none reports what is wrong with it. An editor does not show that yet.
   - Files outside `src/` are checked only when named.
+
+## D0148 · A plain send always waits
+
+- **Status:** accepted; Josh approved it, and it changes a locked decision
+- **Context:** A send was a call when its handler returned a value and a cast when it did not
+  (D0041), so `store.save()` read the same whether it waited or not. A reader's script printed
+  `201 Created` and ended before `on save()` ran, and adding `-> Bool` to the handler made it
+  wait. W0005 (D0091) warned only when the send was the script's last statement.
+- **Decision:**
+  - `ref.name(args)` is a call whatever its handler returns: the caller waits until the message is
+    handled, for up to 5 s, and crashes if the call fails. A handler without a result replies `()`.
+  - `send` is the only cast. `try` and `async` work on any message, and give a
+    `Result[(), CallError]` or a `Task[()]` when the handler returns nothing.
+  - E0089 and W0005 have nothing left to report. A retired code keeps its number, which is never
+    used again, and its page, which says what changed.
+  - There is no `await` to write at a call. Forgetting one would bring the same mistake back, where
+    now forgetting `send` only waits longer.
+- **Consequences:**
+  - Whether code waits can be read where it sends, and a handler's result can change without
+    changing that.
+  - A handler that crashes now crashes a caller that sent it nothing but a notice, and two actors
+    that call each other at once wait until a call times out. Both are reported where the send is.
+    Code that wants neither writes `send`, as chat-room does to its listeners.
+  - A cast can still go unhandled when the program ends, with no warning, since it is written.
+  - Programs written before this may wait where they did not, those in shared playground links too.

@@ -50,8 +50,56 @@ It must keep the scheduler ticks in both single- and multithreaded runs.
   144
   [0]
 
+A plain send waits until its message is handled, whatever the handler returns, and so `try` and
+`async` work on any message (D0148). A handler without `->` replies `()`, not its last value.
+
+  $ cat > created.mori <<'MORI'
+  > actor Store {
+  >   on save() {
+  >     dbg("saved")
+  >     true
+  >   }
+  >   on lose() {
+  >     panic("the disk is full")
+  >   }
+  > }
+  > let store = spawn Store()
+  > store.save()
+  > print("201 Created")
+  > let reply: () = store.save()
+  > let maybe: Ref[Store]? = Some(store)
+  > let none: Ref[Store]? = None
+  > print("#{maybe?.save() == Some(reply)} #{none?.save() == None}")
+  > let saving = [async store.save(), async store.save()]
+  > print("#{Task.await_all(saving).length()} saved")
+  > print("#{(try store.save()) == Ok(())}")
+  > match try store.lose() {
+  >   Ok(_) -> print("kept")
+  >   Err(e) -> print("not saved: #{e}")
+  > }
+  > store.save()
+  > print("never printed")
+  > MORI
+  $ both created
+  [created.mori:3] "saved" = "saved"
+  201 Created
+  [created.mori:3] "saved" = "saved"
+  [created.mori:3] "saved" = "saved"
+  true true
+  [created.mori:3] "saved" = "saved"
+  [created.mori:3] "saved" = "saved"
+  2 saved
+  [created.mori:3] "saved" = "saved"
+  true
+  crash in Store#1 handling lose(): the disk is full
+    at created.mori:7:5 in Store.lose()
+  not saved: crashed: the disk is full
+  crash: the call to Store#1's save() failed: stopped
+    at created.mori:24:1
+  [101]
+
 A handler takes the state, then the header's values and the message's, and gives back the
-state beside its result. A cast waits for nothing.
+state beside its result. A `send` waits for nothing.
 
   $ cat > counter.mori <<'MORI'
   > actor Counter(step: Int) {
@@ -144,7 +192,7 @@ call sent after it ended. A call that fails inside a handler crashes that handle
   >   Ok(n)    -> print("got #{n}")
   >   Err(why) -> print("after the crash: #{why}")
   > }
-  > fragile.poke()
+  > send fragile.poke()
   > print("counter: #{counter.bump()}")
   > print("#{fragile.divide(1, by: 1)}")
   > print("not reached")
@@ -250,7 +298,7 @@ where it sleeps.
   > 
   > let spinner = spawn Spinner()
   > let echo = spawn Echo()
-  > spinner.spin()
+  > send spinner.spin()
   > print(echo.echo("still answering while the spinner spins"))
   > 
   > let time = spawn ManualClock()

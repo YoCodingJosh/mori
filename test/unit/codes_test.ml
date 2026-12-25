@@ -37,11 +37,14 @@ let%expect_test "every code has a page and a cram test" =
   [%expect {| |}]
 
 (* Error codes start with E, warnings with W and holes with H; each prefix is numbered from
-   1, in the order the registry lists them. *)
+   1, in the order the registry lists them. A retired code keeps its number and its page. *)
 let%expect_test "codes are unique and numbered in order" =
   let ids = List.map (fun (c : Codes.t) -> c.id) Codes.all in
   let numbered prefix =
-    let mine = List.filter (fun id -> String.starts_with ~prefix id) ids in
+    let mine =
+      List.filter (fun id -> String.starts_with ~prefix id) (ids @ Codes.retired)
+      |> List.sort_uniq String.compare
+    in
     List.mapi (fun i id -> (id, Printf.sprintf "%s%04d" prefix (i + 1))) mine
   in
   List.iter
@@ -52,4 +55,10 @@ let%expect_test "codes are unique and numbered in order" =
       if not (List.exists (fun prefix -> String.starts_with ~prefix id) [ "E"; "W"; "H" ]) then
         print_endline (id ^ " starts with none of E, W and H"))
     ids;
+  List.iter
+    (fun id ->
+      if List.mem id ids then print_endline (id ^ " is retired and in use");
+      if not (contains (read (Printf.sprintf "../../docs/errors/%s.md" id)) "no longer") then
+        print_endline (id ^ " has no page that says it is retired"))
+    Codes.retired;
   [%expect {| |}]

@@ -1,5 +1,5 @@
-A send to an actor is a call when its handler returns a value and a cast when it does
-not; `send`, `try` and `async` change how a message goes (D0041). An actor handles every
+A send to an actor waits until its message is handled (D0148); `send`, `try` and `async`
+change how a message goes (D0041). An actor handles every
 message of the protocols it declares, and `down` when it monitors (D0047).
 
   $ cat > actors.mori <<'MORI'
@@ -38,28 +38,6 @@ message of the protocols it declares, and `down` when it monitors (D0047).
      |                                   ^^^^^^^ monitored here
      = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it (D0047)
      = help: add the handler
-  
-  error[E0089]: `put` returns nothing, so `try` has no reply to wait for
-    --> actors.mori:16:13
-     |
-   9 |   on put(_ key: String, value: String) { items[key] = value }
-     |      --- declared without `->`
-  16 | let saved = try store.put("a", value: "b")
-     |             ^^^^
-     = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
-     = note: to wait until `put` is handled, give it a result, such as `-> Bool`, and keep `try`
-     = help: remove `try`
-  
-  error[E0089]: `clear` returns nothing, so `async` has no reply to wait for
-    --> actors.mori:17:15
-     |
-  10 |   on clear() -> () { items = %{} }
-     |                 -- returns `()`
-  17 | let cleared = async store.clear()
-     |               ^^^^^^
-     = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
-     = note: to wait until `clear` is handled, give it a result, such as `-> Bool`, and keep `async`
-     = help: remove `async`
   
   error[E0090]: `try` needs a message to an actor
     --> actors.mori:18:16
@@ -152,9 +130,8 @@ it there would reach the actor's state from outside.
   
   [1]
 
-A script whose last statement casts ends before the actor handles the message, so W0005
-warns, and its fix writes `send`, which casts on purpose. A call, a `send` or a cast before
-the last statement draws no warning (D0091).
+A plain send waits until its message is handled, even when the handler returns nothing, so the
+last line of a script is handled too (D0148).
 
   $ cat > ends.mori <<'MORI'
   > actor Logger(out: Stdio) {
@@ -172,25 +149,9 @@ the last statement draws no warning (D0091).
   > logger.log("done")
   > MORI
   $ mori check ends.mori
-  warning[W0005]: the script ends right after this cast, so `log` may never run
-    --> ends.mori:13:1
-     |
-  13 | logger.log("done")
-     | ^^^^^^^^^^^^^^^^^^ returns at once, without waiting for the actor
-     = note: a handler that returns nothing is sent to as a cast, and the actors still running when a script ends are stopped (D0041)
-     = note: to wait until `log` is handled, give it a result, such as `-> Bool` (D0091)
-     = help: write `send` to cast it on purpose
-  
   $ mori run ends.mori
-  warning[W0005]: the script ends right after this cast, so `log` may never run
-    --> ends.mori:13:1
-     |
-  13 | logger.log("done")
-     | ^^^^^^^^^^^^^^^^^^ returns at once, without waiting for the actor
-     = note: a handler that returns nothing is sent to as a cast, and the actors still running when a script ends are stopped (D0041)
-     = note: to wait until `log` is handled, give it a result, such as `-> Bool` (D0091)
-     = help: write `send` to cast it on purpose
-  
+  first
+  done
   $ cat > waits.mori <<'MORI'
   > actor Logger(out: Stdio) {
   >   on log(_ message: String) {

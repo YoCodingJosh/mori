@@ -30,12 +30,11 @@ and no_value ctx span expect =
   | Infer | Discard -> Ty.unit
 
 (* [ends_script] says that [s] is a script's last statement, after which the script ends
-   anyway, so a `return` there can simply go, and a cast there may never be handled. *)
+   anyway, so a `return` there can simply go. *)
 and last_stmt ?(ends_script = false) ctx (s : stmt) expect =
   match (s.stmt, expect) with
   | S_expr e, Discard ->
       discard ctx e ~statement:true;
-      if ends_script then cast_at_end ctx e;
       Ty.unit
   | S_expr e, Check t ->
       Ctx.check ctx e t;
@@ -103,42 +102,6 @@ and unused_result ctx (e : expr) t ~result ~statement =
            ~notes:
              [ "handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)" ]
            ~fixes:(propagate @ drop))
-
-(* A plain send to a handler that returns nothing is a cast, which returns at once. A script
-   that ends on one ends before the actor handles it, and its actors stop then (D0041), so
-   the cast may never run. `send` says that is meant (D0091). [discard] has checked [e]. *)
-and cast_at_end ctx (e : expr) =
-  match e.expr with
-  | E_call { callee = { expr = E_field { field; _ }; _ }; _ } -> (
-      match Hashtbl.find_opt ctx.env.sends (field.span.file, field.span.start) with
-      | Some h when Messages.is_cast h ->
-          Ctx.report ctx
-            (Diagnostic.warning Codes.cast_at_end e.span
-               (Printf.sprintf "the script ends right after this cast, so `%s` may never run" h.name)
-               ~label:"returns at once, without waiting for the actor"
-               ~notes:
-                 [
-                   "a handler that returns nothing is sent to as a cast, and the actors still \
-                    running when a script ends are stopped (D0041)";
-                   Printf.sprintf
-                     "to wait until `%s` is handled, give it a result, such as `-> Bool` (D0091)"
-                     h.name;
-                 ]
-               ~fixes:
-                 [
-                   Diagnostic.fix "write `send` to cast it on purpose"
-                     [
-                       Diagnostic.replace
-                         (Span.make ~file:e.span.file ~start:e.span.start ~stop:e.span.start)
-                         "send ";
-                     ];
-                 ])
-      | Some _ | None -> ())
-  | E_call _ | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit
-  | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_binary_literal _
-  | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _ | E_message _ | E_binary _
-  | E_if _ | E_match _ | E_error ->
-      ()
 
 and stmt ctx (s : stmt) =
   match s.stmt with

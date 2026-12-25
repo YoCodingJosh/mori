@@ -52,7 +52,7 @@ pub actor Room {
   on join(_ listener: Ref[Listener], as name: String) -> Bool {
     return false if seats.contains_key(name)
     for line in history.recent() {
-      listener.hear(line)
+      send listener.hear(line)
     }
     seats[name] = Seat { listener, watch: monitor(listener) }
     broadcast("* #{name} joined")
@@ -67,7 +67,7 @@ pub actor Room {
   /// A bug, kept on purpose: whispering to a name that has no seat indexes a missing key,
   /// which crashes the room. Its supervisor restarts it.
   on whisper(from name: String, to target: String, text: String) {
-    seats[target].listener.hear("#{name} (whispers): #{text}")
+    send seats[target].listener.hear("#{name} (whispers): #{text}")
   }
 
   on leave(name: String) {
@@ -90,9 +90,11 @@ pub actor Room {
     }
   }
 
+  /// Each `send` waits for nothing, so a listener that is slow or crashes cannot hold up the
+  /// room or take it down.
   fn broadcast(line: String) {
     for seat in seats.values() {
-      seat.listener.hear(line)
+      send seat.listener.hear(line)
     }
     history.add(line)
   }
@@ -162,7 +164,8 @@ test "a crashed room restarts empty" {
     let room = spawn Room()
     let app = Supervisor.start(strategy: OneForOne, children: [room])
     assert room.join(spawn Member(name: "ada"), as: "ada")
-    room.whisper(from: "ada", to: "nobody", text: "psst")
+    // This crashes the room, and a plain send would crash the test with it.
+    send room.whisper(from: "ada", to: "nobody", text: "psst")
     sim.settle()
     // The same `Ref` reaches the new room, which has no seats and a new, empty history.
     assert app.restarts() == 1

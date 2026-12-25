@@ -31,8 +31,8 @@ block is freed. CI runs this file again under ThreadSanitizer, which reports not
   > actor Relay(next: Ref[Relay]?, sink: Ref[Sink]) {
   >   on pass(hops hops: Int, payload payload: String) {
   >     match next {
-  >       Some(n) -> n.pass(hops: hops + 1, payload: payload)
-  >       None    -> sink.arrive(hops: hops + 1, payload: payload)
+  >       Some(n) -> send n.pass(hops: hops + 1, payload: payload)
+  >       None    -> send sink.arrive(hops: hops + 1, payload: payload)
   >     }
   >   }
   > }
@@ -50,7 +50,7 @@ block is freed. CI runs this file again under ThreadSanitizer, which reports not
   > }
   > if let Some(head) = first {
   >   for _ in 0..<tokens {
-  >     head.pass(hops: 0, payload: payload)
+  >     send head.pass(hops: 0, payload: payload)
   >   }
   > }
   > // The tokens travel while the script waits for them, a millisecond at a time.
@@ -104,8 +104,8 @@ token arrives. CI runs this under ThreadSanitizer too.
   >       let _ = tally.see()
   >     }
   >     match next {
-  >       Some(n) -> n.pass(made + 1)
-  >       None    -> sink.arrive(after: made + 1)
+  >       Some(n) -> send n.pass(made + 1)
+  >       None    -> send sink.arrive(after: made + 1)
   >     }
   >   }
   > 
@@ -133,8 +133,8 @@ token arrives. CI runs this under ThreadSanitizer too.
   > }
   > if let Some(head) = next {
   >   for round in 0..<rounds {
-  >     head.pass(0)
-  >     all[(round * 97) % teams * size + round % size].fail()
+  >     send head.pass(0)
+  >     send all[(round * 97) % teams * size + round % size].fail()
   >     env.clock.sleep(for: 100us)
   >   }
   > }
@@ -172,7 +172,7 @@ on another thread. Reaching the print would mean the loop finished first.
   >     panic("restart")
   >   }
   >   on wait(_ other: Ref[Worker]) -> Bool {
-  >     other.crash()
+  >     send other.crash()
   >     if busy {
   >       var total = 0
   >       for i in 0..<100_000_000 { total += i }
@@ -241,7 +241,7 @@ actors that wait in each way. Each chain ends, and what no crash abandoned is fr
   > 
   >   on note(_ text: String) {
   >     log.append(text)
-  >     tally.add(1)
+  >     send tally.add(1)
   >   }
   > 
   >   on ask(_ n: Int) -> String {
@@ -251,7 +251,7 @@ actors that wait in each way. Each chain ends, and what no crash abandoned is fr
   > 
   >   on fail(_ n: Int) {
   >     let few = [1, 2]
-  >     tally.add(1)
+  >     send tally.add(1)
   >     log.append("#{few[n]}")
   >   }
   > }
@@ -265,25 +265,25 @@ actors that wait in each way. Each chain ends, and what no crash abandoned is fr
   >     let pick = seed / 65536 % 10
   >     let leaf = leaves[seed / 7 % leaves.length()]
   >     if pick < 3 {
-  >       leaf.note("step #{left} of #{id}")
+  >       send leaf.note("step #{left} of #{id}")
   >     } else if pick < 5 {
   >       let said = leaf.ask(left)
-  >       tally.add(said.length() - said.length())
+  >       send tally.add(said.length() - said.length())
   >     } else if pick < 7 {
   >       let made = spawn Leaf(name: "leaf#{id}.#{left}", tally: tally)
-  >       made.note("new")
+  >       send made.note("new")
   >       leaves.append(made)
   >     } else if pick == 7 {
   >       clock.sleep(for: 1ms)
-  >       tally.add(0)
+  >       send tally.add(0)
   >     } else if pick == 8 {
   >       let doomed = spawn Leaf(name: "doomed", tally: tally)
-  >       doomed.fail(seed % 3)
-  >       doomed.note("still here")
+  >       send doomed.fail(seed % 3)
+  >       send doomed.note("still here")
   >     } else {
-  >       tally.add(0)
+  >       send tally.add(0)
   >     }
-  >     if left == 0 { tally.add(1000000) } else { peers[seed / 3 % peers.length()].step(left - 1, peers: peers) }
+  >     if left == 0 { send tally.add(1000000) } else { send peers[seed / 3 % peers.length()].step(left - 1, peers: peers) }
   >   }
   > }
   > 
@@ -292,7 +292,7 @@ actors that wait in each way. Each chain ends, and what no crash abandoned is fr
   >   let steps = env.args.get(1).map({ it.to_int() ?? 50 }) ?? 50
   >   let tally = spawn Tally()
   >   let all = (0..<workers).map { i -> spawn Worker(id: i, tally: tally, clock: env.clock) }
-  >   for w in all { w.step(steps, peers: all) }
+  >   for w in all { send w.step(steps, peers: all) }
   >   for _ in 0..<100000 {
   >     let (_, sum) = tally.seen()
   >     break if sum / 1000000 >= workers

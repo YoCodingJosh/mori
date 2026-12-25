@@ -1904,7 +1904,7 @@ fn f(a: Box[Int], b: Tree) -> Bool { a < a && b == b && "#{a}" != "" }
 
 (** {1 Step 7: actors} *)
 
-let%expect_test "a send is a call when its handler returns a value, and a cast when not (D0041)" =
+let%expect_test "a send is a call whatever its handler returns, and `send` a cast (D0041, D0148)" =
   types
     {|protocol Counter {
   on incr(by step: Int) -> Int
@@ -1919,7 +1919,9 @@ actor Tally(start: Int): Counter {
 }
 let t = spawn Tally(start: 1)
 let called = t.incr(by: 2)
-let cast = t.reset()
+let nothing = t.reset()
+let reset = try t.reset()
+let resetting = async t.reset()
 let sent = send t.incr(by: 1)
 let tried = try t.incr(by: 1)
 let task = async t.incr(by: 1)
@@ -1936,18 +1938,20 @@ let all = Task.await_all([async t.incr(by: 1), task])
     6:14 step: Int
     12:5 t: Ref[Tally]
     13:5 called: Int
-    14:5 cast: ()
-    15:5 sent: ()
-    16:5 tried: Result[Int, CallError]
-    17:5 task: Task[Int]
-    18:5 counter: Ref[Counter]
-    19:5 any: List[Ref[Actor]]
-    20:5 via: Int
-    21:5 waited: Int
-    22:5 all: List[Int]
+    14:5 nothing: ()
+    15:5 reset: Result[(), CallError]
+    16:5 resetting: Task[()]
+    17:5 sent: ()
+    18:5 tried: Result[Int, CallError]
+    19:5 task: Task[Int]
+    20:5 counter: Ref[Counter]
+    21:5 any: List[Ref[Actor]]
+    22:5 via: Int
+    23:5 waited: Int
+    24:5 all: List[Int]
     |}]
 
-let%expect_test "message errors: unknown handlers, replies from casts, keywords without messages" =
+let%expect_test "message errors: unknown handlers and keywords without messages" =
   diagnostics_only
     {|actor Store {
   state items: Map[String, String] = %{}
@@ -1958,7 +1962,7 @@ let%expect_test "message errors: unknown handlers, replies from casts, keywords 
 let s = spawn Store()
 let a = s.gte("k")
 let b = s.put("k", to: "v")
-let c = async s.put("k", value: "v")
+let c = async s.put("k", to: "v")
 let d = send "k".length()
 let e = s.upgrade(from: 1)
 let f: Ref[Actor] = s
@@ -1981,16 +1985,13 @@ let g = f.get("k")
       = note: it is declared as `put(_:value:)`
       = help: send `put(_:value:)`
 
-    error[E0089]: `put` returns nothing, so `async` has no reply to wait for
-      --> /p/main.mori:10:9
+    error[E0048]: no handler `put` of `Store` takes the labels `(_:to:)`
+      --> /p/main.mori:10:17
        |
-     4 |   on put(_ key: String, value: String) { items[key] = value }
-       |      --- declared without `->`
-    10 | let c = async s.put("k", value: "v")
-       |         ^^^^^^
-       = note: a handler that returns nothing is sent to as a cast, which never replies (D0041)
-       = note: to wait until `put` is handled, give it a result, such as `-> Bool`, and keep `async`
-       = help: remove `async`
+    10 | let c = async s.put("k", to: "v")
+       |                 ^^^
+       = note: it is declared as `put(_:value:)`
+       = help: send `put(_:value:)`
 
     error[E0090]: `send` needs a message to an actor
       --> /p/main.mori:11:14
@@ -2410,12 +2411,12 @@ let%expect_test "fixes leave code that checks" =
     E0064 ->
     type Money = { cents: Int }
     pub const Money.cent: Money = Money { cents: 1 }
-    E0089,E0090 ->
+    E0090 ->
     actor S {
       on put(_ k: String) {}
     }
     let s = spawn S()
-    let t = s.put("k")
+    let t = try s.put("k")
     let u = "k".length()
     E0086 ->
     fn f(_ b: Bytes) -> Int {

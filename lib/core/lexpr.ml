@@ -605,12 +605,10 @@ and message ctx span (op : message_op) (operand : expr) =
 
 (* [x.m(args)]: the method the checker chose, with [x] first. A [var self] method gives back
    the changed receiver, which goes back where [x] came from (D0029). A [Ref]'s [r.m(args)] is
-   a message, a call when its handler replies and a cast when it does not (D0041). *)
+   a message, which waits for its handler (D0148). *)
 and method_call ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =
   match Hashtbl.find_opt ctx.st.env.sends (field.span.file, field.span.start) with
-  | Some h ->
-      let reply : Ir.reply = if Messages.is_cast h then Cast else Call in
-      send ctx span ~reply ~callee ~target ~optional ~piped args trailing h
+  | Some h -> send ctx span ~reply:Call ~callee ~target ~optional ~piped args trailing h
   | None -> method_on ctx span ~piped ~callee ~target ~field ~optional args trailing
 
 and method_on ctx span ~piped ~callee ~target ~(field : name) ~optional args trailing =

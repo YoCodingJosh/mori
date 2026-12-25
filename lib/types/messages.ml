@@ -1,7 +1,7 @@
 (* Messages to actors (D0041). `ref.name(args)` sends to the handler `name` of the actor, or
-   the message of the protocol, that `ref` refers to. A handler that returns a value makes
-   the send a call, which waits for the reply; one that returns nothing makes it a cast.
-   `send` casts whatever the handler returns, `try` makes a failed call a value of type
+   the message of the protocol, that `ref` refers to. It is a call, which waits until the
+   message is handled, whatever the handler returns (D0148). `send` casts instead, which waits for
+   nothing; `try` makes a failed call a value of type
    `Result[T, CallError]`, and `async` returns a `Task[T]` to await. Only the runtime sends
    `upgrade` (D0053). *)
 
@@ -9,11 +9,6 @@ open Mori_diag
 open Mori_syntax
 module Def = Mori_resolve.Def
 module Labels = Mori_resolve.Labels
-
-let is_cast (h : Proto.handler) =
-  match Ty.repr h.result with
-  | Tuple [] -> true
-  | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
 
 let keyword : Ast.message_op -> string = function
   | Send -> "send"
@@ -123,46 +118,14 @@ let find (ctx : Ctx.t) (d : Def.t) (field : Ast.name) supplied =
       None
 
 (** What a send to [h] gives, by the keyword before it, if any: the reply for a call, [()] for a
-    cast. [span] is the whole send and [operand] the message after the keyword. *)
-let result (ctx : Ctx.t) ~(op : Ast.message_op option) ~(span : Span.t) ~(operand : Span.t)
-    (h : Proto.handler) =
+    [send]. *)
+let result (ctx : Ctx.t) ~(op : Ast.message_op option) (h : Proto.handler) =
   let k = Ctx.known ctx in
-  let needs_reply (op : Ast.message_op) wrap =
-    if is_cast h then begin
-      let keyword_span = Span.make ~file:span.file ~start:span.start ~stop:operand.start in
-      Ctx.report ctx
-        (Diagnostic.error Codes.no_reply keyword_span
-           (Printf.sprintf "`%s` returns nothing, so `%s` has no reply to wait for" h.name
-              (keyword op))
-           ~labels:
-             [
-               (match h.result_site with
-               | Some written -> Diagnostic.label written "returns `()`"
-               | None -> Diagnostic.label h.site "declared without `->`");
-             ]
-           ~notes:
-             [
-               "a handler that returns nothing is sent to as a cast, which never replies (D0041)";
-               Printf.sprintf
-                 "to wait until `%s` is handled, give it a result, such as `-> Bool`, and keep `%s`"
-                 h.name (keyword op);
-             ]
-           ~fixes:
-             [
-               Diagnostic.fix
-                 (Printf.sprintf "remove `%s`" (keyword op))
-                 [ Diagnostic.replace keyword_span "" ];
-             ]);
-      Ty.Error
-    end
-    else wrap h.result
-  in
   match op with
   | None -> h.result
   | Some Send -> Ty.unit
-  | Some Try_call ->
-      needs_reply Try_call (fun t -> Ty.Con (k.result, [ t; Known.con k.call_error ]))
-  | Some Async -> needs_reply Async (fun t -> Ty.Con (k.task, [ t ]))
+  | Some Try_call -> Ty.Con (k.result, [ h.result; Known.con k.call_error ])
+  | Some Async -> Ty.Con (k.task, [ h.result ])
 
 (** Reports a [send], [try] or [async] whose operand is not a message to an actor. *)
 let not_a_message (ctx : Ctx.t) ~(op : Ast.message_op) ~(span : Span.t) ~(operand : Ast.expr) =

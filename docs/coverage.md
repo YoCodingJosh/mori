@@ -152,8 +152,8 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 | `actor` with header parameters and `state` (D0041) | rate-limiter, kv-store, job-queue, traffic-light, chat-room, url-shortener, http-retry |
 | `on` handlers; private `fn` inside an actor | rate-limiter, kv-store, job-queue, traffic-light, chat-room |
 | `spawn`, `Ref[T]` | rate-limiter, kv-store, job-queue, traffic-light, chat-room, url-shortener, http-retry |
-| Call or cast by return type | rate-limiter, chat-room, url-shortener |
-| `send` (D0010) | rate-limiter |
+| A call to a handler without a result (D0148) | rate-limiter, chat-room |
+| `send` (D0010) | rate-limiter, chat-room |
 | `try` returning `Result[T, CallError]` | kv-store |
 | `async` and `Task.await_all` | job-queue |
 | Message protocols, `Ref[Protocol]` | rate-limiter, chat-room |

@@ -1,7 +1,7 @@
 // rate-limiter: a token-bucket rate limiter in an actor, driven by the events on standard
 // input. The limiter reads time only through the `Clock` it is given, and the script gives
-// it a manual clock, so every run sees the same times. A handler that returns a value is
-// a call, one that returns nothing is a cast, and `send` casts explicitly.
+// it a manual clock, so every run sees the same times. A message to the
+// limiter waits until it is handled, and one after `send` does not.
 
 import std/time.{ManualClock}
 

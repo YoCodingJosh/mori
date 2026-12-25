@@ -28,7 +28,7 @@ type handler = {
   labels : string option list;  (** each parameter's label; [None] for [_] *)
   names : string list;  (** each parameter's name, for messages and fixes *)
   params : Ty.t list;
-  result : Ty.t;  (** [()] for a handler that returns nothing, which a send casts to *)
+  result : Ty.t;  (** [()] for a handler that returns nothing *)
   site : Span.t;  (** its name *)
   result_site : Span.t option;  (** its result type, if written after [->] *)
 }

@@ -43,8 +43,7 @@ See [small map drains](#small-map-drains), [CLI startup](#cli-startup),
 
 For a worker that should die with its request, Blood's scope expresses the lifetime directly.
 For a room that should survive a client crash, Mori's monitor expresses the relationship directly.
-A useful editor hint for Mori would show **cast**, **call** or **async** alongside the message.
-Changing a handler's result to `()` can turn an ordinary waiting call into a fire-and-forget cast.
+A plain send in Mori waits for its handler. Only `send` and `async` go on at once (D0148).
 
 ## The edit loop
 

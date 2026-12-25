@@ -116,10 +116,6 @@ let not_place = { id = "E0085"; title = "a `var` argument that is not a place" }
 let segment_kind = { id = "E0086"; title = "binary segment kind that does not exist" }
 let rest_not_last = { id = "E0087"; title = "`bytes` segment before the end of a pattern" }
 let sigil_rejected = { id = "E0088"; title = "sigil literal whose text the sigil rejects" }
-
-let no_reply =
-  { id = "E0089"; title = "`try` or `async` on a message whose handler returns nothing" }
-
 let not_a_message = { id = "E0090"; title = "`send`, `try` or `async` on something not a message" }
 
 let unhandled_message =
@@ -196,10 +192,13 @@ let plain_string_braces = { id = "W0001"; title = "braces that look like interpo
 let unreachable_arm = { id = "W0002"; title = "`match` arm that never matches" }
 let catch_all = { id = "W0003"; title = "catch-all arm over a variant type" }
 let unused_result = { id = "W0004"; title = "`Result` that nothing uses" }
-let cast_at_end = { id = "W0005"; title = "a script that ends on a cast" }
 
 (* Holes are numbered apart from errors and warnings: a hole is a report, not a mistake. *)
 let hole = { id = "H0001"; title = "typed hole" }
+
+(** Codes that Mori no longer gives. Their numbers are never used again, and their pages say what
+    changed. *)
+let retired = [ "E0089"; "W0005" ]
 
 let all =
   [
@@ -291,7 +290,6 @@ let all =
     segment_kind;
     rest_not_last;
     sigil_rejected;
-    no_reply;
     not_a_message;
     unhandled_message;
     no_down_handler;
@@ -330,6 +328,5 @@ let all =
     unreachable_arm;
     catch_all;
     unused_result;
-    cast_at_end;
     hole;
   ]

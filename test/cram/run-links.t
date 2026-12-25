@@ -219,7 +219,7 @@ program cancels the monitor, and only then does the watcher wake.
   > let worker = spawn Worker()
   > let m = watcher.watch(worker)
   > let time = spawn ManualClock()
-  > watcher.block(time.clock())
+  > send watcher.block(time.clock())
   > let _ = try worker.fail()
   > demonitor(m)
   > time.advance(by: 1s)
@@ -308,7 +308,7 @@ its count alone.
   >   for counter in [a, b, c] {
   >     counter.bump()
   >   }
-  >   b.fail()
+  >   send b.fail()
   >   // Sent after the crash, but reaches the restarted counter.
   >   let counts = [a.bump(), b.bump(), c.bump()]
   >   "#{strategy} over #{order}: #{counts}, #{app.restarts()} restart"
@@ -462,10 +462,10 @@ the child is not restarted.
   > let flaky = spawn Flaky()
   > let app = Supervisor.start(strategy: OneForOne, children: [flaky])
   > for _ in 1..=3 {
-  >   flaky.fail()
+  >   send flaky.fail()
   > }
   > print("after 3 crashes: #{try flaky.ping()}, #{app.restarts()} restarts")
-  > flaky.fail()
+  > send flaky.fail()
   > print("after 4: #{try flaky.ping()}, supervisor: #{try app.restarts()}")
   > MORI
   $ mori run limit.mori

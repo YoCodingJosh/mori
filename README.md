@@ -60,8 +60,8 @@ running total: 9.14
 ```
 
 `tally.add(shape)` sends a message. Because `add` returns a `Float`, the caller waits
-for the reply. A handler returning `()` receives a **cast** instead. The caller continues
-immediately, and a script can end before the actor handles its last cast.
+for the reply. It waits for a handler that returns nothing too. To continue immediately, write
+`send tally.add(shape)`; a script can end before the actor handles what it sends that way.
 
 Use `try tally.add(shape)` to handle a failed call as a `Result`. A call times out after
 five seconds. Its handler can still finish, so a retry could count the same shape twice.

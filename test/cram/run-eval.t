@@ -489,7 +489,7 @@ delay it.
   > simulate(runs: 1) { sim ->
   >   let start = sim.clock.now()
   >   let timer = spawn Timer(clock: sim.clock)
-  >   timer.start()
+  >   send timer.start()
   >   print("#{Mori.eval[Int](code, caps: [], budget)} after #{sim.clock.now() - start}")
   > }
   > MORI
@@ -541,7 +541,7 @@ main program's loop runs.
   > let b = spawn Breaker()
   > r.pair(with: b)
   > send r.run(code)
-  > b.fail()
+  > send b.fail()
   > print("#{try r.run("\"again\"")}")
   > // Were the plugin still running, it would print here while this loop runs.
   > var total = 0

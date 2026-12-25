@@ -320,15 +320,16 @@ let limiter = spawn RateLimiter(capacity: 100, every: 1s, clock: env.clock)
 
 ### Sending messages
 
-A handler's return type decides how a send behaves. Function signatures never say `async`, because a call blocks only the calling process and processes are cheap.
+A plain send waits until its message is handled, whatever the handler returns, so changing a handler's result never changes whether its callers wait. Not waiting is always written, with `send` or `async` (D0148). Function signatures never say `async`, because a call blocks only the calling process and processes are cheap.
 
 | You write | What happens | Erlang equivalent |
 | --- | --- | --- |
-| `limiter.reset()` | The handler returns nothing, so this is a cast. It returns at once, and messages from one sender arrive in order. | `gen_server:cast` |
-| `send limiter.try_acquire()` | An explicit cast, whatever the handler returns. Any reply is discarded. | `gen_server:cast` |
-| `limiter.try_acquire()` | The handler returns a value, so this is a call. The caller waits (default 5 s) and crashes if the call fails. | `gen_server:call` |
+| `limiter.try_acquire()` | A call. The caller waits for the reply (default 5 s) and crashes if the call fails. A handler without a result replies `()`. | `gen_server:call` |
 | `try limiter.try_acquire()` | The same call, with failure as a value: `Result[Bool, CallError]`. | `catch gen_server:call(...)` |
 | `async limiter.try_acquire()` | Returns a `Task[Bool]` to await later, for fanning out. | spawn, then receive |
+| `send limiter.reset()` | A cast. It returns at once, and nothing says whether the message was handled. Any reply is discarded. | `gen_server:cast` |
+
+Messages from one sender to one actor arrive in the order they were sent. Two actors that call each other at once each wait for the other until a call times out, so an actor that only tells another something uses `send`. So does one that must outlive a crash of the other, as a chat room must a listener's.
 
 The five seconds start when the call is sent. A task from `async` keeps that deadline. A reply or failure that arrives before the deadline counts even if the caller awaits it later. At or after the deadline the outcome is `Timeout` (D0087). A timeout means only that the caller stopped waiting. The handler may still finish, so retrying a call that writes can write twice.
 
@@ -616,7 +617,7 @@ Every open question from the first draft now has an answer. `PLAN.md` carries th
 | --- | --- |
 | Braces or `do ... end` | Braces |
 | Elixir-style multi-clause functions | `match` only, until a real need for clause heads appears |
-| Cast versus call | Implicit by return type, with an explicit `send` also supported |
+| Cast versus call | A plain send is always a call; `send` casts (D0148) |
 | Macros | None for now; `comptime` and `derive` are enough |
 | Structural records | Nominal records only |
 | Capability ergonomics | Explicit passing |

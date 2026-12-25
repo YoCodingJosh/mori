@@ -96,7 +96,7 @@ and expr_kind =
   | Send of { target : expr; message : string; args : expr list; reply : reply }
       (** a message to the [Ref] [target], by its handler's name and labels: [get(_:)] *)
 
-(** What a send waits for (D0041). *)
+(** What a send waits for (D0041, D0148). *)
 and reply =
   | Cast  (** nothing: it gives [()] at once *)
   | Call  (** the handler's result, crashing the sender if the call fails *)
