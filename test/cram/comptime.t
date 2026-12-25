@@ -200,3 +200,35 @@ A long loop is stopped as recursion is.
     = note: it was still in total()
   
   [1]
+
+Memory runs out as steps do, before a value that would be too large is made and within a step or
+so of one that grows.
+
+  $ cat > doubles.mori <<'MORI'
+  > fn double(_ s: String) -> String { double("#{s}#{s}") }
+  > const trees = double("tree")
+  > print(trees)
+  > MORI
+  $ mori check doubles.mori
+  error[E0095]: constant `trees` used more than 1 GB of memory
+   --> doubles.mori:2:15
+    |
+  2 | const trees = double("tree")
+    |               ^^^^^^^^^^^^^^ this runs while compiling
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: it was still in double(_:)
+  
+  [1]
+  $ cat > huge.mori <<'MORI'
+  > const row = "ab".repeat(1_000_000_000_000)
+  > print(row)
+  > MORI
+  $ mori check huge.mori
+  error[E0095]: constant `row` used more than 1 GB of memory
+   --> huge.mori:1:13
+    |
+  1 | const row = "ab".repeat(1_000_000_000_000)
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this runs while compiling
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+  
+  [1]

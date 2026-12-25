@@ -17,11 +17,14 @@ type allowance = {
   from : Span.t;  (** the code *)
   mutable left : int;  (** the calls and loop steps it may still make *)
   until : float;  (** the processor time, in seconds, at which it must stop: a step may be slow *)
+  bytes : int;  (** the memory it may hold, as sampled *)
+  mutable samples : int;
+      (** how many of the words sampled while it ran are still held (Sampling) *)
   mutable ran_out : ran_out option;
 }
 (** What code that runs while compiling may use before it is taken never to finish (D0155). *)
 
-and ran_out = Steps | Seconds
+and ran_out = Steps | Seconds | Bytes
 
 type state = {
   mutable input : string option;  (** standard input, read the first time it is asked for *)
@@ -248,11 +251,17 @@ let exhausted st =
       match Proc.exhausted ~bytes_per_sample pl with Some why -> Some (pl, why) | None -> found)
     None (running_plugins st)
 
+(** Whether the code holds more memory than its allowance, or would with [more] bytes. *)
+let holds_too_much ?(more = 0.) (a : allowance) =
+  (Float.of_int a.samples *. bytes_per_sample) +. more > Float.of_int a.bytes
+
 (* Crashes code that has used up its allowance. It has no steps left in its slice then, so its next
    one brings it here again, and nothing it has spawned goes on either. *)
 let check_allowance (a : allowance) =
-  if a.left < 0 then a.ran_out <- Some Steps
-  else if Option.is_none a.ran_out && Sys.time () > a.until then a.ran_out <- Some Seconds;
+  if Option.is_none a.ran_out then
+    if a.left < 0 then a.ran_out <- Some Steps
+    else if holds_too_much a then a.ran_out <- Some Bytes
+    else if Sys.time () > a.until then a.ran_out <- Some Seconds;
   if Option.is_some a.ran_out then V.crash a.from "it ran for too long"
 
 (* The running process has used its slice: it lets the others run, if any are ready, those whose
@@ -274,8 +283,14 @@ let yield_slice st =
 
 (** Charges about [bytes] to the running process's plugins before a primitive builds a value whose
     size comes from an argument, not from values the program holds, such as [String.repeat]'s. A
-    plugin that could not hold it ends now, out of bytes, before anything is built (D0086). *)
+    plugin that could not hold it ends now, out of bytes, before anything is built (D0086). So does
+    code that runs while compiling (D0155). *)
 let reserve st bytes =
+  (match st.allowance with
+  | Some a when holds_too_much ~more:bytes a ->
+      a.ran_out <- Some Bytes;
+      check_allowance a
+  | Some _ | None -> ());
   let over (pl : Proc.plugin) =
     (Float.of_int pl.samples *. bytes_per_sample) +. bytes > Float.of_int pl.bytes
   in
@@ -295,7 +310,7 @@ let[@inline] tick st =
   st.budget <- left;
   if left <= 0 then yield_slice st
 
-(* The calls above [depth], innermost first. *)
+(** The calls above [depth], innermost first. *)
 let calls_above st depth =
   List.init (st.depth - depth) (fun i ->
       let j = st.depth - 1 - i in

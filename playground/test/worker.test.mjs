@@ -177,3 +177,12 @@ test("sleeping takes the time it should", async () => {
   assert.equal(answer.exit, 0, answer.report + answer.stderr);
   assert.ok(Date.now() - began >= 200);
 });
+
+test("compile-time code that never ends, or would fill the memory, is stopped", async () => {
+  const good = await run("const n = (1..=100).map { it * it }.sum()\nprint(\"#{n}\")\n");
+  assert.equal(good.stdout, "338350\n");
+  const huge = await run('const row = "ab".repeat(1_000_000_000_000)\nprint(row)\n');
+  assert.match(JSON.stringify(huge), /used more than 1 GB of memory/);
+  const endless = await run("fn spin(_ n: Int) -> Int { spin(n % 9 + 1) }\nconst a = spin(1)\nprint(\"#{a}\")\n");
+  assert.match(JSON.stringify(endless), /had not finished after/);
+});

@@ -117,7 +117,9 @@ let%expect_test "an allowance runs out of steps or of time" =
   let from = { Mori_diag.Span.file = 0; start = 0; stop = 1 } in
   let steps ~left ~until =
     let st = (Rt.create ~args:[] ()).st in
-    let allowance : Rt.allowance = { from; left; until; ran_out = None } in
+    let allowance : Rt.allowance =
+      { from; left; until; bytes = max_int; samples = 0; ran_out = None }
+    in
     st.allowance <- Some allowance;
     Rt.start_slice st Proc.slice;
     let rec go n =
@@ -132,6 +134,7 @@ let%expect_test "an allowance runs out of steps or of time" =
       (match allowance.ran_out with
       | Some Steps -> "out of steps"
       | Some Seconds -> "out of time"
+      | Some Bytes -> "out of memory"
       | None -> "not out")
       again
   in
@@ -139,10 +142,22 @@ let%expect_test "an allowance runs out of steps or of time" =
   steps ~left:5000 ~until:infinity;
   steps ~left:50_000 ~until:0.;
   steps ~left:50_000 ~until:infinity;
+  (* A value whose size an argument gives is refused before it is made. *)
+  let st = (Rt.create ~args:[] ()).st in
+  st.allowance <-
+    Some { from; left = 10; until = infinity; bytes = 1000; samples = 0; ran_out = None };
+  List.iter
+    (fun bytes ->
+      match Rt.reserve st bytes with
+      | () -> Printf.printf "%g bytes fit\n" bytes
+      | exception Value.Crash _ -> Printf.printf "%g bytes do not\n" bytes)
+    [ 1000.; 1001. ];
   [%expect
     {|
     10 steps, out of steps, stays stopped
     5000 steps, out of steps, stays stopped
     1999 steps, out of time, stays stopped
     10000 steps, not out, goes on
+    1000 bytes fit
+    1001 bytes do not
     |}]

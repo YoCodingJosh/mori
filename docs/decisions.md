@@ -3970,7 +3970,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     plugin's reductions count. That is one or two seconds of work.
   - It may also use 10 seconds of processor time, since one step can be slow: growing a list copies
     it. The compiler looks at the time every 2,000 steps.
-  - One that goes over either is E0095, which says what it was doing. The code after it does not
+  - It may hold 1 GB of memory, sampled as a plugin's is, and what D0086 has a plugin pay for before
+    it is made counts here too. Code that doubles a text at each step needs few steps and little
+    time to use up a machine's memory.
+  - One that goes over any of them is E0095, which says what it was doing. The code after it does not
     run, since more of it may read the same value and take as long.
   - A plugin's own budget bounds its compile-time code, as before.
 - **Consequences:**
@@ -3978,4 +3981,5 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     are slow reaches it first.
   - Slow code that does finish may now be refused. No program can raise the limit. If a real one
     needs more, an option of the command could.
-  - Memory has no limit. Code that doubles a text at each step still exhausts it in a few dozen steps.
+  - The memory limit is an estimate, and one step can pass it by what it makes. Doubling a list took
+    1.9 GB before it stopped.
