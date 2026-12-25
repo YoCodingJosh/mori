@@ -77,39 +77,9 @@ let close t uri =
 
 (** {1 Checking} *)
 
-exception Too_long
-
 (** How long a program's compile-time code may run. `mori check` allows more, by counting its steps
     (D0155), but an editor waiting for that could answer nothing. *)
 let comptime_seconds = 0.5
-
-(* Runs [f], or gives [None] when it takes longer than [seconds]. The interpreter allocates as it
-   runs, so the signal's handler gets its turn. *)
-let within seconds f =
-  let set_timer it_value = ignore (Unix.setitimer ITIMER_REAL { it_value; it_interval = 0. }) in
-  (* The signal may come just as [f] ends, when there is nothing left to stop. *)
-  let running = ref true in
-  let stop _ = if !running then raise Too_long in
-  let previous = Sys.signal Sys.sigalrm (Signal_handle stop) in
-  let restore () =
-    set_timer 0.;
-    Sys.set_signal Sys.sigalrm previous
-  in
-  match
-    set_timer seconds;
-    let v = f () in
-    running := false;
-    v
-  with
-  | v ->
-      restore ();
-      Some v
-  | exception Too_long ->
-      restore ();
-      None
-  | exception e ->
-      restore ();
-      raise e
 
 let read_file path =
   try Some (In_channel.with_open_bin path In_channel.input_all) with Sys_error _ -> None
@@ -178,19 +148,10 @@ let check_program t d =
     reads := path :: !reads;
     read path
   in
-  let check ~comptime () =
-    Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load ~comptime
-      ~partial:(on_bug t path) ?name ?packages:(packages path) ~read ~root ~first_file:0 ~path
-      d.text
-  in
   let program =
-    match within comptime_seconds (check ~comptime:true) with
-    | Some program -> program
-    | None ->
-        t.log
-          (Printf.sprintf "%s: its compile-time code ran for more than %g s, so it was stopped" path
-             comptime_seconds);
-        check ~comptime:false ()
+    Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
+      ~comptime_seconds ~partial:(on_bug t path) ?name ?packages:(packages path) ~read ~root
+      ~first_file:0 ~path d.text
   in
   { program = Some program; manifest = Option.bind d.path saved_manifest; reads = !reads }
 

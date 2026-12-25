@@ -211,6 +211,9 @@ let unreachable_arm = { id = "W0002"; title = "`match` arm that never matches" }
 let catch_all = { id = "W0003"; title = "catch-all arm over a variant type" }
 let unused_result = { id = "W0004"; title = "`Result` that nothing uses" }
 
+let comptime_interrupted =
+  { id = "W0006"; title = "compile-time code that takes too long for an editor" }
+
 (* Holes are numbered apart from errors and warnings: a hole is a report, not a mistake. *)
 let hole = { id = "H0001"; title = "typed hole" }
 
@@ -352,5 +355,6 @@ let all =
     unreachable_arm;
     catch_all;
     unused_result;
+    comptime_interrupted;
     hole;
   ]

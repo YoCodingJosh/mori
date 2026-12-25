@@ -25,13 +25,14 @@ let has_errors = List.exists Diagnostic.is_error
     With [examples], its doc examples are tests (D0040). With [plugin], it is code `Mori.eval`
     checks, whose last statement must have the host's type [returns], written as module [here]
     writes it. Its comptime phase runs with [load], in [rt]'s run if given (Comptime). Without
-    [comptime], code that runs while compiling does not.
+    [comptime], code that runs while compiling does not, and with [comptime_seconds] all of it
+    together has so long.
 
     With [partial], a program whose names do not all resolve is typed too, as far as it can be, for
     an editor to ask about (D0145). The diagnostics are the same, since what the types say of such a
     program may only follow from the names. [partial] is given a bug that stops the typing. *)
-let check ~load ?rt ?(comptime = true) ?partial ?(examples = false) ?plugin ?returns ?prelude ?name
-    ?packages ~read ~root ~first_file ~path text =
+let check ~load ?rt ?(comptime = true) ?comptime_seconds ?partial ?(examples = false) ?plugin
+    ?returns ?prelude ?name ?packages ~read ~root ~first_file ~path text =
   (* Plugins have their own std/script. A later file in a combined report
      also needs its own range of source ids for every embedded span. *)
   let prelude =
@@ -58,7 +59,7 @@ let check ~load ?rt ?(comptime = true) ?partial ?(examples = false) ?plugin ?ret
   let comptime =
     match typed with
     | Some t when comptime && not (has_errors resolved.diagnostics || has_errors t.diagnostics) ->
-        Some (Comptime.run ~load ?rt t.env resolved.program resolved.main)
+        Some (Comptime.run ~load ?rt ?seconds:comptime_seconds t.env resolved.program resolved.main)
     | Some _ | None -> None
   in
   (* A warning in another package is for those who work on it. *)

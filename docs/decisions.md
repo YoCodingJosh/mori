@@ -3621,7 +3621,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     change to an imported file, in the editor or on the disk, checks what imports it. Edits
     that come faster than checks are checked once, at the last.
   - Checking runs `comptime` code, which may never end. The server stops it after half a second,
-    logs that it did, and checks the rest of the program without it. `mori check` allows
+    says so in a warning (D0156), and checks the rest of the program without it. `mori check` allows
     more (D0155), so a slow constant may have errors that only it shows.
   - The diagnostics are those of `mori check`, with labels and notes in the message.
   - The checker records which field each read, literal or update names, as it does for methods,
@@ -3983,3 +3983,19 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     needs more, an option of the command could.
   - The memory limit is an estimate, and one step can pass it by what it makes. Doubling a list took
     1.9 GB before it stopped.
+
+## D0156 · An editor warns about compile-time code it cannot wait for
+
+- **Status:** accepted; Josh asked for it
+- **Context:** The language server stopped compile-time code after half a second (D0144), and said so
+  only in its log. An endless constant looked fine in an editor.
+- **Decision:**
+  - The code that was running gets a warning, W0006, that says where it was. It is not an error,
+    since the code may finish: `mori check` gives it longer (D0155) and has the last word.
+  - All of a program's compile-time code has half a second together, as before. What finished in that
+    time still counts, and may have errors. What comes after the code that was stopped does not run.
+  - It is a diagnostic like any other, so every editor that uses the server shows it.
+- **Consequences:**
+  - `mori check` never gives W0006, so an editor can now show one thing that the command does not.
+  - Half a second of a slow or busy machine is less work than of a fast one, so code near the limit
+    may get the warning on one and not on the other.

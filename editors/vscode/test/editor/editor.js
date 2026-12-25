@@ -93,6 +93,16 @@ exports.run = async function () {
     await vscode.workspace.saveAll();
     await assert.rejects(run("vscode.executeDocumentRenameProvider", other, new vscode.Position(1, 1), "say"));
 
+    // Compile-time code that never ends is stopped, and says so where it is.
+    const slow = vscode.Uri.file(join(dir, "slow.mori"));
+    await writeFile(slow.fsPath, "fn spin(_ n: Int) -> Int { spin(n % 9 + 1) }\nconst a = spin(1)\n");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(slow));
+    const stuck = () => vscode.languages.getDiagnostics(slow);
+    const [warning] = await until("a warning", () => stuck().length && stuck());
+    assert.equal(warning.code.value, "W0006");
+    assert.equal(warning.severity, vscode.DiagnosticSeverity.Warning);
+    assert.equal(warning.range.start.line, 1);
+
     // A project's `mori.toml`, whose mistakes show before it is opened, and are fixed in it.
     const manifest = vscode.Uri.file(join(dir, "mori.toml"));
     await writeFile(manifest.fsPath, '[package]\nname = "shelf"\nversoin = "1.0.0"\n');

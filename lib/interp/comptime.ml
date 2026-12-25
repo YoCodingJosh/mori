@@ -96,6 +96,14 @@ let unfinished prog (site : Env.comptime_site) (ran_out : Rt.ran_out) (calls : V
       ("code that runs while compiling has a limit, so that code that never ends cannot hang the \
         compiler (D0155)" :: doing prog calls)
 
+(* The warning for code that an editor could not wait for. *)
+let interrupted prog (site : Env.comptime_site) seconds calls =
+  Diagnostic.warning Codes.comptime_interrupted site.site.span
+    (Printf.sprintf "%s takes too long to run in an editor" (what site.kind))
+    ~label:(Printf.sprintf "stopped after %g seconds" seconds)
+    ~notes:
+      ("`mori check` gives it longer, and says if it never finishes (D0155)" :: doing prog calls)
+
 let rejected (site : Env.comptime_site) (d : Mori_resolve.Def.t) message =
   Diagnostic.error Codes.sigil_rejected site.site.span message
     ~label:(Printf.sprintf "`~%s` rejects this text" d.name)
@@ -109,8 +117,11 @@ type load = Rt.t -> Mori_core.Ir.program -> Mori_core.Ir.expr -> V.t
 (** Runs every site of the checked program whose main module is [m], with [load]. They run in a new
     run of their own, where each has a limit, or in [rt]'s, as a plugin's do, so its budget bounds
     them (D0085). Those after one that ran out do not run: more of them may read its value, and each
-    would take as long. *)
-let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
+    would take as long.
+
+    With [seconds], an editor waits: all of them together have so long, and the one running then
+    gets a warning (D0156). *)
+let run ~(load : load) ?rt ?seconds (env : Env.t) (prog : P.t) (m : P.module_) =
   let constants = Hashtbl.create 16 in
   match distinct env.comptime with
   | [] -> { diagnostics = []; constants }
@@ -172,9 +183,25 @@ let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
                 | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
                 | (Comptime_call _ | Comptime_const _), v -> keep site v)
           in
+          let stopped = ref false in
+          let settle =
+            match seconds with
+            | None -> settle
+            | Some seconds -> (
+                let until = Unix.gettimeofday () +. seconds in
+                fun (site, code) ->
+                  let depth = rt.st.depth in
+                  let left = until -. Unix.gettimeofday () in
+                  match Interrupt.within left (fun () -> settle (site, code)) with
+                  | Some diagnostic -> diagnostic
+                  | None ->
+                      let calls = Rt.calls_above rt.st (Int.min depth rt.st.depth) in
+                      stopped := true;
+                      Some (interrupted prog site seconds calls))
+          in
           let run_sites () =
             List.filter_map
-              (fun site -> if Option.is_some (ran_out rt) then None else settle site)
+              (fun site -> if !stopped || Option.is_some (ran_out rt) then None else settle site)
               lowered
           in
           let diagnostics =

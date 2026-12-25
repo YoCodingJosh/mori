@@ -39,3 +39,17 @@ is a failure, and so is a stream that holds no messages.
   $ printf 'hello\r\n\r\n' | mori lsp
   mori lsp: a message has no Content-Length
   [1]
+
+An editor cannot wait for compile-time code as long as `mori check` does. It gives all of a
+program's half a second, then a warning where it was, [W0006] (D0156).
+
+  $ cat > slow.sh <<'SH'
+  > frame '{"id":1,"method":"initialize","params":{"capabilities":{}}}'
+  > frame '{"method":"initialized","params":{}}'
+  > frame '{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///p/a.mori","version":1,"text":"fn spin(_ n: Int) -> Int { spin(n % 9 + 1) }\nconst a = spin(1)\n"}}}'
+  > sleep 2
+  > frame '{"id":3,"method":"shutdown"}'
+  > frame '{"method":"exit"}'
+  > SH
+  $ . ./slow.sh | mori lsp | lines | grep publishDiagnostics
+  {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///p/a.mori","version":1,"diagnostics":[{"range":{"start":{"line":1,"character":10},"end":{"line":1,"character":17}},"severity":2,"code":"W0006","codeDescription":{"href":"https://github.com/YoCodingJosh/mori/blob/main/docs/errors/W0006.md"},"source":"mori","message":"constant `a` takes too long to run in an editor\nstopped after 0.5 seconds\nnote: `mori check` gives it longer, and says if it never finishes (D0155)\nnote: it was still in spin(_:)","relatedInformation":[]}]}}

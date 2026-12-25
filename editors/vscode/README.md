@@ -5,6 +5,9 @@ and gives the errors of `mori check` with their fixes. It also renames across fi
 finds references and definitions, shows types and docs, formats, and outlines a file. In a project,
 it also shows mistakes in `mori.toml`, with their fixes.
 
+A constant or `comptime` call that takes more than half a second gets a warning, W0006, since an
+editor cannot wait for it. `mori check` gives it longer.
+
 Install [Mori](https://github.com/YoCodingJosh/mori) first. Either put `mori` on your `PATH`, or
 give your editor its full path. A build leaves it at `_build/default/bin/main.exe`.
 

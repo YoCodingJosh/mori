@@ -196,6 +196,28 @@ let%expect_test "code that never finishes compiling is stopped, and the rest sti
     defined at file:///p/main.mori 3:6
     |}]
 
+(* The editor says so, since nothing else would (D0156). What reads the value does not run. *)
+let%expect_test "a constant that takes too long has a warning" =
+  let server = start () in
+  let source last =
+    "fn spin(_ n: Int) -> Int { if n < 0 { 0 } else { spin((n * 2 + 1) % 9) } }\n\
+     const quick = 1 + 2\n\
+     const forever = spin(0)\n\
+     const after = forever + 1\n" ^ last
+  in
+  open_ server "/p/main.mori" (source "");
+  settle server;
+  (* Code runs only in a program without errors. *)
+  change server "/p/main.mori" (source "let n: Int = \"one\"\n");
+  settle server;
+  [%expect
+    {|
+    file:///p/main.mori
+      2:16 W0006 constant `forever` takes too long to run in an editor | stopped after 0.5 seconds | note: `mori check` gives it longer, and says if it never finishes (D0155) | note: it was still in spin(_:)
+    file:///p/main.mori
+      4:13 E0057 expected `Int`, found `String` | expected `Int`
+    |}]
+
 (* The gate: every corpus file has the diagnostics that `mori check --json` gives. *)
 let%expect_test "an editor shows what the command prints" =
   let root = "../../examples" in
