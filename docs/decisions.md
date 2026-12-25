@@ -3621,8 +3621,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     change to an imported file, in the editor or on the disk, checks what imports it. Edits
     that come faster than checks are checked once, at the last.
   - Checking runs `comptime` code, which may never end. The server stops it after half a second,
-    logs that it did, and checks the rest of the program without it. `mori check` has no limit,
-    so a slow constant may have errors that only it shows.
+    logs that it did, and checks the rest of the program without it. `mori check` allows
+    more (D0155), so a slow constant may have errors that only it shows.
   - The diagnostics are those of `mori check`, with labels and notes in the message.
   - The checker records which field each read, literal or update names, as it does for methods,
     so `mori query def` now finds fields too.
@@ -3958,3 +3958,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - The smaller choice is to refuse only key types that hold a function. It breaks nothing that
     works, but leaves `group_by` stricter than the rest, and a generic function could still be
     given a function as its key.
+
+## D0155 · Code that runs while compiling has a limit
+
+- **Status:** accepted; Josh asked for a limit, and this record chooses it
+- **Context:** `comptime` calls, constants and sigils run in the compiler (D0033, D0052), and nothing
+  stopped one that never ends. `mori check` then hung with no message, and so did `mori run`,
+  `mori build` and `mori test`. Only the editor (D0144) and `Mori.eval` (D0085) stopped it.
+- **Decision:**
+  - One call, constant or sigil may make 50 million calls and loop steps. They are the steps that a
+    plugin's reductions count. That is one or two seconds of work.
+  - It may also use 10 seconds of processor time, since one step can be slow: growing a list copies
+    it. The compiler looks at the time every 2,000 steps.
+  - One that goes over either is E0095, which says what it was doing. The code after it does not
+    run, since more of it may read the same value and take as long.
+  - A plugin's own budget bounds its compile-time code, as before.
+- **Consequences:**
+  - The step limit is the same on every machine. The time limit is not, but only code whose steps
+    are slow reaches it first.
+  - Slow code that does finish may now be refused. No program can raise the limit. If a real one
+    needs more, an option of the command could.
+  - Memory has no limit. Code that doubles a text at each step still exhausts it in a few dozen steps.

@@ -63,6 +63,37 @@ let failed prog (site : Env.comptime_site) message ~(crashed : Rt.crashed option
     (Printf.sprintf "%s failed while compiling: %s" (what site.kind) message)
     ~label:"this runs while compiling" ~notes:(why site.kind :: where)
 
+(** How many calls and loop steps the code of one site may make, a second or two's worth, and how
+    many seconds of processor time, for code whose steps are slow (D0155). *)
+let most_steps = 50_000_000
+
+let most_seconds = 10.
+let ran_out (rt : Rt.t) = Option.bind rt.st.allowance (fun (a : Rt.allowance) -> a.ran_out)
+
+(* The error for code that used up what it may, and what it was doing then, from the innermost of
+   [calls]. *)
+let unfinished prog (site : Env.comptime_site) (ran_out : Rt.ran_out) (calls : V.call list) =
+  let limit =
+    match ran_out with
+    | Steps -> "50 million calls and loop steps"
+    | Seconds -> Printf.sprintf "%g seconds" most_seconds
+  in
+  let doing =
+    match List.filter (fun (c : V.call) -> not c.native) calls with
+    | ({ site = Some at; _ } as c) :: calls ->
+        Printf.sprintf "it was still in %s" (Trace.callee_text c.callee)
+        :: List.map
+             (fun line -> "called " ^ line)
+             (Trace.lines ~position:(position prog) ~bottom:Main { message = ""; at; calls })
+    | { site = None; _ } :: _ | [] -> []
+  in
+  Diagnostic.error Codes.comptime_failed site.site.span
+    (Printf.sprintf "%s had not finished after %s" (what site.kind) limit)
+    ~label:"this runs while compiling"
+    ~notes:
+      ("code that runs while compiling has a limit, so that code that never ends cannot hang the \
+        compiler (D0155)" :: doing)
+
 let rejected (site : Env.comptime_site) (d : Mori_resolve.Def.t) message =
   Diagnostic.error Codes.sigil_rejected site.site.span message
     ~label:(Printf.sprintf "`~%s` rejects this text" d.name)
@@ -74,7 +105,9 @@ type load = Rt.t -> Mori_core.Ir.program -> Mori_core.Ir.expr -> V.t
     the code `Mori.eval` runs). *)
 
 (** Runs every site of the checked program whose main module is [m], with [load]. They run in a new
-    run of their own, or in [rt]'s, as a plugin's do, so its budget bounds them (D0085). *)
+    run of their own, where each has a limit, or in [rt]'s, as a plugin's do, so its budget bounds
+    them (D0085). Those after one that ran out do not run: more of them may read its value, and each
+    would take as long. *)
 let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
   let constants = Hashtbl.create 16 in
   match distinct env.comptime with
@@ -84,6 +117,7 @@ let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
       match No_c.calls ~who:"comptime code" program with
       | _ :: _ as errors -> { diagnostics = errors; constants }
       | [] ->
+          let limited = Option.is_none rt in
           let rt =
             match rt with
             | Some rt -> rt
@@ -106,18 +140,38 @@ let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
                      (Printf.sprintf "its value holds %s, which a program cannot store" held)
                      ~crashed:None)
           in
+          let allow (site : Env.comptime_site) =
+            if limited then begin
+              rt.st.allowance <-
+                Some
+                  {
+                    from = site.site.span;
+                    left = most_steps;
+                    until = Sys.time () +. most_seconds;
+                    ran_out = None;
+                  };
+              Rt.start_slice rt.st Proc.slice
+            end
+          in
           let diagnostics =
             List.filter_map
               (fun ((site : Env.comptime_site), code) ->
-                match Rt.catching rt (fun () -> eval code) with
-                | Error c -> Some (failed prog site c.message ~crashed:(Some c))
-                | Ok v -> (
-                    match (site.kind, v) with
-                    | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
-                    | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->
-                        Some (rejected site d message)
-                    | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
-                    | (Comptime_call _ | Comptime_const _), v -> keep site v))
+                if Option.is_some (ran_out rt) then None
+                else begin
+                  allow site;
+                  let ended = Rt.catching rt (fun () -> eval code) in
+                  match (ended, ran_out rt) with
+                  | Error c, Some out -> Some (unfinished prog site out c.calls)
+                  | Ok _, Some out -> Some (unfinished prog site out [])
+                  | Error c, None -> Some (failed prog site c.message ~crashed:(Some c))
+                  | Ok v, None -> (
+                      match (site.kind, v) with
+                      | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
+                      | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->
+                          Some (rejected site d message)
+                      | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
+                      | (Comptime_call _ | Comptime_const _), v -> keep site v)
+                end)
               lowered
           in
           { diagnostics; constants })

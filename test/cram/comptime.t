@@ -152,3 +152,51 @@ crashes, which fails the build like any crash while compiling.
     = note: called at circular.mori:1:15 in measure()
   
   [1]
+
+Code that never ends is stopped (D0155), and the error says where it was. What would run after it
+does not, so `twice`, which needs the same value, says nothing.
+
+  $ cat > endless.mori <<'MORI'
+  > fn spin(_ n: Int) -> Int {
+  >   spin((n + 1) % 7)
+  > }
+  > fn start(_ xs: List[Int]) -> Int {
+  >   xs.map { spin(it) }.sum()
+  > }
+  > const speed = start([1, 2]) + 1
+  > const twice = speed * 2
+  > print("#{speed} #{twice}")
+  > MORI
+  $ mori check endless.mori
+  error[E0095]: constant `speed` had not finished after 50 million calls and loop steps
+   --> endless.mori:7:15
+    |
+  7 | const speed = start([1, 2]) + 1
+    |               ^^^^^^^^^^^^^^^^^ this runs while compiling
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: it was still in spin(_:)
+    = note: called at endless.mori:5:12 in a block
+    = note: called at endless.mori:5:3 in start(_:)
+  
+  [1]
+
+A long loop is stopped as recursion is.
+
+  $ cat > long.mori <<'MORI'
+  > comptime fn total() -> Int {
+  >   var t = 0
+  >   for i in 0..<9000000000 { t = (t + i) % 7 }
+  >   t
+  > }
+  > print("#{total()}")
+  > MORI
+  $ mori check long.mori
+  error[E0095]: `total` had not finished after 50 million calls and loop steps
+   --> long.mori:6:10
+    |
+  6 | print("#{total()}")
+    |          ^^^^^^^ this runs while compiling
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: it was still in total()
+  
+  [1]

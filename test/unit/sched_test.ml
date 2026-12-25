@@ -110,3 +110,39 @@ let%expect_test "ending a life in a nested run removes its outer timer and prese
     wake 4
     wake 5
     |}]
+
+(* Code that runs while compiling is stopped by its steps, or by the time for one whose steps are
+   slow (D0155). Test/cram/comptime.t has the first; the second would take 10 s there. *)
+let%expect_test "an allowance runs out of steps or of time" =
+  let from = { Mori_diag.Span.file = 0; start = 0; stop = 1 } in
+  let steps ~left ~until =
+    let st = (Rt.create ~args:[] ()).st in
+    let allowance : Rt.allowance = { from; left; until; ran_out = None } in
+    st.allowance <- Some allowance;
+    Rt.start_slice st Proc.slice;
+    let rec go n =
+      if n = 10_000 then n
+      else match Rt.tick st with () -> go (n + 1) | exception Value.Crash _ -> n
+    in
+    let made = go 0 in
+    let again =
+      match Rt.tick st with () -> "goes on" | exception Value.Crash _ -> "stays stopped"
+    in
+    Printf.printf "%d steps, %s, %s\n" made
+      (match allowance.ran_out with
+      | Some Steps -> "out of steps"
+      | Some Seconds -> "out of time"
+      | None -> "not out")
+      again
+  in
+  steps ~left:10 ~until:infinity;
+  steps ~left:5000 ~until:infinity;
+  steps ~left:50_000 ~until:0.;
+  steps ~left:50_000 ~until:infinity;
+  [%expect
+    {|
+    10 steps, out of steps, stays stopped
+    5000 steps, out of steps, stays stopped
+    1999 steps, out of time, stays stopped
+    10000 steps, not out, goes on
+    |}]

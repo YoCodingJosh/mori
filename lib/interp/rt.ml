@@ -13,6 +13,16 @@
 open Mori_diag
 module V = Value
 
+type allowance = {
+  from : Span.t;  (** the code *)
+  mutable left : int;  (** the calls and loop steps it may still make *)
+  until : float;  (** the processor time, in seconds, at which it must stop: a step may be slow *)
+  mutable ran_out : ran_out option;
+}
+(** What code that runs while compiling may use before it is taken never to finish (D0155). *)
+
+and ran_out = Steps | Seconds
+
 type state = {
   mutable input : string option;  (** standard input, read the first time it is asked for *)
   mutable apply : int -> V.t -> V.t array -> V.t;
@@ -38,6 +48,7 @@ type state = {
   mutable sched : Proc.t;  (** the processes of the program running now (Sched) *)
   mutable budget : int;  (** calls and loop steps left before the running process yields *)
   mutable given : int;  (** how many the running process's slice started with *)
+  mutable allowance : allowance option;  (** [None] for a program, which may run for ever *)
   position : Span.t -> string;  (** a span in the program as a report writes it: [file.mori:3:5] *)
   call_timeout : float;  (** how long a call waits for its reply, in seconds: 5 (D0041) *)
   mutable next_file : int;
@@ -104,6 +115,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         sched = Proc.create ~run:0 (Plain { started });
         budget = Proc.slice;
         given = Proc.slice;
+        allowance = None;
         position;
         call_timeout;
         next_file = first_evaluated_file;
@@ -195,26 +207,30 @@ let running_plugins st = match st.sched.running with Some p -> Proc.plugins p.pl
 
 (** Starts the running process's slice of [n] calls and loop steps, or fewer when a plugin it
     belongs to has fewer left. A plugin may make as many as its budget allows; its slice reaches one
-    past that, so the step that goes over ends the slice, and the plugin with it (D0085). *)
+    past that, so the step that goes over ends the slice, and the plugin with it (D0085). An
+    [allowance] ends it in the same way. *)
 let start_slice st n =
+  (* Compared before adding one, so a budget of [max_int] cannot overflow. *)
+  let within n left = if left < n then left + 1 else n in
   let n =
     List.fold_left
-      (fun n (pl : Proc.plugin) ->
-        (* Compared before adding one, so a budget of [max_int] cannot overflow. *)
-        let left = pl.reductions - pl.spent in
-        if left < n then left + 1 else n)
+      (fun n (pl : Proc.plugin) -> within n (pl.reductions - pl.spent))
       n (running_plugins st)
   in
+  let n = match st.allowance with Some a -> within n a.left | None -> n in
   let n = Int.max n 1 in
   st.budget <- n;
   st.given <- n
 
-(** Counts the steps the running process has made in its slice towards its plugins' budgets. *)
+(** Counts the steps the running process has made in its slice towards its plugins' budgets, and the
+    allowance. *)
 let end_slice st =
   let made = st.given - st.budget in
   st.given <- st.budget;
-  if made > 0 then
+  if made > 0 then begin
+    Option.iter (fun a -> a.left <- a.left - made) st.allowance;
     List.iter (fun (pl : Proc.plugin) -> pl.spent <- pl.spent + made) (running_plugins st)
+  end
 
 (** Ends the running process's slice at its next call or loop step, without counting the steps it
     has not made: a plugin whose memory has just gone over its budget stops there, not where its
@@ -232,6 +248,13 @@ let exhausted st =
       match Proc.exhausted ~bytes_per_sample pl with Some why -> Some (pl, why) | None -> found)
     None (running_plugins st)
 
+(* Crashes code that has used up its allowance. It has no steps left in its slice then, so its next
+   one brings it here again, and nothing it has spawned goes on either. *)
+let check_allowance (a : allowance) =
+  if a.left < 0 then a.ran_out <- Some Steps
+  else if Option.is_none a.ran_out && Sys.time () > a.until then a.ran_out <- Some Seconds;
+  if Option.is_some a.ran_out then V.crash a.from "it ran for too long"
+
 (* The running process has used its slice: it lets the others run, if any are ready, those whose
    time has come included. If a plugin it belongs to has used up its budget, the plugin ends, and
    the process stops here. *)
@@ -242,6 +265,7 @@ let yield_slice st =
       pl.stop why;
       raise V.Halted
   | None -> ());
+  Option.iter check_allowance st.allowance;
   start_slice st (Proc.next_slice st.sched);
   Proc.wake_due st.sched;
   (* C's frames lie under a callback from C, which the process cannot leave (D0121). *)

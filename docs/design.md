@@ -203,7 +203,7 @@ extend String {
 - A function whose first parameter is `self` is called with a dot. Dots are for these methods; the pipe operator is for everything else.
 - `x |> f` calls `f(x)`. When the right side is a call, as in Elixir, `x` becomes its first argument: `hits |> slowest(count: 3)` is `slowest(hits, count: 3)`. Piping into a named one-argument function is the usual style.
 - `extend` adds methods to an existing type, like Objective-C categories. Extensions are visible only where they are imported, so there is no global monkeypatching.
-- `const width = 60` defines a constant that every function in the file can read. Its value is computed while compiling, so it costs nothing at startup and cannot do IO. A `pub const` declares its type, as a public function does.
+- `const width = 60` defines a constant that every function in the file can read. Its value is computed while compiling, so it costs nothing at startup and cannot do IO. A value that takes too long to compute is an error (D0155). A `pub const` declares its type, as a public function does.
 
 ### Protocols and generics
 

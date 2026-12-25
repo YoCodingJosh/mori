@@ -79,8 +79,8 @@ let close t uri =
 
 exception Too_long
 
-(** How long a program's compile-time code may run. `mori check` lets it run on, but an editor
-    waiting for it could answer nothing. *)
+(** How long a program's compile-time code may run. `mori check` allows more, by counting its steps
+    (D0155), but an editor waiting for that could answer nothing. *)
 let comptime_seconds = 0.5
 
 (* Runs [f], or gives [None] when it takes longer than [seconds]. The interpreter allocates as it
