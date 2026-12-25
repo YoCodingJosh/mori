@@ -29,6 +29,8 @@
   mori_lsp
   mori_query
   mori_playground
+  mori_fuzz
+  unix
   re
   yojson
   zarith

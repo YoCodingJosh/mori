@@ -1,0 +1,21 @@
+; Looks for programs that make the compiler raise: small changes to programs that work, checked,
+; lowered, compiled to C and run. `dune runtest` tries a few thousand (test/unit/fuzz_test.ml);
+; for a longer look, `dune exec test/fuzz/main.exe -- --seconds 60`.
+
+(library
+ (name mori_fuzz)
+ (modules seeds mutate oracle shrink)
+ (libraries
+  unix
+  mori_diag
+  mori_syntax
+  mori_resolve
+  mori_core
+  mori_interp
+  mori_native
+  mori_driver))
+
+(executable
+ (name main)
+ (modules main)
+ (libraries unix mori_fuzz))
