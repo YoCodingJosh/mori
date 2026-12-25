@@ -3827,3 +3827,101 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Showing a call's parameters, finding references and renaming are left to `mori lsp`.
   - On-screen keyboards that compose words do not open the list, and touch has no way to ask for
     an explanation.
+
+## D0152 · A call can say how long it waits: `within`
+
+- **Status:** proposed; not built, waits for Josh's approval
+- **Context:** A call waits up to 5 s (D0041), and since D0148 every plain send is a call. So
+  `store.save()` can crash its caller after five seconds, and nothing in the program says so. No
+  program can choose another limit either: a cache that should answer in 50 ms and a report that
+  takes a minute both get five seconds. A reader of the language asked for explicit deadlines.
+- **Decision:**
+  - `within` after a message send gives the longest it may take, as a `Duration`:
+
+    ```mori
+    store.save() within 500ms            // crashes the caller if it is late
+    try store.save() within 500ms        // Err(Timeout) if it is late
+    async store.save() within limit * 2  // the task keeps that deadline
+    ```
+
+  - It belongs to the send, inside `try` and `async`, and takes an operand as tight as `*`. So
+    `store.count() within 1s + 2` adds 2 to the count, and `(try store.get(key) within 1s)?` needs
+    the parentheses it needs today.
+  - After anything but a message send it is an error, and after `send` too, since nothing waits
+    there.
+  - `within` is no keyword. It has its meaning only after a call, on the call's last line, where
+    a name is a syntax error today. So no program changes, and `within` can still name things.
+  - Without it, a call still waits 5 s. With no limit, two actors that call each other would hang
+    and say nothing. A limit required at every call would be copied more often than chosen.
+  - The deadline works as D0087 has it: it starts when the message is sent, and is on the run's
+    clock, so `simulate` replays it. A limit of zero or less times out at once, with the message
+    sent all the same.
+  - A crash says how long the call waited, `the call to Store#1's save() timed out after 5s`, and
+    a call without `within` adds that `within` changes it. `Timeout` keeps no field, so a `match`
+    on a `CallError` stays as it is.
+- **Consequences:**
+  - A deadline stops the waiting and nothing else. The handler may still finish, and the calls it
+    makes have limits of their own. So "timed out" never means "not saved".
+  - There is no way to wait forever. A long job gets a long limit, or replies with a message.
+  - `store.save(within: 500ms)` would need no syntax, but a handler may have a label `within`,
+    and the limit is not for the handler to read.
+  - An actor cannot set a limit for all calls to it. That can be added if programs repeat one.
+
+## D0153 · Encoding and decoding JSON are two protocols, and an opaque type writes its decoder
+
+- **Status:** proposed; not built, waits for Josh's approval. It would change D0023, D0057 and D0074
+- **Context:** An opaque type exists so that every value of it went through its module (D0023).
+  `derive(Json)` breaks that: with `opaque type Email = String derive(Json)`, `Email.parse("nope")`
+  is an `Err`, and decoding `{"email":"nope"}` gives a `User` with `Email("nope")` in it. D0074
+  and the design say so, but the language leads there. `Json` has no `impl` (E0100), so without the
+  derive an `Email` cannot be in any type that derives `Json`. url-shortener's `Code` derives it
+  under a comment that says only its module can make one, and only ever encodes it. A reader of the
+  design asked for the two directions to be apart.
+- **Decision:**
+  - The prelude has two protocols in place of `Json`:
+
+    ```mori
+    pub protocol ToJson { fn to_json(self) -> json.Value }
+    pub protocol FromJson { fn from_json(_ value: json.Value) -> Result[Self, json.Error] }
+    ```
+
+    `json.encode` needs `ToJson`, and `json.decode` and `json.from_value` need `FromJson`.
+  - `Json` stays as a name for both, in `derive(...)` and as a bound. So a record or a variant type
+    that derives `Json` stays as it is, with the same JSON.
+  - An opaque type may derive `ToJson`, whose form is its value's, as now. Deriving `FromJson` or
+    `Json` on one is an error, with a fix that leaves `ToJson`. That holds for every opaque type,
+    since the compiler cannot tell which of them check their values.
+  - Any type may have an `impl` of either. An opaque type's decoder goes through its own check:
+
+    ```mori
+    impl FromJson for Email {
+      fn from_json(_ value: json.Value) -> Result[Email, json.Error] {
+        let text = json.from_value[String](value)?
+        Email.parse(text).map_err(json.invalid)
+      }
+    }
+    ```
+
+    `json.invalid(message)` is new, and makes a `json.Error`. A failure still says where it was:
+    `email: not an email address`.
+  - `from_json` makes a value rather than taking one, so a protocol function may leave out `self`.
+    It is called on the type, `Email.from_json(value)`, or on a type parameter with that bound,
+    `T.from_json(value)`. This is for every protocol, not only this one. The grammar forbids it
+    today, but the checker lets it by, and calling one through a type parameter is then an internal
+    error. That has to be fixed whatever is decided here.
+  - `JsonKey` stays as D0076 has it. No opaque type has it.
+- **Consequences:**
+  - An opaque type's values all come from its module again, and code outside can rely on it.
+  - A type whose JSON differs from its fields, such as one with a stable format to keep, can write
+    its own, which D0074 promised and E0100 refused.
+  - It breaks each opaque type that derives `Json`. In this repository that is url-shortener's
+    `Code`, which needs only `ToJson`.
+  - An opaque type with nothing to check, such as an id, writes `Ok(Id(json.from_value(value)?))`.
+    That is the cost of the rule, and it says in the module that any value will do.
+  - A `Decimal` is decoded from the digits as written, which a `json.Value` does not show. A decoder
+    that hands its value on to `json.from_value` must keep them, and the tests have to say so.
+  - Protocol functions without `self` are a real addition to the language. The smaller choice is a
+    derive that names a function, `derive(ToJson, FromJson(parse))`. It is shorter, but it is syntax
+    for one protocol, takes only functions of one shape, and leaves hand-written JSON impossible.
+  - `Encode` and `Decode` were the names suggested. These two make and read a `json.Value`, so their
+    names leave room for other formats.
