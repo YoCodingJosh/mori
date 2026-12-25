@@ -33,7 +33,9 @@ typedef uint64_t mv;
 /* {1 Blocks} */
 
 enum mori_kind {
-  MK_CON = 1,   /* a constructor's fields; `tag` is its place in its type */
+  MK_CON = 1,   /* a constructor's fields; `tag` is its place in its type. `aux` is MORI_DIGITS
+                   on a json.Value's Float that keeps the number as it was written, as a string
+                   after the Float, which no program sees (rt_json.h) */
   MK_RECORD,    /* a record's fields, in declaration order; `tag` says which hold doubles */
   MK_TUPLE,     /* a tuple's elements */
   MK_LIST,      /* a list's elements; `cap` is how many fit before it must grow, and `aux`
@@ -90,6 +92,12 @@ static inline double mori_bits_double(mv bits) {
 #define MORI_DOUBLE_FIELDS 16
 static inline uint32_t mori_double_fields(const mori_block *b) {
   return b->kind == MK_RECORD ? b->tag : 0;
+}
+/* How many of a constructor's, record's, tuple's or list's values a program sees: all but a
+   json.Value's digits. */
+#define MORI_DIGITS 1
+static inline uint32_t mori_seen_fields(const mori_block *b) {
+  return b->kind == MK_CON && b->aux == MORI_DIGITS ? 1 : b->n;
 }
 /* Whether bit [i] of [fields], from mori_double_fields, is set. */
 static inline bool mori_holds_double(uint32_t fields, uint32_t i) {

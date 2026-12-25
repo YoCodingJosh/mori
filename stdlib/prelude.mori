@@ -10,6 +10,7 @@
 module Prelude
 
 import std/fs
+import std/json
 import std/random
 
 // Numbers (design: Numbers and collections; D0031).
@@ -491,11 +492,23 @@ pub protocol Eq {}
 
 pub protocol Ord {}
 
-/// Values that std/json can encode and decode.
+/// Values that `json.encode` can write. `derive(ToJson)` writes a record as an object of its
+/// fields, and an opaque type as its value (D0153).
+pub protocol ToJson {
+  fn to_json(self) -> json.Value
+}
+
+/// Types that `json.decode` can make. `derive(FromJson)` reads what `derive(ToJson)` writes. An
+/// opaque type writes an `impl` that checks the value, so none is made without its check (D0153).
+pub protocol FromJson {
+  fn from_json(_ value: json.Value) -> Result[Self, json.Error]
+}
+
+/// A name for `ToJson` and `FromJson` together, in `derive(Json)` and in a bound, `[T: Json]`.
 pub protocol Json {}
 
-/// Values that can name a member of a JSON object, so that a `Map` with them as keys is
-/// `Json`: `String`, and the integer types, written as their digits (D0076).
+/// Values that can name a member of a JSON object, so that a `Map` with them as keys has a JSON
+/// form: `String`, and the integer types, written as their digits (D0076).
 pub protocol JsonKey {}
 
 /// Values a handler can answer with; `derive(IntoResponse)` is built in (D0050).

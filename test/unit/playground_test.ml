@@ -71,7 +71,7 @@ let%expect_test "a name is completed where the editor asks, in bytes" =
     {|
     from 75, 1: "width"
     {"text":"width","detail":"Int","docs":""}
-    from 55, 105: "bump" "Clock" "Crashed" "Dir"
+    from 55, 107: "bump" "Clock" "Crashed" "Dir"
     {"text":"bump","detail":"fn bump(_ n: Int) -> Int","docs":"Adds one."}
     |}]
 
@@ -111,7 +111,7 @@ let%expect_test "asking runs no code, and an offset is in the text" =
   ask (("offset", `Int 9) :: program "hover" "let a");
   [%expect
     {|
-    from 112, 19: "bit_and" "bit_not" "bit_or" "bit_xor"
+    from 112, 20: "bit_and" "bit_not" "bit_or" "bit_xor"
     {"text":"bit_and","detail":"pub fn Int.bit_and(self, _ other: Int) -> Int","docs":""}
     {"error":"`offset` is missing or malformed"}
     |}]

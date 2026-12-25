@@ -1,5 +1,5 @@
-// JSON values, and conversion to and from types that implement `Json` (coverage.md,
-// std/json). `derive(Json)` is built in.
+// JSON values, and conversion from types that implement `ToJson` and to those that implement
+// `FromJson` (coverage.md, std/json). `derive(Json)`, for both, is built in.
 
 module Json
 
@@ -18,14 +18,18 @@ pub type Value =
 /// `year: expected an integer, found a string`.
 pub type Error
 
+/// The error for a value that `message` says is wrong, for an `impl` of `FromJson` that checks
+/// more than the value's shape. Where the value was is added as the error leaves each field.
+pub fn invalid(_ message: String) -> Error
+
 /// Parses a document. A number without a fraction or exponent is an `Int` when it fits.
 pub fn parse(_ text: String) -> Result[Value, Error]
 
 /// Compact JSON for `value`, with record fields in declaration order.
-pub fn encode[T: Json](_ value: T) -> String
+pub fn encode[T: ToJson](_ value: T) -> String
 
 /// Parses `text`, then converts it as `from_value` does.
-pub fn decode[T: Json](_ text: String) -> Result[T, Error]
+pub fn decode[T: FromJson](_ text: String) -> Result[T, Error]
 
 /// Converts a parsed value, checking record fields in declaration order.
-pub fn from_value[T: Json](_ value: Value) -> Result[T, Error]
+pub fn from_value[T: FromJson](_ value: Value) -> Result[T, Error]

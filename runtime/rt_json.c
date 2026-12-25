@@ -1,6 +1,6 @@
-/* std/json and the Json and JsonKey dictionaries (D0071, D0074, D0076). A dictionary
-   is a pair of closures translating to and from json.Value, or to and from a member
-   name. Conversions back give a Result whose error records the path to the bad field. */
+/* std/json and the ToJson, FromJson and JsonKey dictionaries (D0071, D0074, D0076, D0153). A
+   dictionary holds a closure translating to json.Value or one translating from it, and
+   JsonKey's a pair, to and from a member name. Conversions back give a Result whose error records the path to the bad field. */
 
 #include "rt_json.h"
 #include "rt_simd.h"
@@ -32,11 +32,17 @@ static mv joined(mv a, const char *sep, mv b) {
   return mori_buffer_string(&buf);
 }
 
-static mv error_at(mv path, mv message) {
+static mv error_value(mv path, mv message) {
   mv e = mori_make(MK_CON, 0, 2);
   MORI_FIELDS(e)[0] = path;
   MORI_FIELDS(e)[1] = message;
-  return mori_err(e);
+  return e;
+}
+
+static mv error_at(mv path, mv message) { return mori_err(error_value(path, message)); }
+
+mv mori_p_json_invalid(mv message) {
+  return error_value(mori_string_new("", 0), mori_shared(message));
 }
 
 mv mori_json_error(mv message) { return error_at(mori_string_new("", 0), message); }
@@ -74,7 +80,7 @@ static mv to_json(mv dict, mv value) {
 }
 
 mv mori_p_json_from_value(mv dict, mv value) {
-  return mori_apply1(MORI_FIELDS(dict)[1], mori_shared(value));
+  return mori_apply1(MORI_FIELDS(dict)[0], mori_shared(value));
 }
 
 mv mori_p_json_decode(mv dict, mv text) {
@@ -85,7 +91,7 @@ mv mori_p_json_decode(mv dict, mv text) {
   }
   mv parsed = mori_json_read(text, true);
   if (MORI_BLOCK(parsed)->tag) return parsed;
-  return mori_apply1(MORI_FIELDS(dict)[1], take_ok(parsed));
+  return mori_apply1(MORI_FIELDS(dict)[0], take_ok(parsed));
 }
 
 /* {1 Compact JSON} */
@@ -204,8 +210,8 @@ static void encode(writer *w, mv value) {
     append(w, "null", 4);
     break;
   case J_BOOL: case J_INT: case J_FLOAT: {
-    /* show also leaves a number kept as text unchanged. */
-    mv text = mori_p_show(MORI_FIELDS(value)[0]);
+    mv digits = mori_json_digits_of(value);
+    mv text = digits ? mori_shared(digits) : mori_p_show(MORI_FIELDS(value)[0]);
     append(w, mori_text(text), mori_text_len(text));
     mori_drop(text);
     break;
@@ -271,13 +277,21 @@ mv mori_p_float_to_json(mv f) { return mori_con1(J_FLOAT, mori_shared(f)); }
 mv mori_p_float_from_json(mv v) {
   if (MORI_BLOCK(v)->tag == J_INT) return mori_ok(mori_p_int_to_float(MORI_FIELDS(v)[0]));
   if (MORI_BLOCK(v)->tag != J_FLOAT) return mori_json_expected("a number", v);
-  mv x = MORI_FIELDS(v)[0];
-  return mori_ok(MORI_BLOCK(x)->kind == MK_STRING ? mori_float_new(strtod(mori_text(x), NULL))
-                                                   : mori_shared(x));
+  return mori_ok(mori_shared(MORI_FIELDS(v)[0]));
 }
 
-/* Exact numbers use their digits in the private J_FLOAT form. */
-mv mori_p_number_to_json(mv v) { return mori_con1(J_FLOAT, mori_p_show(v)); }
+mv mori_json_digits(mv text) {
+  mv v = mori_make(MK_CON, J_FLOAT, 2);
+  MORI_BLOCK(v)->aux = MORI_DIGITS;
+  MORI_FIELDS(v)[0] = mori_float_new(strtod(mori_text(text), NULL));
+  MORI_FIELDS(v)[1] = text;
+  return v;
+}
+
+mv mori_p_json_number(mv text) { return mori_json_digits(mori_shared(text)); }
+
+/* A Float has too few digits for an exact number. */
+mv mori_p_number_to_json(mv v) { return mori_json_digits(mori_p_show(v)); }
 
 mv mori_p_option_to_json(mv dict, mv o) {
   return MORI_BLOCK(o)->tag ? mori_nullary(J_NULL) : to_json(dict, MORI_FIELDS(o)[0]);
@@ -341,6 +355,10 @@ mv mori_p_list_to_json(mv dict, mv xs) {
 mv mori_p_list_from_json(mv dict, mv v) { return array_from_json(false, 0, &dict, v); }
 
 /* The key dictionary translates to and from member names (D0076). */
+static mv key_from_member(mv dict, mv name) {
+  return mori_apply1(MORI_FIELDS(dict)[1], mori_shared(name));
+}
+
 mv mori_p_map_to_json(mv kd, mv vd, mv map) {
   mv fields = mori_map_new();
   uint32_t cursor = 0;
@@ -359,7 +377,7 @@ mv mori_p_map_from_json(mv kd, mv vd, mv v) {
   const mv *pair;
   while ((pair = mori_map_next(fields, &cursor))) {
     mv name = pair[0];
-    mv result = mori_p_json_from_value(kd, name);
+    mv result = key_from_member(kd, name);
     if (!MORI_BLOCK(result)->tag) {
       mv key = take_ok(result);
       /* A second spelling of the same integer key cannot overwrite the first (D0090). */
@@ -390,7 +408,8 @@ mv mori_p_map_from_json(mv kd, mv vd, mv v) {
 mv mori_p_decimal_from_json(mv v) {
   if (MORI_BLOCK(v)->tag == J_INT) return mori_ok(mori_p_int_to_decimal(MORI_FIELDS(v)[0]));
   if (MORI_BLOCK(v)->tag != J_FLOAT) return mori_json_expected("a number", v);
-  mv text = mori_p_show(MORI_FIELDS(v)[0]);
+  mv digits = mori_json_digits_of(v);
+  mv text = digits ? mori_shared(digits) : mori_p_show(MORI_FIELDS(v)[0]);
   const char *s = mori_text(text);
   size_t n = strcspn(s, "eE");
   long shift = s[n] ? strtol(s + n + 1, NULL, 10) : 0;
@@ -450,9 +469,8 @@ static mv integer_from_json(int which, const char *type, mv v) {
     return integer(which, type, n);
   }
   if (MORI_BLOCK(v)->tag == J_FLOAT) {
-    mv x = MORI_FIELDS(v)[0];
-    if (MORI_BLOCK(x)->kind == MK_STRING && integer_text(x))
-      return integer_digits(which, type, x);
+    mv digits = mori_json_digits_of(v);
+    if (digits && integer_text(digits)) return integer_digits(which, type, digits);
   }
   return mori_json_expected("an integer", v);
 }

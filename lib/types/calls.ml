@@ -31,12 +31,14 @@ let rec call (ctx : Ctx.t) ?expected ?whole ~piped callee (args : arg list) trai
     @ match trailing with Some b -> [ Trailing b ] | None -> []
   in
   match callee.expr with
-  | E_field { target; field; optional } when Option.is_none (Env.def_at ctx.env field.span) ->
+  | E_field { target; field; optional } when Option.is_none (Env.def_at ctx.env field.span) -> (
       let labelled =
         Mori_resolve.Labels.supplied ~piped:(Option.is_some piped) args
           ~trailing:(Option.is_some trailing)
       in
-      method_call ctx ?expected ?whole ~callee ~target ~field ~optional supplied labelled
+      match Methods.owner ctx field with
+      | Some t -> call_on_type ctx ?expected ~callee ~target ~field t supplied labelled
+      | None -> method_call ctx ?expected ?whole ~callee ~target ~field ~optional supplied labelled)
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
@@ -114,6 +116,16 @@ and callee_type (ctx : Ctx.t) ?whole (callee : expr) =
   | E_unary _ | E_message _ | E_binary _ | E_error ->
       Ctx.infer ctx callee
 
+(* [T.name(args)], for a protocol's function without [self] (D0153). *)
+and call_on_type (ctx : Ctx.t) ?expected ~callee ~target ~field t supplied labelled =
+  match Methods.find_on_type ctx ~target ~field t (Some labelled) with
+  | None ->
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+  | Some ft ->
+      Env.record ctx.env callee.span callee.id ft;
+      apply ctx ?expected ~callee ft supplied
+
 (* [x.name(args)] passes [x] as the method's [self]; [x?.name(args)] does when [x] holds a
    value, and gives [None] when it does not. The receiver's type is unified first, so a
    block argument learns its parameters' types from it. *)
@@ -173,7 +185,8 @@ and message (ctx : Ctx.t) ~(op : message_op) ~(span : Span.t) (operand : expr) =
         args;
         trailing;
       }
-    when Option.is_none (Env.def_at ctx.env field.span) -> (
+    when Option.is_none (Env.def_at ctx.env field.span) && Option.is_none (Methods.owner ctx field)
+    -> (
       let args = Option.value args ~default:[] in
       let supplied =
         List.map (fun (a : arg) -> Arg a.value) args

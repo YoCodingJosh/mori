@@ -90,14 +90,10 @@ let extensions (env : Env.t) (m : P.module_) receiver =
     (fun d -> if is_method d then of_def env (fun d -> Extension d) d else None)
     (visible @ List.filter (fun d -> not (List.memq d visible)) home)
 
-(* A protocol's function without [self] is not a method, so no value has it. *)
-let protocol_methods (p : Proto.protocol) =
-  List.filter
-    (fun (m : Proto.method_) ->
-      match m.scheme.body with
-      | Fn (_ :: params, _) -> List.length params = List.length m.labels
-      | Fn ([], _) | Con _ | Tuple _ | Var _ | Param _ | Error -> false)
-    p.methods
+(* A protocol's methods, or with [self] false its functions without one, which no value has
+   (D0153). *)
+let protocol_methods ?(self = true) (p : Proto.protocol) =
+  List.filter (fun (m : Proto.method_) -> m.has_self = self) p.methods
   |> List.map (fun (m : Proto.method_) ->
       { name = m.name; labels = m.labels; scheme = m.scheme; source = Of_protocol (p, m) })
 
@@ -132,7 +128,11 @@ let available (env : Env.t) (m : P.module_) receiver =
     @ extensions env m receiver
   in
   ( List.filter (fun c -> takes env c.scheme receiver) direct,
-    List.concat_map protocol_methods (protocols env receiver) )
+    List.concat_map (fun p -> protocol_methods p) (protocols env receiver) )
+
+(** The functions without [self] that [receiver]'s protocols give it, called as [T.name] (D0153). *)
+let on_type (env : Env.t) receiver =
+  List.concat_map (protocol_methods ~self:false) (protocols env receiver)
 
 (** {1 Choosing by labels} *)
 
@@ -211,6 +211,20 @@ let unknown (ctx : Ctx.t) receiver (field : Ast.name) (direct, protocol) =
         [ Printf.sprintf "`%s` is a field, not a method; read it without parentheses" field.text ]
     | Some _ | None -> []
   in
+  let type_notes =
+    if List.exists (fun c -> c.name = field.text) (on_type ctx.env receiver) then
+      let on =
+        match Ty.repr receiver with
+        | Con (d, _) -> d.name
+        | Param p -> p.name
+        | Tuple _ | Fn _ | Var _ | Error -> "T"
+      in
+      [
+        Printf.sprintf "`%s` takes no `self`, so it is called on the type: `%s.%s(...)`" field.text
+          on field.text;
+      ]
+    else []
+  in
   let import_notes =
     List.map
       (fun path ->
@@ -227,9 +241,10 @@ let unknown (ctx : Ctx.t) receiver (field : Ast.name) (direct, protocol) =
     (Diagnostic.error Codes.unknown_method field.span
        (Printf.sprintf "%s has no method `%s`" (type_name ctx receiver) field.text)
        ?label ~fixes
-       ~notes:(field_note @ import_notes @ instantiation_notes))
+       ~notes:(field_note @ type_notes @ import_notes @ instantiation_notes))
 
-let no_labels (ctx : Ctx.t) ~(span : Span.t) receiver (cs : candidate list) supplied =
+let no_labels (ctx : Ctx.t) ?(what = "method") ~(span : Span.t) receiver (cs : candidate list)
+    supplied =
   let quoted = List.map (fun c -> "`" ^ signature c ^ "`") cs in
   let notes =
     match quoted with
@@ -259,11 +274,11 @@ let no_labels (ctx : Ctx.t) ~(span : Span.t) receiver (cs : candidate list) supp
   in
   Ctx.report ctx
     (Diagnostic.error Codes.call_labels span
-       (Printf.sprintf "no method `%s` of %s takes the labels `%s`" (List.hd cs).name
+       (Printf.sprintf "no %s `%s` of %s takes the labels `%s`" what (List.hd cs).name
           (type_name ctx receiver) (Labels.shape supplied))
        ~notes ~fixes)
 
-let ambiguous (ctx : Ctx.t) ~(span : Span.t) receiver (cs : candidate list) =
+let ambiguous (ctx : Ctx.t) ?(what = "methods") ~(span : Span.t) receiver (cs : candidate list) =
   let modules = List.sort_uniq compare (List.map module_of cs) in
   let notes =
     if List.length modules > 1 then
@@ -275,7 +290,7 @@ let ambiguous (ctx : Ctx.t) ~(span : Span.t) receiver (cs : candidate list) =
   in
   Ctx.report ctx
     (Diagnostic.error Codes.ambiguous_call span
-       (Printf.sprintf "%s has %d methods that fit `%s`" (type_name ctx receiver) (List.length cs)
+       (Printf.sprintf "%s has %d %s that fit `%s`" (type_name ctx receiver) (List.length cs) what
           (signature (List.hd cs)))
        ~notes)
 
@@ -311,6 +326,10 @@ let instantiate (ctx : Ctx.t) (field : Ast.name) receiver (c : candidate) =
           (fun (q : Ty.param) -> Option.value (List.assq_opt q fresh) ~default:Ty.Error)
           p.params
       in
+      (* Without [self] among its parameters, nothing else says whose function it is. *)
+      Option.iter
+        (fun self -> ignore (Unify.unify (Ctx.known ctx) self receiver))
+        (List.assq_opt p.self fresh);
       Solve.require ctx ~span:field.span ~args p.def receiver
         ~because:(Printf.sprintf "`.%s()` is a method of `%s`" c.name p.def.name));
   t
@@ -358,3 +377,83 @@ let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) ~optional receiv
       | Ambiguous cs ->
           ambiguous ctx ~span:field.span receiver cs;
           None)
+
+(** {1 Functions on a type} *)
+
+(* No protocol gives [t] a function [field] names. *)
+let not_on_type (ctx : Ctx.t) (t : Def.t) receiver (field : Ast.name) candidates =
+  let declaring =
+    Hashtbl.fold
+      (fun _ (p : Proto.protocol) names ->
+        if List.exists (fun c -> c.name = field.text) (protocol_methods ~self:false p) then
+          p.def.name :: names
+        else names)
+      ctx.env.protos []
+    |> List.sort_uniq compare
+  in
+  let quoted = List.map (fun p -> "`" ^ p ^ "`") declaring in
+  let notes =
+    match (declaring, Ty.repr receiver) with
+    | [], _ -> []
+    | first :: _, Param _ when t.name <> "Self" ->
+        [
+          Printf.sprintf
+            "`%s` is a function of %s; a type parameter has it with the bound `[%s: %s]`" field.text
+            (Coverage.listed quoted) t.name first;
+        ]
+    | _ :: _, (Param _ | Con _ | Tuple _ | Fn _ | Var _ | Error) ->
+        [
+          Printf.sprintf "`%s` is a function of %s, which `%s` does not implement" field.text
+            (Coverage.listed quoted) t.name;
+        ]
+  in
+  let suggestion =
+    Mori_resolve.Suggest.closest field.text (List.map (fun c -> c.name) candidates)
+  in
+  let label, fixes = Mori_resolve.Hints.did_you_mean field.span suggestion in
+  Ctx.report ctx
+    (Diagnostic.error Codes.not_in_module field.span
+       (Printf.sprintf "`%s` has no function or constant `%s`" t.name field.text)
+       ?label ~fixes ~notes)
+
+(** The type in [T.name], when a protocol's function without [self] is what [field] names (D0153).
+*)
+let owner (ctx : Ctx.t) (field : Ast.name) =
+  Hashtbl.find_opt ctx.env.prog.on_types (field.span.file, field.span.start)
+
+(* The type that the name [t] is before a dot, with any arguments. *)
+let named_type (ctx : Ctx.t) (t : Def.t) : Ty.t =
+  match (Hashtbl.find_opt ctx.env.prog.self_aliases t.id, Hashtbl.find_opt ctx.env.decls t.id) with
+  | Some extended, _ -> Annot.type_expr ctx.env extended
+  | None, Some decl -> Con (t, List.map (fun _ -> Ctx.fresh ctx) decl.params)
+  | None, None when Def.is_type_param t -> Param { pid = t.id; name = t.name }
+  | None, None -> Con (t, [])
+
+(** The type of the function without [self] that [field] names on the type [t], or [None] once the
+    reason is reported. [supplied] is the call's arguments, or [None] when it is not called. *)
+let find_on_type (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) (t : Def.t) supplied =
+  let receiver = named_type ctx t in
+  (* Lowering finds the dictionary for a type's name as it does for a receiver. *)
+  Env.record ctx.env target.span target.id receiver;
+  let all = on_type ctx.env receiver in
+  let choice =
+    match (supplied, List.filter (fun c -> c.name = field.text) all) with
+    | Some supplied, _ -> choose ~name:field.text ([], all) supplied
+    | None, [] -> No_method
+    | None, [ c ] -> Chosen c
+    | None, (_ :: _ :: _ as cs) -> Ambiguous cs
+  in
+  match choice with
+  | Chosen c ->
+      record ctx.env field c;
+      Some (instantiate ctx field receiver c)
+  | No_method ->
+      not_on_type ctx t receiver field all;
+      None
+  | No_labels cs ->
+      no_labels ctx ~what:"function" ~span:field.span receiver cs
+        (Option.value supplied ~default:[]);
+      None
+  | Ambiguous cs ->
+      ambiguous ctx ~what:"functions" ~span:field.span receiver cs;
+      None

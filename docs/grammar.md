@@ -228,9 +228,10 @@ handler       = "on" LOWER_IDENT "(" [ params ] ")" [ "->" type ] body ;
   trailing comma, as bank-transfer's `transfer` does.
 - `opaque type T = R` declares a one-constructor type whose constructor is visible only in
   its module (D0023).
-- A protocol function with a body is a default method, which an `impl` may replace. Every
-  function in a protocol takes `self` first. An `impl` may appear only in the package that
-  defines the protocol or the type.
+- A protocol function with a body is a default method, which an `impl` may replace. A
+  function that takes `self` takes it first. One without `self` is called on a type,
+  `Email.from_json(value)`, or on a type parameter with the bound, `T.from_json(value)`
+  (D0153). An `impl` may appear only in the package that defines the protocol or the type.
 - Labels follow D0007: `fn token(text: String, at column: Int)` is called
   `token("+", at: 3)`. In `label_name`, `KEYWORD` is any keyword other than `let` and
   `var`, so a label may read `clock.sleep(for: wait)` (D0056).

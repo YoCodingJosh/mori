@@ -112,6 +112,20 @@ let pin_type (prog : P.t) ~type_param ~(target : Def.t) (m : Ast_map.t) (t : typ
   | T_named _ | T_option _ | T_unit | T_tuple _ | T_function _ | T_error -> ());
   t
 
+(* The `T` of `T.name(...)` in a copy, too: a protocol's function on that type (D0153). *)
+let pin_owner (prog : P.t) ~type_param ~(target : Def.t) (m : Ast_map.t) (e : expr) =
+  let e = Ast_map.expr m e in
+  (match e.expr with
+  | E_field { target = { expr = E_constructor { qualifier = None; name; _ }; _ }; _ }
+    when name.text = type_param ->
+      Hashtbl.replace prog.pinned (name.span.file, name.span.start) target
+  | E_field _ | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit
+  | E_paren _ | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_try _ | E_unary _
+  | E_message _ | E_binary _ | E_error ->
+      ());
+  e
+
 let not_a_record (prog : P.t) (d : derive_item) ~asked_by ~for_type =
   P.report prog
     (Diagnostic.error Codes.derive_fields asked_by
@@ -131,6 +145,7 @@ let impl_for (prog : P.t) (d : derive_item) ~(protocol : Def.t) ~(target : Def.t
       (Option.value fields ~default:[])
   in
   let pin = pin_type prog ~type_param ~target in
+  let copy_expr = pin_owner prog ~type_param ~target in
   (* One field's copy of a loop body. *)
   let field_copy ~var (field, field_file) (body : body) =
     let rec on_expr (m : Ast_map.t) (e : expr) =
@@ -148,7 +163,7 @@ let impl_for (prog : P.t) (d : derive_item) ~(protocol : Def.t) ~(target : Def.t
             expr = E_field { target = on_expr m value; field = field_name; optional = false };
             span = m.span e.span;
           }
-      | None -> Ast_map.expr m e
+      | None -> copy_expr m e
     in
     let m = { Ast_map.span = move field_file; on_expr; on_stmts = Ast_map.stmts; on_type = pin } in
     m.on_stmts m body.stmts
@@ -166,7 +181,7 @@ let impl_for (prog : P.t) (d : derive_item) ~(protocol : Def.t) ~(target : Def.t
         | None -> [ Ast_map.stmt m s ])
       stmts
   in
-  let m = { Ast_map.span = move file; on_expr = Ast_map.expr; on_stmts; on_type = pin } in
+  let m = { Ast_map.span = move file; on_expr = copy_expr; on_stmts; on_type = pin } in
   let members = List.map (Ast_map.member m) d.members in
   let protocol_name = Ast_map.name m d.derived in
   let target_name = { text = for_type; span = move file d.type_param.span } in

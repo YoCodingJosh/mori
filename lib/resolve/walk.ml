@@ -135,7 +135,6 @@ and field_access (ctx : Ctx.t) (target : expr) (field : name) : callee =
               fns field.span defs))
   | E_constructor q -> (
       match static_owner ctx q with
-      | Some t when Def.is_type_param t -> Other
       | Some t ->
           let defs = Names.static ctx t field in
           if defs <> [] then P.use ctx.prog field.span (binding_of defs);
@@ -159,14 +158,18 @@ and names_module (ctx : Ctx.t) n =
 (* The type whose namespace [q.name] reaches into, recording the use. A name that is a
    constructor and not a type is a value, whose methods wait for types. *)
 and static_owner (ctx : Ctx.t) (q : qualified) =
-  match q.qualifier with
-  | None -> (
+  match (Hashtbl.find_opt ctx.prog.pinned (q.name.span.file, q.name.span.start), q.qualifier) with
+  (* In a derive's copy, the type that asked for it (D0034). *)
+  | Some t, _ ->
+      P.use ctx.prog q.name.span (One t);
+      Some t
+  | None, None -> (
       match Scope.find_type ctx.scope q.name.text with
       | Some (_, t) ->
           P.use ctx.prog q.name.span (One t);
           Some t
       | None -> None)
-  | Some qualifier -> (
+  | None, Some qualifier -> (
       match Names.module_named ctx qualifier with
       | None -> None
       | Some m -> (

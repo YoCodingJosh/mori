@@ -248,14 +248,20 @@ let with_stand_in k ~upper =
 (** {1 What fits there} *)
 
 let after_dot ~declared (c : Pipeline.checked) (stop, optional) =
-  let of_defs defs = List.filter (usable c) defs |> List.map (of_def ~declared c ~rank:1) in
+  let of_named (m : Members.member) =
+    match m.meaning with
+    | Definition d -> if usable c d then Some (of_def ~declared c ~rank:1 d) else None
+    | Protocol_method _ | Handler _ -> Some (of_member ~declared c m)
+  in
   let of_value () =
     Option.fold ~none:[] ~some:(Members.of_type c ~optional) (Members.type_ending c ~stop)
     |> List.map (of_member ~declared c)
   in
   match Members.name_ending c ~stop with
   | Some (One d) -> (
-      match Members.of_name c d with Some defs -> of_defs defs | None -> of_value ())
+      match Members.of_name c d with
+      | Some members -> List.filter_map of_named members
+      | None -> of_value ())
   | Some (Overloads _) | None -> of_value ()
 
 (* The fields a record literal does not give yet. *)

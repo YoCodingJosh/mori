@@ -23,6 +23,7 @@ type args = No_args | By_self | By of string
    beside another, and a program shows the [Duration] between them (D0082). *)
 let table : (string * args * string list) list =
   let common = [ "Bool"; "String"; "Duration"; "Url"; "Version"; "Date" ] in
+  let json = numbers @ [ "Bool"; "String"; "Url"; "Version"; "Date"; "List"; "Map" ] in
   [
     ( "Eq",
       No_args,
@@ -46,7 +47,8 @@ let table : (string * args * string list) list =
           "Limit";
           "json.Error";
         ] );
-    ("Json", No_args, numbers @ [ "Bool"; "String"; "Url"; "Version"; "Date"; "List"; "Map" ]);
+    ("ToJson", No_args, json);
+    ("FromJson", No_args, json);
     ("JsonKey", No_args, "String" :: integers);
     ("Add", No_args, numbers @ [ "Duration" ]);
     ("Subtract", No_args, numbers @ [ "Duration" ]);
@@ -66,7 +68,7 @@ let needs_nothing = [ "Ref"; "Regex" ]
    [needs_nothing]. *)
 let requires ~find protocol_name type_name (protocol : Def.t) (params : Ty.param list) =
   match (protocol_name, type_name, params) with
-  | "Json", "Map", [ key; value ] -> [ (key, find "JsonKey"); (value, protocol) ]
+  | ("ToJson" | "FromJson"), "Map", [ key; value ] -> [ (key, find "JsonKey"); (value, protocol) ]
   | _ when List.mem type_name needs_nothing -> []
   | _ -> List.map (fun p -> (p, protocol)) params
 

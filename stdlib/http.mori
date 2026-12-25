@@ -73,7 +73,7 @@ pub fn Server.listen(_ net: Net, port: Int, handler: (Request) -> Response) -> R
 pub fn Client.new(_ net: Net) -> Client
 
 /// 201 Created, with `body` as JSON.
-pub fn Response.created[T: Json](json body: T) -> Response
+pub fn Response.created[T: ToJson](json body: T) -> Response
 
 /// 302 Found, pointing at `url`.
 pub fn Response.redirect(_ url: Url) -> Response

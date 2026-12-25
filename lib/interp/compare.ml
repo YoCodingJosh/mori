@@ -15,6 +15,10 @@ let total_float (x : float) (y : float) =
   in
   Int64.compare (key x) (key y)
 
+(* A constructor's fields as a program sees them: a JSON number's digits are not among them, so
+   `1.50` equals `1.5` (Json_rt.raw_number). *)
+let seen : V.t array -> V.t array = function [| f; Digits _ |] -> [| f |] | args -> args
+
 (* [compare], except that with [keys] two floats equal by `==` are the same, so a map's
    index agrees with equality on `0.0` and `-0.0`. *)
 let rec order ~keys (a : V.t) (b : V.t) =
@@ -30,7 +34,8 @@ let rec order ~keys (a : V.t) (b : V.t) =
   | Decimal x, Decimal y -> Decimal.compare x y
   | Big x, Big y -> Z.compare x y
   | Duration x, Duration y | Instant x, Instant y -> Int64.compare x y
-  | Con x, Con y -> if x.tag <> y.tag then Int.compare x.tag y.tag else arrays ~keys x.args y.args
+  | Con x, Con y ->
+      if x.tag <> y.tag then Int.compare x.tag y.tag else arrays ~keys (seen x.args) (seen y.args)
   | Record x, Record y -> arrays ~keys x.fields y.fields
   | Tuple x, Tuple y -> arrays ~keys x y
   | List x, List y -> arrays ~keys (Pvec.to_array x) (Pvec.to_array y)
@@ -69,7 +74,8 @@ let rec order ~keys (a : V.t) (b : V.t) =
       | order -> order)
   | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
       | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
-      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ | Pointer _ ),
+      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ | Pointer _ | Digits _
+        ),
       _ ) ->
       Mori_diag.Ice.fail "Compare.compare: values of different kinds, or functions"
 
@@ -96,7 +102,7 @@ let rec equal (a : V.t) (b : V.t) =
   | Bool x, Bool y -> Bool.equal x y
   | Str x, Str y -> String.equal x y
   | Float x, Float y -> x = y
-  | Con x, Con y -> x.tag = y.tag && all_equal x.args y.args
+  | Con x, Con y -> x.tag = y.tag && all_equal (seen x.args) (seen y.args)
   | Record x, Record y -> all_equal x.fields y.fields
   | Tuple x, Tuple y -> all_equal x y
   | List x, List y -> Pvec.length x = Pvec.length y && all_equal (Pvec.to_array x) (Pvec.to_array y)
@@ -112,7 +118,8 @@ let rec equal (a : V.t) (b : V.t) =
            true x.entries
   | ( ( Unit | Bool _ | Int _ | Wide _ | Sized _ | Float _ | Decimal _ | Big _ | Str _ | Bytes _
       | Duration _ | Instant _ | Con _ | Record _ | Tuple _ | List _ | Range _ | Map _ | Handle _
-      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ | Pointer _ ),
+      | Ref _ | Task _ | Monitor _ | Closure _ | Native _ | Regex _ | Match _ | Pointer _ | Digits _
+        ),
       _ ) ->
       compare a b = 0
 

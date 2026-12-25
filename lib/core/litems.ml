@@ -485,7 +485,8 @@ let dictionary (st : L.state) (key : L.impl_key) (g : Ir.global) =
         match
           List.find_opt
             (fun (d : Def.t) -> d.id = pid)
-            (Known.operators st.env.known @ [ st.env.known.show; st.env.known.json ])
+            (Known.operators st.env.known
+            @ [ st.env.known.show; st.env.known.to_json; st.env.known.from_json ])
         with
         | Some p -> p
         | None -> Ice.fail "Litems.dictionary: no protocol %d" pid

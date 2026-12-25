@@ -431,6 +431,7 @@ let item (ctx : Ctx.t) (i : item) =
       Annot.bound ctx derived;
       let frame, inner = Ctx.push ctx in
       let t = Ctx.bind_type inner frame ~span:target.span target.text Type_param in
+      Hashtbl.replace ctx.prog.derive_targets t.id ();
       Hashtbl.replace frame.types "Self" t;
       members inner ~method_like:true ms
   | I_extend { extended; members = ms } ->

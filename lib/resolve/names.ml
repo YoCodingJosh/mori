@@ -104,11 +104,24 @@ let constructor (ctx : Ctx.t) (q : Ast.qualified) : Def.t option =
                      (Printf.sprintf "`%s` is a type, not a value" q.name.text));
               None))
 
+(* Whether a value of [t] can implement a protocol, so that [t.name] may be a function without
+   [self] that the protocol declares (D0153). A type parameter has no other functions. *)
+let may_implement (d : Def.t) =
+  match d.kind with
+  | Type _ | Type_param -> true
+  | Protocol | Actor _ | Module _ | Constructor _ | Fn _ | Const | Sigil | Local _ | Field -> false
+
 (** The functions or constant named [field] in type [t]'s namespace that [ctx] may use (D0013,
-    D0070). *)
+    D0070). There are none when a protocol declares [field] instead, which is left for types. *)
 let static (ctx : Ctx.t) (t : Def.t) (field : Ast.name) =
   let table = P.namespace ctx.prog t in
   match P.values_of table field.text with
+  | [] when Hashtbl.mem ctx.prog.derive_targets t.id && field.text = "fields" -> []
+  | []
+    when Def.is_type_param t
+         || (may_implement t && List.mem field.text (P.protocol_functions ctx.prog)) ->
+      Hashtbl.replace ctx.prog.on_types (field.span.file, field.span.start) t;
+      []
   | [] ->
       let suggestion =
         Suggest.closest field.text (Hashtbl.fold (fun n _ acc -> n :: acc) table [])

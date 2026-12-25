@@ -218,8 +218,8 @@ the protocol then report nothing more.
    --> hand.mori:5:6
     |
   5 | impl Json for Point {}
-    |      ^^^^ the compiler writes `Json`'s methods
-    = note: `derive(Json)` on a type's declaration writes them from its fields or cases (D0057)
+    |      ^^^^ a name for `ToJson` and `FromJson`
+    = note: write an `impl` of each: `to_json` in `ToJson`'s and `from_json` in `FromJson`'s (D0153)
     = help: derive `Json` instead
   
   error[E0100]: `IntoResponse` is not implemented by hand
@@ -275,8 +275,8 @@ A map is `Json` only when its keys are `JsonKey`, which `String` and the integer
     --> keys.mori:10:8
      |
   10 |   json.encode(m)
-     |        ^^^^^^ `encode` needs `T: Json`
-     = note: `Map[K, V]` implements `Json` only when `K` implements `JsonKey`
+     |        ^^^^^^ `encode` needs `T: ToJson`
+     = note: `Map[K, V]` implements `ToJson` only when `K` implements `JsonKey`
      = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type (D0076)
      = note: a type parameter has only the protocols its bounds name: `[K: JsonKey]`
   
@@ -284,8 +284,8 @@ A map is `Json` only when its keys are `JsonKey`, which `String` and the integer
     --> keys.mori:14:12
      |
   14 | print(json.encode(weights))
-     |            ^^^^^^ `encode` needs `T: Json`
-     = note: `Map[Float, Int]` implements `Json` only when `Float` implements `JsonKey`
+     |            ^^^^^^ `encode` needs `T: ToJson`
+     = note: `Map[Float, Int]` implements `ToJson` only when `Float` implements `JsonKey`
      = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type (D0076)
   
   [1]

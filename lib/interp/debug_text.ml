@@ -45,7 +45,8 @@ let rec value (v : V.t) =
   | Duration ns -> Int64.to_string ns ^ "ns"
   | Instant ns -> Printf.sprintf "Instant(%Ld)" ns
   | Con { name; args = [||]; _ } -> name
-  | Con { name; args; _ } -> name ^ "(" ^ list (Array.to_list args) ^ ")"
+  | Con { name; args; _ } -> name ^ "(" ^ list (Array.to_list (Compare.seen args)) ^ ")"
+  | Digits text -> text
   | Record { type_name; fields; floats = _ } -> type_name ^ "(" ^ list (Array.to_list fields) ^ ")"
   | Tuple vs -> "(" ^ list (Array.to_list vs) ^ ")"
   | List vs -> "[" ^ list (Pvec.to_list vs) ^ "]"

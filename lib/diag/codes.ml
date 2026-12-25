@@ -195,6 +195,10 @@ let shadowed_package = { id = "E0125"; title = "a package and a folder with one 
 let undeclared_use =
   { id = "E0126"; title = "C or `unsafe` code that `mori.toml` does not declare" }
 
+(* Decoding opaque types (D0153). *)
+
+let opaque_decoder = { id = "E0127"; title = "derived decoder for an opaque type" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }

@@ -296,9 +296,12 @@ let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   | E_field { target; field; optional = false } -> (
       match L.def_at ctx field.span with
       | Some d -> reference ctx field.span ~evidence:field.span ~ty:(L.expr_type ctx e) d
-      | None ->
-          let value = read_field ctx span (L.expr_type ctx target) (expr ctx target) field in
-          optional_capture ctx e value)
+      | None -> (
+          match on_type ctx span target field with
+          | Some fn -> fn
+          | None ->
+              let value = read_field ctx span (L.expr_type ctx target) (expr ctx target) field in
+              optional_capture ctx e value))
   | E_field { target; field; optional = true } ->
       let t = L.expr_type ctx target in
       let inner = option_inner ctx t in
@@ -438,11 +441,26 @@ and supplied ctx ~piped (args : arg list) trailing =
   let written = List.map (fun (a : arg) -> expr ctx a.value) args in
   piped @ written @ match trailing with Some b -> [ block ctx b ] | None -> []
 
+(* A protocol's function without [self], named on a type (D0153): the one in the dictionary of
+   the type's impl, or of the type parameter's bound. *)
+and on_type ctx span target (field : name) =
+  let at = (field.span.file, field.span.start) in
+  if not (Hashtbl.mem ctx.st.prog.on_types at) then None
+  else
+    match Hashtbl.find_opt ctx.st.env.methods at with
+    | Some (Protocol_method (p, name)) ->
+        let dict = Dicts.at ctx field.span p (L.expr_type ctx target) in
+        Some (Dicts.method_ ctx span p dict name)
+    | Some (Function _) | None ->
+        Ice.fail "Lexpr.on_type: the checker chose no function at %s" (Lbasic.span_text span)
+
 and call ctx (e : expr) ~piped callee args trailing =
   let span = e.span in
   match callee.expr with
-  | E_field { target; field; optional } when Option.is_none (L.def_at ctx field.span) ->
-      method_call ctx span ~piped ~callee ~target ~field ~optional args trailing
+  | E_field { target; field; optional } when Option.is_none (L.def_at ctx field.span) -> (
+      match on_type ctx span target field with
+      | Some fn -> L.app span fn (supplied ctx ~piped args trailing)
+      | None -> method_call ctx span ~piped ~callee ~target ~field ~optional args trailing)
   | E_constructor q ->
       construct ctx span (def_of ctx q.name.span) (supplied ctx ~piped args trailing)
   | E_name _ ->

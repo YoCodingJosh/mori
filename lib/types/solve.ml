@@ -45,7 +45,7 @@ let combine outcomes make =
 (* A tuple implements the protocols that compare, show and encode when its elements do
    (D0064). *)
 let tuple_protocol (k : Known.t) (protocol : Def.t) =
-  List.exists (fun d -> Known.is d protocol) [ k.eq; k.ord; k.show; k.json ]
+  List.exists (fun d -> Known.is d protocol) [ k.eq; k.ord; k.show; k.to_json; k.from_json ]
 
 let tuple_impl (protocol : Def.t) ty : Proto.impl =
   {
@@ -97,7 +97,7 @@ let rec solve (env : Env.t) ~level (protocol : Def.t) args ty =
 (** {1 Reporting} *)
 
 let derivable (k : Known.t) (protocol : Def.t) =
-  List.exists (fun d -> Known.is d protocol) [ k.eq; k.ord; k.show; k.json ]
+  List.exists (fun d -> Known.is d protocol) [ k.eq; k.ord; k.show; k.to_json; k.from_json; k.json ]
 
 (* The edit that adds `derive(P)` to the declaration of [d], when module [m] declares it as
    a variant or record type: none when it derives [P] already. *)
@@ -129,8 +129,25 @@ let derive_fix (ctx : Ctx.t) (protocol : Def.t) (d : Def.t) =
   | Some (_ :: _ as edits) -> [ Diagnostic.fix (Printf.sprintf "derive `%s`" protocol.name) edits ]
   | Some [] | None -> []
 
+let is_opaque (ctx : Ctx.t) (d : Def.t) =
+  match Hashtbl.find_opt ctx.env.decls d.id with
+  | Some { body = Opaque _; _ } -> true
+  | Some { body = Variants _ | Record _ | Built_in | Other; _ } | None -> false
+
 let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
   let k = Ctx.known ctx in
+  let opaque_note =
+    match Ty.repr lacking with
+    | Con (d, _) when (Known.is protocol k.from_json || Known.is protocol k.json) && is_opaque ctx d
+      ->
+        [
+          Printf.sprintf
+            "`%s` is opaque, so its module decodes it with an `impl FromJson for %s` that checks \
+             the value (D0153)"
+            d.name d.name;
+        ]
+    | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
+  in
   let inner =
     if Ty.repr lacking == Ty.repr w.ty then []
     else if protocol.id = w.protocol.id then
@@ -179,7 +196,7 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
     (Diagnostic.error Codes.missing_impl w.span
        (Printf.sprintf "%s does not implement `%s`" (Ctx.quoted ctx lacking) protocol.name)
        ~label:w.because
-       ~notes:(inner @ instant_note @ key_note @ param_note)
+       ~notes:(inner @ opaque_note @ instant_note @ key_note @ param_note)
        ~fixes)
 
 let unknown (ctx : Ctx.t) (w : Proto.wanted) =
@@ -192,17 +209,29 @@ let unknown (ctx : Ctx.t) (w : Proto.wanted) =
 let record (env : Env.t) (w : Proto.wanted) ev =
   Hashtbl.add env.evidence (w.span.file, w.span.start) (w.need, w.protocol, ev)
 
+(* A place that asks for both of JSON's directions, of a type with neither: one error, which
+   names `Json`, when the first is looked for (D0153). *)
+let missing_direction (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
+  let k = Ctx.known ctx in
+  let first = Known.is w.protocol k.to_json in
+  match solve ctx.env ~level:w.level (if first then k.from_json else k.to_json) [] w.ty with
+  | Missing (t, p) when compatible t lacking ->
+      if first then
+        missing ctx { w with protocol = k.json } lacking (if p.id = protocol.id then p else k.json)
+  | Missing _ | Found _ | Unknown -> missing ctx w lacking protocol
+
 let attempt (ctx : Ctx.t) (w : Proto.wanted) ~final =
   match solve ctx.env ~level:w.level w.protocol w.args w.ty with
   | Found ev -> record ctx.env w ev
+  | Missing (t, p) when w.both -> missing_direction ctx w t p
   | Missing (t, p) -> missing ctx w t p
   | Unknown -> if final then unknown ctx w else ctx.env.wanted <- w :: ctx.env.wanted
 
 (** Needs [protocol], with [args], of [ty] for the code at [span]. A need no impl can meet is
     reported now; one on a type not known yet waits for [finish]. *)
-let require (ctx : Ctx.t) ?(args = []) ?(need = Proto.Plain) ~(span : Span.t) ~because
-    (protocol : Def.t) ty =
-  attempt ctx { protocol; need; args; ty; span; because; level = ctx.level } ~final:false
+let require (ctx : Ctx.t) ?(args = []) ?(need = Proto.Plain) ?(both = false) ~(span : Span.t)
+    ~because (protocol : Def.t) ty =
+  attempt ctx { protocol; need; args; ty; span; because; both; level = ctx.level } ~final:false
 
 (** Settles the needs that waited, once the item is done; one met may fix a type that another waits
     on, so this repeats while it makes progress. *)
@@ -220,11 +249,20 @@ let finish (ctx : Ctx.t) =
 (** The protocol needs of a generic function's type parameters, for a use at [span] that
     instantiated them with [fresh]. *)
 let bounds (ctx : Ctx.t) ~(span : Span.t) ~(name : string) fresh =
+  let k = Ctx.known ctx in
+  let direction d = Known.is d k.to_json || Known.is d k.from_json in
   List.iter
     (fun ((p : Ty.param), t) ->
+      let bounds = Option.value (Hashtbl.find_opt ctx.env.bounds p.pid) ~default:[] in
+      let json =
+        List.exists (Known.is k.to_json) bounds && List.exists (Known.is k.from_json) bounds
+      in
       List.iter
         (fun (b : Def.t) ->
-          require ctx ~span ~need:(Bound p.pid) b t
-            ~because:(Printf.sprintf "`%s` needs `%s: %s`" name p.name b.name))
-        (Option.value (Hashtbl.find_opt ctx.env.bounds p.pid) ~default:[]))
+          let both = json && direction b in
+          require ctx ~span ~need:(Bound p.pid) ~both b t
+            ~because:
+              (Printf.sprintf "`%s` needs `%s: %s`" name p.name
+                 (if both then k.json.name else b.name)))
+        bounds)
     fresh

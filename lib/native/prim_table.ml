@@ -338,6 +338,8 @@ let entries () =
       prim ~callback:true "json.encode(_:)" "mori_p_json_encode";
       prim ~callback:true "json.decode(_:)" "mori_p_json_decode";
       prim ~callback:true "json.from_value(_:)" "mori_p_json_from_value";
+      prim "json.number" "mori_p_json_number";
+      prim "json.invalid(_:)" "mori_p_json_invalid";
       prim "json.Error.show" "mori_p_json_error_show";
       prim "json.Error.debug" "mori_p_json_error_show";
       prim ~variadic:true ~consumes:All "json.object" "mori_p_json_object";

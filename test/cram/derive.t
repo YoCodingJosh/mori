@@ -70,7 +70,7 @@ A protocol that is not built in derives only through a `derive` item.
     |
   5 | type Point = { x: Int } derive(Row)
     |                                ^^^ asks for a derive that does not exist
-    = note: only `Eq`, `Ord`, `Show`, `Json` and `IntoResponse` derive without help; another protocol needs a `derive P for T` item in its package (D0034), or an `impl`
+    = note: only `Eq`, `Ord`, `Show`, `ToJson`, `FromJson`, `Json` and `IntoResponse` derive without help; another protocol needs a `derive P for T` item in its package (D0034), or an `impl`
   
   [1]
 

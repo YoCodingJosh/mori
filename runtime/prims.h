@@ -324,7 +324,7 @@ mv mori_p_http_get_timeout(mv client, mv url, mv timeout);
 mv mori_p_http_post_json(mv client, mv url, mv map);
 mv mori_p_http_post_body(mv client, mv url, mv body);
 
-/* JSON and the Json and JsonKey dictionaries (rt_json.c, rt_json_parse.c). */
+/* JSON and the ToJson, FromJson and JsonKey dictionaries (rt_json.c, rt_json_parse.c). */
 mv mori_p_json_parse(mv text);
 mv mori_p_json_encode(mv dict, mv value);
 mv mori_json_encode_local(mv dict, mv value, mori_short_string *local);
@@ -343,6 +343,8 @@ typedef struct {
 } mori_json_space;
 mv mori_json_decode_local(mv dict, mv text, mori_json_space *space);
 mv mori_p_json_from_value(mv dict, mv value);
+mv mori_p_json_number(mv text);
+mv mori_p_json_invalid(mv message);
 mv mori_p_json_error_show(mv e);
 mv mori_p_json_object(uint32_t n, const mv *kvs);
 mv mori_p_json_record(mv v, mv fields, mv make);

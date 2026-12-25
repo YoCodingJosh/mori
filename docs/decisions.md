@@ -293,7 +293,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0023 · Opaque types are one-constructor types
 
-- **Status:** accepted
+- **Status:** accepted; D0153 closes the way around it that a derived `Json` was
 - **Context:** The design's `opaque type Code = String` hides a type's representation
   outside its module, so the only way to get a `Code` is through the module's own
   functions, which check it. bank-transfer's `Money` wraps a `Decimal`, and config-loader's
@@ -1040,7 +1040,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0057 · Built-in declarations in the standard library
 
-- **Status:** accepted
+- **Status:** accepted; D0153 divides `Json` in two and declares their methods
 - **Context:** M5 resolves `import std/json` against `stdlib/`, and the prelude is
   `stdlib/prelude.mori` (PLAN.md), so the standard modules must exist as Mori files. Much of
   the library has no body Mori can write: `Int` and `List` are primitive, `print` writes to a
@@ -1374,7 +1374,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0071 · What a protocol dictionary holds
 
-- **Status:** accepted
+- **Status:** accepted; D0153 gives `Json`'s two methods a dictionary each
 - **Context:** M7 lowers protocols to dictionaries (PLAN.md). The prelude's `Eq`, `Ord`,
   `Json` and `IntoResponse` declare no methods, so a dictionary of their declared methods
   would be empty, yet `==`, `<`, `json.encode` and a derived `Show` all need to do
@@ -1447,7 +1447,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0074 · The JSON form of a variant type
 
-- **Status:** accepted; Josh approved it at the M7 gate
+- **Status:** accepted; Josh approved it at the M7 gate. D0153 leaves an opaque type's form for writing
+  only, and lets any type write its own `impl`
 - **Context:** `derive(Json)` is built in (D0057) and the prelude's `Result` derives it,
   but only records and `Option` have a JSON form (coverage.md, std/json). A program that
   encoded a `Result`, or derived `Json` for a variant type of its own, reached an internal
@@ -3830,7 +3831,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0152 · A call can say how long it waits: `within`
 
-- **Status:** proposed; not built, waits for Josh's approval
+- **Status:** accepted; not built yet
 - **Context:** A call waits up to 5 s (D0041), and since D0148 every plain send is a call. So
   `store.save()` can crash its caller after five seconds, and nothing in the program says so. No
   program can choose another limit either: a cache that should answer in 50 ms and a report that
@@ -3869,7 +3870,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0153 · Encoding and decoding JSON are two protocols, and an opaque type writes its decoder
 
-- **Status:** proposed; not built, waits for Josh's approval. It would change D0023, D0057 and D0074
+- **Status:** accepted; changes D0023, D0057 and D0074
 - **Context:** An opaque type exists so that every value of it went through its module (D0023).
   `derive(Json)` breaks that: with `opaque type Email = String derive(Json)`, `Email.parse("nope")`
   is an `Err`, and decoding `{"email":"nope"}` gives a `User` with `Email("nope")` in it. D0074
@@ -3920,6 +3921,12 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     That is the cost of the rule, and it says in the module that any value will do.
   - A `Decimal` is decoded from the digits as written, which a `json.Value` does not show. A decoder
     that hands its value on to `json.from_value` must keep them, and the tests have to say so.
+    So a number that a `Float` would round holds its digits after the `Float`, where a program
+    that matches, shows or compares the value does not meet them.
+    Lists of records with such numbers take about 6% longer to read and write than before; text,
+    integers and records read straight into place take no longer.
+  - Within `derive P for T`, `T` now has `P`, so the derive's functions can call one another, with
+    or without `self`. Before, even `self.other()` was an error there.
   - Protocol functions without `self` are a real addition to the language. The smaller choice is a
     derive that names a function, `derive(ToJson, FromJson(parse))`. It is shorter, but it is syntax
     for one protocol, takes only functions of one shape, and leaves hand-written JSON impossible.

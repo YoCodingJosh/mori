@@ -11,7 +11,7 @@ let raw_number = Json_rt.raw_number
 let number_text = function
   | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } -> Some (Int64.to_string (V.to_int n))
   | V.Con { tag = 3; args = [| Float f |]; _ } -> Some (Num.float_text f)
-  | V.Con { tag = 3; args = [| Str raw |]; _ } -> Some raw
+  | V.Con { tag = 3; args = [| _; Digits raw |]; _ } -> Some raw
   | _ -> None
 
 (* How far an exponent may move a [Decimal]'s point, so a short text such as [1e999999999]
@@ -57,13 +57,14 @@ let sized_of_json name (s : Mori_core.Ir.sized) j =
   | _, V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } when Num.fits s (V.to_int n) ->
       V.ok (V.Sized (s, V.to_int n))
   | _, V.Con { tag = 2; _ } -> outside ()
-  | U64, V.Con { tag = 3; args = [| Str raw |]; _ }
+  | U64, V.Con { tag = 3; args = [| _; Digits raw |]; _ }
     when Json_rt.is_integer_text raw && not (String.starts_with ~prefix:"-" raw) -> (
       (* OCaml reads [0u] digits as an unsigned 64-bit number. *)
       match Int64.of_string_opt ("0u" ^ raw) with
       | Some n -> V.ok (V.Sized (U64, n))
       | None -> outside ())
-  | _, V.Con { tag = 3; args = [| Str raw |]; _ } when Json_rt.is_integer_text raw -> outside ()
+  | _, V.Con { tag = 3; args = [| _; Digits raw |]; _ } when Json_rt.is_integer_text raw ->
+      outside ()
   | _, j -> Json_rt.expected "an integer" j
 
 (* An integer type's `JsonKey`: a member name is its JSON number's digits, read back as

@@ -386,7 +386,8 @@ counts bytes.
 - `Show` writes the value as the code that builds it, labels as at construction (D0007):
   `Ship("TEA-01", count: 9)` or `Point { x: 1, y: 2 }`. `String` fields are quoted, with
   escapes; every other field uses its own `show`. (inventory)
-- `Json` is described under std/json. (csv-to-json)
+- `ToJson` and `FromJson`, and `Json` for both, are described under std/json. (csv-to-json,
+  url-shortener)
 - On a variant type with no fields, `Show` writes the constructor's name: `FlashingRed`.
   (traffic-light)
 - `IntoResponse` is described in D0050. (url-shortener)
@@ -408,22 +409,31 @@ counts bytes.
 - `type Value = | Null | Bool(Bool) | Int(Int) | Float(Float) | String(String) |
   Array(List[Value]) | Object(Map[String, Value])`, with object keys in document order.
   (json-pretty)
-- `json.encode[T: Json](_ value: T) -> String`, compact, with record fields in declaration
+- `json.encode[T: ToJson](_ value: T) -> String`, compact, with record fields in declaration
   order and strings written as UTF-8. A `Decimal` is a JSON number with its places as
   written. (csv-to-json, inventory) A tuple is an array of its elements, in order, and `()`
   is `[]`; decoding one checks the array's length first. A map is an object whose members
   its keys name, in the map's order; its keys must be `JsonKey`, which `String` and the
   integer types are, an integer key named by its digits (D0076). Decoding fails when two
   member names spell one key, as `"1"` and `"01"` do, naming both (D0090).
-- `json.from_value[T: Json](_ value: Value) -> Result[T, Error]`. It checks record fields in
+- `json.from_value[T: FromJson](_ value: Value) -> Result[T, Error]`. It checks record fields in
   declaration order and reports the first problem as `year: expected an integer, found a
   string` or `year: missing`. A `Float` field accepts an integer; unknown fields are
   ignored. (csv-to-json)
-- `json.Error` implements `Show`. (json-pretty)
-- `json.decode[T: Json](_ text: String) -> Result[T, Error]` parses, then converts as
+- `json.Error` implements `Show`. (json-pretty) `json.invalid(_ message: String) -> Error` makes
+  one, for a `from_json` that checks more than a value's shape, and the error still says where
+  the value was: `email: not an email address` (D0153).
+- `protocol ToJson { fn to_json(self) -> json.Value }` and
+  `protocol FromJson { fn from_json(_ value: json.Value) -> Result[Self, json.Error] }` are the
+  two directions, and `Json` names both, in `derive(...)` and as a bound. Any type may have an
+  `impl` of either. An opaque type derives only `ToJson` (E0127), whose form is its value's
+  (D0153). (url-shortener)
+- `json.decode[T: FromJson](_ text: String) -> Result[T, Error]` parses, then converts as
   `from_value` does. (url-shortener) It keeps each number's digits until it knows the type,
   so a `Decimal` keeps its places, a `BigInt` every digit, and a `UInt64` its whole range;
-  `from_value` gets the `Int` or `Float` that `parse` made. A `Decimal`'s exponent moves
+  `from_value` of what `parse` made gets its `Int` or `Float`. A `from_json` that `decode` calls
+  sees a number as the same `Int` or `Float`, and its digits are still there when it passes the
+  value on to `from_value` (D0153). A `Decimal`'s exponent moves
   its point, every digit kept, so `1.5e2` is `150` and `1e-9` is `0.000000001`, and fails
   beyond 1,000 places (D0090). A sized integer that does not fit fails with
   `expected UInt8, found a number outside it`.

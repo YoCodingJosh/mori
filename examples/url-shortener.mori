@@ -12,7 +12,7 @@ import std/json
 import std/random.{Random, UrlSafe}
 
 /// A short code of 6–10 URL-safe characters. Only this module can make one.
-opaque type Code = String derive(Eq, Json)
+opaque type Code = String derive(Eq, ToJson)
 
 fn Code.generate(rng: Random) -> Code {
   Code(rng.string(length: 8, from: UrlSafe))

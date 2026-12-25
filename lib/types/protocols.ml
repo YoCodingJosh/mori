@@ -46,12 +46,13 @@ let bounds (env : Env.t) (params : type_param list) =
             List.filter_map
               (fun (b : name) ->
                 match Env.def_at env b.span with
-                | Some ({ kind = Protocol; _ } as d) -> Some d
+                | Some ({ kind = Protocol; _ } as d) -> Some (Known.meant env.known d)
                 | Some d ->
                     not_protocol env d b.span ~where:bound_note;
                     None
                 | None -> None)
               p.bounds
+            |> List.concat
           in
           Hashtbl.replace env.bounds param.id protocols)
     params
@@ -62,8 +63,13 @@ let item_bounds (env : Env.t) (i : item) =
   match i.item with
   | I_fn f -> fn_bounds env f
   | I_type { type_params; _ } | I_protocol { type_params; _ } -> bounds env type_params
+  | I_derive { derived; target; members } ->
+      (* Within the derive its type has the protocol, as within a default method (D0044). *)
+      (match (Env.def_at env derived.span, Env.def_at env target.span) with
+      | Some ({ kind = Protocol; _ } as p), Some t -> Hashtbl.replace env.bounds t.id [ p ]
+      | (Some _ | None), (Some _ | None) -> ());
+      List.iter (fn_bounds env) (fns members)
   | I_impl { members; _ }
-  | I_derive { members; _ }
   | I_extend { members; _ }
   | I_actor { members; _ }
   | I_extern { functions = members; _ } ->
@@ -100,6 +106,7 @@ let declare_protocol (env : Env.t) (d : Def.t) type_params members =
                     match p.param with Param { name; _ } -> Some name.text | Self_param _ -> None)
                   f.params;
               has_default = Option.is_some f.fn_body;
+              has_self = Items.has_self f;
               var_self = Items.takes_var_self f;
             })
           (fns members)
@@ -183,8 +190,10 @@ and same_types xs ys = List.length xs = List.length ys && List.for_all2 same_typ
 
 (* How a method is declared, for messages and fixes: [fn show(self) -> String]. *)
 let written ~here (m : Proto.method_) ty =
+  let self = if not m.has_self then [] else if m.var_self then [ "var self" ] else [ "self" ] in
   match Ty.repr ty with
-  | Fn (_ :: params, result) ->
+  | Fn (all, result) ->
+      let params = if m.has_self then List.drop 1 all else all in
       (* D0007: the first parameter is unlabeled unless it says otherwise, and a later one
          takes its name as its label unless it says otherwise. *)
       let param i t =
@@ -200,9 +209,9 @@ let written ~here (m : Proto.method_) ty =
       in
       let params = List.mapi param params in
       Printf.sprintf "fn %s(%s)%s" m.name
-        (String.concat ", " ((if m.var_self then "var self" else "self") :: params))
+        (String.concat ", " (self @ params))
         (if Ty.is_unit result then "" else " -> " ^ Ty_print.to_string ~here result)
-  | Fn ([], _) | Con _ | Tuple _ | Var _ | Param _ | Error -> "fn " ^ m.name
+  | Con _ | Tuple _ | Var _ | Param _ | Error -> "fn " ^ m.name
 
 (* An impl's method that takes [var self] where its protocol declares [self], or the other
    way. A call through the protocol stores the receiver the method gives back exactly when
@@ -330,13 +339,13 @@ let closing_line (text : string) (span : Span.t) =
 
 (* A protocol whose methods have no Mori declaration, since the compiler writes them for
    each type: a type gets one by `derive`, never by an `impl`, and [JsonKey] only by being
-   built in. *)
+   built in. [Json] has none of its own: it names two protocols that do (D0153). *)
 let compiler_written (env : Env.t) (p : Def.t) =
   Known.is p env.known.json || Known.is p env.known.json_key
   || (p.name = "IntoResponse" && p.module_path = "std/prelude")
 
 let written_builtin (env : Env.t) (m : P.module_) (i : item) (p : Def.t) target ~at =
-  let key = Known.is p env.known.json_key in
+  let key = Known.is p env.known.json_key and both = Known.is p env.known.json in
   let fixes =
     match head target with
     | Some _ when key -> []
@@ -351,10 +360,15 @@ let written_builtin (env : Env.t) (m : P.module_) (i : item) (p : Def.t) target 
   Env.report env
     (Diagnostic.error Codes.written_builtin at
        (Printf.sprintf "`%s` is not implemented by hand" p.name)
-       ~label:(Printf.sprintf "the compiler writes `%s`'s methods" p.name)
+       ~label:
+         (if both then "a name for `ToJson` and `FromJson`"
+          else Printf.sprintf "the compiler writes `%s`'s methods" p.name)
        ~notes:
          [
            (if key then "only `String` and the integer types implement `JsonKey` (D0076)"
+            else if both then
+              "write an `impl` of each: `to_json` in `ToJson`'s and `from_json` in `FromJson`'s \
+               (D0153)"
             else
               Printf.sprintf
                 "`derive(%s)` on a type's declaration writes them from its fields or cases (D0057)"
@@ -374,9 +388,9 @@ let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~member
       let target_ty = Annot.type_expr env target in
       written_builtin env m i p target_ty ~at:protocol_span;
       (* As the derive it should be, so uses of the protocol report nothing more. *)
-      let impl : Proto.impl =
+      let impl protocol : Proto.impl =
         {
-          protocol = p;
+          protocol;
           params = [];
           target = target_ty;
           args = [];
@@ -385,7 +399,11 @@ let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~member
           package = m.package;
         }
       in
-      if not (duplicate env m impl target.span) then add_impl env impl
+      List.iter
+        (fun p ->
+          let impl = impl p in
+          if not (duplicate env m impl target.span) then add_impl env impl)
+        (Known.meant env.known p)
   | Some ({ kind = Protocol; _ } as p) -> (
       let args = List.map (Annot.type_expr env) args in
       let target_ty = Annot.type_expr env target in
@@ -430,9 +448,9 @@ let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name lis
                     if p.name = "IntoResponse" && p.module_path = "std/prelude" then env.known.show
                     else p
                   in
-                  let impl : Proto.impl =
+                  let impl protocol needed : Proto.impl =
                     {
-                      protocol = p;
+                      protocol;
                       params = decl.params;
                       target = Decl.self_type decl;
                       args = [];
@@ -441,7 +459,11 @@ let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name lis
                       package = m.package;
                     }
                   in
-                  if not (duplicate env m impl n.span) then add_impl env impl
+                  List.iter2
+                    (fun p needed ->
+                      let impl = impl p needed in
+                      if not (duplicate env m impl n.span) then add_impl env impl)
+                    (Known.meant env.known p) (Known.meant env.known needed)
               | Some other -> not_protocol env other n.span ~where:"`derive(...)` names protocols"
               | None -> ())
             derived)

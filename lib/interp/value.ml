@@ -16,6 +16,9 @@ type t =
   | Decimal of Decimal.t  (** D0072 *)
   | Big of Z.t  (** a [BigInt] *)
   | Str of string
+  | Digits of string
+      (** a JSON number as it was written, kept after the [Float] in a `json.Value`'s [Float] when
+          that has fewer digits (Json_rt). No program sees it *)
   | Bytes of string  (** immutable, so a slice may share its bytes *)
   | Duration of int64  (** nanoseconds *)
   | Instant of int64  (** nanoseconds since the clock's start *)
@@ -167,6 +170,7 @@ let wrong what (v : t) =
     | Bool _ -> "a Bool"
     | Int _ | Wide _ -> "an Int"
     | Sized _ -> "a sized integer"
+    | Digits _ -> "a JSON number's digits"
     | Float _ -> "a Float"
     | Str _ -> "a String"
     | Decimal _ -> "a Decimal"

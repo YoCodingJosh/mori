@@ -270,7 +270,7 @@ static int compare_raw(mv a, mv b, bool keys) {
 
 /* Lexicographic over the values after a block's header, a shorter prefix first. */
 static int compare_fields(mv a, mv b, bool keys) {
-  uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
+  uint32_t n = mori_seen_fields(MORI_BLOCK(a)), m = mori_seen_fields(MORI_BLOCK(b));
   /* Two records of one type hold doubles in the same fields. */
   uint32_t doubles = mori_double_fields(MORI_BLOCK(a));
   for (uint32_t i = 0; i < n && i < m; i++) {
@@ -374,9 +374,10 @@ bool mori_equal(mv a, mv b) {
     /* fall through */
   case MK_RECORD:
   case MK_TUPLE: {
-    if (x->n != y->n) return false;
+    uint32_t n = mori_seen_fields(x);
+    if (n != mori_seen_fields(y)) return false;
     uint32_t doubles = mori_double_fields(x);
-    for (uint32_t i = 0; i < x->n; i++) {
+    for (uint32_t i = 0; i < n; i++) {
       mv p = MORI_FIELDS(a)[i], q = MORI_FIELDS(b)[i];
       if (mori_holds_double(doubles, i) ? mori_bits_double(p) != mori_bits_double(q)
                                         : !mori_equal(p, q))

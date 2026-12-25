@@ -62,7 +62,7 @@ import std/json
 import std/random.{Random, UrlSafe}
 
 /// Generated codes have eight URL-safe characters. The route accepts six to ten.
-opaque type Code = String derive(Eq, Json)
+opaque type Code = String derive(Eq, ToJson)
 
 fn Code.generate(rng: Random) -> Code {
   Code(rng.string(length: 8, from: UrlSafe))
@@ -132,7 +132,7 @@ What to notice:
 - `store.resolve(...)` reads like a method call but sends a message to another process. There is no `async` or `await`; only this request's process waits.
 - `links[code] = url` looks like mutation but rebinds the actor's map. Any previously saved value of the map keeps its old entries.
 - A crash inside `route` ends one request's process and nothing else. That is PHP's shared-nothing model with Erlang's recovery.
-- `Code` is opaque, so code outside this module cannot build one from an arbitrary string with its constructor. Its derived `Json` is a second way in: `json.decode` makes a `Code` from any JSON string, because a derived decoder converts the type it wraps (D0074). An opaque type that must check its values derives `Json` on a plain record instead and builds itself through its own parser.
+- `Code` is opaque, so code outside this module cannot build one from an arbitrary string. It derives `ToJson`, so it can be written as JSON, and nothing derives the other direction for an opaque type: a type that programs also read writes a `from_json` that checks the value (D0153).
 
 ## Values and types
 
@@ -160,7 +160,7 @@ let renamed = { ..user, name: "Ada" }
 - Variants and records are nominal. Types and constructors start with a capital letter, and the parser relies on that.
 - `match` must be exhaustive. Add a `Triangle` variant and `area` stops compiling until it handles one.
 - A final catch-all arm over a variant type defined in your package draws a warning (D0019). Matching an `Option` or a tuple containing that type does not trigger it.
-- `opaque type` hides a type's representation outside its module, which makes "parse, don't validate" the default style. A derived `Json` is a public way to make one, though: it decodes any value of the wrapped type, without the module's checks.
+- `opaque type` hides a type's representation outside its module, which makes "parse, don't validate" the default style. JSON is no way around that: an opaque type may derive `ToJson`, but it is decoded only by a `from_json` its module writes, which checks the value (D0153).
 - A protocol can have a derive written in Mori, which reads a record's fields while compiling, as Zig's `inline for` does. `derive(...)` then works for that protocol like the built-in ones.
 
 ### No null, no exceptions
@@ -227,6 +227,7 @@ fn largest[T: Ord](xs: List[T]) -> T? { xs.max() }
 ```
 
 - Arithmetic operators come from protocols: a type that implements `Add` gets `+`, and one that implements `Multiply[Int]` gets `* 3`, as `Money` does in the corpus. `==` and `<` come from `Eq` and `Ord`.
+- A protocol's function may leave out `self` when it makes a value instead of taking one. It is called on the type, `Email.from_json(value)`, or on a type parameter with the bound, `T.from_json(value)` (D0153).
 - Generics use square brackets, so there is no `<>` ambiguity and no turbofish.
 - A protocol can be implemented only in the package that owns the protocol or the type.
 - Version 1 has no functors and no higher-kinded types.

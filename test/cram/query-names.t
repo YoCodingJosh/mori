@@ -85,8 +85,8 @@ standard library's and what the compiler makes.
   stdlib/fs.mori:22:15: impl Show: fs.FsError
   $ mkdir empty
   $ mori query impls Show empty | tail -2
-  built-in Show: Version
   built-in Show: VersionError
+  built-in Show: json.Error
   $ mori query impls Sho app
   mori query impls: no protocol `Sho` is used or declared in app
   [1]

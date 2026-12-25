@@ -24,6 +24,8 @@ let rec expr span (v : V.t) : Mori_core.Ir.expr =
   | Str s -> lit (String s)
   | Duration ns -> lit (Duration ns)
   | Bytes s -> prim "Bytes.raw" [ lit (String s) ]
+  | Con { args = [| Float _; Digits digits |]; _ } -> prim "json.number" [ lit (String digits) ]
+  | Digits _ -> Mori_diag.Ice.fail "Reify.expr: a JSON number's digits outside its `Float`"
   | Con { tag; name; args } ->
       mk (Construct { con = { con_name = name; tag; type_name = "" }; args = all args })
   | Record { type_name; fields; floats } -> mk (Record { type_name; fields = all fields; floats })

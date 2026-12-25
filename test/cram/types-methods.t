@@ -160,5 +160,6 @@ A protocol's function that takes no `self` is not a method, so no value has it.
     |
   4 | print("#{n.make()}")
     |            ^^^^
+    = note: `make` takes no `self`, so it is called on the type: `Int.make(...)`
   
   [1]

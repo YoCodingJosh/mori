@@ -357,7 +357,7 @@ let%expect_test "methods, messages, fields, variants and bindings" =
     ```
 
     How many Unicode scalar values the text has.
-    defined at file:///std/prelude.mori 192:14
+    defined at file:///std/prelude.mori 193:14
     --- spawn P
     ```mori
     actor Pen
@@ -382,7 +382,7 @@ let%expect_test "a name in the standard library opens its source, which has no d
     ```
 
     Parses a document. A number without a fraction or exponent is an `Int` when it fits.
-    defined at file:///std/json.mori 21:7
+    defined at file:///std/json.mori 25:7
     |}]
 
 let%expect_test "names have answers in a file with errors" =
@@ -459,6 +459,8 @@ let%expect_test "after a dot come the fields and methods of what is before it" =
       "fn f(_ q: Point) -> Int {\n  if q.^";
       "fn f[T: Show](_ t: T) { t.^ }";
       "Point.^";
+      "Date.fr^";
+      "protocol Blank { fn blank() -> Self }\nfn f[T: Blank]() -> T { T.^ }";
       "let v: json.^";
       "// p.^";
       "\"p.^\"";
@@ -505,6 +507,11 @@ let%expect_test "after a dot come the fields and methods of what is before it" =
     --- Point.^
     shift  fn Point.shift(self, _ dx: Int, by dy: Int) -> Point
     zero  fn Point.zero() -> Point
+    --- Date.fr^
+    parse  pub fn Date.parse(_ text: String) -> Result[Date, DateError]
+    from_json  fn from_json(_ value: json.Value) -> Result[Self, json.Error]
+    --- protocol Blank { fn blank() -> Self }\nfn f[T: Blank]() -> T { T.^ }
+    blank  fn blank() -> Self
     --- let v: json.^
     Error  pub type Error
     Value  pub type Value = | Null | Bool(Bool) | Int(Int) | Float(Float) | String(String) | Array(List[Value]) | Object(Map[String, Value]) derive(Eq, Show)

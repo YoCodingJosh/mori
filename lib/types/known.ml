@@ -40,7 +40,9 @@ type t = {
   eq : Def.t;
   ord : Def.t;
   show : Def.t;
-  json : Def.t;
+  to_json : Def.t;
+  from_json : Def.t;
+  json : Def.t;  (** a name for both of those (D0153); nothing implements it itself *)
   json_key : Def.t;  (** what can name a member of a JSON object (D0076) *)
   add : Def.t;
   subtract : Def.t;
@@ -125,6 +127,8 @@ let make (prog : P.t) =
     eq = find "Eq";
     ord = find "Ord";
     show = find "Show";
+    to_json = find "ToJson";
+    from_json = find "FromJson";
     json = find "Json";
     json_key = find "JsonKey";
     add = find "Add";
@@ -136,6 +140,9 @@ let make (prog : P.t) =
   }
 
 let is (d : Def.t) (k : Def.t) = d.id = k.id
+
+(** The protocols that naming [d] asks for: [Json] is [ToJson] and [FromJson] (D0153). *)
+let meant k (d : Def.t) = if is d k.json then [ k.to_json; k.from_json ] else [ d ]
 
 (** Whether [t] holds an error, so a message about it would say less than the one that caused it,
     and a check of it could stop short. A written `Regex` or `Match` leaves its captures untracked

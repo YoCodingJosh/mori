@@ -10,9 +10,11 @@ module V = Value
 let null = V.Con { tag = 0; name = "Null"; args = [||] }
 let con tag name v = V.Con { tag; name; args = [| v |] }
 
-(* A number kept as the text it was written as: a [Float] holding a [String]. Only the
-   conversions make one and read one, so a program never sees it in a `json.Value`. *)
-let raw_number text = con 3 "Float" (V.Str text)
+(* A number with the text it was written as, which a [Float] may not hold: a `Float` whose
+   digits come after the nearest [Float]. A program matches and shows the [Float], as
+   [json.parse] gives it, and only the conversions read the digits (D0153). *)
+let raw_number text =
+  V.Con { tag = 3; name = "Float"; args = [| V.Float (float_of_string text); V.Digits text |] }
 
 (* Whether a raw number's text is a whole number, as [-12]. *)
 let is_integer_text text =
@@ -115,8 +117,8 @@ let quote b s =
   Buffer.add_substring b s !start (String.length s - !start);
   Buffer.add_char b '"'
 
-(** Compact JSON for a `json.Value`. A [Decimal] arrives as a [Raw] number with its places as
-    written, which only conversions make. *)
+(** Compact JSON for a `json.Value`. A [Decimal] arrives with its digits as written, which only
+    conversions keep. *)
 let rec encode (b : Buffer.t) (v : V.t) =
   match v with
   | Con { tag = 0; _ } -> Buffer.add_string b "null"
@@ -124,7 +126,7 @@ let rec encode (b : Buffer.t) (v : V.t) =
   | Con { tag = 2; args = [| Int n |]; _ } -> Buffer.add_string b (Int.to_string n)
   | Con { tag = 2; args = [| Wide n |]; _ } -> Buffer.add_string b (Int64.to_string n)
   | Con { tag = 3; args = [| Float f |]; _ } -> Buffer.add_string b (Num.float_text f)
-  | Con { tag = 3; args = [| Str raw |]; _ } -> Buffer.add_string b raw
+  | Con { tag = 3; args = [| _; Digits raw |]; _ } -> Buffer.add_string b raw
   | Con { tag = 4; args = [| Str s |]; _ } -> quote b s
   | Con { tag = 5; args = [| List items |]; _ } ->
       Buffer.add_char b '[';
@@ -170,7 +172,7 @@ let expected what v = V.err (error (Printf.sprintf "expected %s, found %s" what 
 (** The member name for an integer key, from the key's JSON number: its digits (D0076). *)
 let member_of_number = function
   | V.Con { tag = 2; args = [| n |]; _ } -> V.Str (Int64.to_string (V.to_int n))
-  | V.Con { tag = 3; args = [| Str raw |]; _ } when is_integer_text raw -> V.Str raw
+  | V.Con { tag = 3; args = [| _; Digits raw |]; _ } when is_integer_text raw -> V.Str raw
   | v -> V.wrong "an integer's JSON form" v
 
 (** An integer key from member name [name]: the JSON number its digits are, converted by
@@ -190,12 +192,11 @@ let outside name = V.err (error (Printf.sprintf "expected %s, found a number out
 (** An [Int] or an [Int64], called [name] in errors. *)
 let int_of name = function
   | V.Con { tag = 2; args = [| n |]; _ } -> V.ok n
-  | V.Con { tag = 3; args = [| Str raw |]; _ } when is_integer_text raw -> outside name
+  | V.Con { tag = 3; args = [| _; Digits raw |]; _ } when is_integer_text raw -> outside name
   | v -> expected "an integer" v
 
 let float_of = function
-  | V.Con { tag = 3; args = [| Float _ as f |]; _ } -> V.ok f
-  | V.Con { tag = 3; args = [| Str raw |]; _ } -> V.ok (V.Float (float_of_string raw))
+  | V.Con { tag = 3; args = [| Float _ as f |] | [| Float _ as f; Digits _ |]; _ } -> V.ok f
   | V.Con { tag = 2; args = [| (Int _ | Wide _) as n |]; _ } ->
       V.ok (V.Float (Int64.to_float (V.to_int n)))
   | v -> expected "a number" v

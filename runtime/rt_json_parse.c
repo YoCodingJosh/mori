@@ -249,8 +249,8 @@ static mv read_number(reader *r) {
   case REAL: break;
   }
   const char *text = r->s + start;
-  mv number = r->exact ? mori_string_new(text, r->pos - start) : mori_float_new(strtod(text, NULL));
-  return mori_con1(J_FLOAT, number);
+  if (r->exact) return mori_json_digits(mori_string_new(text, r->pos - start));
+  return mori_con1(J_FLOAT, mori_float_new(strtod(text, NULL)));
 }
 
 static mv read_value(reader *r);

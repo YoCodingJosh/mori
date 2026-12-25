@@ -1,4 +1,5 @@
-(* The built-in derives (D0057): `Eq`, `Ord`, `Show` and `Json` work field by field, and
+(* The built-in derives (D0057): `Eq`, `Ord`, `Show`, `ToJson` and `FromJson` work field by
+   field, `Json` is those last two (D0153), and
    `IntoResponse` shows a variant's fields in its answer (D0050). So a type derives one only
    when each field has it, given that the type's parameters do. M7 generates the methods;
    the checker makes sure each field has what they call. A user's derive, written with
@@ -18,7 +19,9 @@ let field_need (k : Known.t) ~(into_response : Def.t option) (protocol : Def.t) 
   if Known.is protocol k.eq then Some (protocol, because "compares")
   else if Known.is protocol k.ord then Some (protocol, because "orders by")
   else if Known.is protocol k.show then Some (protocol, because "shows")
-  else if Known.is protocol k.json then Some (protocol, because "encodes")
+  else if Known.is protocol k.to_json then Some (protocol, because "encodes")
+  else if Known.is protocol k.from_json then Some (protocol, because "decodes")
+  else if Known.is protocol k.json then Some (protocol, because "encodes and decodes")
   else
     match into_response with
     | Some r when Known.is protocol r ->
@@ -55,7 +58,7 @@ let with_bounds (env : Env.t) (params : Ty.param list) (protocol : Def.t) f =
   List.iter
     (fun (p : Ty.param) ->
       let own = Option.value (Hashtbl.find_opt env.bounds p.pid) ~default:[] in
-      Hashtbl.replace env.bounds p.pid (protocol :: own))
+      Hashtbl.replace env.bounds p.pid (Known.meant env.known protocol @ own))
     params;
   Fun.protect f ~finally:(fun () ->
       List.iter
@@ -76,14 +79,58 @@ let no_derive (env : Env.t) (n : name) (protocol : Def.t) =
            (if Known.is protocol env.known.json_key then
               "only `String` and the integer types implement `JsonKey` (D0076)"
             else
-              "only `Eq`, `Ord`, `Show`, `Json` and `IntoResponse` derive without help; another \
-               protocol needs a `derive P for T` item in its package (D0034), or an `impl`");
+              "only `Eq`, `Ord`, `Show`, `ToJson`, `FromJson`, `Json` and `IntoResponse` derive \
+               without help; another protocol needs a `derive P for T` item in its package \
+               (D0034), or an `impl`");
          ])
+
+(* Decoding makes a value, and an opaque type's values come only from its own module, which may
+   check them (D0023): a derived decoder would let any value in (D0153). *)
+let opaque_decoder (ctx : Ctx.t) (decl : Decl.t) (derived : name list) (n : name) protocol =
+  let k = Ctx.known ctx in
+  let replace span text = Diagnostic.replace span text in
+  let is p (o : name) =
+    match Env.def_at ctx.env o.span with Some d -> Known.is d p | None -> false
+  in
+  let fix =
+    if not (List.exists (is k.to_json) derived) then
+      Diagnostic.fix "derive only `ToJson`" [ replace n.span "ToJson" ]
+    else
+      (* `ToJson` is there already, before or after: take this one out with its comma. *)
+      let rec gap = function
+        | (a : name) :: (b : name) :: _ when b.span = n.span ->
+            Span.make ~file:n.span.file ~start:a.span.stop ~stop:n.span.stop
+        | (a : name) :: (b : name) :: _ when a.span = n.span ->
+            Span.make ~file:n.span.file ~start:n.span.start ~stop:b.span.start
+        | _ :: rest -> gap rest
+        | [] -> n.span
+      in
+      Diagnostic.fix "derive only `ToJson`" [ replace (gap derived) "" ]
+  in
+  Ctx.report ctx
+    (Diagnostic.error Codes.opaque_decoder n.span
+       (Printf.sprintf "`%s` is opaque, so it does not derive `%s`" decl.def.name protocol.Def.name)
+       ~label:"would make a value without its module's check"
+       ~notes:
+         [
+           Printf.sprintf
+             "decode it with an `impl FromJson for %s` whose `from_json` checks the value (D0153)"
+             decl.def.name;
+         ]
+       ~fixes:[ fix ])
+
+let decodes (k : Known.t) protocol = Known.is protocol k.from_json || Known.is protocol k.json
+
+let is_opaque (decl : Decl.t) =
+  match decl.body with Opaque _ -> true | Variants _ | Record _ | Built_in | Other -> false
 
 let check_type (ctx : Ctx.t) ~into_response (decl : Decl.t) fields (derived : name list) =
   List.iter
     (fun (n : name) ->
       match Env.def_at ctx.env n.span with
+      | Some ({ kind = Protocol; _ } as protocol)
+        when is_opaque decl && decodes (Ctx.known ctx) protocol ->
+          opaque_decoder ctx decl derived n protocol
       | Some ({ kind = Protocol; _ } as protocol) -> (
           match field_need (Ctx.known ctx) ~into_response protocol with
           | None when Hashtbl.mem ctx.env.prog.user_derives protocol.id -> ()
@@ -91,8 +138,12 @@ let check_type (ctx : Ctx.t) ~into_response (decl : Decl.t) fields (derived : na
           | Some (needed, because) ->
               with_bounds ctx.env decl.params needed (fun () ->
                   Infer.within_item ctx (fun () ->
-                      List.iter (fun (span, t) -> Solve.require ctx ~span ~because needed t) fields))
-          )
+                      let all = Known.meant (Ctx.known ctx) needed in
+                      let both = List.length all > 1 in
+                      List.iter
+                        (fun (span, t) ->
+                          List.iter (fun p -> Solve.require ctx ~span ~both ~because p t) all)
+                        fields)))
       | Some _ | None -> ())
     derived
 

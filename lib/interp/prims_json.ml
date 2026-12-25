@@ -1,6 +1,6 @@
 (* The primitives of std/json, and the conversions the built-in types and derives use. A
-   `Json` dictionary is [(to_json, from_json)] (D0071): [from_json] gives a [Result] whose
-   error says which field failed. A `JsonKey` dictionary is [(to_json_key, from_json_key)],
+   `ToJson` dictionary is [(to_json)] and a `FromJson` one [(from_json)] (D0071, D0153), whose
+   method gives a [Result] whose error says which field failed. A `JsonKey` dictionary is [(to_json_key, from_json_key)],
    between a map's key and the name of its JSON object's member (D0076). *)
 
 open Prim
@@ -9,13 +9,13 @@ module J = Json_rt
 
 let to_json rt dict v =
   match dict with
-  | V.Tuple [| to_json; _ |] -> Rt.call rt to_json [| v |]
-  | d -> V.wrong "a Json dictionary" d
+  | V.Tuple [| to_json |] -> Rt.call rt to_json [| v |]
+  | d -> V.wrong "a ToJson dictionary" d
 
 let from_json rt dict v =
   match dict with
-  | V.Tuple [| _; from_json |] -> Rt.call rt from_json [| v |]
-  | d -> V.wrong "a Json dictionary" d
+  | V.Tuple [| from_json |] -> Rt.call rt from_json [| v |]
+  | d -> V.wrong "a FromJson dictionary" d
 
 let member rt dict key =
   match dict with
@@ -58,6 +58,9 @@ let entries : entry list =
             match J.parse_exact (V.to_string text) with
             | V.Con { tag = 0; args = [| v |]; _ } -> from_json rt d v
             | e -> e));
+    (* A number whose digits a constant keeps (Reify). *)
+    pure "json.number" (A1 (fun text -> J.raw_number (V.to_string text)));
+    pure "json.invalid(_:)" (A1 (fun message -> J.error (V.to_string message)));
     pure "json.Error.show" (A1 (fun e -> str (J.error_text e)));
     pure "json.Error.debug" (A1 (fun e -> str (J.error_text e)));
     pure "Int.to_json" (A1 (fun n -> J.con 2 "Int" n));

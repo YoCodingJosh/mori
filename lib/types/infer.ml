@@ -324,7 +324,10 @@ and field_of ctx target (field : name) =
   | Some d ->
       Externs.as_value ctx field.span;
       value_of ctx d ~span:field.span
-  | None -> Records.read ctx (infer ctx target) field
+  | None -> (
+      match Methods.owner ctx field with
+      | Some t -> Option.value (Methods.find_on_type ctx ~target ~field t None) ~default:Ty.Error
+      | None -> Records.read ctx (infer ctx target) field)
 
 let walk = { Ctx.infer; check; block; name }
 

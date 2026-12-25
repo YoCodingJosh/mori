@@ -7,9 +7,9 @@
    derives and the built-in types implement `Eq` and `Ord`, which declare no methods, and
    both compare structurally, so the runtime compares any two values of one type and their
    dictionaries are empty. `Show`'s holds a hidden `debug` after `show`, the form a value
-   takes inside another's: a string's is quoted. `Json` and `IntoResponse` declare no
+   takes inside another's: a string's is quoted. `IntoResponse` and `JsonKey` declare no
    methods either, but converting needs the type, so theirs hold the conversions a derive
-   writes. *)
+   or a built-in type writes. *)
 
 open Mori_diag
 module Def = Mori_resolve.Def
@@ -30,7 +30,6 @@ let methods (ctx : Lctx.t) (protocol : Def.t) =
   let k = Lctx.known ctx in
   if Known.is protocol k.eq || Known.is protocol k.ord then []
   else if Known.is protocol k.show then [ ("show", 1); ("debug", 1) ]
-  else if Known.is protocol k.json then [ ("to_json", 1); ("from_json", 1) ]
   else if Known.is protocol k.json_key then [ ("to_json_key", 1); ("from_json_key", 1) ]
   else if is_into_response protocol then [ ("into_response", 1) ]
   else
@@ -52,9 +51,13 @@ let index (ctx : Lctx.t) (protocol : Def.t) name =
   in
   find 0 (methods ctx protocol)
 
+(** Method [name] of the dictionary [dict], as a function. *)
+let method_ (ctx : Lctx.t) span (protocol : Def.t) dict name =
+  Lctx.mk span (Ir.Proj { target = dict; index = index ctx protocol name })
+
 (** Calls method [name] of the dictionary [dict] with [args], the receiver first. *)
 let call (ctx : Lctx.t) span (protocol : Def.t) dict name args =
-  Lctx.app span (Lctx.mk span (Ir.Proj { target = dict; index = index ctx protocol name })) args
+  Lctx.app span (method_ ctx span protocol dict name) args
 
 (** {1 Dictionaries for impls} *)
 

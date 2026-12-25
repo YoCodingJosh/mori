@@ -12,6 +12,7 @@ type method_ = {
   labels : string option list;  (** each parameter's label after [self]; [None] for [_] *)
   names : string list;  (** each parameter's name after [self], for messages and fixes *)
   has_default : bool;
+  has_self : bool;  (** whether a value has it; one without [self] is called on the type (D0153) *)
   var_self : bool;  (** whether it changes its receiver (D0029) *)
 }
 
@@ -65,6 +66,9 @@ type wanted = {
   ty : Ty.t;
   span : Span.t;
   because : string;  (** "`==` compares with `Eq`" *)
+  both : bool;
+      (** whether the same place asks for JSON's other direction, as [Json] does (D0153), so a type
+          with neither is reported once *)
   level : int;
 }
 (** What a protocol needs, and why, for the message if no type meets it. *)

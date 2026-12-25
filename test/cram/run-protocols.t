@@ -104,7 +104,7 @@ or its fields' array, and an opaque type's is its value's (D0074).
   >   | Span(Int, Int)
   >   derive(Eq, Show, Json)
   > 
-  > opaque type Code = String derive(Eq, Show, Json)
+  > opaque type Code = String derive(Eq, Show, ToJson)
   > 
   > for shape in [Dot, Line(2), Span(1, 4)] {
   >   let text = json.encode(shape)

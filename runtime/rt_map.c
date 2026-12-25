@@ -90,8 +90,8 @@ uint64_t mori_hash(mv v) {
       }
       return h;
     }
-    uint32_t some = mori_double_fields(b);
-    for (uint32_t i = 0; i < b->n; i++) {
+    uint32_t some = mori_double_fields(b), n = mori_seen_fields(b);
+    for (uint32_t i = 0; i < n; i++) {
       mv x = MORI_FIELDS(v)[i];
       h = mix(h ^ (mori_holds_double(some, i) ? hash_double(mori_bits_double(x)) : mori_hash(x)));
     }

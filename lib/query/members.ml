@@ -44,6 +44,18 @@ let of_def (d : Def.t) =
     from_protocol = false;
   }
 
+let of_candidate (c : Pipeline.checked) (m : Methods.candidate) =
+  match m.source with
+  | Own d | Extension d -> if visible c d then Some { (of_def d) with labels = m.labels } else None
+  | Of_protocol (p, _) ->
+      Some
+        {
+          meaning = Query.Protocol_method (p.def, m.name);
+          labels = m.labels;
+          field_type = None;
+          from_protocol = true;
+        }
+
 (** The members of a value of type [t]: a record's fields, and its methods or an actor's messages. A
     [?.] reads those of what the [optional] holds. *)
 let of_type (c : Pipeline.checked) ?(optional = false) t =
@@ -78,32 +90,27 @@ let of_type (c : Pipeline.checked) ?(optional = false) t =
                 List.map (fun (d, t) -> { (of_def d) with field_type = Some t }) fields
             | None -> []
           in
-          let method_ (m : Methods.candidate) =
-            match m.source with
-            | Own d | Extension d ->
-                if visible c d then Some { (of_def d) with labels = m.labels } else None
-            | Of_protocol (p, _) ->
-                Some
-                  {
-                    meaning = Query.Protocol_method (p.def, m.name);
-                    labels = m.labels;
-                    field_type = None;
-                    from_protocol = true;
-                  }
-          in
           let methods =
             match Ty.repr t with
             | Error | Var _ -> []
             | Con _ | Tuple _ | Fn _ | Param _ ->
                 let direct, protocol = Methods.available env main t in
-                List.filter_map method_ (direct @ protocol)
+                List.filter_map (of_candidate c) (direct @ protocol)
           in
           fields @ methods)
 
 let of_table (c : Pipeline.checked) table =
   Hashtbl.fold (fun _ defs acc -> List.filter (visible c) defs @ acc) table []
 
-(** What a module, or a type's namespace, has; [None] when [d] is a value, whose type says. *)
+(* The functions without [self] that the protocols of the type [d] give it (D0153). *)
+let on_type (c : Pipeline.checked) (d : Def.t) =
+  match c.typed with
+  | None -> []
+  | Some { env; _ } ->
+      let ctx = Infer.context env c.resolved.main in
+      List.filter_map (of_candidate c) (Methods.on_type env (Methods.named_type ctx d))
+
+(** What a module, or a type's name, has; [None] when [d] is a value, whose type says. *)
 let of_name (c : Pipeline.checked) (d : Def.t) =
   let prog = c.resolved.program in
   match d.kind with
@@ -112,9 +119,11 @@ let of_name (c : Pipeline.checked) (d : Def.t) =
       | None -> Some []
       | Some m ->
           let types = Hashtbl.fold (fun _ d acc -> d :: acc) m.types [] in
-          Some (List.filter (visible c) types @ of_table c m.values))
-  | Type _ | Protocol | Actor _ -> Some (of_table c (Program.namespace prog d))
-  | Type_param | Constructor _ | Fn _ | Const | Sigil | Local _ | Field -> None
+          Some (List.map of_def (List.filter (visible c) types @ of_table c m.values)))
+  | Type _ -> Some (List.map of_def (of_table c (Program.namespace prog d)) @ on_type c d)
+  | Type_param -> Some (on_type c d)
+  | Protocol | Actor _ -> Some (List.map of_def (of_table c (Program.namespace prog d)))
+  | Constructor _ | Fn _ | Const | Sigil | Local _ | Field -> None
 
 let name (m : member) =
   match m.meaning with

@@ -53,6 +53,9 @@ type t = {
       (** what each name that means nothing could have meant: the names in scope there, by its file
           and start. An editor completes a name by putting such a one at the cursor (D0145) *)
   type_apps : (int * int, unit) Hashtbl.t;  (** [e[...]] nodes that apply types (D0005) *)
+  on_types : (int * int, Def.t) Hashtbl.t;
+      (** the type in [T.name] when no function of its own is called [name], by the name's file and
+          start: [name] is then a protocol's function without [self], which types find (D0153) *)
   extended : (int, string) Hashtbl.t;
       (** the type each extension method extends, as written without spaces, by the method's id: one
           module may extend [List[Int]] and [List[Float]] with methods of one name (D0066) *)
@@ -72,6 +75,9 @@ type t = {
       (** type names in derive copies that stand for a known definition rather than whatever their
           scope binds, by file and start: the type that asked, and the protocol (D0034) *)
   copies : (int, copy) Hashtbl.t;  (** each derive copy's file, by its id *)
+  derive_targets : (int, unit) Hashtbl.t;
+      (** the [T] of each [derive P for T], by id: its [T.fields] is the derive's to loop over, not
+          a protocol's function (D0034) *)
   user_derives : (int, unit) Hashtbl.t;
       (** the protocols a program derives with its own [derive P for T], by id *)
   plugin : plugin option;
@@ -97,6 +103,7 @@ let create ?plugin ~root ~first_file () =
     uses = Hashtbl.create 1024;
     unbound = Hashtbl.create 8;
     type_apps = Hashtbl.create 16;
+    on_types = Hashtbl.create 8;
     extended = Hashtbl.create 32;
     type_params = Hashtbl.create 32;
     selves = Hashtbl.create 16;
@@ -106,6 +113,7 @@ let create ?plugin ~root ~first_file () =
     block_its = Hashtbl.create 64;
     pinned = Hashtbl.create 8;
     copies = Hashtbl.create 8;
+    derive_targets = Hashtbl.create 4;
     user_derives = Hashtbl.create 4;
     diagnostics = [];
   }
@@ -144,6 +152,26 @@ let namespace prog (t : Def.t) =
       table
 
 let find_module prog path = Hashtbl.find_opt prog.modules path
+
+(** The names of the functions without [self] that the loaded modules' protocols declare (D0153). *)
+let protocol_functions prog =
+  let open Ast in
+  let without_self (f : fn_def) =
+    List.for_all
+      (fun (p : param) -> match p.param with Param _ -> true | Self_param _ -> false)
+      f.params
+  in
+  let of_member (m : member) =
+    match m.member with
+    | M_fn ({ fn_name = Fn_plain n; _ } as f) when without_self f -> Some n.text
+    | M_fn _ | M_handler _ | M_state _ | M_type _ | M_error -> None
+  in
+  let of_top = function
+    | Top_item { item = I_protocol { members; _ }; _ } -> List.filter_map of_member members
+    | Top_item _ | Top_stmt _ -> []
+  in
+  Hashtbl.fold (fun _ m names -> List.concat_map of_top m.file.top @ names) prog.modules []
+
 let values_of tbl name = Option.value (Hashtbl.find_opt tbl name) ~default:[]
 
 (** A module's definitions of [name] in either namespace, public or not. *)
