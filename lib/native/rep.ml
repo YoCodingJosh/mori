@@ -40,12 +40,22 @@ type guess =
   | Parts of (Nir.shape * guess list) list
       (** held as fields: how, for each form it may take, in order *)
 
+(* Whether some shape in both has a different number of fields in each. A generic function's
+   parameter holds values of every type it is called with, so `(1, 2)` can meet `(1, 2, 3)`
+   there, and `Err(e)` meet `None`, whose tags are the same. *)
+let clash a b =
+  let other (shape, gs) =
+    match List.assoc_opt shape b with Some hs -> List.compare_lengths gs hs <> 0 | None -> false
+  in
+  List.exists other a
+
 (* The least rep holding both: an `Int` and a `Bool` meet only as Mori values, and one that is
-   fields meets one that is a block only as a block. *)
+   fields meets one that is a block, or has other fields, only as a block. *)
 let rec join a b =
   match (a, b) with
   | Unknown, x | x, Unknown -> x
   | Known x, Known y -> if x = y then a else Known Boxed
+  | Parts a, Parts b when clash a b -> Known Boxed
   | Parts a, Parts b ->
       let widened (shape, gs) =
         match List.assoc_opt shape b with

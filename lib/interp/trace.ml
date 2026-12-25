@@ -53,9 +53,15 @@ let lines ~(position : Span.t -> string) ~bottom (c : Rt.crashed) =
         match bottom with Script | Test -> Some ("at " ^ position at) | Main -> None)
     | None, None -> None
   in
+  (* Two places may read alike, as [f(n) + 1] and the [f(n)] in it do, so lines join by their text
+     too, as a built program's do. The places join first, since a trace may be a million long. *)
+  let join joined (t, n) =
+    match joined with (u, m) :: more when u = t -> (u, m + n) :: more | _ -> (t, n) :: joined
+  in
   runs (places (Some c.at) calls)
-  |> List.filter_map (fun (place, n) ->
-      Option.map (fun t -> if n = 1 then t else Printf.sprintf "%s (%d times)" t n) (text place))
+  |> List.filter_map (fun (place, n) -> Option.map (fun t -> (t, n)) (text place))
+  |> List.fold_left join [] |> List.rev
+  |> List.map (fun (t, n) -> if n = 1 then t else Printf.sprintf "%s (%d times)" t n)
   |> shorten
 
 (** The report of a crash: its message, then its trace, each line under the first indented by two

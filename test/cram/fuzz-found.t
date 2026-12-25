@@ -219,3 +219,57 @@ A power too large to hold ends the program at once.
   crash: out of memory
     at power.mori:3:10
   [101]
+
+A generic function takes values of two types whose shapes are alike but for how many fields they
+have, as a pair and a triple are, or `None` and `Err`.
+
+  $ cat > shapes.mori <<'MORI'
+  > type Point = { x: Int, y: Int }
+  > type Dot = { x: Int }
+  > fn choose[T](_ first: Bool, _ x: T, _ y: T) -> T {
+  >   if first { x } else { y }
+  > }
+  > let (a, b) = choose(true, (1, 2), (3, 4))
+  > let (c, d, e) = choose(false, (1, 2, 3), (4, 5, 6))
+  > print("#{a + b} #{c + d + e}")
+  > let n: Int? = choose(false, Some(1), None)
+  > let r: Result[Int, String] = choose(false, Ok(1), Err("no"))
+  > match (n, r) {
+  >   (None, Err(e)) -> print(e)
+  >   _ -> print("something")
+  > }
+  > let p = choose(true, Point { x: 1, y: 2 }, Point { x: 3, y: 4 })
+  > let q = choose(false, Dot { x: 5 }, Dot { x: 6 })
+  > print("#{p.x + p.y} #{q.x}")
+  > MORI
+  $ mori run shapes.mori
+  3 15
+  no
+  3 6
+  $ mori build -o shapes shapes.mori
+  $ ./shapes
+  3 15
+  no
+  3 6
+
+A crash's trace joins calls that read alike, though one is at `total(n - 1) + ...` and the rest at
+the `total(n - 1)` in it.
+
+  $ cat > total.mori <<'MORI'
+  > fn total(n: Int) -> Int {
+  >   return 0 if n <= 0
+  >   total(n - 1) + (n - 9_223_372_036_854_775_803)
+  > }
+  > print("#{total(4)}")
+  > MORI
+  $ mori run total.mori
+  crash: integer overflow
+    at total.mori:3:3 in total(_:) (3 times)
+    at total.mori:5:10
+  [101]
+  $ mori build -o total total.mori
+  $ ./total
+  crash: integer overflow
+    at total.mori:3:3 in total(_:) (3 times)
+    at total.mori:5:10
+  [101]
