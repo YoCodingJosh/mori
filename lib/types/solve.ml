@@ -55,7 +55,7 @@ let tuple_impl (protocol : Def.t) ty : Proto.impl =
     args = [];
     requires = [];
     source = Built_in;
-    package_std = true;
+    package = "std";
   }
 
 let rec solve (env : Env.t) ~level (protocol : Def.t) args ty =

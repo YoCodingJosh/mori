@@ -8,29 +8,33 @@ open Mori_project
 
 type t = { name : string; src : string  (** its `src/`, from the working directory *) }
 
-(* Reads the project's manifest, and reports what is wrong with it. *)
+(* The project's manifest and its text, once what is wrong with it is reported. *)
 let read_manifest ~command project =
   let path = Project.from_here (Project.manifest_path project) in
-  match Report.read ~command path with
-  | None -> None
-  | Some text ->
+  Option.bind (Report.read ~command path) (fun text ->
       let src = Source.make ~id:0 ~path text in
       let manifest, diagnostics = Manifest.read src in
       Report.print Human ~sources:[ src ] diagnostics;
-      if List.exists Diagnostic.is_error diagnostics then None else manifest
+      Option.map (fun m -> (src, m)) manifest)
 
-(** The project the working directory is in, or the exit code once the reason is said. [wanted] says
-    what the command could be given instead. *)
-let here ~command ~wanted =
+(** The project the working directory is in, with its manifest, or the exit code once the reason is
+    said. [wanted] says what the command could be given instead, if anything. *)
+let project ?wanted command =
   match Project.around "." with
   | None ->
-      Printf.eprintf "mori %s: %s, or run it in a project, which has a `mori.toml`\n%!" command
-        wanted;
+      Printf.eprintf "mori %s: %s in a project, which has a `mori.toml`\n%!" command
+        (match wanted with Some w -> w ^ ", or run it" | None -> "run it");
       Error 1
   | Some project -> (
       match read_manifest ~command project with
       | None -> Error 1
-      | Some { name; version = _ } -> Ok { name; src = Project.from_here (Project.src project) })
+      | Some (src, manifest) -> Ok (project, src, manifest))
+
+let here ~command ~wanted =
+  Result.map
+    (fun ((p : Project.t), _, (m : Manifest.t)) ->
+      { name = m.name; src = Project.from_here (Project.src p) })
+    (project ~wanted command)
 
 (** Its files, of which there must be one. *)
 let files ~command t =

@@ -3,4 +3,4 @@
 
 (library
  (name mori_project)
- (libraries mori_diag mori_syntax mori_resolve))
+ (libraries mori_diag mori_syntax mori_resolve unix))

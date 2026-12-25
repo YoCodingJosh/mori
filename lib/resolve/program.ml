@@ -13,7 +13,10 @@ type binding = One of Def.t | Overloads of Def.t list
 type wanted = Value | Constructor | Type
 
 type module_ = {
-  path : string;  (** [std/json], [lib/inflect], or the checked file's name without [.mori] *)
+  path : string;
+      (** [std/json], [lib/inflect], [@shapes/circle] of another package, or the checked file's name
+          without [.mori] *)
+  package : string;  (** ["std"], a package's name, or [""] for the program's own (D0149) *)
   src : Source.t;
   mutable file : Ast.file;  (** gains the impls that derives expand into (D0034) *)
   std : bool;
@@ -37,6 +40,7 @@ type copy = {
 
 type t = {
   root : string;  (** the source root that project imports are relative to (D0037) *)
+  packages : Package.set option;  (** what the project's manifest says; [None] outside a project *)
   mutable next_def : int;
   mutable next_file : int;
   modules : (string, module_) Hashtbl.t;
@@ -83,6 +87,7 @@ and plugin = {
 let create ?plugin ~root ~first_file () =
   {
     root;
+    packages = None;
     plugin;
     next_def = 0;
     next_file = first_file;

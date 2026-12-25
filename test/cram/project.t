@@ -198,15 +198,14 @@ Mistakes in `mori.toml` are reported by the commands that read it, not by those 
     |
   4 | versoin = "1.0"
     | ^^^^^^^ did you mean `version`?
-    = note: it may have `name` and `version`
+    = note: it may have `name`, `version` and `uses`
     = help: use `version`
   
-  error[E0123]: `mori.toml` has no table `dependencies`
-   --> mori.toml:5:2
+  error[E0123]: this package has no `version`
+   --> mori.toml:6:10
     |
-  5 | [dependencies]
-    |  ^^^^^^^^^^^^
-    = note: this version of Mori has no packages to depend on yet
+  6 | shapes = { git = "https://example.com/shapes" }
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   
   [1]
   $ mori check src/main.mori

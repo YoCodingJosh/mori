@@ -13,6 +13,9 @@ The help lists every subcommand.
          implemented yet exit with code 2.
   
   COMMANDS
+         add [OPTION]… [SOURCE] [VERSION]
+             Add a package to the project, or install those it lists.
+  
          bindgen [--from=LIBRARY] [OPTION]… HEADER
              Write Mori declarations for the functions a C header declares.
   

@@ -16,8 +16,8 @@ alone. After `let other = tally`, both names send messages to the same actor.
 
 Try it in the [playground](https://mori-lang.org/play), which runs Mori in your browser.
 
-Mori is early and experimental. The language still changes. `mori new` makes a project, but there is
-no package manager yet. A language server, `mori lsp`, works with [VS Code and
+Mori is early and experimental. The language still changes. `mori new` makes a project, and
+`mori add` adds a package from a folder or a git repository. There is no registry yet. A language server, `mori lsp`, works with [VS Code and
 Neovim](editors/vscode/README.md). The [milestone plan](PLAN.md) tracks what is done and what
 comes next.
 

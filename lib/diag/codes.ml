@@ -186,6 +186,15 @@ let main_signature = { id = "E0121"; title = "a `main` that a program cannot sta
 let manifest_syntax = { id = "E0122"; title = "a mistake in how `mori.toml` is written" }
 let manifest = { id = "E0123"; title = "a `mori.toml` that does not describe a package" }
 
+(* Packages (D0149). *)
+let missing_package =
+  { id = "E0124"; title = "a package that is not installed as `mori.lock` says" }
+
+let shadowed_package = { id = "E0125"; title = "a package and a folder with one name" }
+
+let undeclared_use =
+  { id = "E0126"; title = "C or `unsafe` code that `mori.toml` does not declare" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -324,6 +333,9 @@ let all =
     main_signature;
     manifest_syntax;
     manifest;
+    missing_package;
+    shadowed_package;
+    undeclared_use;
     plain_string_braces;
     unreachable_arm;
     catch_all;

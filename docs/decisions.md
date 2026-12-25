@@ -3746,3 +3746,43 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     Code that wants neither writes `send`, as chat-room does to its listeners.
   - A cast can still go unhandled when the program ends, with no warning, since it is written.
   - Programs written before this may wait where they did not, those in shared playground links too.
+
+## D0149 · Packages come from folders and git, and a lock says exactly which
+
+- **Status:** accepted; step 2 of the packages plan that Josh approved
+- **Context:** A project could use only its own modules and the standard library. A package is code
+  by someone else, so what is installed has to be exact, visible and the same for everyone.
+- **Decision:**
+  - `[dependencies]` in `mori.toml` lists packages by name. `{ git = "...", version = "1.2.0" }` is
+    a repository, whose versions are its tags `v1.2.0` or `1.2.0`. `{ path = "../shapes" }` is
+    another project's folder, used where it is, and only a project or a package in a folder can
+    list one.
+  - `import shapes/circle` reads `src/circle.mori` of the package `shapes`. Each package's imports
+    see its own `src/` and the packages that it lists itself. A folder in `src/` with a listed
+    package's name is an error (E0125). A module's path inside the compiler has its package's name,
+    so two packages can each have a `util`.
+  - An `impl` belongs to the package of its protocol or of its type (E0080), as the design says.
+    Before this, only the standard library was told apart.
+  - `mori add SOURCE [VERSION]` adds a package, and `mori add` alone installs what is listed. No
+    other command downloads anything. It gets everything into a directory of its own and checks it
+    before the project changes, so a refusal changes nothing.
+  - `mori.lock` has each package's version, commit and a BLAKE2b hash of its files. Installed files
+    are in `.mori/packages/`, which ignores itself in git. Each command and the editor check the
+    hash of a package before they read it (E0124). If a repository gives other files for a locked
+    version, `mori add` refuses them.
+  - Of the versions that are asked for, the highest is used, which is the lowest that suits
+    everyone. A newer release changes nothing until someone asks for it. Two major versions of one
+    package, or two packages of one name, are refused.
+  - `uses` in `[package]` lists `"ffi"` for `extern` blocks and `"unsafe"` for `unsafe` code. Code
+    that uses what its project does not declare is an error (E0126), so `mori add` can trust the
+    list. It asks before it installs such a package, once: the lock keeps what was agreed to.
+  - A repository is not trusted. `git` clones it without a working tree, only `mori.toml` and the
+    `.mori` files in `src/` are written, links are refused, and addresses are `https`, `ssh` or
+    `file` ones without a password.
+  - Warnings in another package are not shown. A name that another package declares is not renamed.
+- **Consequences:**
+  - A repository without version tags cannot be a package.
+  - A package in a folder has no hash, since it is there to be changed.
+  - As in Go, versions `0.x` count as one major version, though they often break what uses them.
+  - A package without `uses` can still misuse what it is handed: a capability passed to it is its
+    to use.

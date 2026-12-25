@@ -119,7 +119,7 @@ let of_def ?declared (c : Pipeline.checked) ~rank (d : Def.t) =
   | Local _ ->
       let detail = Option.value (local_type c d) ~default:"" in
       { text = d.name; kind = Variable; detail; docs = ""; rank }
-  | Module path -> { text = d.name; kind = Module; detail = path; docs = ""; rank }
+  | Module path -> { text = d.name; kind = Module; detail = Def.written_path path; docs = ""; rank }
   | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil | Field ->
       of_meaning ?declared c ~rank ~kind:(kind_of d) d.name (Definition d)
 
@@ -403,6 +403,9 @@ let import_of k =
         Some (Path (rest, k.offset - (String.length rest - last)))
 
 let import_names ~declared (c : Pipeline.checked) path =
+  let main = c.resolved.main in
+  let own = Load.package c.resolved.program main.package in
+  let path = match own with Ok p -> Load.in_package p path | Error _ -> path in
   match Program.find_module c.resolved.program path with
   | None -> []
   | Some m ->

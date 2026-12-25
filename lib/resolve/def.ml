@@ -13,7 +13,8 @@ type t = {
   name : string;
   kind : kind;
   site : Span.t option;  (** where it is defined; [None] for an implicit [it] *)
-  module_path : string;  (** the module that defines it, such as [std/json] *)
+  module_path : string;
+      (** the module that defines it, such as [std/json], or [@shapes/circle] (Package) *)
   pub : bool;
 }
 
@@ -47,6 +48,14 @@ and fn_info = {
   extern : bool;
       (** a C function, declared in an `extern` block, which only `unsafe` calls (D0054) *)
 }
+
+(** The path [path] as an import writes it: another package's `@shapes/circle` is `shapes/circle`.
+*)
+let written_path path =
+  if String.starts_with ~prefix:"@" path then String.sub path 1 (String.length path - 1) else path
+
+(** The module that defines [d], as an import writes it. *)
+let module_name d = written_path d.module_path
 
 (** What the kind is called in messages: "function", "type", ... *)
 let describe d =

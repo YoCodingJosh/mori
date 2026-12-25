@@ -112,7 +112,7 @@ let register (env : Env.t) =
                     | By other -> [ Ty.Con (find other, []) ]);
                   requires = requires ~find protocol_name type_name protocol params;
                   source = Built_in;
-                  package_std = true;
+                  package = "std";
                 }
               in
               Hashtbl.replace env.impls protocol.id

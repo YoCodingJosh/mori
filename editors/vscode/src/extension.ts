@@ -21,7 +21,7 @@ async function start() {
         { scheme: "file", language: "mori" },
         { scheme: "untitled", language: "mori" },
       ],
-      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/{*.mori,mori.toml}") },
+      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/{*.mori,mori.toml,mori.lock}") },
       revealOutputChannelOn: RevealOutputChannelOn.Never,
     },
   );

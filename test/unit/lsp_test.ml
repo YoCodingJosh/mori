@@ -1227,6 +1227,67 @@ let%expect_test "a nested file of a project finds its imports, and so does a ren
     b
     |}]
 
+(* The package is in a folder: packages.t installs one from a repository. *)
+let%expect_test "a package's modules are completed, found and not renamed" =
+  let dir = Filename.temp_dir "mori" "" in
+  let file name = Filename.concat dir name in
+  let write name text = Out_channel.with_open_bin (file name) (fun oc -> output_string oc text) in
+  let dirs = [ "shapes"; "shapes/src"; "app"; "app/src"; "app/src/lib" ] in
+  List.iter (fun d -> Sys.mkdir (file d) 0o755) dirs;
+  let manifest name = Printf.sprintf "[package]\nname = \"%s\"\nversion = \"1.0.0\"\n" name in
+  let main = "module Main\n\nimport shapes/circle\n\npub fn n() -> Int { circle.sides() }\n" in
+  let files =
+    [
+      ("shapes/mori.toml", manifest "shapes");
+      ("shapes/src/circle.mori", "module Circle\n\npub fn sides() -> Int { 1 }\n");
+      ("app/mori.toml", manifest "app" ^ "\n[dependencies]\nshapes = { path = \"../shapes\" }\n");
+      ("app/src/lib/main.mori", main);
+    ]
+  in
+  List.iter (fun (name, text) -> write name text) files;
+  let server = start () in
+  let main_file = file "app/src/lib/main.mori" in
+  open_ server main_file main;
+  settle server;
+  (* `mori add` writes the lock, which the editor says. *)
+  write "app/mori.lock" "[shapes]\nversion = \"1.0.0\"\npath = \"../shapes\"\n";
+  note server "workspace/didChangeWatchedFiles"
+    (`Assoc
+       [ ("changes", `List [ `Assoc [ ("uri", uri (file "app/mori.lock")); ("type", `Int 1) ] ]) ]);
+  settle server;
+  let at = position main_file 4 30 in
+  print_endline (Yojson.Safe.to_string (ask server "textDocument/definition" at));
+  let renamed = ask server "textDocument/rename" (with_field "newName" (`String "edges") at) in
+  print_endline (Yojson.Safe.to_string (field "message" renamed));
+  let offer text character =
+    change server main_file text;
+    match field "items" (ask server "textDocument/completion" (position main_file 2 character)) with
+    | `List items ->
+        print_endline
+          (String.concat " " (List.map (fun i -> Yojson.Safe.to_string (field "label" i)) items))
+    | json -> print_endline (Yojson.Safe.to_string json)
+  in
+  offer "module Main\n\nimport \n" 7;
+  offer "module Main\n\nimport shapes/\n" 14;
+  offer "module Main\n\nimport shapes/circle.{s}\n" 23;
+  let shown = Re.replace_string (Re.compile (Re.str dir)) ~by:"DIR" [%expect.output] in
+  List.iter (fun name -> Sys.remove (file name)) ("app/mori.lock" :: List.map fst files);
+  List.iter (fun d -> Sys.rmdir (file d)) (List.rev dirs @ [ "" ]);
+  print_string shown;
+  [%expect
+    {|
+    file://DIR/app/src/lib/main.mori
+      2:7 E0124 the package `shapes` is not in `mori.lock` | note: `mori add` installs what `mori.toml` lists
+      4:20 E0041 unknown name `circle`
+    file://DIR/app/src/lib/main.mori
+      nothing
+    [{"uri":"file://DIR/shapes/src/circle.mori","range":{"start":{"line":2,"character":7},"end":{"line":2,"character":12}}}]
+    "`sides` is declared in another package"
+    "std/" "lib/" "shapes/"
+    "circle"
+    "sides"
+    |}]
+
 (** {1 Positions} *)
 
 let%expect_test "characters are UTF-16 units, or bytes when the editor offers them" =

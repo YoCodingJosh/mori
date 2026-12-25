@@ -135,7 +135,7 @@ let summary_at (c : Pipeline.checked) ~offset =
       let shown meaning =
         match (declaration c meaning, meaning) with
         | Some (_, d), (Definition _ | Protocol_method _ | Handler _) -> Some (d.text, d.docs)
-        | None, Definition { kind = Module path; _ } -> Some ("import " ^ path, "")
+        | None, Definition { kind = Module path; _ } -> Some ("import " ^ Def.written_path path, "")
         (* A binding has no declaration to show but its type. *)
         | None, Definition ({ kind = Local _; _ } as d) ->
             Option.map (fun (_, t) -> (Printf.sprintf "%s: %s" d.name t, "")) (type_at c ~offset)

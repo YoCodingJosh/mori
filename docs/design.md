@@ -423,7 +423,7 @@ test "limiter never over-admits under contention" {
 
 ### Supply chain
 
-The package manager is planned for Phase 4. Packages using FFI or `unsafe` will declare that in their manifests, and `mori add` will ask for approval before installing them.
+A package declares in its manifest whether it uses FFI or `unsafe`. The compiler holds it to that, and `mori add` asks for approval before installing one that does. `mori.lock` has a hash of each package's files, which every command checks before it reads them, and only `mori add` downloads anything (D0149). A registry is planned.
 
 The known cost is verbosity: passing capabilities through deep call stacks gets tedious, as Pony's users found. Bundling them into a record or keeping them in actor state covers most cases. Implicit context parameters were rejected because they would hide authority.
 
@@ -547,10 +547,11 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori query callers NAME`, `mori query impls PROTOCOL` | Find every use of a function, and what implements a protocol, under this directory or the paths given (D0146) |
 | `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, `--release` for a binary to ship, `--cpu=native` to build for this machine's processor (D0140), and `--explain-loops` to see which loops over Floats run several steps at once, and why others do not (D0141). |
 | `mori new NAME` | Makes a project: a `mori.toml`, and code in `src/`, where its imports start. In a project, `check`, `fmt`, `test`, `run` and `build` need no file (D0147) |
+| `mori add [SOURCE] [VERSION]` | Adds a package from a folder or a git repository. Alone, installs what `mori.toml` and `mori.lock` say (D0149) |
 | `mori bindgen HEADER` | Writes an `extern "C"` block for the functions a C header declares |
 | `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
 
-Planned tooling includes package management (`add`), live development (`dev`, `repl`, `attach`), automatic edits (`fix`), documentation (`doc`, `spec --compact`) and WASM output.
+Planned tooling includes live development (`dev`, `repl`, `attach`), automatic edits (`fix`), documentation (`doc`, `spec --compact`) and WASM output.
 
 ### Testing
 

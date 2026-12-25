@@ -109,7 +109,7 @@ let declare_protocol (env : Env.t) (d : Def.t) type_params members =
 (** {1 Impls} *)
 
 let package_of (env : Env.t) (d : Def.t) =
-  match P.find_module env.prog d.module_path with Some m -> Some m.std | None -> None
+  match P.find_module env.prog d.module_path with Some m -> Some m.package | None -> None
 
 let head t =
   match Ty.repr t with Con (d, _) -> Some d | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
@@ -117,7 +117,7 @@ let head t =
 (* An impl belongs to the package of its protocol or of its type (design: Protocols and
    generics). *)
 let orphan (env : Env.t) (m : P.module_) (protocol : Def.t) target (span : Span.t) =
-  let mine d = package_of env d = Some m.std in
+  let mine d = package_of env d = Some m.package in
   let owns_type = match head target with Some d -> mine d | None -> true in
   let orphan = not (mine protocol || owns_type) in
   if orphan then
@@ -382,7 +382,7 @@ let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~member
           args = [];
           requires = [];
           source = Derived protocol_span;
-          package_std = m.std;
+          package = m.package;
         }
       in
       if not (duplicate env m impl target.span) then add_impl env impl
@@ -398,7 +398,7 @@ let impl_item (env : Env.t) (m : P.module_) (i : item) ~protocol ~target ~member
           args;
           requires = [];
           source = Written target.span;
-          package_std = m.std;
+          package = m.package;
         }
       in
       if not (orphan || duplicate env m impl target.span) then add_impl env impl;
@@ -438,7 +438,7 @@ let derives (env : Env.t) (m : P.module_) (type_name : name) (derived : name lis
                       args = [];
                       requires = List.map (fun q -> (q, needed)) decl.params;
                       source = Derived n.span;
-                      package_std = m.std;
+                      package = m.package;
                     }
                   in
                   if not (duplicate env m impl n.span) then add_impl env impl

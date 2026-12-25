@@ -9,8 +9,8 @@ module P = Program
 let private_def (ctx : Ctx.t) (d : Def.t) (span : Span.t) =
   Ctx.report ctx
     (Diagnostic.error Codes.private_item span
-       (Printf.sprintf "`%s` is private to `%s`" (Def.qualified_name d) d.module_path)
-       ~notes:[ Printf.sprintf "only `pub` names can be used outside `%s`" d.module_path ])
+       (Printf.sprintf "`%s` is private to `%s`" (Def.qualified_name d) (Def.module_name d))
+       ~notes:[ Printf.sprintf "only `pub` names can be used outside `%s`" (Def.module_name d) ])
 
 (* An opaque type's constructor works only in its own module (D0023). *)
 let check_opaque (ctx : Ctx.t) (d : Def.t) (span : Span.t) =
@@ -18,12 +18,12 @@ let check_opaque (ctx : Ctx.t) (d : Def.t) (span : Span.t) =
   | Constructor { opaque = true; type_name; _ } when d.module_path <> ctx.m.path ->
       Ctx.report ctx
         (Diagnostic.error Codes.opaque_constructor span
-           (Printf.sprintf "`%s` is opaque outside `%s`" type_name d.module_path)
+           (Printf.sprintf "`%s` is opaque outside `%s`" type_name (Def.module_name d))
            ~notes:
              [
                Printf.sprintf
                  "only `%s` can build or take apart a `%s`; use the functions it provides"
-                 d.module_path type_name;
+                 (Def.module_name d) type_name;
              ])
   | Constructor _ | Module _ | Type _ | Protocol | Actor _ | Type_param | Fn _ | Const | Sigil
   | Local _ | Field ->

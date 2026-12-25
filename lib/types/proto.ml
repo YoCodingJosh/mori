@@ -46,7 +46,7 @@ type impl = {
   args : Ty.t list;
   requires : (Ty.param * Def.t) list;  (** [T: Eq] for [List[T]]'s [Eq] *)
   source : source;
-  package_std : bool;  (** whether the standard library made it, for coherence *)
+  package : string;  (** the package that made it, as a module's (D0149), for coherence *)
 }
 
 type evidence =

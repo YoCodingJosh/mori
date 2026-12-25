@@ -135,7 +135,8 @@ let fn_in_type (ctx : Ctx.t) (i : item) (f : fn_def) ~(owner : name) ~(name : na
           P.use ctx.prog owner.span (One d);
           Ctx.report ctx
             (Diagnostic.error Codes.foreign_type owner.span
-               (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
+               (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text
+                  (Def.module_name d))
                ~notes:
                  [
                    Printf.sprintf
@@ -157,7 +158,8 @@ let const_owner_check (ctx : Ctx.t) (owner : name) =
           P.use ctx.prog owner.span (One d);
           Ctx.report ctx
             (Diagnostic.error Codes.foreign_type owner.span
-               (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text d.module_path)
+               (Printf.sprintf "`%s` is defined in `%s`, not this module" owner.text
+                  (Def.module_name d))
                ~notes:
                  [
                    Printf.sprintf

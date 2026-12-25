@@ -42,7 +42,7 @@ let check_headers prog =
     (fun (m : P.module_) ->
       List.iter
         (fun (import : Ast.import) ->
-          let path = Load.path_text import in
+          let path = Load.target prog m import in
           match P.find_module prog path with
           | Some target when (not target.std) && not (Hashtbl.mem seen path) ->
               Hashtbl.replace seen path ();
@@ -105,19 +105,20 @@ let prelude () =
 
 (** Resolves the file [path], whose text is [text], with imports read through [read] relative to
     [root] (D0037). [name] is the module it is, as an import would name it: by default, its file's.
-    Source ids start at [first_file], so several results can be shown together. With [plugin], the
-    file is code that `Mori.eval` checks, with what was granted to it (D0085). *)
-let resolve ?(examples = false) ?plugin ?prelude ?name ~read ~root ?(first_file = 0) ~path text =
+    [packages] is what its project's manifest says. Source ids start at [first_file], so several
+    results can be shown together. With [plugin], the file is code that `Mori.eval` checks, with
+    what was granted to it (D0085). *)
+let resolve ?(examples = false) ?plugin ?prelude ?name ?packages ~read ~root ?(first_file = 0) ~path
+    text =
   let prog =
-    match prelude with
-    | None -> start ?plugin ~read ~root ~first_file ()
-    | Some (p : P.t) -> { p with root }
+    match prelude with None -> start ?plugin ~read ~root ~first_file () | Some (p : P.t) -> p
   in
+  let prog = { prog with root; packages } in
   let src = Source.make ~id:first_file ~path text in
   let module_path =
     Option.value name ~default:(Filename.remove_extension (Filename.basename path))
   in
-  let main = Load.add ~examples prog ~read ~stack:[] ~path:module_path ~std:false src in
+  let main = Load.add ~examples prog ~read ~stack:[] ~path:module_path ~package:"" src in
   let modules = List.rev prog.order in
   let pending =
     match prelude with None -> modules | Some p -> List.drop (List.length p.order) modules

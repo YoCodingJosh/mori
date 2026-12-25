@@ -34,8 +34,9 @@ let check_one ?(examples = false) ?plugin ~first_file path =
       | None ->
           let { Mori_project.Project.root; name } = Mori_project.Project.place path in
           Some
-            (Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load ~examples ?name ~read
-               ~root ~first_file ~path text)
+            (Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load ~examples ?name
+               ?packages:(Mori_project.Packages.of_file path)
+               ~read ~root ~first_file ~path text)
       | Some p ->
           Some
             (Pipeline.check ~load

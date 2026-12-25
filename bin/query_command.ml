@@ -111,7 +111,8 @@ let files ~query paths =
 let check ~path ~read text =
   let { Project.root; name } = Project.place path in
   Mori_interp.Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Check_command.load
-    ~comptime:false ~partial:raise ?name ~read ~root ~first_file:0 ~path text
+    ~comptime:false ~partial:raise ?name ?packages:(Packages.of_file path) ~read ~root ~first_file:0
+    ~path text
 
 let workspace files =
   Workspace.remembering

@@ -39,6 +39,14 @@ let runtime's (r : R.t) =
 
 let check_renamable (r : R.t) =
   if List.exists R.is_std r.targets then refuse "`%s` is declared in the standard library" r.name;
+  (* What another package declares is changed there, for everyone who uses it (D0149). *)
+  let packaged (p : R.program) (key : M.key) =
+    List.exists
+      (fun (m : Program.module_) -> m.package <> "" && m.src.path = key.path)
+      p.checked.resolved.program.order
+  in
+  if List.exists (fun key -> List.exists (fun p -> packaged p key) r.programs) r.targets then
+    refuse "`%s` is declared in another package" r.name;
   (match r.meaning with
   | Some (Definition d) when Def.is_module d ->
       refuse "a module is named by its file: rename `%s.mori` and its imports" d.name

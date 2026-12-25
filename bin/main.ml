@@ -388,6 +388,43 @@ let new_cmd name =
   in
   Cmd.v (Cmd.info name ~doc ~exits) Term.(const Project_command.new_ $ package)
 
+let add_cmd name =
+  let doc = "Add a package to the project, or install those it lists." in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Adds the package in $(i,SOURCE) to $(b,mori.toml), and writes exactly what was installed \
+         to $(b,mori.lock). Without $(i,SOURCE), installs what those two files say, as after \
+         cloning a project or editing $(b,mori.toml).";
+      `P
+        "A folder is used where it is. A repository is read with $(b,git), and its versions are \
+         its tags, such as $(b,v1.2.0). When packages need different versions of another, all get \
+         the lowest that suits each.";
+      `P
+        "Asks before installing a package that calls C or has $(b,unsafe) code. No other command \
+         downloads anything.";
+    ]
+  in
+  let source =
+    Arg.(
+      value
+      & pos 0 (some string) None
+      & info [] ~docv:"SOURCE" ~doc:"A project's folder, or the address of a git repository.")
+  in
+  let version =
+    Arg.(
+      value
+      & pos 1 (some string) None
+      & info [] ~docv:"VERSION" ~doc:"The version to use: by default, the newest.")
+  in
+  let exits =
+    Cmd.Exit.info exit_errors ~doc:"when a package cannot be added, which changes nothing."
+    :: Cmd.Exit.defaults
+  in
+  let run source version = Add_command.run (Option.map (fun s -> (s, version)) source) in
+  Cmd.v (Cmd.info name ~doc ~man ~exits) Term.(const run $ source $ version)
+
 let version_cmd name =
   let doc = "Print the version of mori." in
   let run () =
@@ -418,6 +455,7 @@ let main_cmd =
       ("fmt", fmt_cmd);
       ("query", query_cmd);
       ("new", new_cmd);
+      ("add", add_cmd);
       ("lsp", lsp_cmd);
       ("run", run_cmd);
       ("build", build_cmd);

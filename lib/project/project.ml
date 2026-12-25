@@ -19,16 +19,17 @@ let absolute path =
   in
   "/" ^ String.concat "/" (List.rev (List.fold_left up [] (segments path)))
 
-(** The absolute path [path] as written from the working directory. *)
-let from_here path =
+(** The absolute path [path] as written from the absolute directory [from]. *)
+let relative ~from path =
   let rec go here there =
     match (here, there) with
     | a :: here, b :: there when a = b -> go here there
     | _, _ -> List.map (fun _ -> "..") here @ there
   in
-  match go (segments (Sys.getcwd ())) (segments path) with
-  | [] -> "."
-  | steps -> String.concat "/" steps
+  match go (segments from) (segments path) with [] -> "." | steps -> String.concat "/" steps
+
+(** [path] as written from the working directory. *)
+let from_here path = relative ~from:(Sys.getcwd ()) path
 
 let under dir name = if dir = "." then name else Filename.concat dir name
 

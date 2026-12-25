@@ -36,14 +36,17 @@ let all t =
 
 (** {1 Changes} *)
 
+(* A `mori.toml` or `mori.lock` that comes, goes or changes decides where imports are read from. *)
+
 (** Marks what imports the file at [path], or looked for it, to be checked again. *)
+let settles_imports path =
+  List.mem (Filename.basename path) [ Mori_project.Manifest.file; Mori_project.Lock.file ]
+
 let touched t path =
   Hashtbl.iter
     (fun _ d ->
       match d.checked with
-      (* A `mori.toml` that comes or goes changes where imports are read from. *)
-      | Some c when List.mem path c.reads || Filename.basename path = Mori_project.Manifest.file ->
-          d.checked <- None
+      | Some c when List.mem path c.reads || settles_imports path -> d.checked <- None
       | Some _ | None -> ())
     t.open_
 
@@ -107,6 +110,9 @@ let on_bug t path e =
 let read_open t path =
   match find t (Uri.of_path path) with Some d -> Some d.text | None -> read_file path
 
+(* An untitled document's path is in no project, though the server may run in one. *)
+let packages path = if Filename.is_relative path then None else Mori_project.Packages.of_file path
+
 (* A document in no file has no directory for its imports. *)
 let place t d =
   match d.path with
@@ -117,7 +123,8 @@ let place t d =
 let check_text t d text =
   let path, { Project.root; name }, read = place t d in
   Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
-    ~comptime:false ~partial:(on_bug t path) ?name ~read ~root ~first_file:0 ~path text
+    ~comptime:false ~partial:(on_bug t path) ?name ?packages:(packages path) ~read ~root
+    ~first_file:0 ~path text
 
 (** The programs around the open documents and the files on the disk, for a question about every use
     of a name. [folders] are the directories the editor has open. *)
@@ -130,7 +137,8 @@ let workspace t ~folders : Mori_query.Workspace.t =
       (fun ~path ~read text ->
         let { Project.root; name } = Project.place path in
         Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load
-          ~comptime:false ~partial:(on_bug t path) ?name ~read ~root ~first_file:0 ~path text);
+          ~comptime:false ~partial:(on_bug t path) ?name ?packages:(packages path) ~read ~root
+          ~first_file:0 ~path text);
     (* A document may be open that is not saved yet. *)
     near = (fun path -> Mori_query.Workspace.importers path @ List.filter project (open_paths ()));
     everywhere =
@@ -147,7 +155,8 @@ let run_check t d =
   in
   let check ~comptime () =
     Pipeline.check ~prelude:Mori_driver.Checked_prelude.fresh ~load:Mori_interp.Eval.load ~comptime
-      ~partial:(on_bug t path) ?name ~read ~root ~first_file:0 ~path d.text
+      ~partial:(on_bug t path) ?name ?packages:(packages path) ~read ~root ~first_file:0 ~path
+      d.text
   in
   let program =
     match within comptime_seconds (check ~comptime:true) with
@@ -180,17 +189,34 @@ let stale t =
     (all t)
 
 (** What the directory [dir], from where the document's imports start, holds: each name, and whether
-    it is a directory. The document is left out, since a file cannot import itself. *)
+    it is a directory. The document is left out, since a file cannot import itself. The packages
+    that its project lists are there too. *)
 let entries d dir =
   match d.path with
   | None -> []
   | Some path -> (
-      let dir = Filename.concat (Project.place path).root dir in
-      try
-        Sys.readdir dir |> Array.to_list
-        |> List.filter (fun name -> Filename.concat dir name <> path)
-        |> List.map (fun name -> (name, Sys.is_directory (Filename.concat dir name)))
-      with Sys_error _ -> [])
+      let list dir =
+        try
+          Sys.readdir dir |> Array.to_list
+          |> List.filter (fun name -> Filename.concat dir name <> path)
+          |> List.map (fun name -> (name, Sys.is_directory (Filename.concat dir name)))
+        with Sys_error _ -> []
+      in
+      let package, rest =
+        match String.index_opt dir '/' with
+        | Some i -> (String.sub dir 0 i, String.sub dir (i + 1) (String.length dir - i - 1))
+        | None -> (dir, "")
+      in
+      let own = list (Filename.concat (Project.place path).root dir) in
+      match packages path with
+      | Some { own = Ok p; find } ->
+          if dir = "" then List.map (fun name -> (name, true)) p.depends @ own
+          else if List.mem package p.depends then
+            match find package with
+            | Ok found -> list (Filename.concat found.root rest)
+            | Error _ -> []
+          else own
+      | Some { own = Error _; _ } | None -> own)
 
 (** The document's text, for what needs no check. *)
 let source d = Source.make ~id:0 ~path:(Option.value d.path ~default:"untitled.mori") d.text

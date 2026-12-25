@@ -10,11 +10,12 @@ module P = Program
 let clash prog ~(here : P.module_) ~(span : Span.t) name (first : Def.t) =
   let message =
     match first.kind with
-    | Module path -> Printf.sprintf "`%s` already names the module `%s`" name path
+    | Module path ->
+        Printf.sprintf "`%s` already names the module `%s`" name (Def.written_path path)
     | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil | Local _
     | Field ->
         if first.module_path = here.path then Printf.sprintf "this module defines `%s` too" name
-        else Printf.sprintf "`%s` is already imported from `%s`" name first.module_path
+        else Printf.sprintf "`%s` is already imported from `%s`" name (Def.module_name first)
   in
   P.report prog
     (Diagnostic.error Codes.duplicate_definition span message
@@ -54,8 +55,11 @@ let bind prog ~here (frame : Scope.frame) ~(span : Span.t) (d : Def.t) =
 let private_name prog (target : P.module_) (name : Ast.name) =
   P.report prog
     (Diagnostic.error Codes.private_item name.span
-       (Printf.sprintf "`%s` is private to `%s`" name.text target.path)
-       ~notes:[ Printf.sprintf "only `pub` names can be used outside `%s`" target.path ])
+       (Printf.sprintf "`%s` is private to `%s`" name.text (Def.written_path target.path))
+       ~notes:
+         [
+           Printf.sprintf "only `pub` names can be used outside `%s`" (Def.written_path target.path);
+         ])
 
 let not_found prog (target : P.module_) (name : Ast.name) =
   let public =
@@ -69,7 +73,7 @@ let not_found prog (target : P.module_) (name : Ast.name) =
   let suggestion = Suggest.closest name.text public in
   P.report prog
     (Diagnostic.error Codes.not_in_module name.span
-       (Printf.sprintf "`%s` has no `%s`" target.path name.text)
+       (Printf.sprintf "`%s` has no `%s`" (Def.written_path target.path) name.text)
        ?label:(Option.map (Printf.sprintf "did you mean `%s`?") suggestion)
        ~fixes:
          (Option.to_list
@@ -93,7 +97,7 @@ let member prog ~(from : P.module_) (target : P.module_) (name : Ast.name) =
       | visible -> visible)
 
 let import_one prog (m : P.module_) (frame : Scope.frame) (import : Ast.import) =
-  match P.find_module prog (Load.path_text import) with
+  match P.find_module prog (Load.target prog m import) with
   | None -> () (* [Load] reported it *)
   | Some target -> (
       match import.names with
@@ -132,7 +136,7 @@ let check_name prog (m : P.module_) =
   | Some n when n.text <> expected ->
       P.report prog
         (Diagnostic.error Codes.module_header n.span
-           (Printf.sprintf "the module in `%s.mori` is named `%s`" m.path n.text)
+           (Printf.sprintf "the module in `%s.mori` is named `%s`" (Def.written_path m.path) n.text)
            ~label:(Printf.sprintf "expected `%s`" expected)
            ~notes:[ "a module's header names it after its file, in UpperCamelCase" ]
            ~fixes:
@@ -152,7 +156,8 @@ let check_importable prog (import : Ast.import) (m : P.module_) =
       let start = Span.point ~file:m.src.id 0 in
       P.report prog
         (Diagnostic.error Codes.module_header (Load.path_span import)
-           (Printf.sprintf "`%s.mori` has no `module` header, so it cannot be imported" m.path)
+           (Printf.sprintf "`%s.mori` has no `module` header, so it cannot be imported"
+              (Def.written_path m.path))
            ~notes:[ "a file without a header is a script, and only a module can be imported" ]
            ~fixes:
              [
