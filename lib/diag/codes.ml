@@ -64,7 +64,7 @@ let private_item = { id = "E0045"; title = "private name" }
 let import_cycle = { id = "E0046"; title = "import cycle" }
 let duplicate_definition = { id = "E0047"; title = "name defined twice" }
 let call_labels = { id = "E0048"; title = "labels that no function takes" }
-let ambiguous_call = { id = "E0049"; title = "call that could mean two functions" }
+let ambiguous_call = { id = "E0049"; title = "name that could mean two functions" }
 let unknown_field = { id = "E0050"; title = "unknown field" }
 let opaque_constructor = { id = "E0051"; title = "opaque constructor outside its module" }
 

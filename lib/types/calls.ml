@@ -133,7 +133,8 @@ and method_call (ctx : Ctx.t) ?expected ?whole ~callee ~target ~field ~optional 
   let t = Ctx.infer ctx target in
   let receiver, wrap = if optional then Options.through ctx target field t else (t, Fun.id) in
   match Messages.referent ctx receiver with
-  | Some referent -> wrap (message_call ctx ~op:None ~callee ~field referent supplied labelled)
+  | Some referent ->
+      wrap (message_call ctx ~op:None ~callee ~target ~field referent supplied labelled)
   | None ->
       method_on ctx ?expected ?whole ~callee ~target ~field ~optional ~wrap receiver supplied
         labelled
@@ -159,20 +160,25 @@ and method_on (ctx : Ctx.t) ?expected ?whole ~callee ~target ~field ~optional ~w
       | Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error ->
           Ice.fail "Calls.method_call: a method chosen by its labels takes other arguments")
 
-(* A message to the actor or protocol a `Ref` refers to (D0041); [None] when the `Ref`'s
-   argument is not known, which a mismatch elsewhere has reported. *)
-and message_call (ctx : Ctx.t) ?message ~op ~callee ~field referent supplied labelled =
-  match Option.map (fun d -> (d, Messages.find ctx d field labelled)) referent with
-  | Some (_, Some h) when List.length h.params = List.length supplied ->
+(* A message to the actor or protocol a `Ref` refers to (D0041); [Error] when the `Ref`'s
+   argument is neither. *)
+and message_call (ctx : Ctx.t) ?message ~op ~callee ~(target : expr) ~field referent supplied
+    labelled =
+  match Result.map (fun d -> (d, Messages.find ctx d field labelled)) referent with
+  | Ok (_, Some h) when List.length h.params = List.length supplied ->
       Env.record ctx.env callee.span callee.id (Ty.Fn (h.params, h.result));
       Hashtbl.replace ctx.env.sends (field.span.file, field.span.start) h;
       (* The message under `send`, `try` or `async` has the plain send's type. *)
       Option.iter (fun (m : expr) -> Env.record ctx.env m.span m.id h.result) message;
       List.iter2 (supply ctx) h.params supplied;
       Messages.result ctx ~op h
-  | Some (_, Some _) ->
+  | Ok (_, Some _) ->
       Ice.fail "Calls.message_call: a handler chosen by its labels takes other arguments"
-  | Some (_, None) | None ->
+  | Ok (_, None) ->
+      List.iter (supply ctx Ty.Error) supplied;
+      Ty.Error
+  | Error t ->
+      Messages.no_actor ctx ~target:target.span field t;
       List.iter (supply ctx Ty.Error) supplied;
       Ty.Error
 
@@ -225,7 +231,8 @@ and sent (ctx : Ctx.t) ~op ~span (operand : expr) =
       let t = Ctx.infer ctx target in
       match Messages.referent ctx t with
       | Some referent ->
-          message_call ctx ~message:operand ~op:(Some op) ~callee ~field referent supplied labelled
+          message_call ctx ~message:operand ~op:(Some op) ~callee ~target ~field referent supplied
+            labelled
       | None ->
           Messages.not_a_message ctx ~op ~span ~operand;
           ignore

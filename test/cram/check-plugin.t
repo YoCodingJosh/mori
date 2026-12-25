@@ -108,7 +108,7 @@ the `return`.
     |
   2 | return parts.join(",")
     | ^^^^^^^^^^^^^^^^^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
     = note: a plugin's value is its last expression
     = help: remove `return`, so the value ends the script
   

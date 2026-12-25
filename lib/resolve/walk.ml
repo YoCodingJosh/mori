@@ -26,7 +26,12 @@ let type_in_scope (ctx : Ctx.t) (q : qualified) =
   | None -> Option.map snd (Scope.find_type ctx.scope q.name.text)
   | Some _ -> None
 
-let rec expr ctx (e : expr) = ignore (named ctx e)
+let rec expr ctx (e : expr) = value ctx (named ctx e)
+
+(* What [callee] names, used as a value: nothing chooses among several functions then. *)
+and value ctx = function
+  | Fns { span; defs = _ :: _ :: _ as defs } -> Hints.overloaded_value ctx defs span
+  | Fns _ | Other -> ()
 
 (** Resolves [e], returning the functions it names for a call to choose among. *)
 and named (ctx : Ctx.t) (e : expr) : callee =
@@ -41,7 +46,7 @@ and named (ctx : Ctx.t) (e : expr) : callee =
       | None -> Other)
   | E_constructor q -> (
       match Names.constructor ctx q with Some d -> fns q.name.span [ d ] | None -> Other)
-  | E_field { target; field; _ } -> field_access ctx target field
+  | E_field { target; field; optional } -> field_access ctx target field ~optional
   | E_index { target; args } -> index ctx e target args
   | E_call { callee; args; trailing } ->
       call ctx ~piped:false callee args trailing;
@@ -126,12 +131,14 @@ and literal ctx lit (span : Span.t) =
 
 (* [target.field]: a module's item, a function in a type's namespace, or a field or method
    of a value, which needs types (M6). *)
-and field_access (ctx : Ctx.t) (target : expr) (field : name) : callee =
+and field_access (ctx : Ctx.t) (target : expr) (field : name) ~optional : callee =
+  let after what = if optional then Hints.optional_after ctx target.span field what in
   match target.expr with
   | E_name n when names_module ctx n -> (
       match Names.module_named ctx { text = n; span = target.span } with
       | None -> Other
       | Some m -> (
+          after "a module";
           match Names.in_module ctx m field with
           | [] -> Other
           | defs ->
@@ -140,6 +147,7 @@ and field_access (ctx : Ctx.t) (target : expr) (field : name) : callee =
   | E_constructor q -> (
       match static_owner ctx q with
       | Some t ->
+          after ("a " ^ Def.describe t);
           let defs = Names.static ctx t field in
           if defs <> [] then P.use ctx.prog field.span (binding_of defs);
           fns field.span defs
@@ -208,11 +216,14 @@ and index (ctx : Ctx.t) (e : expr) (target : expr) (args : arg list) : callee =
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
   | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error -> (
+      let applied = Hashtbl.mem ctx.prog.type_apps in
       match named ctx target with
-      | Fns { defs; _ } as c when List.exists Def.generic defs ->
+      | Fns { defs; _ } as c
+        when List.exists Def.generic defs && not (applied (target.span.file, target.id)) ->
           apply ();
           c
-      | Fns _ | Other ->
+      | (Fns _ | Other) as c ->
+          value ctx c;
           List.iter (fun (a : arg) -> expr ctx a.value) args;
           Other)
 

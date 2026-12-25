@@ -323,7 +323,9 @@ let pow (rt : Rt.t) at (a : V.t) (b : V.t) : V.t =
   in
   let exact x n places =
     Rt.reserve rt.st (Float.of_int places +. (Float.of_int (Z.numbits x) *. Float.of_int n /. 8.0));
-    if places > Num.max_count then V.crash at "out of memory";
+    (* GMP refuses larger, and a built program would take minutes to run out. *)
+    if places > Num.max_count || Float.of_int (Z.numbits x) *. Float.of_int n > 0x1p36 then
+      V.crash at "out of memory";
     Z.pow x n
   in
   match a with

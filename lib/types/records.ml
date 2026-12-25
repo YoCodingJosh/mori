@@ -118,6 +118,12 @@ let unknown_type (ctx : Ctx.t) (span : Span.t) (given : field_init list) =
          ]
        ~fixes)
 
+let not_a_record (ctx : Ctx.t) (d : Def.t) span =
+  Ctx.report ctx
+    (Diagnostic.error Codes.mismatched_types span
+       (Printf.sprintf "`%s` is not a record type" d.name)
+       ~notes:[ "`Point { x: 1 }` builds a record; other values are not made with braces" ])
+
 (** A record literal or update. [expected] is the type its place needs, when one is known. *)
 let literal (ctx : Ctx.t) (e : expr) ~type_name ~base ~(given : field_init list) ~expected =
   match (type_name, base) with
@@ -139,8 +145,12 @@ let literal (ctx : Ctx.t) (e : expr) ~type_name ~base ~(given : field_init list)
                   t
               | None ->
                   inits ctx ~owner:"" ~report_unknown:false [] given;
+                  not_a_record ctx d q.span;
                   Ty.Error)
-          | None -> Ty.Error)
+          | None ->
+              inits ctx ~owner:"" ~report_unknown:false [] given;
+              not_a_record ctx d q.span;
+              Ty.Error)
       | None ->
           inits ctx ~owner:"" ~report_unknown:false [] given;
           Ty.Error)
@@ -203,7 +213,15 @@ let read (ctx : Ctx.t) t (field : name) =
                      are not known here; read them where the regex literal is in view (D0067)";
                   ];
               Ty.Error
-          | Con _ | Tuple _ | Fn _ | Var _ | Error -> Ty.Error)
+          | Var _ ->
+              unknown_field ctx ~owner:(Ctx.quoted ctx t) [] field
+                ~notes:
+                  [
+                    "which regex this `Match` comes from is not known here, so neither are its \
+                     captures; read them where the regex literal is in view (D0067)";
+                  ];
+              Ty.Error
+          | Con _ | Tuple _ | Fn _ | Error -> Ty.Error)
       (* An integer literal's type is known to be an integer, which has no fields. *)
       | Var _ when not (Errors.is_literal t) ->
           Errors.unknown_receiver ctx ~span:field.span ~what:(Printf.sprintf "`.%s`" field.text);

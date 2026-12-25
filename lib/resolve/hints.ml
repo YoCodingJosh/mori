@@ -273,6 +273,41 @@ let module_as_value (ctx : Ctx.t) (d : Def.t) (span : Span.t) =
        (Printf.sprintf "`%s` is a module, not a value" d.name)
        ~notes:[ Printf.sprintf "name one of its items, such as `%s.name`" d.name ])
 
+(** A name shared by the functions [defs], used where no call's labels choose one of them. *)
+let overloaded_value (ctx : Ctx.t) (defs : Def.t list) (span : Span.t) =
+  let quoted = List.map (fun d -> "`" ^ Def.signature d ^ "`") defs in
+  let name = Def.qualified_name (List.hd defs) in
+  Ctx.report ctx
+    (Diagnostic.error Codes.ambiguous_call span
+       (Printf.sprintf "`%s` could mean %s" name
+          (if List.length defs <= 4 then String.concat " or " quoted
+           else Printf.sprintf "any of %d functions" (List.length defs)))
+       ~notes:
+         [
+           Printf.sprintf
+             "a call's labels choose between them (D0007); to use one as a value, call it in a \
+              block, as `{ x -> %s(x) }`"
+             name;
+         ])
+
+(** `?.` before [field], after [what], which is a name rather than a value. *)
+let optional_after (ctx : Ctx.t) (target : Span.t) (field : Ast.name) what =
+  let rec operator at =
+    if at + 2 > field.span.start then None
+    else if String.sub ctx.m.src.text at 2 = "?." then
+      Some (Span.make ~file:target.file ~start:at ~stop:(at + 2))
+    else operator (at + 1)
+  in
+  let op = operator target.stop in
+  Ctx.report ctx
+    (Diagnostic.error Codes.not_optional
+       (Option.value op ~default:field.span)
+       (Printf.sprintf "`?.` needs an optional value, but this is %s" what)
+       ~fixes:
+         (List.map
+            (fun op -> Diagnostic.fix "use `.`" [ Diagnostic.replace op "." ])
+            (Option.to_list op)))
+
 let self_outside (ctx : Ctx.t) (span : Span.t) =
   let report fix =
     Ctx.report ctx

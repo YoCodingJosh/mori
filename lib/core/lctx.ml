@@ -71,9 +71,10 @@ type state = {
   mutable pointer_fns : Ir.pointer_fn list;  (** the pointer functions used, newest first *)
   actors_pending : Def.t Queue.t;  (** actors spawned and not lowered yet *)
   actor_globals : (int, Ir.global) Hashtbl.t;  (** each actor's global, by its definition's id *)
-  constants : (int * int, Ir.expr) Hashtbl.t option;
-      (** what each comptime site computed, by its file and start (D0033): [None] while the comptime
-          phase lowers the sites themselves, which then run as written *)
+  constants : (Mori_diag.Span.t, Ir.expr) Hashtbl.t option;
+      (** what each comptime site computed, by its whole span, since [f(4)] and [f(4).g()] start
+          together (D0033): [None] while the comptime phase lowers the sites themselves, which then
+          run as written *)
 }
 
 type actor_scope = {
@@ -125,9 +126,7 @@ let create ?constants env prog ~main =
     holds it. A comptime call inside a [comptime fn] is no site: it runs as part of its caller, and
     lowers as an ordinary call. *)
 let constant st (span : Span.t) =
-  match st.constants with
-  | None -> None
-  | Some table -> Hashtbl.find_opt table (span.file, span.start)
+  match st.constants with None -> None | Some table -> Hashtbl.find_opt table span
 
 let context st m =
   {

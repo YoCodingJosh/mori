@@ -15,14 +15,14 @@ let keyword : Ast.message_op -> string = function
   | Try_call -> "try"
   | Async -> "async"
 
-(** The actor or protocol a [Ref] refers to, when [t] is one whose argument is known. *)
+(** The actor or protocol that [t] refers to when it is a [Ref], or the argument of one that is
+    neither. *)
 let referent (ctx : Ctx.t) t =
   match Ty.repr t with
   | Con (r, [ arg ]) when Known.is r (Ctx.known ctx).ref_ -> (
       match Ty.repr arg with
-      | Con (d, []) -> Some (Some d)
-      | Var _ | Error -> Some None
-      | Con _ | Tuple _ | Fn _ | Param _ -> Some None)
+      | Con (d, []) -> Some (Ok d)
+      | (Var _ | Error | Con _ | Tuple _ | Fn _ | Param _) as arg -> Some (Error arg))
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
 
 let handlers (env : Env.t) (d : Def.t) =
@@ -70,6 +70,18 @@ let unknown (ctx : Ctx.t) (d : Def.t) (field : Ast.name) hs =
     (Diagnostic.error Codes.unknown_method field.span
        (Printf.sprintf "`%s` has no handler `%s`" d.name field.text)
        ?label ~fixes ~notes)
+
+(** Reports a message through a [Ref] to [t], which is no actor or protocol, or not known yet. *)
+let no_actor (ctx : Ctx.t) ~(target : Span.t) (field : Ast.name) t =
+  match Ty.repr t with
+  | Error -> ()
+  | Var _ when not (Errors.is_literal t) ->
+      Errors.unknown_receiver ctx ~span:target ~what:(Printf.sprintf "`.%s()`" field.text)
+  | Var _ | Con _ | Tuple _ | Fn _ | Param _ ->
+      Ctx.report ctx
+        (Diagnostic.error Codes.unknown_method field.span
+           (Printf.sprintf "%s has no handler `%s`" (Ctx.quoted ctx t) field.text)
+           ~notes:[ "a `Ref` sends messages to an actor, or to a protocol of them (D0041)" ])
 
 let no_labels (ctx : Ctx.t) (d : Def.t) (field : Ast.name) (hs : Proto.handler list) supplied =
   let candidates = List.filter (fun (h : Proto.handler) -> h.name = field.text) hs in

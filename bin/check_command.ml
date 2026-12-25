@@ -11,7 +11,7 @@ let read path =
 type checked = Pipeline.checked = {
   resolved : Mori_resolve.Resolver.result;
   typed : Mori_types.Checker.result option;
-  constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;
+  constants : (Mori_diag.Span.t, Mori_core.Ir.expr) Hashtbl.t;
   diagnostics : Diagnostic.t list;
 }
 

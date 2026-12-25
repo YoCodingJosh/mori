@@ -538,8 +538,14 @@ mv mori_number_pow(mv a, int64_t n, const char *site) {
   if (n < 0 || n > 1000000)
     mori_crash(site, "%s power %" PRId64 " is out of range", kind == MK_BIG ? "BigInt" : "Decimal", n);
   int64_t places = n * places_of(a);
-  if (places > INT32_MAX) mori_crash(site, "out of memory");
   big base = big_of(a), acc = big_of_i64(1);
+  /* A larger power would take minutes and gigabytes, so it ends here, as it does interpreted. */
+  uint64_t bits = base.n == 0 ? 0 : (uint64_t)base.n * 32 - (uint32_t)__builtin_clz(base.d[base.n - 1]);
+  if (places > INT32_MAX || (double)bits * (double)n > 0x1p36) {
+    big_free(&base);
+    big_free(&acc);
+    mori_crash(site, "out of memory");
+  }
   while (n != 0) {
     if (n & 1) {
       big t = big_mul(acc, base);

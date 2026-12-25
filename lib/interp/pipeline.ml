@@ -13,7 +13,7 @@ type checked = {
   resolved : Resolver.result;
   typed : Checker.result option;
       (** [None] when resolution found errors, unless the check was [partial] *)
-  constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;
+  constants : (Mori_diag.Span.t, Mori_core.Ir.expr) Hashtbl.t;
       (** what the comptime phase computed; empty when an earlier stage found errors *)
   diagnostics : Diagnostic.t list;  (** every stage's, in file order *)
 }

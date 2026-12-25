@@ -295,8 +295,8 @@ let bind_params (ctx : Ctx.t) (params : param list) (types : Ty.t list) =
         Pat.bind_name ctx ~bind:(Pat.mono ctx) span t)
       params types
 
-let check_body (ctx : Ctx.t) (b : body) ~result =
-  let ctx = { ctx with result = Some result } in
+let check_body ?(returns = true) (ctx : Ctx.t) (b : body) ~result =
+  let ctx = { ctx with result = (if returns then Some result else None) } in
   Infer.within_item ctx (fun () -> ignore (Stmts.body ctx b (Ctx.expect_for result)))
 
 (** Checks a function's body against the type its signature gave it. *)
@@ -387,7 +387,9 @@ let bodies (env : Env.t) (m : P.module_) =
           in
           member_bodies ctx ~self members
       | I_actor { members; _ } -> actor_bodies ctx members
-      | I_test { test_body; _ } -> check_body ctx test_body ~result:Ty.unit
+      | I_test { test_body; _ } ->
+          (* A test is no function, so nothing in it returns but its blocks (D0088). *)
+          check_body ctx test_body ~returns:false ~result:Ty.unit
       | I_const { const_name; _ } -> (
           match Env.def_at env const_name.span with
           | Some d -> (

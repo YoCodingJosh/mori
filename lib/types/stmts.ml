@@ -253,7 +253,7 @@ and jump ?(ends_script = false) ctx (j : jump) =
                ])
   | J_panic e -> Ctx.check ctx e (string ctx)
 
-(* A `return` in a script's statements or a constant's value, which no function or block
+(* A `return` in a script's or a test's statements, or in a constant's value, which no function or block
    encloses, so it has nothing to return from (D0088). *)
 and return_outside ctx (j : jump) value ~ends_script =
   let plugin = Option.is_some ctx.env.returns in
@@ -279,10 +279,10 @@ and return_outside ctx (j : jump) value ~ends_script =
     (Diagnostic.error Codes.return_outside j.span "`return` is not inside a function or block"
        ~notes:
          [
-           "`return` leaves the nearest function or block, and a script's statements are in \
-            neither (D0088)";
+           "`return` leaves the nearest function or block, and a script's statements and a test's \
+            are in neither (D0088)";
            (if plugin then "a plugin's value is its last expression"
-            else "a script ends after its last statement");
+            else "a script and a test each end after their last statement");
          ]
        ~fixes)
 

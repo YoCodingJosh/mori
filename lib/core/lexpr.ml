@@ -109,8 +109,23 @@ let call_fn (ctx : L.t) span ~evidence ?fn_type (d : Def.t) args =
     L.prim span (L.prim_key ctx.st d) (type_args ctx span d ~fn_type @ dicts @ args)
   else L.app span (mk span (Ir.Global (L.global ctx.st d))) (dicts @ args)
 
+let source_text (ctx : L.t) (span : Span.t) =
+  String.sub ctx.m.src.text span.start (Span.length span)
+
+let is_dbg (ctx : L.t) (d : Def.t) = L.built_in ctx.st d && L.prim_key ctx.st d = "dbg(_:)"
+
+(* What [dbg] writes before a value: [[FILE:LINE] EXPR], for the text at [at] (coverage.md). *)
+let dbg_place (ctx : L.t) (at : Span.t) =
+  let p = Source.position ctx.m.src at.start in
+  L.string at
+    (Printf.sprintf "[%s:%d] %s" (Filename.basename ctx.m.src.path) p.line (source_text ctx at))
+
 let fn_value (ctx : L.t) span ~evidence ?fn_type (d : Def.t) =
   let s = scheme ctx d in
+  let call_fn ctx span ~evidence ?fn_type d args =
+    call_fn ctx span ~evidence ?fn_type d
+      (if is_dbg ctx d then args @ [ dbg_place ctx span ] else args)
+  in
   if L.built_in ctx.st d || L.c_only ctx.st d || Dicts.bounds ctx s <> [] then
     eta ctx span d.name (params_of s.body) (call_fn ctx span ~evidence ?fn_type d)
   else mk span (Ir.Global (L.global ctx.st d))
@@ -487,19 +502,14 @@ and call ctx (e : expr) ~piped callee args trailing =
 
 and named_call ctx span ~evidence callee (d : Def.t) ~piped args trailing =
   match d.kind with
-  | Fn _ when L.built_in ctx.st d && L.prim_key ctx.st d = "dbg(_:)" ->
-      (* `dbg` writes `[FILE:LINE] EXPR = VALUE`, so it is passed where it was called and the
-         text of its argument (coverage.md). *)
-      let where =
-        match args with
-        | [ a ] ->
-            let p = Source.position ctx.m.src a.value.span.start in
-            Printf.sprintf "[%s:%d] %s"
-              (Filename.basename ctx.m.src.path)
-              p.line (source_text ctx a.value.span)
-        | _ -> "[dbg]"
+  | Fn _ when is_dbg ctx d ->
+      let at =
+        match (args, piped) with
+        | (a : arg) :: _, _ -> a.value.span
+        | [], Some (value : Ir.expr) -> value.span
+        | [], None -> span
       in
-      call_fn ctx span ~evidence d (supplied ctx ~piped args trailing @ [ L.string span where ])
+      call_fn ctx span ~evidence d (supplied ctx ~piped args trailing @ [ dbg_place ctx at ])
   | Fn _ when Hashtbl.mem ctx.st.env.actor_fns d.id ->
       actor_fn_call ctx span d (supplied ctx ~piped args trailing)
   | Fn _ when Hashtbl.mem ctx.st.env.var_params d.id ->
@@ -834,6 +844,9 @@ and pipe ctx (e : expr) left right =
   | E_name _ when is_actor_fn ctx right.span ->
       (* [x |> f] calls an actor's private function, which is never a value (D0077). *)
       actor_fn_call ctx e.span (def_of ctx right.span) [ piped ]
+  | E_name _ when Option.fold ~none:false ~some:(is_dbg ctx) (L.def_at ctx right.span) ->
+      named_call ctx e.span ~evidence:right.span right (def_of ctx right.span) ~piped:(Some piped)
+        [] None
   | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
   | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
   | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_index _ | E_field _ | E_try _ | E_unary _
@@ -1100,8 +1113,6 @@ and stmt ~discard ctx (s : stmt) rest =
       let sources = mk span (Ir.Tuple (List.map (fun (_, _, _, s) -> s) drawn)) in
       L.seq span (L.prim span "forall" [ names; sources; fn ]) (continue_ ())
   | S_error -> Ice.fail "Lexpr.stmt: a parse error reached lowering"
-
-and source_text ctx (span : Span.t) = String.sub ctx.m.src.text span.start (span.stop - span.start)
 
 (* [place op= value]: the operator applied to what the place holds, [read], and to [r], the
    value already computed. *)

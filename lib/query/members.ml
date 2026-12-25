@@ -72,8 +72,8 @@ let of_type (c : Pipeline.checked) ?(optional = false) t =
         | (Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error) as t -> t
       in
       match Messages.referent ctx t with
-      | Some None -> []
-      | Some (Some d) ->
+      | Some (Error _) -> []
+      | Some (Ok d) ->
           List.map
             (fun (h : Proto.handler) ->
               {

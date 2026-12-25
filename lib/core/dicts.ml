@@ -131,7 +131,9 @@ let rec for_type (ctx : Lctx.t) span (protocol : Def.t) ?(args = []) ty : Ir.exp
       let g =
         impl_global ctx (Tuple_impl (protocol.id, List.length ts)) ~protocol ~target:(Ty.Tuple ts)
       in
-      Lctx.app span (Lctx.mk span (Ir.Global g)) (List.map (for_type ctx span protocol) ts)
+      let g = Lctx.mk span (Ir.Global g) in
+      (* [()]'s takes no elements' dictionaries, so it is one already rather than a function. *)
+      if ts = [] then g else Lctx.app span g (List.map (for_type ctx span protocol) ts)
   | (Con _ | Tuple _ | Fn _ | Var _ | Error) as t -> (
       let fits (i : Proto.impl) =
         let pairs = List.map (fun (p : Ty.param) -> (p.pid, Env.fresh env ~level:1)) i.params in

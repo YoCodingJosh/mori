@@ -209,24 +209,24 @@ has nothing to leave (D0088). One that ends the script can simply go.
     |
   3 |   return
     |   ^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
-    = note: a script ends after its last statement
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: a script and a test each end after their last statement
   
   error[E0106]: `return` is not inside a function or block
    --> early.mori:6:3
     |
   6 |   return line.length() if line == "stop"
     |   ^^^^^^^^^^^^^^^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
-    = note: a script ends after its last statement
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: a script and a test each end after their last statement
   
   error[E0106]: `return` is not inside a function or block
    --> early.mori:8:1
     |
   8 | return lines.length()
     | ^^^^^^^^^^^^^^^^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements are in neither (D0088)
-    = note: a script ends after its last statement
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: a script and a test each end after their last statement
     = help: remove `return`, so the value ends the script
   
   [1]

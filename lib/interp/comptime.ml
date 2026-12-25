@@ -10,7 +10,7 @@ module P = Mori_resolve.Program
 
 type result = {
   diagnostics : Diagnostic.t list;
-  constants : (int * int, Mori_core.Ir.expr) Hashtbl.t;  (** by the site's file and start *)
+  constants : (Mori_diag.Span.t, Mori_core.Ir.expr) Hashtbl.t;  (** by the site's span *)
 }
 
 let position (prog : P.t) (at : Span.t) =
@@ -25,7 +25,7 @@ let distinct sites =
   let seen = Hashtbl.create 16 in
   List.filter
     (fun (s : Env.comptime_site) ->
-      let key = (s.site.span.file, s.site.span.start) in
+      let key = s.site.span in
       if Hashtbl.mem seen key then false
       else begin
         Hashtbl.add seen key ();
@@ -98,7 +98,7 @@ let run ~(load : load) ?rt (env : Env.t) (prog : P.t) (m : P.module_) =
             let span = site.site.span in
             match Reify.expr span v with
             | e ->
-                Hashtbl.replace constants (span.file, span.start) e;
+                Hashtbl.replace constants span e;
                 None
             | exception Reify.Not_data held ->
                 Some
