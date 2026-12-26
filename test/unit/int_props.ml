@@ -7,6 +7,7 @@ open Mori_interp
 module V = Value
 
 let at = { Mori_diag.Span.file = -1; start = 0; stop = 0 }
+let rt = Rt.create ~args:[] ()
 let max63 = Int64.of_int max_int
 let min63 = Int64.of_int min_int
 let edges = [ 0L; 1L; 0x4000_0000L; max63; min63; Int64.max_int; Int64.min_int ]
@@ -49,18 +50,18 @@ let compares (a, b) =
   let x = V.int64 a and y = V.int64 b in
   sign (Compare.compare x y) = sign (Int64.compare a b)
   && Compare.equal x y = Int64.equal a b
-  && Prims.less x y = (Int64.compare a b < 0)
-  && Prims.less_equal x y = (Int64.compare a b <= 0)
+  && Prims.less rt.st x y = (Int64.compare a b < 0)
+  && Prims.less_equal rt.st x y = (Int64.compare a b <= 0)
   && Int64.equal (V.to_int x) a
 
 let%test_unit "Int arithmetic agrees with 64-bit arithmetic at every width" =
   List.iter QCheck.Test.check_exn
     [
-      QCheck.Test.make ~count:3000 ~name:"+" pairs (agrees (Prims.add at) (Num.add at));
-      QCheck.Test.make ~count:3000 ~name:"-" pairs (agrees (Prims.sub at) (Num.sub at));
-      QCheck.Test.make ~count:3000 ~name:"*" pairs (agrees (Prims.mul at) (Num.mul at));
-      QCheck.Test.make ~count:3000 ~name:"/" pairs (agrees (Prims.arith at `Div) (Num.div at));
-      QCheck.Test.make ~count:3000 ~name:"%" pairs (agrees (Prims.arith at `Rem) (Num.rem at));
+      QCheck.Test.make ~count:3000 ~name:"+" pairs (agrees (Prims.add rt at) (Num.add at));
+      QCheck.Test.make ~count:3000 ~name:"-" pairs (agrees (Prims.sub rt at) (Num.sub at));
+      QCheck.Test.make ~count:3000 ~name:"*" pairs (agrees (Prims.mul rt at) (Num.mul at));
+      QCheck.Test.make ~count:3000 ~name:"/" pairs (agrees (Prims.arith rt at `Div) (Num.div at));
+      QCheck.Test.make ~count:3000 ~name:"%" pairs (agrees (Prims.arith rt at `Rem) (Num.rem at));
       QCheck.Test.make ~count:3000 ~name:"neg" pairs
         (agrees (fun a _ -> Prims.neg at a) (fun a _ -> Num.neg at a));
       QCheck.Test.make ~count:3000 ~name:"comparisons" pairs compares;
@@ -143,11 +144,11 @@ let checks (a, b) =
         in
         Option.equal Z.equal expected given
       in
-      same Z.add (Prims.add at)
-      && same Z.sub (Prims.sub at)
-      && same Z.mul (Prims.mul at)
-      && same Z.div (Prims.arith at `Div)
-      && same Z.rem (Prims.arith at `Rem)
+      same Z.add (Prims.add rt at)
+      && same Z.sub (Prims.sub rt at)
+      && same Z.mul (Prims.mul rt at)
+      && same Z.div (Prims.arith rt at `Div)
+      && same Z.rem (Prims.arith rt at `Rem)
       && same (fun a _ -> Z.neg a) (fun a _ -> Prims.neg at a))
     [ I8; I16; I32; U8; U16; U32; U64 ]
 

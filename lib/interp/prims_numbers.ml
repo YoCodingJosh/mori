@@ -87,11 +87,16 @@ let sized_json (name, (s : Mori_core.Ir.sized)) =
   ]
   @ integer_key name sized_to_json (sized_of_json name s)
 
-let big_int_to_json = function V.Big n -> raw_number (Z.to_string n) | v -> V.wrong "a BigInt" v
+let big_int_to_json (rt : Rt.t) = function
+  | V.Big n ->
+      Cost.big_text rt.st n;
+      raw_number (Z.to_string n)
+  | v -> V.wrong "a BigInt" v
 
-let big_int_of_json j =
+let big_int_of_json (rt : Rt.t) j =
   match number_text j with
   | Some text when String.for_all (fun c -> (c >= '0' && c <= '9') || c = '-') text ->
+      Cost.read_digits rt.st text;
       V.ok (V.Big (Z.of_string text))
   | Some _ | None -> Json_rt.expected "an integer" j
 
@@ -111,37 +116,54 @@ let entries : entry list =
       pure "Int.to_big_int()" (A1 (fun n -> V.Big (Z.of_int64 (V.to_int n))));
       pure "Int64.to_json" (A1 (fun n -> Json_rt.con 2 "Int" n));
       pure "Int64.from_json" (A1 (Json_rt.int_of "Int64"));
-      pure "String.to_decimal()"
-        (A1
-           (fun s ->
-             V.of_option
-               (Option.map (fun d -> V.Decimal d) (Decimal.of_string (String.trim (V.to_string s))))));
+      with_rt "String.to_decimal()" (fun rt ->
+          A1
+            (fun s ->
+              Cost.read_digits rt.st (V.to_string s);
+              V.of_option
+                (Option.map
+                   (fun d -> V.Decimal d)
+                   (Decimal.of_string (String.trim (V.to_string s))))));
       pure "Decimal.places()" (A1 (fun d -> int (decimal d).places));
       rt_at "Decimal.to_fixed(_:)" (fun rt at ->
           A2
             (fun d n ->
               (* Its digits, as a number and then as text (D0086). *)
               let places = fixed_places rt at ~bytes:2.0 n in
+              Cost.decimal_text rt.st (decimal d) (Int.max places (decimal d).places);
               str (Decimal.to_string (Decimal.round (decimal d) places))));
-      pure "List[Decimal].sum()"
-        (A1
-           (fun xs ->
-             V.Decimal
-               (Pvec.fold_left
-                  (fun acc x -> Decimal.add acc (decimal x))
-                  (Decimal.of_int 0L) (V.to_vec xs))));
-      pure "Decimal.to_json" (A1 (fun d -> raw_number (Decimal.to_string (decimal d))));
-      pure "Decimal.from_json"
-        (A1
-           (fun j ->
-             match number_text j with
-             | Some text -> (
-                 match decimal_of_json text with
-                 | Ok d -> V.ok (V.Decimal d)
-                 | Error message -> V.err (Json_rt.error message))
-             | None -> Json_rt.expected "a number" j));
-      pure "BigInt.to_json" (A1 big_int_to_json);
-      pure "BigInt.from_json" (A1 big_int_of_json);
+      with_rt "List[Decimal].sum()" (fun rt ->
+          A1
+            (fun xs ->
+              V.Decimal
+                (Pvec.fold_left
+                   (fun acc x ->
+                     let x = decimal x in
+                     Cost.decimal rt.st `Add acc x;
+                     Decimal.add acc x)
+                   (Decimal.of_int 0L) (V.to_vec xs))));
+      with_rt "Decimal.to_json" (fun rt ->
+          A1
+            (fun d ->
+              let d = decimal d in
+              Cost.decimal_text rt.st d d.places;
+              raw_number (Decimal.to_string d)));
+      with_rt "Decimal.from_json" (fun rt ->
+          A1
+            (fun j ->
+              match number_text j with
+              | Some text -> (
+                  Cost.read_digits rt.st text;
+                  match decimal_of_json text with
+                  | Ok d -> V.ok (V.Decimal d)
+                  | Error message -> V.err (Json_rt.error message))
+              | None -> Json_rt.expected "a number" j));
+      with_rt "BigInt.to_json" (fun rt -> A1 (big_int_to_json rt));
+      with_rt "BigInt.from_json" (fun rt -> A1 (big_int_of_json rt));
     ]
   @ integer_key "Int64" (fun n -> Json_rt.con 2 "Int" n) (Json_rt.int_of "Int64")
-  @ integer_key "BigInt" big_int_to_json big_int_of_json
+  @ [
+      with_rt "BigInt.to_json_key" (fun rt ->
+          A1 (fun n -> Json_rt.member_of_number (big_int_to_json rt n)));
+      with_rt "BigInt.from_json_key" (fun rt -> A1 (Json_rt.number_of_member (big_int_of_json rt)));
+    ]

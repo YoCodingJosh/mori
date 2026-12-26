@@ -280,11 +280,12 @@ let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
 let duration = function V.Duration ns -> ns | v -> V.wrong "a Duration" v
 
 (* The body `post(json:)` sends: a JSON object of the map's strings. *)
-let json_body m =
+let json_body (rt : Rt.t) m =
+  Cost.go_through rt.st m;
   match m with
   | V.Map m ->
       Json_rt.to_text
-        (Prims_json.object_of
+        (Prims_json.object_of rt
            (List.map (fun (k, v) -> (k, Json_rt.con 4 "String" v)) (Vmap.to_list m)))
   | v -> V.wrong "a Map" v
 
@@ -298,9 +299,7 @@ let entries : entry list =
       (A1 (fun code -> V.of_option (Option.map str (W.reason (Int64.to_int (V.to_int code))))));
     (* Responses. *)
     with_rt "http.Response.created(json:)" (fun rt ->
-        A2
-          (fun d v ->
-            response ~code:201 ~headers:[ json_type ] (Json_rt.to_text (Prims_json.to_json rt d v))));
+        A2 (fun d v -> response ~code:201 ~headers:[ json_type ] (Prims_json.encode rt d v)));
     pure "http.Response.redirect(_:)"
       (A1 (fun url -> response ~code:302 ~headers:[ ("Location", Prims_sigils.text_of url) ] ""));
     pure "http.Response.not_found()" (A0 (fun () -> plain 404));
@@ -350,7 +349,8 @@ let entries : entry list =
     rt_at "http.Client.post(_:json:)" (fun rt at ->
         A3
           (fun c url m ->
-            fetch rt ~at c ~meth:"POST" url ~headers:[ json_type ] ~body:(json_body m) ~timeout:None));
+            fetch rt ~at c ~meth:"POST" url ~headers:[ json_type ] ~body:(json_body rt m)
+              ~timeout:None));
     rt_at "http.Client.post(_:body:)" (fun rt at ->
         A3
           (fun c url body ->

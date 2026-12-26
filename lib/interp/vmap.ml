@@ -26,6 +26,10 @@ let to_list (m : V.map) = List.filter_map Fun.id (Pvec.to_list m.entries)
 
 let of_list pairs = List.fold_left (fun m (k, v) -> set m k v) empty pairs
 
+(** Whether removing an entry of [m] may rebuild it without its gaps, which takes as long as making
+    it again. *)
+let sparse (m : V.map) = Pvec.length m.entries > (2 * (m.size - 1)) + 32
+
 let remove (m : V.map) k : V.map =
   match Ptree.find Compare.key k m.index with
   | None -> m

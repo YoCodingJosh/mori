@@ -54,6 +54,11 @@ type state = {
   mutable sched : Proc.t;  (** the processes of the program running now (Sched) *)
   mutable budget : int;  (** calls and loop steps left before the running process yields *)
   mutable given : int;  (** how many the running process's slice started with *)
+  mutable metered : bool;
+      (** whether anything bounds the running process's steps, so that its primitives charge for
+          their work ([work]) *)
+  mutable work : int;
+      (** the units of work done since the last whole step, under [units_per_step] *)
   mutable allowance : allowance option;  (** [None] for a program, which may run for ever *)
   position : Span.t -> string;  (** a span in the program as a report writes it: [file.mori:3:5] *)
   call_timeout : float;  (** how long a call waits for its reply, in seconds: 5 (D0041) *)
@@ -122,6 +127,8 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         sched = Proc.create ~run:0 (Plain { started });
         budget = Proc.slice;
         given = Proc.slice;
+        metered = false;
+        work = 0;
         allowance = None;
         position;
         call_timeout;
@@ -232,6 +239,8 @@ let start_slice st n =
   in
   let n = match st.allowance with Some a -> within n a.left | None -> n in
   let n = Int.max n 1 in
+  st.metered <- Option.is_some st.allowance || running_plugins st <> [];
+  st.work <- 0;
   st.budget <- n;
   st.given <- n
 
@@ -291,10 +300,37 @@ let yield_slice st =
   if Proc.others_ready st.sched && st.callbacks = 0 then
     Effect.perform (Proc.Suspend (fun wake -> wake ()))
 
+(** How many units of a primitive's work, each about a byte read, count as one step (D0167). A step
+    takes 20 to 50 ns, and so does reading 64 bytes with most primitives, or a little more. *)
+let units_per_step = 64
+
+(** Units from an estimate of them, which may be past the largest [int]. *)
+let units estimate = Float.to_int (Float.min estimate (Float.of_int (Int.max_int / 4)))
+
+(* The slice ends inside a primitive, whose site other processes' primitives take over. *)
+let yield_inside st =
+  let building = st.building in
+  yield_slice st;
+  st.building <- building
+
+(** Charges the running process for [units] of a primitive's work, which count towards its plugins'
+    budgets and the allowance as steps do. It does nothing for code that has no budget, so a
+    program's slices are its calls and loop steps alone (D0167). *)
+let[@inline] work st units =
+  if st.metered then begin
+    let units = st.work + units in
+    if units < units_per_step then st.work <- units
+    else begin
+      st.work <- units mod units_per_step;
+      st.budget <- st.budget - (units / units_per_step);
+      if st.budget <= 0 then yield_inside st
+    end
+  end
+
 (** Charges about [bytes] to the running process's plugins before a primitive builds a value whose
     size comes from an argument, not from values the program holds, such as [String.repeat]'s. A
     plugin that could not hold it ends now, out of bytes, before anything is built (D0086). So does
-    code that runs while compiling (D0155). *)
+    code that runs while compiling (D0155). Filling them is work, charged as such. *)
 let reserve st bytes =
   (match st.allowance with
   | Some a when holds_too_much ~more:bytes a ->
@@ -308,7 +344,7 @@ let reserve st bytes =
   | Some pl ->
       pl.stop Out_of_bytes;
       raise V.Halted
-  | None -> ()
+  | None -> if st.metered then work st (units bytes)
 
 (** Words as bytes, for [reserve]. *)
 let words n = n *. Float.of_int (Sys.word_size / 8)

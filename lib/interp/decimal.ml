@@ -9,9 +9,25 @@ let scale n = Z.pow ten n
 (* [d] with [n >= d.places] places, the same value. *)
 let widen d n = if n = d.places then d.units else Z.mul d.units (scale (n - d.places))
 
+(* The powers of 10 that [d]'s size is between, from its count of bits; [d] is not zero. *)
+let magnitude d =
+  let bits = Float.of_int (Z.numbits d.units) and places = Float.of_int d.places in
+  (((bits -. 1.) *. 0.30102) -. places, (bits *. 0.30104) -. places)
+
+(* Numbers of different sizes compare by size alone: [1] and [1e-1000000000] would need a billion
+   digits to have the same places. The margin covers the rounding in [magnitude]. *)
 let compare a b =
-  let n = max a.places b.places in
-  Z.compare (widen a n) (widen b n)
+  let exact () =
+    let n = max a.places b.places in
+    Z.compare (widen a n) (widen b n)
+  in
+  let sign = Z.sign a.units in
+  if sign <> Z.sign b.units then Int.compare sign (Z.sign b.units)
+  else if sign = 0 then 0
+  else if a.places = b.places then Z.compare a.units b.units
+  else
+    let low_a, high_a = magnitude a and low_b, high_b = magnitude b in
+    if low_a > high_b +. 1. then sign else if low_b > high_a +. 1. then -sign else exact ()
 
 let add a b =
   let n = max a.places b.places in

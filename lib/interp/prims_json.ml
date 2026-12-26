@@ -27,35 +27,61 @@ let key_of_member rt dict name =
   | V.Tuple [| _; of_member |] -> Rt.call rt of_member [| name |]
   | d -> V.wrong "a JsonKey dictionary" d
 
+(* An error's path is copied again at each level it comes up through. *)
+let within (rt : Rt.t) name e =
+  (match e with
+  | V.Con { args = [| Str path; _ |]; _ } -> Rt.work rt.st (String.length path)
+  | _ -> ());
+  J.within name e
+
 (* The values [convert] gives for each element, or the first error, at its position. *)
-let all_ok convert items ~path =
+let all_ok rt convert items ~path =
   let rec go acc i = function
     | [] -> V.ok (V.of_list (List.rev acc))
     | item :: rest -> (
         match convert item with
         | V.Con { tag = 0; args = [| v |]; _ } -> go (v :: acc) (i + 1) rest
-        | V.Con { tag = 1; args = [| e |]; _ } -> V.err (J.within (path i) e)
+        | V.Con { tag = 1; args = [| e |]; _ } -> V.err (within rt (path i) e)
         | v -> V.wrong "a Result" v)
   in
   go [] 0 items
 
 let tuple = function V.Tuple xs -> xs | v -> V.wrong "a tuple" v
-let object_of (pairs : (V.t * V.t) list) = J.con 6 "Object" (V.Map (Vmap.of_list pairs))
+
+let object_of (rt : Rt.t) (pairs : (V.t * V.t) list) =
+  let add m (k, v) =
+    Cost.key rt.st m k;
+    Vmap.set m k v
+  in
+  J.con 6 "Object" (V.Map (List.fold_left add Vmap.empty pairs))
+
+(* Reading a byte of JSON makes values and looks up members, so it costs more than reading a byte.
+   Each call pays for one of these units already. *)
+let parsing (rt : Rt.t) text =
+  let text = V.to_string text in
+  Rt.work rt.st (15 * String.length text);
+  text
+
+(** [v] as JSON text, by its `ToJson` dictionary. *)
+let encode (rt : Rt.t) dict v =
+  let json = to_json rt dict v in
+  Cost.go_through rt.st json;
+  J.to_text json
 
 (* A decoding error from inside constructor or field [name]. *)
-let inside name = function
-  | V.Con { tag = 1; args = [| e |]; _ } -> V.err (J.within name e)
+let inside rt name = function
+  | V.Con { tag = 1; args = [| e |]; _ } -> V.err (within rt name e)
   | r -> r
 
 let entries : entry list =
   [
-    pure "json.parse(_:)" (A1 (fun text -> J.parse (V.to_string text)));
-    with_rt "json.encode(_:)" (fun rt -> A2 (fun d v -> str (J.to_text (to_json rt d v))));
+    with_rt "json.parse(_:)" (fun rt -> A1 (fun text -> J.parse (parsing rt text)));
+    with_rt "json.encode(_:)" (fun rt -> A2 (fun d v -> str (encode rt d v)));
     with_rt "json.from_value(_:)" (fun rt -> A2 (fun d v -> from_json rt d v));
     with_rt "json.decode(_:)" (fun rt ->
         A2
           (fun d text ->
-            match J.parse_exact (V.to_string text) with
+            match J.parse_exact (parsing rt text) with
             | V.Con { tag = 0; args = [| v |]; _ } -> from_json rt d v
             | e -> e));
     (* A number whose digits a constant keeps (Reify). *)
@@ -82,7 +108,7 @@ let entries : entry list =
           (fun d v ->
             match v with
             | V.Con { tag = 5; args = [| List items |]; _ } ->
-                all_ok (from_json rt d) (Pvec.to_list items) ~path:(Printf.sprintf "[%d]")
+                all_ok rt (from_json rt d) (Pvec.to_list items) ~path:(Printf.sprintf "[%d]")
             | v -> J.expected "an array" v));
     (* A map is an object, in the map's order, whose members its keys name (D0076). *)
     with_rt "Map.to_json" (fun rt ->
@@ -90,7 +116,7 @@ let entries : entry list =
           (fun kd vd m ->
             match m with
             | V.Map m ->
-                object_of
+                object_of rt
                   (List.map (fun (k, v) -> (member rt kd k, to_json rt vd v)) (Vmap.to_list m))
             | v -> V.wrong "a Map" v));
     with_rt "Map.from_json" (fun rt ->
@@ -105,6 +131,7 @@ let entries : entry list =
                 let entry (name, value) =
                   match key_of_member rt kd name with
                   | V.Con { tag = 0; args = [| key |]; _ } -> (
+                      Cost.key rt.Rt.st !named key;
                       match Vmap.find !named key with
                       | Some first ->
                           V.err
@@ -120,7 +147,7 @@ let entries : entry list =
                   | e -> e
                 in
                 let names = List.map (fun (k, _) -> V.to_string k) entries in
-                match all_ok entry entries ~path:(List.nth names) with
+                match all_ok rt entry entries ~path:(List.nth names) with
                 | V.Con { tag = 0; args = [| List pairs |]; _ } ->
                     V.ok
                       (V.Map
@@ -149,7 +176,7 @@ let entries : entry list =
             | V.Con { tag = 5; args = [| List items |]; _ } when Pvec.length items = n -> (
                 let convert (i, item) = from_json rt args.(i) item in
                 let items = List.mapi (fun i item -> (i, item)) (Pvec.to_list items) in
-                match all_ok convert items ~path:(Printf.sprintf "[%d]") with
+                match all_ok rt convert items ~path:(Printf.sprintf "[%d]") with
                 | V.Con { tag = 0; args = [| List values |]; _ } ->
                     V.ok (if n = 0 then V.Unit else V.Tuple (Pvec.to_array values))
                 | e -> e)
@@ -172,19 +199,19 @@ let entries : entry list =
                 | V.Con { tag = 0; args = [| x |]; _ } -> V.ok (V.some x)
                 | e -> e)));
     (* A record: an object of its fields, in declaration order. *)
-    pure "json.object"
-      (An
-         (fun kvs ->
-           let n = Array.length kvs / 2 in
-           object_of (List.init n (fun i -> (kvs.(2 * i), kvs.((2 * i) + 1))))));
+    with_rt "json.object" (fun rt ->
+        An
+          (fun kvs ->
+            let n = Array.length kvs / 2 in
+            object_of rt (List.init n (fun i -> (kvs.(2 * i), kvs.((2 * i) + 1))))));
     (* A variant type's constructor (D0074), from its name and its fields' JSON. *)
-    pure "json.variant"
-      (A2
-         (fun name parts ->
-           match tuple parts with
-           | [||] -> J.con 4 "String" name
-           | [| part |] -> object_of [ (name, part) ]
-           | parts -> object_of [ (name, J.con 5 "Array" (V.list parts)) ]));
+    with_rt "json.variant" (fun rt ->
+        A2
+          (fun name parts ->
+            match tuple parts with
+            | [||] -> J.con 4 "String" name
+            | [| part |] -> object_of rt [ (name, part) ]
+            | parts -> object_of rt [ (name, J.con 5 "Array" (V.list parts)) ]));
     (* Reads a constructor back from any form "json.variant" writes. Each of [specs] holds
        a constructor's name, field converters and a function that builds it. *)
     with_rt "json.variant_of" (fun rt ->
@@ -212,7 +239,7 @@ let entries : entry list =
                     match Rt.call rt converters.(i) [| part |] with
                     | V.Con { tag = 0; args = [| x |]; _ } -> go (x :: acc) (i + 1) rest
                     | V.Con { tag = 1; args = [| e |]; _ } ->
-                        V.err (J.within name (if where = "" then e else J.within where e))
+                        V.err (within rt name (if where = "" then e else within rt where e))
                     | r -> V.wrong "a Result" r)
               in
               go [] 0 parts
@@ -246,7 +273,7 @@ let entries : entry list =
                           (J.error ~path:name
                              (Printf.sprintf "expected %d fields, found %d"
                                 (Array.length converters) (Pvec.length parts)))
-                    | body -> inside name (J.expected "an array of fields" body)))
+                    | body -> inside rt name (J.expected "an array of fields" body)))
             | v -> J.expected "a string or an object with one key" v));
     (* Walk the triples (name, native double flag, converter) in declaration order,
        filling the constructor arguments directly. Only native code needs the flag. *)
@@ -269,7 +296,7 @@ let entries : entry list =
                             args.(i) <- x;
                             go (i + 1)
                         | V.Con { tag = 1; args = [| e |]; _ } ->
-                            V.err (J.within (V.to_string name) e)
+                            V.err (within rt (V.to_string name) e)
                         | v -> V.wrong "a Result" v)
                 in
                 go 0

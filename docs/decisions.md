@@ -4219,7 +4219,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0166 · A built program's maps hash from a seed of each run's own
 
-- **Status:** proposed; made for finding 5 of the Phase 4 review, and waits for Josh's approval
+- **Status:** accepted; Josh approved it. Made for finding 5 of the Phase 4 review
 - **Context:** A map placed text by FNV-1a from a fixed start, and an `Int` by its product with a
   constant. Anyone could work out keys that share a place, so that each lookup passed all the
   others: 100,000 such keys in 1.3 MB of JSON took 32.8 seconds to decode. The interpreter's maps are
@@ -4242,3 +4242,38 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     Startup did not change.
   - The multiplication is not a cryptographic hash. It is meant for someone who cannot see the seed or
     time single lookups closely, which is what other languages' fast maps assume too.
+
+## D0167 · Built-ins charge steps for the work they do
+
+- **Status:** proposed; made for finding 6 of the Phase 4 review, and waits for Josh's approval. It
+  amends D0086 and D0155
+- **Context:** A call or a loop step cost one step, however much a built-in inside it did. A plugin
+  with 1,000 reductions multiplied long numbers for 99 seconds and matched a long text for 168, and
+  nothing else in its host ran meanwhile. A constant did the same to `mori check` for 116 seconds:
+  the 10 seconds of D0155 are looked at only every 2,000 steps, which it never made.
+- **Decision:**
+  - A built-in counts towards a plugin's reductions and compile-time code's 50 million steps by the
+    work it does. Reading 64 bytes of text is one step, and so is reading 4 elements of a list. Other
+    work is measured in the same unit, from what it costs: multiplying and dividing long numbers,
+    reading and writing their digits, matching a regex, comparing, sorting, and JSON.
+  - It charges before it starts when it can know the cost, and otherwise as it goes. So it stops
+    partway, in the way that running out of steps always has.
+  - A new built-in pays for the size of what it is given and makes without anyone adding it. One that
+    should not is named in `Cost.rule`, and a unit test lists those.
+  - A built-in passed as a function, as in `xs.map(f)`, takes a step for each call, as any function
+    does.
+  - Charges come from sizes, not from a clock, so code runs out at the same place on every machine.
+  - Compile-time code also has a timer for D0155's 10 seconds of processor time, in case a built-in
+    charges too little. Windows and browsers have no such timer, and only look at the clock between
+    slices, as before.
+  - A program with no budget is not charged. Its processes take turns as they did, and a seed of
+    `simulate` still gives the same run.
+- **Consequences:**
+  - A budget that was enough may no longer be, for code that handles much text or long lists. Copying
+    a megabyte takes about 16,000 reductions, where it took one.
+  - A step still takes longer in some built-ins than in others: from 2 to 270 ns in the ones measured.
+  - Code that is charged goes through a value once more before it compares it or writes it as JSON.
+  - `Decimal`s of very different sizes now compare without being given the same places. The results
+    are the same.
+  - Looking up a short `Decimal` in a map charges for that key, not for a far longer one that the map
+    may hold.

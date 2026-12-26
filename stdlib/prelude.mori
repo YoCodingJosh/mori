@@ -1482,8 +1482,9 @@ pub type Grant =
   | Net(Net)
   | Dir(fs.Dir)
 
-/// What evaluated code may use: `reductions` counts its function calls and loop steps, and `bytes`
-/// the memory it holds.
+/// What evaluated code may use. `reductions` counts its function calls and loop steps, and more for a
+/// built-in that does much work: 64 bytes of text to read take about one. `bytes` is the memory it
+/// holds.
 pub type Budget = { reductions: Int, bytes: Int } derive(Eq, Show)
 
 /// A problem in evaluated code; `line` counts from the start of that code.

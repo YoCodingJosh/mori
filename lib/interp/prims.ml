@@ -107,7 +107,7 @@ let split s sep =
   | _ -> V.of_list (List.map str (String.split_all ~sep s))
 
 (* Copy spans from the input, without building a list of substrings for [String.concat]. *)
-let replace_all s target replacement =
+let replace_all (rt : Rt.t) s target replacement =
   if target = "" then s
   else
     let find =
@@ -123,6 +123,8 @@ let replace_all s target replacement =
         let rec copy start at =
           Buffer.add_substring out s start (at - start);
           Buffer.add_string out replacement;
+          (* The result can be far longer than either text. *)
+          Rt.work rt.st (String.length replacement);
           let start = at + String.length target in
           match find start with
           | Some at -> copy start at
@@ -168,6 +170,14 @@ let show (v : V.t) =
       Printf.sprintf "%Ld%s%Ld" start (if inclusive then "..=" else "..<") stop
   | v -> V.wrong "a value with a built-in Show" v
 
+(* Writing a long number's digits takes far longer than reading it. *)
+let show_number (rt : Rt.t) (v : V.t) =
+  (match v with
+  | Big n -> Cost.big_text rt.st n
+  | Decimal d -> Cost.decimal_text rt.st d d.places
+  | _ -> ());
+  show v
+
 (* A dictionary's [debug] method: a [Show] dictionary is [(show, debug)] (D0071). *)
 let debug_with rt dict v =
   match dict with
@@ -196,7 +206,7 @@ let show_map rt kdict vdict (m : V.map) =
 
 (** {1 Numbers} *)
 
-let arith at op (a : V.t) (b : V.t) : V.t =
+let arith (rt : Rt.t) at op (a : V.t) (b : V.t) : V.t =
   match (a, b) with
   | (Int _ | Wide _), (Int _ | Wide _) ->
       let x = V.to_int a and y = V.to_int b in
@@ -209,6 +219,7 @@ let arith at op (a : V.t) (b : V.t) : V.t =
         | `Rem -> Num.rem at x y)
   | Sized (s, x), Sized (_, y) -> Sized (s, Num.sized at s op x y)
   | Decimal x, Decimal y -> (
+      Cost.decimal rt.st op x y;
       let zero () = V.crash at "division by zero" in
       Too_big.crash_at at @@ fun () : V.t ->
       match op with
@@ -220,6 +231,7 @@ let arith at op (a : V.t) (b : V.t) : V.t =
       | `Div -> ( match Decimal.div x y with Some q -> Decimal q | None -> zero ())
       | `Rem -> ( match Decimal.rem x y with Some r -> Decimal r | None -> zero ()))
   | Big x, Big y -> (
+      Cost.big rt.st op x y;
       Too_big.crash_at at @@ fun () : V.t ->
       match op with
       | `Add -> Big (Z.add x y)
@@ -264,48 +276,48 @@ let arith at op (a : V.t) (b : V.t) : V.t =
    [Wide] one; a product of two under [small_limit] fits, and any other goes through [arith],
    which checks 64. An OCaml int has 63 bits here, and 31 in the playground's WebAssembly. *)
 
-let add at a b =
+let add rt at a b =
   match (a, b) with
   | V.Int x, V.Int y ->
       let r = x + y in
       (* Overflow when both operands have one sign and the result the other. *)
       if x lxor r land (y lxor r) < 0 then V.int64 (Int64.add (Int64.of_int x) (Int64.of_int y))
       else V.Int r
-  | a, b -> arith at `Add a b
+  | a, b -> arith rt at `Add a b
 
-let sub at a b =
+let sub rt at a b =
   match (a, b) with
   | V.Int x, V.Int y ->
       let r = x - y in
       if x lxor y land (x lxor r) < 0 then V.int64 (Int64.sub (Int64.of_int x) (Int64.of_int y))
       else V.Int r
-  | a, b -> arith at `Sub a b
+  | a, b -> arith rt at `Sub a b
 
 (* 2^30 when an int has 63 bits, 2^14 when it has 31. *)
 let small_limit = 1 lsl ((Sys.int_size - 2) / 2)
 let small n = n >= -small_limit && n <= small_limit
 
-let mul at a b =
+let mul rt at a b =
   match (a, b) with
   | V.Int x, V.Int y when small x && small y -> V.Int (x * y)
-  | a, b -> arith at `Mul a b
+  | a, b -> arith rt at `Mul a b
 
 (* Dividing by 0 crashes and by -1 can overflow, so both take the checked path. OCaml's
    [/] and [mod] truncate toward zero, as Mori's do. *)
-let div at a b =
+let div rt at a b =
   match (a, b) with
   | V.Int x, V.Int y when y <> 0 && y <> -1 -> V.Int (x / y)
-  | a, b -> arith at `Div a b
+  | a, b -> arith rt at `Div a b
 
-let rem at a b =
+let rem rt at a b =
   match (a, b) with
   | V.Int x, V.Int y when y <> 0 && y <> -1 -> V.Int (x mod y)
-  | a, b -> arith at `Rem a b
+  | a, b -> arith rt at `Rem a b
 
-let less a b = match (a, b) with V.Int x, V.Int y -> x < y | a, b -> Compare.compare a b < 0
+let less st a b = match (a, b) with V.Int x, V.Int y -> x < y | a, b -> Cost.compare st a b < 0
 
-let less_equal a b =
-  match (a, b) with V.Int x, V.Int y -> x <= y | a, b -> Compare.compare a b <= 0
+let less_equal st a b =
+  match (a, b) with V.Int x, V.Int y -> x <= y | a, b -> Cost.compare st a b <= 0
 
 let neg at (v : V.t) : V.t =
   match v with
@@ -328,6 +340,7 @@ let pow (rt : Rt.t) at (a : V.t) (b : V.t) : V.t =
     (* GMP refuses larger, and a built program would take minutes to run out. *)
     if places > Num.max_count || Float.of_int (Z.numbits x) *. Float.of_int n > 0x1p36 then
       V.crash at "out of memory";
+    Cost.power rt.st ~bits:(Float.of_int (Z.numbits x)) n;
     Z.pow x n
   in
   match a with
@@ -369,8 +382,13 @@ let list_get xs i =
   let k = position xs i in
   if k >= 0 then V.some (Pvec.get xs k) else V.none
 
+(* Whether [x] is the element [y] of a list being searched, which may be found early. *)
+let same_element (rt : Rt.t) x y =
+  Rt.work rt.st 4;
+  Cost.equal rt.st x y
+
 (* Keep the first winner itself, allocating Some only for the final result. *)
-let extreme ~largest xs =
+let extreme (rt : Rt.t) ~largest xs =
   let xs = V.to_vec xs in
   if Pvec.is_empty xs then V.none
   else
@@ -378,7 +396,7 @@ let extreme ~largest xs =
     Pvec.iter
       (fun x ->
         if x != !best then
-          let c = Compare.compare x !best in
+          let c = Cost.compare rt.st x !best in
           let better = if largest then c > 0 else c < 0 in
           if better then best := x)
       xs;
@@ -386,8 +404,14 @@ let extreme ~largest xs =
 
 let map_find = Vmap.find
 let map_set = Vmap.set
-let map_of_pairs = Vmap.of_list
 let to_map = function V.Map m -> m | v -> V.wrong "a Map" v
+
+(* Adding to a map finds the key's place first. *)
+let charged_set (rt : Rt.t) m k v =
+  Cost.key rt.st m k;
+  map_set m k v
+
+let map_of_charged rt pairs = List.fold_left (fun m (k, v) -> charged_set rt m k v) Vmap.empty pairs
 
 (* Calls [f] with each of range [r]'s numbers in turn, without building their list, as `for`
    does: through the last, never past it, which may be [Int]'s largest. *)
@@ -419,10 +443,20 @@ let range_init rt at ~words r f =
            (fun i -> f (V.int64 (Int64.add first (Int64.of_int i)))))
 
 (* A stable sort by [key], which a [Ord] compares. *)
-let sorted_by rt xs key =
+let sorted_by (rt : Rt.t) xs key =
   let keyed = Array.map (fun x -> (Rt.call rt key [| x |], x)) xs in
-  let l = List.stable_sort (fun (a, _) (b, _) -> Compare.compare a b) (Array.to_list keyed) in
+  let compare (a, _) (b, _) =
+    Rt.work rt.st Cost.per_element;
+    Cost.compare rt.st a b
+  in
+  let l = List.stable_sort compare (Array.to_list keyed) in
   V.of_list (List.map snd l)
+
+(* Before joining lists or texts, with [between] more between each: a list that holds one long text
+   many times makes a far longer one, which is charged as memory too (D0086). *)
+let charge_total (rt : Rt.t) xs ~between =
+  if rt.st.metered then
+    Rt.reserve rt.st (Pvec.fold_left (fun n x -> n +. Float.of_int (between + Cost.extent x)) 0. xs)
 
 (** {1 The table} *)
 
@@ -431,8 +465,8 @@ let entries : entry list =
     List.concat_map
       (fun t ->
         [
-          pure (t ^ ".show") (A1 (fun v -> str (show v)));
-          pure (t ^ ".debug") (A1 (fun v -> str (show v)));
+          with_rt (t ^ ".show") (fun rt -> A1 (fun v -> str (show_number rt v)));
+          with_rt (t ^ ".debug") (fun rt -> A1 (fun v -> str (show_number rt v)));
         ])
       [
         "Int";
@@ -455,20 +489,20 @@ let entries : entry list =
   shows
   @ [
       (* Operators. *)
-      at "+" (fun at -> A2 (arith at `Add));
-      at "-" (fun at -> A2 (arith at `Sub));
-      at "*" (fun at -> A2 (arith at `Mul));
-      at "/" (fun at -> A2 (arith at `Div));
-      at "%" (fun at -> A2 (arith at `Rem));
+      rt_at "+" (fun rt at -> A2 (arith rt at `Add));
+      rt_at "-" (fun rt at -> A2 (arith rt at `Sub));
+      rt_at "*" (fun rt at -> A2 (arith rt at `Mul));
+      rt_at "/" (fun rt at -> A2 (arith rt at `Div));
+      rt_at "%" (fun rt at -> A2 (arith rt at `Rem));
       rt_at "**" (fun rt at -> A2 (pow rt at));
       at "neg" (fun at -> A1 (neg at));
       pure "not" (A1 (fun v -> bool (not (V.to_bool v))));
-      pure "==" (A2 (fun a b -> bool (Compare.equal a b)));
-      pure "!=" (A2 (fun a b -> bool (not (Compare.equal a b))));
-      pure "<" (A2 (fun a b -> bool (Compare.compare a b < 0)));
-      pure "<=" (A2 (fun a b -> bool (Compare.compare a b <= 0)));
-      pure ">" (A2 (fun a b -> bool (Compare.compare a b > 0)));
-      pure ">=" (A2 (fun a b -> bool (Compare.compare a b >= 0)));
+      with_rt "==" (fun rt -> A2 (fun a b -> bool (Cost.equal rt.st a b)));
+      with_rt "!=" (fun rt -> A2 (fun a b -> bool (not (Cost.equal rt.st a b))));
+      with_rt "<" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b < 0)));
+      with_rt "<=" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b <= 0)));
+      with_rt ">" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b > 0)));
+      with_rt ">=" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b >= 0)));
       pure "Range.exclusive"
         (A2 (fun a b -> V.Range { start = V.to_int a; stop = V.to_int b; inclusive = false }));
       pure "Range.inclusive"
@@ -540,14 +574,24 @@ let entries : entry list =
       pure "String.take(_:)" (A2 (fun s n -> str (take_scalars (V.to_string s) (V.to_int n))));
       pure "String.drop_last(_:)"
         (A2 (fun s n -> str (drop_last_scalars (V.to_string s) (V.to_int n))));
-      pure "String.starts_with(_:)"
-        (A2 (fun s p -> bool (String.starts_with ~prefix:(V.to_string p) (V.to_string s))));
-      pure "String.ends_with(_:)"
-        (A2 (fun s p -> bool (String.ends_with ~suffix:(V.to_string p) (V.to_string s))));
+      with_rt "String.starts_with(_:)" (fun rt ->
+          A2
+            (fun s p ->
+              let s = V.to_string s and p = V.to_string p in
+              let n = String.length p in
+              if n <= String.length s then Rt.work rt.st n;
+              bool (String.starts_with ~prefix:p s)));
+      with_rt "String.ends_with(_:)" (fun rt ->
+          A2
+            (fun s p ->
+              let s = V.to_string s and p = V.to_string p in
+              let n = String.length p in
+              if n <= String.length s then Rt.work rt.st n;
+              bool (String.ends_with ~suffix:p s)));
       rt_at "String.repeat(_:)" (fun rt at ->
           A2 (fun s n -> str (repeat rt at (V.to_string s) (V.to_int n))));
-      pure "String.replace(_:with:)"
-        (A3 (fun s t r -> str (replace_all (V.to_string s) (V.to_string t) (V.to_string r))));
+      with_rt "String.replace(_:with:)" (fun rt ->
+          A3 (fun s t r -> str (replace_all rt (V.to_string s) (V.to_string t) (V.to_string r))));
       pure "String.chars()" (A1 (fun s -> chars (V.to_string s)));
       pure "String.split(_:)" (A2 (fun s sep -> split (V.to_string s) (V.to_string sep)));
       pure "String.lines()" (A1 (fun s -> V.of_list (List.map str (Rt.lines (V.to_string s)))));
@@ -579,24 +623,26 @@ let entries : entry list =
               V.Unit));
       (* A failed comparison: its source, both sides, and whether it is a doc example,
          whose failure says what it expected (D0039, D0040). *)
-      at "assert.failed" (fun at ->
+      rt_at "assert.failed" (fun rt at ->
           An
-            (function
-            | [| header; l; r; Str "example" |] ->
-                V.crash at "> %s\nexpected: %s\nfound:    %s" (V.to_string header)
-                  (Debug_text.value r) (Debug_text.value l)
-            | [| header; l; r; _ |] ->
-                V.crash at "assertion failed: %s\nleft:  %s\nright: %s" (V.to_string header)
-                  (Debug_text.value l) (Debug_text.value r)
-            | _ -> Mori_diag.Ice.fail "assert.failed takes four arguments"));
+            (fun args ->
+              Array.iter (Cost.go_through rt.st) args;
+              match args with
+              | [| header; l; r; Str "example" |] ->
+                  V.crash at "> %s\nexpected: %s\nfound:    %s" (V.to_string header)
+                    (Debug_text.value r) (Debug_text.value l)
+              | [| header; l; r; _ |] ->
+                  V.crash at "assertion failed: %s\nleft:  %s\nright: %s" (V.to_string header)
+                    (Debug_text.value l) (Debug_text.value r)
+              | _ -> Mori_diag.Ice.fail "assert.failed takes four arguments"));
       with_rt "dbg(_:)" (fun rt ->
           A3
             (fun dict value where ->
               flush stdout;
               prerr_endline (V.to_string where ^ " = " ^ debug_with rt dict value);
               value));
-      at "min(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a < 0 then b else a));
-      at "max(_:_:)" (fun _ -> A3 (fun _ a b -> if Compare.compare b a > 0 then b else a));
+      with_rt "min(_:_:)" (fun rt -> A3 (fun _ a b -> if Cost.compare rt.st b a < 0 then b else a));
+      with_rt "max(_:_:)" (fun rt -> A3 (fun _ a b -> if Cost.compare rt.st b a > 0 then b else a));
       (* Lists. *)
       pure "List.of" (An (fun xs -> V.list xs));
       at "List.index" (fun at -> A2 (fun xs i -> list_index at (V.to_vec xs) i));
@@ -696,6 +742,7 @@ let entries : entry list =
                 Pvec.fold_left
                   (fun m x ->
                     let k = call1 rt key x in
+                    Cost.key rt.st m k;
                     let existing =
                       match map_find m k with Some (V.List l) -> l | _ -> Pvec.empty
                     in
@@ -703,27 +750,30 @@ let entries : entry list =
                   Vmap.empty (V.to_vec xs)
               in
               V.Map groups));
-      pure "List.contains(_:)"
-        (A3 (fun _ xs x -> bool (Pvec.exists (Compare.equal x) (V.to_vec xs))));
-      pure "List.index_of(_:)"
-        (A3
-           (fun _ xs x ->
-             V.of_option
-               (Option.map int (Pvec.find_index (fun y -> Compare.equal y x) (V.to_vec xs)))));
-      pure "List.max()" (A2 (fun _ xs -> extreme ~largest:true xs));
-      pure "List.min()" (A2 (fun _ xs -> extreme ~largest:false xs));
-      pure "List[List[T]].flatten()"
-        (A1 (fun xss -> V.list (Array.concat (List.map V.to_list (Array.to_list (V.to_list xss))))));
-      pure "List[String].join(_:)"
-        (A2
-           (fun xs sep ->
-             str
-               (String.concat (V.to_string sep)
-                  (List.map V.to_string (Array.to_list (V.to_list xs))))));
-      at "List[Int].sum()" (fun at ->
-          A1 (fun xs -> Pvec.fold_left (add at) (V.Int 0) (V.to_vec xs)));
-      at "List[Float].sum()" (fun at ->
-          A1 (fun xs -> Pvec.fold_left (arith at `Add) (V.Float 0.) (V.to_vec xs)));
+      with_rt "List.contains(_:)" (fun rt ->
+          A3 (fun _ xs x -> bool (Pvec.exists (same_element rt x) (V.to_vec xs))));
+      with_rt "List.index_of(_:)" (fun rt ->
+          A3
+            (fun _ xs x ->
+              V.of_option (Option.map int (Pvec.find_index (same_element rt x) (V.to_vec xs)))));
+      with_rt "List.max()" (fun rt -> A2 (fun _ xs -> extreme rt ~largest:true xs));
+      with_rt "List.min()" (fun rt -> A2 (fun _ xs -> extreme rt ~largest:false xs));
+      with_rt "List[List[T]].flatten()" (fun rt ->
+          A1
+            (fun xss ->
+              charge_total rt (V.to_vec xss) ~between:0;
+              V.list (Array.concat (List.map V.to_list (Array.to_list (V.to_list xss))))));
+      with_rt "List[String].join(_:)" (fun rt ->
+          A2
+            (fun xs sep ->
+              charge_total rt (V.to_vec xs) ~between:(Cost.extent sep);
+              str
+                (String.concat (V.to_string sep)
+                   (List.map V.to_string (Array.to_list (V.to_list xs))))));
+      rt_at "List[Int].sum()" (fun rt at ->
+          A1 (fun xs -> Pvec.fold_left (add rt at) (V.Int 0) (V.to_vec xs)));
+      rt_at "List[Float].sum()" (fun rt at ->
+          A1 (fun xs -> Pvec.fold_left (arith rt at `Add) (V.Float 0.) (V.to_vec xs)));
       (* Ranges. *)
       pure "Range.contains(_:)"
         (A2
@@ -751,14 +801,15 @@ let entries : entry list =
               !acc));
       rt_at "Range.to_list()" (fun rt at -> A1 (fun r -> range_init rt at ~words:3.0 r Fun.id));
       (* Maps. *)
-      pure "Map.of"
-        (An
-           (fun kvs ->
-             let n = Array.length kvs / 2 in
-             V.Map (map_of_pairs (List.init n (fun i -> (kvs.(2 * i), kvs.((2 * i) + 1)))))));
-      at "Map.index" (fun at ->
+      with_rt "Map.of" (fun rt ->
+          An
+            (fun kvs ->
+              let n = Array.length kvs / 2 in
+              V.Map (map_of_charged rt (List.init n (fun i -> (kvs.(2 * i), kvs.((2 * i) + 1)))))));
+      rt_at "Map.index" (fun rt at ->
           A2
             (fun m k ->
+              Cost.key rt.st (to_map m) k;
               match map_find (to_map m) k with
               | Some v -> v
               | None -> (
@@ -771,33 +822,40 @@ let entries : entry list =
                   | Duration _ | Range _ ->
                       V.crash at "key %s is not in the map" (show k)
                   | _ -> V.crash at "key is not in the map")));
-      pure "Map.set" (A3 (fun m k v -> V.Map (map_set (to_map m) k v)));
-      pure "Map.from_list(_:)"
-        (A2
-           (fun _ pairs ->
-             V.Map
-               (map_of_pairs
-                  (List.map
-                     (function V.Tuple [| k; v |] -> (k, v) | v -> V.wrong "a pair" v)
-                     (Array.to_list (V.to_list pairs))))));
+      with_rt "Map.set" (fun rt -> A3 (fun m k v -> V.Map (charged_set rt (to_map m) k v)));
+      with_rt "Map.from_list(_:)" (fun rt ->
+          A2
+            (fun _ pairs ->
+              V.Map
+                (map_of_charged rt
+                   (List.map
+                      (function V.Tuple [| k; v |] -> (k, v) | v -> V.wrong "a pair" v)
+                      (Array.to_list (V.to_list pairs))))));
       pure "Map.length()" (A1 (fun m -> int (to_map m).size));
-      pure "Map.get(_:)" (A2 (fun m k -> V.of_option (map_find (to_map m) k)));
+      with_rt "Map.get(_:)" (fun rt ->
+          A2
+            (fun m k ->
+              let m = to_map m in
+              Cost.key rt.st m k;
+              V.of_option (map_find m k)));
       pure "Map.keys()" (A1 (fun m -> V.list (Vmap.keys (to_map m))));
       pure "Map.values()" (A1 (fun m -> V.list (Vmap.values (to_map m))));
       pure "Map.entries()"
         (A1
            (fun m ->
              V.of_list (List.map (fun (k, v) -> V.Tuple [| k; v |]) (Vmap.to_list (to_map m)))));
-      pure "Map.remove(_:)"
-        (A2
-           (fun m k ->
-             let m = to_map m in
-             V.Tuple [| V.Map (Vmap.remove m k); V.of_option (map_find m k) |]));
+      with_rt "Map.remove(_:)" (fun rt ->
+          A2
+            (fun m k ->
+              let m = to_map m in
+              Cost.key rt.st m k;
+              if Vmap.sparse m then Cost.go_through rt.st (V.Map m);
+              V.Tuple [| V.Map (Vmap.remove m k); V.of_option (map_find m k) |]));
     ]
 
-(* Only the lookup function escapes initialization. Direct operators
+(* Only the lookup function and the names escape initialization. Direct operators
    bypass this table. *)
-let lookup =
+let lookup, names =
   let table = Hashtbl.create 512 in
   List.iter
     (List.iter (fun (name, make) -> Hashtbl.replace table name make))
@@ -814,7 +872,8 @@ let lookup =
       Sandbox.entries;
       Prims_http.entries;
     ];
-  Hashtbl.find_opt table
+  ( Hashtbl.find_opt table,
+    fun () -> List.sort_uniq compare (List.of_seq (Hashtbl.to_seq_keys table)) )
 
 (** {1 Direct code}
 
@@ -825,77 +884,78 @@ let lookup =
 
 (* Each case calls its code by name: passed through a helper as a closure, it would be
    called through the closure, which is what these avoid. *)
-let operator at name (args : (V.frame -> V.t) list) : (V.frame -> V.t) option =
+let operator (rt : Rt.t) at name (args : (V.frame -> V.t) list) : (V.frame -> V.t) option =
+  let st = rt.st in
   match (name, args) with
   | "+", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          add at x (b fr))
+          add rt at x (b fr))
   | "-", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          sub at x (b fr))
+          sub rt at x (b fr))
   | "*", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          mul at x (b fr))
+          mul rt at x (b fr))
   | "/", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          div at x (b fr))
+          div rt at x (b fr))
   | "%", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          rem at x (b fr))
+          rem rt at x (b fr))
   | "==", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          V.bool (Compare.equal x (b fr)))
+          V.bool (Cost.equal st x (b fr)))
   | "!=", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          V.bool (not (Compare.equal x (b fr))))
+          V.bool (not (Cost.equal st x (b fr))))
   | "<", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          V.bool (less x (b fr)))
+          V.bool (less st x (b fr)))
   | "<=", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          V.bool (less_equal x (b fr)))
+          V.bool (less_equal st x (b fr)))
   | ">", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          V.bool (less (b fr) x))
+          V.bool (less st (b fr) x))
   | ">=", [ a; b ] ->
       Some
         (fun fr ->
           let x = a fr in
-          V.bool (less_equal (b fr) x))
+          V.bool (less_equal st (b fr) x))
   | "min(_:_:)", [ dict; a; b ] ->
       Some
         (fun fr ->
           ignore (dict fr);
           let x = a fr in
           let y = b fr in
-          if less y x then y else x)
+          if less st y x then y else x)
   | "max(_:_:)", [ dict; a; b ] ->
       Some
         (fun fr ->
           ignore (dict fr);
           let x = a fr in
           let y = b fr in
-          if less x y then y else x)
+          if less st x y then y else x)
   | "List.index", [ xs; i ] ->
       Some
         (fun fr ->
@@ -915,7 +975,7 @@ let operator at name (args : (V.frame -> V.t) list) : (V.frame -> V.t) option =
 
 (** The code of a comparison, or `not`, that a condition tests: an OCaml [bool], so no [Bool] is
     made. [None] for any other primitive. [value] and [test] compile its arguments. *)
-let test ~value ~test name (args : Mori_core.Ir.expr list) : (V.frame -> bool) option =
+let test st ~value ~test name (args : Mori_core.Ir.expr list) : (V.frame -> bool) option =
   match (name, args) with
   | "not", [ a ] ->
       let a = test a in
@@ -925,42 +985,42 @@ let test ~value ~test name (args : Mori_core.Ir.expr list) : (V.frame -> bool) o
       Some
         (fun fr ->
           let x = a fr in
-          Compare.equal x (b fr))
+          Cost.equal st x (b fr))
   | "!=", [ a; b ] ->
       let a = value a and b = value b in
       Some
         (fun fr ->
           let x = a fr in
-          not (Compare.equal x (b fr)))
+          not (Cost.equal st x (b fr)))
   | "<", [ a; b ] ->
       let a = value a and b = value b in
       Some
         (fun fr ->
           let x = a fr in
-          less x (b fr))
+          less st x (b fr))
   | "<=", [ a; b ] ->
       let a = value a and b = value b in
       Some
         (fun fr ->
           let x = a fr in
-          less_equal x (b fr))
+          less_equal st x (b fr))
   | ">", [ a; b ] ->
       let a = value a and b = value b in
       Some
         (fun fr ->
           let x = a fr in
-          less (b fr) x)
+          less st (b fr) x)
   | ">=", [ a; b ] ->
       let a = value a and b = value b in
       Some
         (fun fr ->
           let x = a fr in
-          less_equal (b fr) x)
+          less_equal st (b fr) x)
   | _ -> None
 
 (** The code of primitive [name] called at [at] with [args]. *)
 let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
-  match operator at name args with
+  match operator rt at name args with
   | Some code -> code
   | None -> (
       let make =
@@ -969,35 +1029,55 @@ let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
         | Some make -> make
       in
       let rt = Rt.at_site rt at in
+      let st = rt.st in
+      let given, made =
+        match Cost.rule name with
+        | Whole -> (true, true)
+        | Made -> (false, true)
+        | Inside -> (false, false)
+      in
+      (* Reads the size of what primitive [name] takes and makes only for code with a budget. *)
+      let pay x = if st.metered && given then Rt.work st (Cost.extent x) in
+      let result v =
+        Rt.work st (Cost.extent v);
+        v
+      in
       match (make rt at, args) with
       | A0 f, [] ->
           fun _ ->
             Rt.building rt;
-            f ()
+            if st.metered && made then result (f ()) else f ()
       | A1 f, [ a ] ->
           fun fr ->
             let x = a fr in
             Rt.building rt;
-            f x
+            pay x;
+            if st.metered && made then result (f x) else f x
       | A2 f, [ a; b ] ->
           fun fr ->
             let x = a fr in
             let y = b fr in
             Rt.building rt;
-            f x y
+            pay x;
+            pay y;
+            if st.metered && made then result (f x y) else f x y
       | A3 f, [ a; b; c ] ->
           fun fr ->
             let x = a fr in
             let y = b fr in
             let z = c fr in
             Rt.building rt;
-            f x y z
+            pay x;
+            pay y;
+            pay z;
+            if st.metered && made then result (f x y z) else f x y z
       | An f, args ->
           let args = Array.of_list args in
           fun fr ->
             let xs = Array.map (fun a -> a fr) args in
             Rt.building rt;
-            f xs
+            if st.metered then Array.iter pay xs;
+            if st.metered && made then result (f xs) else f xs
       | (A0 _ | A1 _ | A2 _ | A3 _), _ ->
           Ice.fail "primitive `%s` takes another number of arguments than %d" name
             (List.length args))

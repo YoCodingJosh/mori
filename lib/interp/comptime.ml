@@ -63,8 +63,9 @@ let failed prog (site : Env.comptime_site) message ~(crashed : Rt.crashed option
     (Printf.sprintf "%s failed while compiling: %s" (what site.kind) message)
     ~label:"this runs while compiling" ~notes:(why site.kind :: where)
 
-(** How many calls and loop steps the code of one site may make, a second or two's worth, and how
-    many seconds of processor time, for code whose steps are slow, and how much memory (D0155). *)
+(** How many steps, its calls, loop steps and what built-ins do (D0167), the code of one site may
+    make, a second or two's worth, and how many seconds of processor time, for code whose steps are
+    slow, and how much memory (D0155). *)
 let most_steps = 50_000_000
 
 let most_seconds = 10.
@@ -85,7 +86,7 @@ let doing prog (calls : V.call list) =
 let unfinished prog (site : Env.comptime_site) (ran_out : Rt.ran_out) (calls : V.call list) =
   let limit =
     match ran_out with
-    | Steps -> "had not finished after 50 million calls and loop steps"
+    | Steps -> "had not finished after 50 million steps"
     | Seconds -> Printf.sprintf "had not finished after %g seconds" most_seconds
     | Bytes -> "used more than 1 GB of memory"
   in
@@ -168,20 +169,39 @@ let run ~(load : load) ?rt ?seconds (env : Env.t) (prog : P.t) (m : P.module_) =
               Rt.start_slice rt.st Proc.slice
             end
           in
+          (* The steps a primitive charges for bound its time (D0167), and the clock is looked at
+             between them. A timer stops one that charged too little, or [None]. An editor has a
+             timer of its own, which rings sooner. *)
+          let bounded f =
+            if limited && Option.is_none seconds && Interrupt.has_timers then begin
+              let ended = Interrupt.within ~clock:Processor most_seconds f in
+              if Option.is_none ended then
+                Option.iter (fun (a : Rt.allowance) -> a.ran_out <- Some Seconds) rt.st.allowance;
+              ended
+            end
+            else Some (f ())
+          in
           let settle ((site : Env.comptime_site), code) =
             allow site;
-            let ended = Rt.catching rt (fun () -> eval code) in
+            let depth = rt.st.depth in
+            let ended = bounded (fun () -> Rt.catching rt (fun () -> eval code)) in
             match (ended, ran_out rt) with
-            | Error c, Some out -> Some (unfinished prog site out c.calls)
-            | Ok _, Some out -> Some (unfinished prog site out [])
-            | Error c, None -> Some (failed prog site c.message ~crashed:(Some c))
-            | Ok v, None -> (
-                match (site.kind, v) with
-                | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
-                | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->
-                    Some (rejected site d message)
-                | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
-                | (Comptime_call _ | Comptime_const _), v -> keep site v)
+            | None, _ ->
+                let calls = Rt.calls_above rt.st (Int.min depth rt.st.depth) in
+                rt.st.depth <- depth;
+                Some (unfinished prog site Seconds calls)
+            | Some ended, out -> (
+                match (ended, out) with
+                | Error c, Some out -> Some (unfinished prog site out c.calls)
+                | Ok _, Some out -> Some (unfinished prog site out [])
+                | Error c, None -> Some (failed prog site c.message ~crashed:(Some c))
+                | Ok v, None -> (
+                    match (site.kind, v) with
+                    | Comptime_sigil _, Con { tag = 0; args = [| value |]; _ } -> keep site value
+                    | Comptime_sigil d, Con { tag = 1; args = [| Str message |]; _ } ->
+                        Some (rejected site d message)
+                    | Comptime_sigil _, v -> V.wrong "a sigil's Result" v
+                    | (Comptime_call _ | Comptime_const _), v -> keep site v))
           in
           let stopped = ref false in
           let settle =

@@ -168,7 +168,7 @@ does not, so `twice`, which needs the same value, says nothing.
   > print("#{speed} #{twice}")
   > MORI
   $ mori check endless.mori
-  error[E0095]: constant `speed` had not finished after 50 million calls and loop steps
+  error[E0095]: constant `speed` had not finished after 50 million steps
    --> endless.mori:7:15
     |
   7 | const speed = start([1, 2]) + 1
@@ -191,13 +191,35 @@ A long loop is stopped as recursion is.
   > print("#{total()}")
   > MORI
   $ mori check long.mori
-  error[E0095]: `total` had not finished after 50 million calls and loop steps
+  error[E0095]: `total` had not finished after 50 million steps
    --> long.mori:6:10
     |
   6 | print("#{total()}")
     |          ^^^^^^^ this runs while compiling
     = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
     = note: it was still in total()
+  
+  [1]
+
+So is one that makes few steps, each of them slow (D0167).
+
+  $ cat > slow.mori <<'MORI'
+  > const slow = slow_steps()
+  > fn slow_steps() -> Int {
+  >   let x: BigInt = 3 ** 1_000_000
+  >   for _ in 0..<100_000 { let _y = x * x }
+  >   1
+  > }
+  > print("#{slow}")
+  > MORI
+  $ mori check slow.mori
+  error[E0095]: constant `slow` had not finished after 50 million steps
+   --> slow.mori:1:14
+    |
+  1 | const slow = slow_steps()
+    |              ^^^^^^^^^^^^ this runs while compiling
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: it was still in slow_steps()
   
   [1]
 

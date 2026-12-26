@@ -143,6 +143,7 @@ let run_closure st site (c : V.closure) locals =
 
 let run_native st site name fn args =
   Rt.enter st site (Rt.native st name);
+  Rt.work st Rt.units_per_step;
   let v = fn args in
   Rt.leave st;
   v
@@ -463,7 +464,7 @@ and test ev sc (e : Ir.expr) : V.frame -> bool =
       let cond = test ev sc cond and then_ = test ev sc then_ and else_ = test ev sc else_ in
       fun f -> if cond f then then_ f else else_ f
   | Prim { prim; args } -> (
-      match Prims.test ~value:(compile ev sc) ~test:(test ev sc) prim args with
+      match Prims.test ev.rt.st ~value:(compile ev sc) ~test:(test ev sc) prim args with
       | Some code -> code
       | None -> any ())
   | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _ | Seq _

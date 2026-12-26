@@ -227,7 +227,7 @@ The value a plugin ends with counts too, so one that ends right after building a
 too large for its budget runs out of bytes, as it would one loop step later.
 
   $ cat > final.mori <<'MORI'
-  > let small = Budget { reductions: 1_000, bytes: 1_000_000 }
+  > let small = Budget { reductions: 100_000, bytes: 1_000_000 }
   > let prefix = "let x = \"0123456789abcdef\".repeat(15_000)\n"
   > let join = "[x, x, x, x, x, x, x, x].join(\"\")"
   > for code in ["#{prefix}#{join}", "#{prefix}let out = #{join}\nfor _ in 1..=1 { }\nout"] {
@@ -364,7 +364,7 @@ results of a megabyte each fit a budget of 16.
   > MORI
   $ cat > dropper.mori <<'MORI'
   > // Runs each plugin 80 times and drops what it gives.
-  > let budget = Budget { reductions: 1_000, bytes: 16_000_000 }
+  > let budget = Budget { reductions: 100_000, bytes: 16_000_000 }
   > var given: List[String] = []
   > for path in ["megabyte.mori", "megabyte-actor.mori"] {
   >   let code = match env.dir.read(path) {
@@ -388,7 +388,7 @@ results of a megabyte each fit a budget of 16.
   >   Ok(text) -> text
   >   Err(e)   -> panic("#{e}")
   > }
-  > let budget = Budget { reductions: 1_000_000, bytes: 16_000_000 }
+  > let budget = Budget { reductions: 10_000_000, bytes: 16_000_000 }
   > print("#{Mori.eval[String](code, caps: [Dir(dir)], budget)}")
   > MORI
   $ mori run drops.mori

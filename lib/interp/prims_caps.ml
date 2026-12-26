@@ -49,8 +49,8 @@ let duration_text =
   Mori_core.Regex_prog.compile
     "^(?<amount>[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?)(?<unit>ns|us|ms|s|m|h)$" ""
 
-let read_duration text =
-  match Regex_vm.find duration_text text with
+let read_duration ~charge text =
+  match Regex_vm.find ~charge duration_text text with
   | Some slots when slots.(1) = String.length text ->
       let group g = Option.get (Regex_vm.group_text text slots g) in
       let amount = String.concat "" (String.split_on_char '_' (group 1)) in
@@ -82,10 +82,13 @@ let entries : entry list =
                 Sched.sleep rt ns
             | _, v -> V.wrong "a Duration" v);
             V.Unit));
-    pure "String.to_duration()"
-      (A1
-         (fun s ->
-           V.of_option (Option.map (fun ns -> V.Duration ns) (read_duration (V.to_string s)))));
+    with_rt "String.to_duration()" (fun rt ->
+        A1
+          (fun s ->
+            V.of_option
+              (Option.map
+                 (fun ns -> V.Duration ns)
+                 (read_duration ~charge:(Rt.work rt.st) (V.to_string s)))));
     rt_at "random.Random.string(length:from:)" (fun rt at ->
         A3
           (fun _ length _ ->

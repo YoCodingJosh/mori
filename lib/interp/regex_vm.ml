@@ -77,6 +77,10 @@ type frame =
 
 type vm = {
   program : P.program;
+  charge : int -> unit;
+      (** told of the work done, in units of about a byte read (Cost), before each step in the text
+      *)
+  mutable work : int;  (** the work not told of yet *)
   text : string;
   nslots : int;
   mutable now : threads;
@@ -103,10 +107,13 @@ let threads ninst nslots =
     mark = Array.make ninst 0;
   }
 
-let make (program : P.program) text =
+let make (program : P.program) ~charge text =
   let ninst = Array.length program.code and nslots = 2 * (program.groups + 1) in
+  charge (ninst * (nslots + 4));
   {
     program;
+    charge;
+    work = 0;
     text;
     nslots;
     now = threads ninst nslots;
@@ -133,10 +140,14 @@ let first_visit m pc =
     true
   end
 
+(* What going over one instruction costs, besides copying slots. *)
+let per_instruction = 16
+
 (* From [pc], with the slots in [m.caps], follow jumps, splits (the first way first), saves,
    assertions and loops to the instructions that read a byte or match. *)
 let rec follow m t pc at =
   let size = m.nslots in
+  m.work <- m.work + per_instruction + size;
   match m.program.code.(pc) with
   | Loop_end { id; start } ->
       if not m.active.(id) then follow m t start at (* the iteration took text: loop again *)
@@ -169,6 +180,7 @@ let rec follow m t pc at =
   | Loop { greedy; id; exit } ->
       if first_visit m pc then begin
         (* Its body, up to the Loop_end before [exit], starts over. *)
+        m.work <- m.work + exit - pc;
         Array.fill m.met (pc + 1) (exit - pc - 1) 0;
         if greedy then begin
           m.active.(id) <- true;
@@ -248,8 +260,15 @@ let search m from =
   let found = ref None in
   let rec step at =
     let at =
-      if m.now.n = 0 && Option.is_none !found then next_start m.program.first m.text at else at
+      if m.now.n = 0 && Option.is_none !found then begin
+        let start = next_start m.program.first m.text at in
+        m.work <- m.work + start - at;
+        start
+      end
+      else at
     in
+    m.charge (m.work + (per_instruction * m.now.n));
+    m.work <- 0;
     if Option.is_none !found && starts m.program.first m.text at && boundary m.text at then begin
       Array.fill m.caps 0 size (-1);
       add m m.now 0 at
@@ -283,12 +302,21 @@ let search m from =
 
 (** {1 Searching} *)
 
-(** The first match's slots. Avoid allocating the VM if no byte can start a match. *)
-let find (program : P.program) text =
-  let start = next_start program.first text 0 in
-  if start > String.length text then None else search (make program text) start
+let free (_ : int) = ()
 
-let matches program text = Option.is_some (find program text)
+(* Where the first match can start. *)
+let first_start (program : P.program) ~charge text =
+  let start = next_start program.first text 0 in
+  charge start;
+  start
+
+(** The first match's slots. Avoid allocating the VM if no byte can start a match. [charge] is told
+    of the work as it is done, for code that has a budget (Rt.work). *)
+let find ?(charge = free) (program : P.program) text =
+  let start = first_start program ~charge text in
+  if start > String.length text then None else search (make program ~charge text) start
+
+let matches ?charge program text = Option.is_some (find ?charge program text)
 
 (* Where the scalar value after the one at [at] starts. *)
 let next_scalar s at =
@@ -298,11 +326,11 @@ let next_scalar s at =
 (** Every match's slots, in order, as `find_all`, `scan` and `replace` take them: the next search
     starts where a match ended, one scalar value further after an empty one, and an empty match
     right where the last one ended does not count. *)
-let all (program : P.program) text =
-  let start = next_start program.first text 0 and len = String.length text in
+let all ?(charge = free) (program : P.program) text =
+  let start = first_start program ~charge text and len = String.length text in
   if start > len then []
   else
-    let m = make program text in
+    let m = make program ~charge text in
     let rec from pos ~after_match acc =
       if pos > len then List.rev acc
       else
