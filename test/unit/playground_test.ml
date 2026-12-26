@@ -123,7 +123,8 @@ module Files = Mori_interp.Files
 let show what f =
   match f () with
   | text -> Printf.printf "%s: %s\n" what text
-  | exception Sys_error why -> Printf.printf "%s: error: %s\n" what why
+  | exception Files.Refused Missing -> Printf.printf "%s: missing\n" what
+  | exception Files.Refused (Because why) -> Printf.printf "%s: %s\n" what why
 
 let%expect_test "files in memory need their directory, and no path climbs past the root" =
   let files = Files.in_memory () in
@@ -144,15 +145,15 @@ let%expect_test "files in memory need their directory, and no path climbs past t
       "made");
   [%expect
     {|
-    no directory: error: a/b/c.txt: no such file or directory
+    no directory: missing
     with it: written
     by another path: 1
     from above the root: 1
-    a directory: error: a/b: no such file or directory
-    over a directory: error: a/b: no such file or directory
-    a directory over a file: error: a/b/c.txt/d: no such file or directory
+    a directory: is a directory
+    over a directory: is a directory
+    a directory over a file: not a directory
     |}]
 
 let%expect_test "each run starts with no files" =
   show "another run's" (fun () -> (Files.in_memory ()).read "a/b/c.txt");
-  [%expect {| another run's: error: a/b/c.txt: no such file or directory |}]
+  [%expect {| another run's: missing |}]

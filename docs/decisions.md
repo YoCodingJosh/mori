@@ -4084,3 +4084,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - The site's addresses are now in other people's pages, so they should stay as they are. A test
     checks that the two agree.
   - Types of other packages still have no links.
+
+## D0161 · A file operation says why it failed
+
+- **Status:** proposed; made for finding 1 of the Phase 4 review, and waits for Josh's approval
+- **Context:** `FsError` had `NotFound` and `Outside`. A full disk, a missing permission and a path
+  that is a directory were all `NotFound`, so a program could not tell a file that is not there yet,
+  which it may create, from one it must not replace.
+- **Decision:**
+  - `FsError` gains `Failed(String, why: String)`: the name, and the system's reason as a clause, as
+    `http.Error`'s `Failed` words it. It shows as `could not use notes.txt: permission denied`.
+  - `NotFound` means only that the system found no such file or directory. A name that holds a NUL
+    is one, since no file can have it.
+  - `write` gives `Ok` once the system has taken every byte and the file has closed. It does not
+    wait for the disk to have them, as `fsync` would.
+- **Consequences:**
+  - A `match` that named both cases with no `_` needs a third arm.
+  - The reason is the system's text, so it can differ between systems. A program should not match
+    on it.

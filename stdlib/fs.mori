@@ -13,11 +13,12 @@ pub type Read
 /// The access of a handle that can read and write.
 pub type ReadWrite
 
-/// Why a file could not be read or written: it is not there, or its name leads outside the
-/// directory.
+/// Why a file could not be read or written: it is not there, its name leads outside the directory,
+/// or the system refused for the reason `why`, such as `permission denied`.
 pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)
+  | Failed(String, why: String)
   derive(Eq)
 
 /// Shows what went wrong as a sentence: `../secrets.txt is outside todo-data`.
@@ -26,6 +27,7 @@ impl Show for FsError {
     match self {
       NotFound(name)     -> "#{name} was not found"
       Outside(name, dir) -> "#{name} is outside #{dir}"
+      Failed(name, why)  -> "could not use #{name}: #{why}"
     }
   }
 }

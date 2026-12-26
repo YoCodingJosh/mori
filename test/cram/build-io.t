@@ -66,3 +66,32 @@ first buffer boundary with a NUL and a CRLF in the text, then try empty input.
   $ ./reuse < /dev/null
   0 true true
   true []
+
+A write that fails says so, and why, however little it wrote (D0161). Linux's /dev/full refuses
+every byte, as a full disk does, but only once the text leaves the program's own buffer. A
+missing file is still `NotFound`, and anything else the system refuses is `Failed`.
+
+  $ mkdir -p refused/folder
+  $ echo hidden > refused/locked && chmod 000 refused/locked
+  $ cat > failures.mori <<'MORI'
+  > import std/fs.{Failed, NotFound}
+  > let dev = env.fs.dir("/dev")
+  > print("small: #{dev.write("full", text: "x")}")
+  > print("large: #{dev.write("full", text: "x".repeat(300_000))}")
+  > let dir = env.fs.dir("refused")
+  > print("folder: #{dir.read("folder")} #{dir.write("folder", text: "x")}")
+  > print("under a file: #{dir.read("locked/x")} #{env.fs.dir("refused/locked/x").create()}")
+  > print("missing: #{dir.read("missing") == Err(NotFound("missing"))}")
+  > print("locked: #{dir.read("locked") == Err(Failed("locked", why: "permission denied"))}")
+  > MORI
+  $ mori build --check-leaks failures.mori
+  $ mori run failures.mori > run.txt
+  $ ./failures > built.txt
+  $ diff run.txt built.txt
+  $ cat built.txt
+  small: Err(could not use full: no space left on device)
+  large: Err(could not use full: no space left on device)
+  folder: Err(could not use folder: is a directory) Err(could not use folder: is a directory)
+  under a file: Err(could not use locked/x: not a directory) Err(could not use refused/locked/x: not a directory)
+  missing: true
+  locked: true

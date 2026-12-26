@@ -218,8 +218,9 @@ counts bytes.
   `create() -> Result[(), FsError]`, which creates the directory and any missing parents. A
   name that leads outside the directory, through `..` or an absolute path, fails with
   `Outside`.
-- `FsError` has `NotFound(String)` and `Outside(String, dir: String)`, among others, and
-  shows `Outside` as `../secrets.txt is outside todo-data`.
+- `FsError` has `NotFound(String)`, `Outside(String, dir: String)` and
+  `Failed(String, why: String)` for any other failure (D0161), and shows `Outside` as
+  `../secrets.txt is outside todo-data`.
 - `std/fs` exports `Dir`, `Read`, `ReadWrite`, `FsError` and its constructors.
 - A corpus program runs in an empty temporary directory (`examples/README.md`).
 

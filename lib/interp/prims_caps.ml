@@ -10,6 +10,10 @@ module V = Value
 let not_found name = V.Con { tag = 0; name = "NotFound"; args = [| V.Str name |] }
 let outside name dir = V.Con { tag = 1; name = "Outside"; args = [| V.Str name; V.Str dir |] }
 
+let refused name = function
+  | Files.Missing -> not_found name
+  | Because why -> V.Con { tag = 2; name = "Failed"; args = [| V.Str name; V.Str why |] }
+
 let dir_of = function
   | V.Handle (Dir { path; writable }) -> (path, writable)
   | v -> V.wrong "a directory handle" v
@@ -98,7 +102,7 @@ let entries : entry list =
             let path = writable_dir "create" d in
             match rt.st.files.make_dir path with
             | () -> V.ok V.Unit
-            | exception Sys_error _ -> V.err (not_found path)));
+            | exception Files.Refused why -> V.err (refused path why)));
     pure "fs.Dir.read_only()"
       (A1
          (fun d ->
@@ -112,7 +116,7 @@ let entries : entry list =
             else
               match rt.st.files.read (Filename.concat path name) with
               | text -> V.ok (V.Str text)
-              | exception Sys_error _ -> V.err (not_found name)));
+              | exception Files.Refused why -> V.err (refused name why)));
     with_rt "fs.Dir[ReadWrite].write(_:text:)" (fun rt ->
         A3
           (fun d name text ->
@@ -121,7 +125,7 @@ let entries : entry list =
             else
               match rt.st.files.write (Filename.concat path name) (V.to_string text) with
               | () -> V.ok V.Unit
-              | exception Sys_error _ -> V.err (not_found name)));
+              | exception Files.Refused why -> V.err (refused name why)));
     pure "Vars.get(_:)"
       (A2 (fun _ name -> V.of_option (Option.map str (Sys.getenv_opt (V.to_string name)))));
   ]

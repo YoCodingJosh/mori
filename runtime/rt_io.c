@@ -4,9 +4,18 @@
 #include "mori.h"
 #include "rt_internal.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+
+/* What the system's message for `e` says, as a clause: "connection refused". From malloc. */
+char *mori_system_reason(int e) {
+  char *text = strdup(strerror(e));
+  if (text == NULL) mori_crash(NULL, "out of memory");
+  if (text[0] >= 'A' && text[0] <= 'Z') text[0] = (char)(text[0] - 'A' + 'a');
+  return text;
+}
 
 /* An embedded NUL must never select a different variable or file. */
 static bool has_nul(mv s) { return memchr(mori_text(s), 0, mori_text_len(s)) != NULL; }
@@ -37,13 +46,25 @@ static mv writable_path(mv dir) {
   return MORI_FIELDS(dir)[0];
 }
 
-/* FsError's constructors are NotFound(name) and Outside(name, dir), in that order. */
+/* FsError's constructors are NotFound(name), Outside(name, dir) and Failed(name, why), in that
+   order. */
 static mv not_found(mv name) { return mori_err(mori_con1(0, mori_shared(name))); }
 
 static mv outside(mv name, mv path) {
   mv error = mori_make(MK_CON, 1, 2);
   MORI_FIELDS(error)[0] = mori_shared(name);
   MORI_FIELDS(error)[1] = mori_shared(path);
+  return mori_err(error);
+}
+
+/* Why the system would not use `name`, from its error `e` (D0161). */
+static mv refused(mv name, int e) {
+  if (e == ENOENT) return not_found(name);
+  char *why = mori_system_reason(e);
+  mv error = mori_make(MK_CON, 2, 2);
+  MORI_FIELDS(error)[0] = mori_shared(name);
+  MORI_FIELDS(error)[1] = mori_string_new(why, strlen(why));
+  free(why);
   return mori_err(error);
 }
 
@@ -75,30 +96,36 @@ mv mori_p_dir_create(mv dir) {
   char *s = mori_grow(NULL, n + 1);
   memcpy(s, mori_text(path), n + 1);
   struct stat st;
-  bool ok = true;
+  int error = 0;
   for (size_t i = 1; i <= n; i++) {
     if ((i < n && s[i] != '/') || s[i - 1] == '/') continue;
     char saved = s[i];
     s[i] = 0;
     if (stat(s, &st) != 0 && mkdir(s, 0755) != 0) {
-      ok = false;
+      error = errno;
       break;
     }
     s[i] = saved;
   }
   free(s);
-  return ok ? mori_ok(MORI_UNIT) : not_found(path);
+  return error == 0 ? mori_ok(MORI_UNIT) : refused(path, error);
 }
 
+/* The file, or NULL with why not in errno. No file has a NUL in its name. */
 static FILE *open_file(mv path, mv name, const char *mode) {
-  if (has_nul(path) || has_nul(name)) return NULL;
+  if (has_nul(path) || has_nul(name)) {
+    errno = ENOENT;
+    return NULL;
+  }
   mori_buffer b = {0};
   mori_buffer_text(&b, path);
   if (b.len && b.data[b.len - 1] != '/') mori_buffer_add(&b, "/", 1);
   mori_buffer_text(&b, name);
   mori_buffer_add(&b, "", 1);
   FILE *f = fopen(b.data, mode);
+  int error = errno;
   free(b.data);
+  errno = error;
   return f;
 }
 
@@ -106,15 +133,16 @@ mv mori_p_dir_read(mv dir, mv name) {
   mv path = MORI_FIELDS(dir)[0];
   if (!inside(name)) return outside(name, path);
   FILE *f = open_file(path, name, "rb");
-  if (!f) return not_found(name);
+  if (!f) return refused(name, errno);
   mori_buffer b = {0};
   char buf[8192];
   size_t n;
   while ((n = fread(buf, 1, sizeof buf, f)) > 0) mori_buffer_add(&b, buf, n);
-  bool ok = !ferror(f);
-  if (fclose(f) != 0 || !ok) {
+  int error = ferror(f) ? errno : 0;
+  if (fclose(f) != 0 && error == 0) error = errno;
+  if (error != 0) {
     free(b.data);
-    return not_found(name);
+    return refused(name, error);
   }
   return mori_ok(mori_buffer_string(&b));
 }
@@ -123,8 +151,11 @@ mv mori_p_dir_write(mv dir, mv name, mv text) {
   mv path = writable_path(dir);
   if (!inside(name)) return outside(name, path);
   FILE *f = open_file(path, name, "wb");
-  if (!f) return not_found(name);
+  if (!f) return refused(name, errno);
   size_t n = fwrite(mori_text(text), 1, mori_text_len(text), f);
-  if (fclose(f) != 0 || n != mori_text_len(text)) return not_found(name);
+  int error = n != mori_text_len(text) ? errno : 0;
+  /* What is still in the buffer is written here, so this is where a small write fails. */
+  if (fclose(f) != 0 && error == 0) error = errno;
+  if (error != 0) return refused(name, error);
   return mori_ok(MORI_UNIT);
 }

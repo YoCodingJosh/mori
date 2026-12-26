@@ -62,13 +62,6 @@ static char *format(const char *fmt, ...) {
   return text;
 }
 
-/* What the system's message for `e` says, as a clause: "connection refused". */
-static char *reason(int e) {
-  char *text = format("%s", strerror(e));
-  if (text[0] >= 'A' && text[0] <= 'Z') text[0] = (char)(text[0] - 'A' + 'a');
-  return text;
-}
-
 static bool prefix_ci(const char *s, size_t n, const char *prefix) {
   size_t k = strlen(prefix);
   return n >= k && strncasecmp(s, prefix, k) == 0;
@@ -540,7 +533,7 @@ static int send_all(mori_socket *s, const char *data, size_t len, int64_t deadli
     else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
       if (mori_socket_wait(s, true, deadline) == MORI_TIMED_OUT) return TIMED_OUT;
     } else {
-      *why = reason(errno);
+      *why = mori_system_reason(errno);
       return FAILED;
     }
   }
@@ -573,7 +566,7 @@ static int receive(mori_socket *s, mori_buffer *in, int64_t deadline, char **why
     } else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
       if (mori_socket_wait(s, false, deadline) == MORI_TIMED_OUT) return GOT_TIMED_OUT;
     } else {
-      *why = reason(errno);
+      *why = mori_system_reason(errno);
       return GOT_FAILED;
     }
   }
@@ -633,7 +626,7 @@ static int connect_to(const char *host, int port, int64_t deadline, mori_socket 
     int fd = socket(a->ai_family, SOCK_STREAM, 0);
     if (fd < 0) {
       free(last);
-      last = reason(errno);
+      last = mori_system_reason(errno);
       continue;
     }
     mori_socket *s = mori_socket_hold(fd, mori_running());
@@ -656,7 +649,7 @@ static int connect_to(const char *host, int port, int64_t deadline, mori_socket 
       break;
     }
     free(last);
-    last = reason(error);
+    last = mori_system_reason(error);
     mori_socket_free(s);
   }
   freeaddrinfo(list);
@@ -774,7 +767,7 @@ static int accept_next(mori_socket *listener, char **why) {
     if (errno == ECONNABORTED || errno == EINTR) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) mori_socket_wait(listener, false, -1);
     else {
-      *why = reason(errno);
+      *why = mori_system_reason(errno);
       return -2;
     }
   }
@@ -828,7 +821,7 @@ static const mori_job SERVER = {serve, server_heading, server_crashed};
 static mori_socket *listen_on(int64_t port, mori_proc *holder, int64_t *chosen, char **why) {
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) {
-    char *r = reason(errno);
+    char *r = mori_system_reason(errno);
     *why = format("could not listen on port %lld: %s", (long long)port, r);
     free(r);
     return NULL;
@@ -843,7 +836,7 @@ static mori_socket *listen_on(int64_t port, mori_proc *holder, int64_t *chosen, 
   socklen_t size = sizeof a;
   if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 128) != 0 ||
       getsockname(fd, (struct sockaddr *)&a, &size) != 0) {
-    char *r = reason(errno);
+    char *r = mori_system_reason(errno);
     *why = format("could not listen on port %lld: %s", (long long)port, r);
     free(r);
     mori_socket_free(s);

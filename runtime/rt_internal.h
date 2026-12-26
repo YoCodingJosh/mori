@@ -97,6 +97,10 @@ static inline mv mori_text_alloc(size_t len, mori_short_string *local) {
    rules this out, so reaching it is a bug in the compiler. */
 _Noreturn void mori_wrong(const char *expected, mv v);
 
+/* What the system's message for its error `e` says, as a clause: "connection refused". It comes
+   from malloc, and is the caller's to free (rt_io.c). */
+char *mori_system_reason(int e);
+
 /* Time (rt_time.c): a Duration or an Instant made from nanoseconds, the nanoseconds either
    holds, a Duration's text, and the run's clock, in nanoseconds since mori_clock_start. */
 mv mori_duration(int64_t ns);

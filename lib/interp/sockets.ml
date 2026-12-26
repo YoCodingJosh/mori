@@ -10,10 +10,7 @@ module V = Value
 
 type failure = Timed_out | Failed of string
 
-(* What the system's message says, as a clause: "connection refused". *)
-let reason (e : Unix.error) =
-  let text = Unix.error_message e in
-  if text = "" then text else String.uncapitalize_ascii text
+let reason = System_error.reason
 
 (* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
    program; ignored, the write fails with EPIPE instead, which ends only that exchange. *)
