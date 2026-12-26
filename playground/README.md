@@ -1,7 +1,8 @@
 # The website and playground
 
 [mori-lang.org](https://mori-lang.org) includes a runnable race, a
-[getting started guide](https://mori-lang.org/docs) and a
+[getting started guide](https://mori-lang.org/docs), the
+[standard library's reference](https://mori-lang.org/docs/std) and a
 [playground](https://mori-lang.org/play). Mori runs in the browser as WebAssembly (D0142).
 
 Switching examples keeps drafts in the current tab until you reset them or reload the page.
@@ -48,11 +49,14 @@ npm run build && npm test && npm run deploy
 
 - `api/` answers requests, with no JavaScript in it, so `dune runtest` tests it too.
 - `main.ml` makes it a function for the worker.
-- `wasm.mjs` builds that, into `public/mori/`.
+- `wasm.mjs` builds that, into `public/mori/`, and what the site needs of the reference.
 - `src/lib/worker.ts` runs it off the page's thread; `mori.ts` is the page's side, which stops
   programs.
 - `src/lib/session.svelte.ts` is what the playground holds and does, and `src/components/` shows
   it. `src/pages/` has the pages.
+- `src/lib/reference.ts` reads the standard library's reference, which `wasm.mjs` has `mori doc` write
+  as [JSON](../docs/reference-json.md), for the pages under `/docs/std` (D0158). Each example's
+  link holds a script that prints what it gives.
 - `src/lib/place.ts` finds where the editor's text is on the screen, for what it shows beside it.
 - `src/samples/` is the front page's programs. Their colors and errors are made when the site is
   built, the errors by the compiler, so what the page shows is what Mori does.

@@ -1,0 +1,69 @@
+---
+// A page of the standard library's reference: the way around it on one side, the page beside it.
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Search from "../components/Search.svelte";
+import Page from "./Page.astro";
+import { hash, modules, pageOf, sections, type Module } from "../lib/reference.ts";
+
+interface Props {
+  title: string;
+  description: string;
+  /** The module that the page is about, if it is about one. */
+  module?: Module;
+}
+const { title, description, module } = Astro.props;
+---
+
+<Page title={title} description={description}>
+  <Header docs />
+  <main
+    class="mx-auto grid max-w-[80rem] gap-10 px-edge py-10 wide:grid-cols-[15rem_1fr] wide:gap-gutter wide:py-0"
+  >
+    <div
+      class="space-y-6 wide:sticky wide:top-0 wide:-mx-3 wide:max-h-screen wide:self-start wide:overflow-y-auto wide:px-3 wide:py-12"
+    >
+      <p class="font-serif text-2xl/tight font-bold">
+        <a href="/docs/std" class="no-underline hover:underline">Standard library</a>
+      </p>
+      <div><Search client:load /></div>
+      <nav aria-label="Modules">
+        <ul class="flex flex-wrap gap-x-5 gap-y-1 text-base wide:block wide:space-y-1">
+          {
+            modules.map((each) => (
+              <li>
+                <a
+                  href={pageOf(each.path)}
+                  aria-current={each === module ? "page" : undefined}
+                  class="no-underline hover:underline aria-[current]:font-bold"
+                >
+                  {each.path}
+                </a>
+                {each === module && (
+                  <div class="hidden space-y-3 py-3 pl-4 wide:block">
+                    {sections(each).map(({ title, entries }) => (
+                      <div>
+                        <p class="text-moss">{title}</p>
+                        <ul>
+                          {entries.map(({ name, anchor }) => (
+                            <li>
+                              <a href={hash(anchor)} class="wrap-anywhere no-underline hover:underline">
+                                {name}
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))
+          }
+        </ul>
+      </nav>
+    </div>
+    <article class="min-w-0 wide:py-12"><slot /></article>
+  </main>
+  <Footer />
+</Page>

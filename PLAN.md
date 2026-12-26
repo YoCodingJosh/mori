@@ -723,6 +723,8 @@ Choices:
 
 **Step 2 done 2026-12-25** (D0159). [std-docs.t](test/cram/std-docs.t) is the check, and it runs every example.
 
+**Step 3 done 2026-12-25.** The reference is under `/docs/std`, made from the JSON each time the site is built. [page.test.mjs](playground/test/page.test.mjs) follows every link and runs every example's playground link.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.

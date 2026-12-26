@@ -1,7 +1,7 @@
 // The site's pages in a browser, as a reader uses them, with the playground's gate (PLAN.md).
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launch, open, serve } from "./chrome.mjs";
@@ -76,6 +76,77 @@ test("the home page leads to runnable docs, with attribution and public preview 
       assert.ok(names.includes("hello") && names.includes("counter"));
       for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
     }
+  }
+});
+
+const modules = readdirSync(root + "playground/dist/docs/std")
+  .filter((file) => file.endsWith(".html"))
+  .map((file) => "/docs/std/" + file.slice(0, -".html".length));
+
+test("every link in the standard library's reference leads somewhere", async () => {
+  const pages = await Promise.all(["/docs", "/docs/std", ...modules].map(async (path) => {
+    const page = await visit(path);
+    return page(`({ path: ${JSON.stringify(path)}, ids: [...document.querySelectorAll("[id]")].map((e) => e.id),
+      links: [...document.querySelectorAll("a[href]")].map((a) => a.href) })`);
+  }));
+  const ids = new Map(pages.map((page) => [page.path, new Set(page.ids)]));
+  for (const page of pages) assert.equal(new Set(page.ids).size, page.ids.length, page.path);
+  const names = JSON.parse(read("playground/dist/docs/std/names.json"));
+  const here = `http://127.0.0.1:${server.address().port}`;
+  const links = [...pages.flatMap((page) => page.links), ...names.map((name) => here + name[3])];
+  assert.ok(links.length > 1000);
+  for (const link of new Set(links)) {
+    const { origin, pathname, hash } = new URL(link);
+    if (origin !== here || !pathname.startsWith("/docs")) continue;
+    assert.ok(ids.has(pathname), link);
+    if (hash) assert.ok(ids.get(pathname).has(decodeURIComponent(hash.slice(1))), link);
+  }
+});
+
+test("the reference's search finds a name in another module", async () => {
+  const page = await visit("/docs/std/json");
+  const search = (text) => page(`(async () => {
+    const input = document.querySelector("search input");
+    input.focus();
+    edit(input, ${JSON.stringify(text)});
+    await until(() => document.querySelector("search [role=status]"));
+    return [...document.querySelectorAll("search li a")].map((a) => a.textContent);
+  })()`);
+  await page(`until(() => !document.querySelector("astro-island[ssr]"))`);
+  assert.deepEqual(await search("starts_with"), ["String.starts_with"]);
+  assert.equal((await search("get"))[0], "Map.get");
+  assert.deepEqual(await search("<i>nothing"), []);
+  assert.equal(await page(`document.querySelector("search [role=status]").textContent.trim()`), "No name has “<i>nothing” in it.");
+  await search("starts_with");
+  await page(`document.querySelector("search input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+  const arrived = `location.pathname + location.hash === "/docs/std/prelude#String.starts_with" && document.readyState === "complete"`;
+  while (!(await page(arrived).catch(() => false))) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await page(`document.querySelector(":target b").textContent`), "starts_with");
+});
+
+test("the reference fits a phone", async () => {
+  for (const path of ["/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
+    const page = await visit(path, { width: 360, height: 700 });
+    const over = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
+    assert.equal(await page(over), 0, path);
+  }
+});
+
+test("each example in the reference opens in the playground as a program that runs", async () => {
+  const links = modules.flatMap((path) =>
+    [...read(`playground/dist${path}.html`).matchAll(/href="\/play(#p=[^"]+)"/g)].map((match) => match[1]));
+  assert.ok(links.length > 100);
+  const page = await visit("/play");
+  for (const link of links) {
+    const { source, file, mode, version } = await decode(link);
+    assert.deepEqual([file, mode, version], ["example.mori", "run", "0.1.0-dev"]);
+    const ask = (op) => page(`(async () => { let printed = "";
+      const answer = await mori.ask(${JSON.stringify({ op, source, file })}, { onOutput: (_, text) => { printed += text; } });
+      return { ...answer, printed }; })()`);
+    const [ran, formatted] = [await ask("run"), await ask("format")];
+    assert.equal(formatted.text, source);
+    assert.deepEqual(ran.diagnostics ?? [], [], source);
+    assert.ok(ran.exit === 0 && ran.printed !== "", source);
   }
 });
 

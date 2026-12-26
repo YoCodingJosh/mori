@@ -1,0 +1,27 @@
+---
+// An entry's examples, each beside what it gives, and a link that runs them.
+import { highlight } from "../lib/highlight.ts";
+import { playground, type Entry, type Module } from "../lib/reference.ts";
+
+interface Props {
+  module: Module;
+  entry: Entry;
+}
+const { module, entry } = Astro.props;
+const address = await playground(module, entry);
+---
+
+<div class="space-y-px">
+  {
+    entry.examples.map(({ code, value }) => (
+      <div class="grid phone:grid-cols-[3fr_2fr]">
+        <pre class="code bg-mist px-4 py-2 whitespace-pre-wrap wrap-anywhere" set:html={highlight(code)} />
+        <pre
+          class="code code-on-soil bg-soil px-4 py-2 whitespace-pre-wrap wrap-anywhere text-mist"
+          set:html={highlight(value)}
+        />
+      </div>
+    ))
+  }
+</div>
+<p class="text-base"><a href={address}>Run in the playground</a></p>

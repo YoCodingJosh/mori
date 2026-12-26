@@ -1,0 +1,37 @@
+---
+import Entry from "../../../components/Entry.astro";
+import Reference from "../../../layouts/Reference.astro";
+import { isImplicit, modules, prose, sections, summary, type Module } from "../../../lib/reference.ts";
+
+export const getStaticPaths = () =>
+  modules.map((module) => ({
+    params: { module: module.path.replace("std/", "") },
+    props: { module },
+  }));
+
+interface Props {
+  module: Module;
+}
+const { module } = Astro.props;
+const description = summary(module).replaceAll(/<[^>]*>/g, "");
+---
+
+<Reference title={`${module.path}, Mori standard library`} description={description} module={module}>
+  <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">{module.path}</h1>
+  {
+    !isImplicit(module) && (
+      <pre class="code mt-5"><span class="t-keyword">import</span> {module.path}</pre>
+    )
+  }
+  <div class="prose mt-5" set:html={prose(module)} />
+  {
+    sections(module).map(({ title, entries }) => (
+      <h2 class="mt-14 mb-6 text-3xl">{title}</h2>
+      <div class="space-y-12">
+        {entries.map((entry) => (
+          <Entry module={module} entry={entry} />
+        ))}
+      </div>
+    ))
+  }
+</Reference>

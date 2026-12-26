@@ -1,0 +1,58 @@
+---
+// A declaration of the standard library, with what its comment says and what belongs to it.
+import Examples from "./Examples.astro";
+import { hash, prose, signature, type Entry, type Module } from "../lib/reference.ts";
+
+interface Props {
+  module: Module;
+  entry: Entry;
+  /** The name of the type that this is listed under. */
+  under?: string;
+}
+const { module, entry, under } = Astro.props;
+const text = prose(entry);
+---
+
+<section
+  id={entry.anchor}
+  class="group scroll-mt-6 space-y-3 target:[&>h3]:shadow-[-0.3rem_0_var(--color-ginkgo)]"
+>
+  <h3 class="relative">
+    <a
+      href={hash(entry.anchor)}
+      aria-label={`Link to ${entry.name}`}
+      class="absolute right-full hidden pr-2 text-moss no-underline opacity-0 group-hover:opacity-100 focus:opacity-100 wide:block"
+      >#</a
+    ><code
+      class="block overflow-x-auto border-t border-lichen px-2 pt-2.5 pb-1 text-base whitespace-pre"
+      set:html={signature(entry)}
+    />
+  </h3>
+  <div class="space-y-3 pl-2">
+    {
+      entry.extends !== null && entry.extends !== under && (
+        <p class="text-moss">
+          On <code>{entry.extends}</code>.
+        </p>
+      )
+    }
+    {
+      entry.provided && (
+        <p class="text-moss">
+          Has a default, which an <code>impl</code> may leave out.
+        </p>
+      )
+    }
+    {text && <div class="prose" set:html={text} />}
+    {entry.examples.length > 0 && <Examples module={module} entry={entry} />}
+    {
+      entry.members.length > 0 && (
+        <div class="space-y-8 pt-5 phone:pl-6">
+          {entry.members.map((member) => (
+            <Astro.self module={module} entry={member} under={entry.name} />
+          ))}
+        </div>
+      )
+    }
+  </div>
+</section>

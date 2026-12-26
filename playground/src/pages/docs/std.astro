@@ -1,0 +1,29 @@
+---
+import Reference from "../../layouts/Reference.astro";
+import { modules, pageOf, summary } from "../../lib/reference.ts";
+---
+
+<Reference
+  title="Mori standard library"
+  description="Every type and function that comes with Mori, with examples you can run in the browser."
+>
+  <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">Standard library</h1>
+  <p class="mt-5">
+    Every type and function that comes with Mori. The examples are tested with each change, and
+    each can be run in the playground.
+  </p>
+  <dl class="mt-10 space-y-6">
+    {
+      modules.map((module) => (
+        <div>
+          <dt>
+            <a href={pageOf(module.path)} class="font-mono">
+              {module.path}
+            </a>
+          </dt>
+          <dd class="max-w-[62ch]" set:html={summary(module)} />
+        </div>
+      ))
+    }
+  </dl>
+</Reference>

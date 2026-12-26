@@ -6,3 +6,4 @@ node_modules/
 .astro/
 playground/dist/
 playground/public/mori/
+playground/src/generated/

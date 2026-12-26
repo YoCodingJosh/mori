@@ -1501,7 +1501,7 @@ pub type EvalError =
 /// Checks `code` as a script and runs it in a process of its own, with only the capabilities
 /// granted. Its last statement is its value. A budget below 1 crashes.
 ///
-/// > Mori.eval[Int]("6 * 7", caps: [], budget: Budget { reductions: 1000, bytes: 1_000_000 })
+/// > Mori.eval[Int]("6 * 7", caps: [], budget: Budget { reductions: 100, bytes: 100_000 })
 /// Ok(42)
 pub fn Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result[T, EvalError]
 
