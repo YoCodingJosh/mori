@@ -1,6 +1,7 @@
 # The website and playground
 
 [mori-lang.org](https://mori-lang.org) includes a runnable race, a
+[tour of Mori’s design](https://mori-lang.org/about), a
 [getting started guide](https://mori-lang.org/docs), the
 [standard library's reference](https://mori-lang.org/docs/std) and a
 [playground](https://mori-lang.org/play). Mori runs in the browser as WebAssembly (D0142).

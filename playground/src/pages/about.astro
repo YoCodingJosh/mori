@@ -1,0 +1,161 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Page from "../layouts/Page.astro";
+import { highlight } from "../lib/highlight.ts";
+import { repository } from "../lib/site.ts";
+
+const guests = `let guests = room.names()
+let lobby = room`;
+---
+
+<Page
+  title="About Mori"
+  description="Why Mori gives every stateful object a mailbox, passes the clock as an argument and takes its name from a forest."
+>
+  <Header current="about" />
+  <main>
+    <div class="relative bg-mist">
+      <div class="mx-auto max-w-[76rem] px-edge pt-8 wide:py-16">
+        <h1 class="text-hero">About Mori</h1>
+        <p class="mt-5 text-[clamp(1.125rem,1.7vw,1.375rem)] leading-normal wide:w-1/2">
+          Mori is a statically typed language for concurrent software. The goal is to write it
+          like Ruby, type-check it like OCaml, run it like C, and let it crash like Erlang.
+        </p>
+      </div>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 640 260"
+        class="ml-auto w-[92%] max-w-[48rem] max-wide:mt-4 wide:absolute wide:right-0 wide:bottom-0 wide:w-1/2"
+      >
+        <defs>
+          <path id="cedar" d="M0 0 9 32H5L14 52H8L18 72H11L22 94H2V100H-2V94H-22L-11 72H-18L-8 52H-14L-5 32H-9Z" />
+        </defs>
+        <circle cx="352" cy="102" r="61" class="fill-ginkgo" />
+        <path class="fill-haze" d="M0 260 126 201 178 185 278 120 369 159 471 92 513 103 640 46V260Z" />
+        <path class="fill-lichen" d="M74 260 221 184 260 175 310 149 427 195 640 92V260Z" />
+        <g class="fill-moss">
+          <path d="M160 260 315 215 456 156 546 179 640 131V260Z" />
+          <use href="#cedar" transform="translate(382 113) scale(.8)" />
+          <use href="#cedar" transform="translate(415 67) scale(1.2)" />
+          <use href="#cedar" transform="translate(449 94) scale(.8)" />
+          <use href="#cedar" transform="translate(476 85) scale(.95)" />
+        </g>
+        <g class="fill-cedar">
+          <path d="M288 260 434 221 640 180V260Z" />
+          <use href="#cedar" transform="translate(455 157) scale(.7)" />
+          <use href="#cedar" transform="translate(500 80) scale(1.4)" />
+          <use href="#cedar" transform="translate(556 8) scale(2)" />
+          <use href="#cedar" transform="translate(603 71) scale(1.4)" />
+          <use href="#cedar" transform="translate(640 43) scale(1.6)" />
+        </g>
+      </svg>
+    </div>
+
+    <article
+      class="mx-auto max-w-[76rem] divide-y divide-haze px-edge *:grid *:gap-x-gutter *:gap-y-4 *:py-10 wide:*:grid-cols-[1fr_2fr] wide:*:py-14"
+    >
+      <section>
+        <h2 class="text-heading">What can change?</h2>
+        <div class="min-w-0 space-y-4">
+          <p>
+            Ada is alone in a chat room when these two lines run. Then Grace joins.
+            Where will you see her name?
+          </p>
+          <pre class="code bg-mist p-4 phone:px-6" set:html={highlight(guests)} />
+          <p>
+            Ask <code>lobby.names()</code> and you’ll see Ada and Grace. Look at <code>guests</code>
+            and you’ll still see just Ada.
+          </p>
+          <p>
+            The list is an immutable value. You can pass it around and know exactly what’s
+            in it. The room is an actor. You can send messages to it through either
+            <code>room</code> or <code>lobby</code>. Only the actor can change who’s in the room.
+          </p>
+          <p>
+            Mori’s first design principle is that you should be able to understand a few
+            lines of code without reading everything else that might run alongside them.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="text-heading">Why actors?</h2>
+        <div class="space-y-4">
+          <p>
+            In Smalltalk you talk to an object by sending it a message. In Erlang you do the
+            same with a lightweight process. Mori makes them the same thing. Every object
+            with state is a process with its own mailbox.
+          </p>
+          <p>
+            Suppose two people want the same name. If each checks the guest list before
+            joining, both might see the name free. Instead, <code>room.join</code> checks the
+            name and claims it in one message. The room finishes handling that message before
+            it takes another.
+          </p>
+          <p>
+            There’s a cost to that guarantee. If the room spends a second handling one
+            message, everyone else in its queue waits.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="text-heading">Where are the types?</h2>
+        <div class="min-w-0 space-y-4">
+          <p>Here’s how you’d put the names on your guest list in capitals.</p>
+          <pre class="code bg-mist p-4 phone:px-6" set:html={highlight("guests.map { it.upper() }")} />
+          <p>
+            The block after <code>map</code> borrows its syntax from Ruby. The type checker
+            takes its cue from OCaml. Since <code>room.names()</code> returns a
+            <code>List[String]</code>, Mori knows <code>it</code> is a string. Mistype
+            <code>upper</code> and the compiler catches it before the program runs.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="text-heading">Who sets the clock?</h2>
+        <div class="space-y-4">
+          <p>
+            Say you want to limit how often someone can post. Your rate limiter needs to
+            know the time. In Mori you give it a <code>Clock</code> when you start it.
+          </p>
+          <p>
+            A clock is a <em>capability</em>, a value that gives code permission to do
+            something. Reading a file or opening a network connection works the same way.
+            Passing an extra argument makes it clear what access you’re giving away.
+          </p>
+          <p>
+            It also lets you choose which clock to give. The
+            <a href="/play?example=rate-limiter">rate limiter in the playground</a> uses a
+            manual clock. Change <code>wait 1s</code> in its input to <code>wait 1h</code>
+            and an hour passes in an instant.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="text-heading">Why a forest?</h2>
+        <div class="space-y-4">
+          <p>
+            Mori (<span lang="ja">森</span>) means “forest” in Japanese. Actors can look
+            after other actors, forming trees of supervisors and the processes they watch.
+          </p>
+          <p>
+            In the <a href="/play?example=chat-room">chat room tests</a>, a bug crashes the
+            room when Ada whispers to someone who isn’t there. A supervisor starts a fresh
+            room. The old guest list is gone, but the same <code>room</code> reference
+            reaches the new room.
+          </p>
+          <p>
+            Mori is still experimental. You can <a href="/docs">try your first program</a>
+            or read the <a href={`${repository}/blob/main/docs/design.md`}>language design</a>
+            and the <a href={`${repository}/blob/main/docs/decisions.md`}>decisions behind it</a>.
+          </p>
+        </div>
+      </section>
+    </article>
+  </main>
+  <Footer />
+</Page>

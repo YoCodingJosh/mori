@@ -7,7 +7,7 @@ interface Props {
   bodyClass?: string;
 }
 const { title, description, bodyClass } = Astro.props;
-// Astro emits .html files, but the public addresses are /, /play and /docs.
+// Astro emits .html files, but the public addresses omit the extension.
 const canonical = new URL(Astro.url.pathname.replace(/(?:index)?\.html$/, ""), Astro.site);
 const preview = new URL("/social.png", Astro.site);
 const previewAlt = "Mori. Race conditions have seeds. A fallen gold tree marks a failing test in a forest of runs.";

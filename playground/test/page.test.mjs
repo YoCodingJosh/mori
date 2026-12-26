@@ -65,19 +65,27 @@ test("the race can be started without scrolling on a phone or laptop", async () 
   }
 });
 
-test("the home page leads to runnable docs, with attribution and public preview URLs", async () => {
-  for (const path of ["/", "/docs"]) {
+test("the site links to About and runnable docs, with attribution and public preview URLs", async () => {
+  for (const path of ["/", "/about", "/docs"]) {
     const page = await visit(path);
-    assert.equal(await page(`document.querySelector('header nav a[href="/docs"]').pathname`), "/docs");
+    assert.equal(await page(`document.querySelector('header nav a[href="/about"]').textContent.trim()`), "About");
+    assert.equal(await page(`document.querySelector('header nav a[href="/docs"]').textContent.trim()`), "Docs");
+    const current = await page(`[...document.querySelectorAll('header nav a[aria-current="page"]')]
+      .map((a) => a.pathname)`);
+    assert.deepEqual(current, path === "/" ? [] : [path], path);
     assert.match(await page('document.querySelector("footer").textContent'), /© 2026 Josh Kennedy/);
     assert.equal(await page('document.querySelector("link[rel=canonical]").href'), "https://mori-lang.org" + path);
     const preview = await page(`document.querySelector('meta[property="og:image"]').content`);
     assert.equal(preview, "https://mori-lang.org/social.png");
+    const names = await page(`[...document.querySelectorAll('main a[href^="/play?"]')].map(
+      (a) => new URL(a.href).searchParams.get("example"))`);
+    for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
+    if (path === "/about") {
+      assert.equal(await page('document.querySelector("main h1").textContent.trim()'), "About Mori");
+      assert.ok(names.includes("chat-room") && names.includes("rate-limiter"));
+    }
     if (path === "/docs") {
-      const names = await page(`[...document.querySelectorAll('main a[href^="/play?"]')].map(
-        (a) => new URL(a.href).searchParams.get("example"))`);
       assert.ok(names.includes("hello") && names.includes("counter"));
-      for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
     }
   }
 });
@@ -158,7 +166,7 @@ test("the reference's search finds a name in another module", async () => {
 });
 
 test("the header stays at the top, and the footer is never above the window's bottom", async () => {
-  for (const path of ["/", "/docs", "/docs/std", "/docs/std/json", "/404"]) {
+  for (const path of ["/", "/about", "/docs", "/docs/std", "/docs/std/json", "/404"]) {
     for (const viewport of [{ width: 360, height: 700 }, { width: 1280, height: 720 }, { width: 2560, height: 2400 }]) {
       const page = await visit(path, viewport);
       const seen = await page(`(async () => {
@@ -194,8 +202,8 @@ test("a link to a place in a page stops below the header", async () => {
   }
 });
 
-test("the reference fits a phone", async () => {
-  for (const path of ["/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
+test("About and the reference fit a phone", async () => {
+  for (const path of ["/about", "/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
     const page = await visit(path, { width: 360, height: 700 });
     const over = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
     assert.equal(await page(over), 0, path);

@@ -3,17 +3,19 @@ import Logo from "./Logo.astro";
 import { repository } from "../lib/site.ts";
 
 interface Props {
-  docs?: boolean;
+  current?: "about" | "docs";
 }
+const { current } = Astro.props;
 ---
 
 <header
-  class="site-header sticky top-0 z-20 flex flex-wrap items-center gap-2 bg-mist px-edge py-4 max-phone:[&_img]:w-[clamp(5rem,25vw,6.875rem)]"
+  class="site-header sticky top-0 z-20 flex flex-wrap items-center gap-2 bg-mist px-edge py-4 max-[22rem]:px-3 max-phone:[&_img]:w-[21vw]"
 >
   <Logo />
-  <nav class="ml-auto flex gap-3 text-base max-[22rem]:gap-2 max-[22rem]:text-sm phone:gap-6 phone:text-lg">
+  <nav class="ml-auto flex gap-3 text-base max-[25rem]:gap-2 max-[25rem]:text-sm phone:gap-5 phone:text-lg wide:gap-6 *:aria-[current]:font-bold">
     <a href="/play">Playground</a>
-    <a href="/docs" aria-current={Astro.props.docs ? "page" : undefined}>Docs</a>
+    <a href="/docs" aria-current={current === "docs" ? "page" : undefined}>Docs</a>
+    <a href="/about" aria-current={current === "about" ? "page" : undefined}>About</a>
     <a href={repository}>GitHub</a>
   </nav>
 </header>
