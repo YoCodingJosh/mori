@@ -235,3 +235,53 @@ Each fix opens a parenthesis before the call and closes one after its block.
   >   tr -d ' ' | sort | uniq -c | sed 's/^ *//'
   4 "replacement":"("
   4 "replacement":")"
+
+A newline ends the value of a `const` or `state` too. A declaration after it on the line is read as
+usual, and the fix moves it down. Anything else there is skipped. A closing brace may follow.
+
+  $ cat > values.mori <<'MORI'
+  > const a = 1 pub const b = a
+  > const c = 3 print("#{a}")
+  > const d = [
+  >   4,
+  > ] // the end
+  > actor Counter {
+  >   state x: Int = 0 state y: Int = 1
+  >   state z: Int = 2 z
+  > }
+  > actor Small { state x: Int = b }
+  > MORI
+  $ mori check values.mori
+  error[E0022]: expected the end of the line after a constant, found keyword `pub`
+   --> values.mori:1:13
+    |
+  1 | const a = 1 pub const b = a
+    |             ^^^
+    = note: a newline ends its value; there are no `;` separators
+    = help: start a new line
+  
+  error[E0022]: expected the end of the statement, found `print`
+   --> values.mori:2:13
+    |
+  2 | const c = 3 print("#{a}")
+    |             ^^^^^
+    = note: a newline ends a statement; there are no `;` separators
+  
+  error[E0022]: expected the end of the line after a state field, found keyword `state`
+   --> values.mori:7:20
+    |
+  7 |   state x: Int = 0 state y: Int = 1
+    |                    ^^^^^
+    = note: a newline ends its value; there are no `;` separators
+    = help: start a new line
+  
+  error[E0022]: expected the end of the statement, found `z`
+   --> values.mori:8:20
+    |
+  8 |   state z: Int = 2 z
+    |                    ^
+    = note: a newline ends a statement; there are no `;` separators
+  
+  [1]
+  $ mori parse --json values.mori | grep -c '"replacement": *"\\n"'
+  2

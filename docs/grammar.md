@@ -133,7 +133,7 @@ branch can match the same text.
 
 ## 2. Where statements end (D0001)
 
-A newline ends a statement, except:
+A newline ends a statement, and the value of a `const` or `state`, except:
 
 - inside parentheses, square brackets, or the braces of a record or map literal;
 - after a binary operator, a comma, or a match arm's `->` (D0050);

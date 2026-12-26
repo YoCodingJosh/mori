@@ -73,6 +73,30 @@ let params p =
   | Some opener -> List.filter_map Fun.id (fst (C.delimited p ~opener ~close:Token.Rparen param))
   | None -> []
 
+(** {1 Values} *)
+
+(* After the value of a `const` or `state`, which a newline ends as it does a statement. [first] is
+   its first token, and [what] a message's name for it. A declaration after it on the line has
+   nothing wrong but its place, so it is read as usual. *)
+let end_value p ~first ~what =
+  let next = P.peek p in
+  let declares =
+    match next.kind with
+    | Keyword (State | On | Comptime | Derive) -> true
+    | kind -> C.starts_statement_only kind
+  in
+  if declares && (not next.newline_before) && not p.P.recovering then
+    P.report p
+      (Diagnostic.error Codes.statement_end next.span
+         (Printf.sprintf "expected the end of the line after %s, found %s" what (C.found p))
+         ~notes:[ "a newline ends its value; there are no `;` separators" ]
+         ~fixes:
+           [
+             Diagnostic.fix "start a new line"
+               [ Diagnostic.replace (P.span p p.P.last_stop next.span.start) "\n" ];
+           ])
+  else E.end_statement p ~first
+
 (** {1 Functions} *)
 
 (* [Built_in] is a top-level function's rule: the body may be missing where the line ends,
@@ -334,7 +358,7 @@ let handler p ~container start : member_kind =
       M_handler { handler_name; params; result; body }
 
 let state p ~container start : member_kind =
-  ignore (P.advance p);
+  let first = P.advance p in
   match C.lower_name p ~what:"a state field's name" with
   | None -> M_error
   | Some state_name ->
@@ -342,6 +366,7 @@ let state p ~container start : member_kind =
       let annot = T.type_ p in
       ignore (C.expect p Assign);
       let init = E.expr p in
+      end_value p ~first ~what:"a state field";
       (match container with
       | In_actor -> ()
       | In_protocol | In_impl | In_derive | In_extend | In_extern ->
@@ -512,7 +537,7 @@ let test p : item_kind =
       I_test { test_name; name_span; test_body = E.body p; example = false }
 
 let const p : item_kind =
-  ignore (P.advance p);
+  let first = P.advance p in
   (* `const Money.zero` puts the constant in `Money`'s namespace (D0070). *)
   let const_owner =
     match ((P.peek p).kind, (P.peek_nth p 1).kind) with
@@ -538,7 +563,9 @@ let const p : item_kind =
         I_const { const_owner; const_name; annot; value = None }
       else begin
         ignore (C.expect p Assign);
-        I_const { const_owner; const_name; annot; value = Some (E.expr p) }
+        let value = E.expr p in
+        end_value p ~first ~what:"a constant";
+        I_const { const_owner; const_name; annot; value = Some value }
       end
 
 (* `extern "C" from "z" { ... }`. `from` is an ordinary name except here (D0054). C is the
