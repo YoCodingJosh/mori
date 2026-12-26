@@ -1,12 +1,14 @@
 ---
-import Logo from "../components/Logo.astro";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
 import Page from "../layouts/Page.astro";
 ---
 
 <Page title="Page not found, Mori">
-  <header class="px-edge py-4"><Logo /></header>
-  <main class="px-edge pt-section">
+  <Header />
+  <main class="px-edge py-section">
     <h1 class="text-heading">There is no page here</h1>
     <p class="mt-4">Go to <a href="/">the front page</a> or <a href="/play">the playground</a>.</p>
   </main>
+  <Footer />
 </Page>

@@ -51,6 +51,9 @@
   --spacing-gutter: clamp(2rem, 5vw, 5rem);
   --spacing-section: clamp(3.5rem, 8vw, 6.5rem);
 
+  /* The height of Header.astro, a little less on a small phone, which stays at the top as the page scrolls. */
+  --spacing-header: 4.375rem;
+
   --breakpoint-*: initial;
   --breakpoint-phone: 30rem;
   --breakpoint-wide: 52rem;
@@ -59,11 +62,23 @@
 @layer base {
   html {
     color-scheme: light;
+    /* What a link leads to stops below the header, not under it. */
+    &:has(.site-header) {
+      scroll-padding-top: var(--spacing-header);
+    }
   }
   body {
     background: var(--color-paper);
     color: var(--color-soil);
     font: 400 1.125rem/1.65 var(--font-sans);
+    /* A short page still has its footer at the bottom of the window. */
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    & > main {
+      flex: 1 0 auto;
+      width: 100%;
+    }
   }
   h1,
   h2 {

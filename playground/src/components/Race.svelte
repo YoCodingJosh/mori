@@ -106,17 +106,17 @@
   }
 </script>
 
-<section class="flex min-h-[min(65svh-4.375rem,43rem)] flex-col bg-mist">
+<section class="flex min-h-[min(65svh-var(--spacing-header),43rem)] flex-col bg-mist">
   {@render children()}
   <Forest bind:this={forest} count={RUNS} label="100 trees, one for each run of the test. {story}" />
 </section>
 
 <section
   bind:this={demo}
-  class="code-on-soil grid scroll-mt-[min(30svh,18rem)] items-start gap-x-gutter gap-y-10 bg-soil px-edge pt-5 pb-16 text-mist phone:pt-8 wide:grid-cols-2"
+  class="code-on-soil grid scroll-mt-[calc(min(30svh,18rem)-var(--spacing-header))] items-start gap-x-gutter gap-y-10 bg-soil px-edge pt-5 pb-16 text-mist phone:pt-8 wide:grid-cols-2"
   aria-labelledby="race-title"
 >
-  <div class="grid min-w-0 gap-3 min-[22rem]:gap-4 phone:gap-6 wide:sticky wide:top-8">
+  <div class="grid min-w-0 gap-3 min-[22rem]:gap-4 phone:gap-6 wide:sticky wide:top-[calc(var(--spacing-header)+2rem)]">
     <div>
       <h2 id="race-title" class="text-[clamp(1.3rem,3vw,2.5rem)]">Race conditions have seeds</h2>
       <p id="story" class="mt-2 max-phone:text-base max-phone:leading-normal" aria-live="polite">{story}</p>

@@ -124,6 +124,43 @@ test("the reference's search finds a name in another module", async () => {
   assert.equal(await page(`document.querySelector(":target b").textContent`), "starts_with");
 });
 
+test("the header stays at the top, and the footer is never above the window's bottom", async () => {
+  for (const path of ["/", "/docs", "/docs/std", "/docs/std/json", "/404"]) {
+    for (const viewport of [{ width: 360, height: 700 }, { width: 1280, height: 720 }, { width: 2560, height: 2400 }]) {
+      const page = await visit(path, viewport);
+      const seen = await page(`(async () => {
+        await document.fonts.ready;
+        scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const box = (name) => document.querySelector("body > " + name).getBoundingClientRect();
+        return { top: box("header").top, height: box("header").height, bottom: box("footer").bottom,
+          window: innerHeight };
+      })()`);
+      const where = `${path} ${viewport.width}`;
+      assert.equal(seen.top, 0, where);
+      assert.ok(seen.height <= 70.5, `${where}: the header is ${seen.height} high`);
+      assert.ok(Math.abs(seen.bottom - seen.window) <= 1, `${where}: the footer ends at ${seen.bottom}`);
+    }
+  }
+});
+
+test("a link to a place in a page stops below the header", async () => {
+  for (const place of ["/docs#tests", "/docs/std/prelude#String.starts_with"]) {
+    for (const width of [360, 1280]) {
+      const page = await visit(place, { width, height: 700 });
+      const gap = await page(`(async () => {
+        await document.fonts.ready;
+        location.hash = "";
+        location.hash = ${JSON.stringify(new URL(place, "http://x").hash)};
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return document.querySelector(":target").getBoundingClientRect().top
+          - document.querySelector("header").getBoundingClientRect().bottom;
+      })()`);
+      assert.ok(gap >= 0 && gap < 60, `${place} ${width}: ${gap}`);
+    }
+  }
+});
+
 test("the reference fits a phone", async () => {
   for (const path of ["/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
     const page = await visit(path, { width: 360, height: 700 });

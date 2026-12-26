@@ -18,10 +18,10 @@ const { title, description, module } = Astro.props;
 <Page title={title} description={description}>
   <Header docs />
   <main
-    class="mx-auto grid max-w-[80rem] gap-10 px-edge py-10 wide:grid-cols-[15rem_1fr] wide:gap-gutter wide:py-0"
+    class="mx-auto grid content-start max-w-[80rem] gap-10 px-edge py-10 wide:grid-cols-[15rem_1fr] wide:gap-gutter wide:py-0"
   >
     <div
-      class="space-y-6 wide:sticky wide:top-0 wide:-mx-3 wide:max-h-screen wide:self-start wide:overflow-y-auto wide:px-3 wide:py-12"
+      class="space-y-6 wide:sticky wide:top-header wide:-mx-3 wide:max-h-[calc(100dvh-var(--spacing-header))] wide:self-start wide:overflow-y-auto wide:px-3 wide:py-12"
     >
       <p class="font-serif text-2xl/tight font-bold">
         <a href="/docs/std" class="no-underline hover:underline">Standard library</a>
