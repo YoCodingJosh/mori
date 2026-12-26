@@ -282,6 +282,41 @@ type is `()`, as one without `else`, give `()` even when they end in a value (D0
   > print("#{kept}")
   > MORI
   $ mori run unit-bodies.mori
+  warning[W0007]: this does nothing, since its value is never used
+   --> unit-bodies.mori:2:3
+    |
+  2 |   3
+    |   ^ only gives a value
+    = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+  
+  warning[W0007]: this does nothing, since its value is never used
+   --> unit-bodies.mori:6:10
+    |
+  6 |     0 -> "zero"
+    |          ^^^^^^ only gives a value
+    = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+  
+  warning[W0007]: this does nothing, since its value is never used
+   --> unit-bodies.mori:7:10
+    |
+  7 |     _ -> n
+    |          ^ only gives a value
+    = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+  
+  warning[W0007]: this does nothing, since its value is never used
+    --> unit-bodies.mori:10:25
+     |
+  10 | let quiet: () -> () = { 4 }
+     |                         ^ only gives a value
+     = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+  
+  warning[W0007]: this does nothing, since its value is never used
+    --> unit-bodies.mori:11:25
+     |
+  11 | let no_else = if true { 5 }
+     |                         ^ only gives a value
+     = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+  
   true true true true
   1
 

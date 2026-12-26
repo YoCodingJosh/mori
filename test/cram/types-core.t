@@ -390,3 +390,132 @@ drop the value on purpose with `let _ =`, where it is a statement. The program s
   "replacement": "?"
   "replacement": "let _ = "
   "replacement": "let _ = "
+
+A statement that only gives a value does nothing, and gets W0007 (D0165): at its top is an operator,
+a literal, a name, a field, an index or a block. Each statement here but the last few is one.
+
+  $ cat > idle.mori <<'MORI'
+  > type Point = { x: Int }
+  > let p = Point { x: 1 }
+  > let xs = [3, 1, 2]
+  > xs.length() == 3
+  > (p.x + 1)
+  > !xs.is_empty()
+  > 4
+  > "#{xs}"
+  > (1, 2)
+  > %{ "a" => 1 }
+  > Point { x: 2 }
+  > { it + 1 }
+  > <<1>>
+  > xs
+  > None
+  > p.x
+  > xs[0]
+  > xs.is_empty() || true
+  > match p.x {
+  >   1 -> "one"
+  >   _ -> ()
+  > }
+  > // These may be made for their effect, or say that they do nothing.
+  > fn ready() -> Bool { true }
+  > fn count(_ xs: List[Int]) -> Int { xs.length() }
+  > xs.length()
+  > xs.is_empty() || ready()
+  > (ready())
+  > xs |> count
+  > ()
+  > let _ = xs[0]
+  > MORI
+  $ mori check idle.mori 2>&1 | grep -E '^ *[0-9]+ \||^error'
+  4 | xs.length() == 3
+  5 | (p.x + 1)
+  6 | !xs.is_empty()
+  7 | 4
+  8 | "#{xs}"
+  9 | (1, 2)
+  10 | %{ "a" => 1 }
+  11 | Point { x: 2 }
+  12 | { it + 1 }
+  13 | <<1>>
+  14 | xs
+  15 | None
+  16 | p.x
+  17 | xs[0]
+  18 | xs.is_empty() || true
+  20 |   1 -> "one"
+
+A line that starts with `-` does not continue the one before it, so the fix moves the `-` up. One
+that starts with `[` or `(` does not either.
+
+  $ cat > minus.mori <<'MORI'
+  > let total = 10 // trees
+  >   - 4 * 2
+  > var left = total
+  > left = left
+  >   - total
+  >   - 1
+  > let row = [5, 6]
+  >   [1]
+  > let same = total
+  >   (left)
+  > print("#{total} #{left} #{row} #{same}")
+  > MORI
+  $ mori run minus.mori
+  warning[W0007]: this does nothing, since its value is never used
+   --> minus.mori:2:3
+    |
+  2 |   - 4 * 2
+    |   ^^^^^^^ only gives a value
+    = note: a newline ends a statement, so `-` starts a new one here
+    = help: continue the line before, with the `-` at its end
+  
+  warning[W0007]: this does nothing, since its value is never used
+   --> minus.mori:5:3
+    |
+  5 |   - total
+    |   ^^^^^^^ only gives a value
+    = note: a newline ends a statement, so `-` starts a new one here
+    = help: continue the line before, with the `-` at its end
+  
+  warning[W0007]: this does nothing, since its value is never used
+   --> minus.mori:6:3
+    |
+  6 |   - 1
+    |   ^^^ only gives a value
+    = note: a newline ends a statement, so `-` starts a new one here
+    = help: continue the line before, with the `-` at its end
+  
+  warning[W0007]: this does nothing, since its value is never used
+   --> minus.mori:8:3
+    |
+  8 |   [1]
+    |   ^^^ only gives a value
+    = note: a newline ends a statement, so `[` starts a new one here
+  
+  warning[W0007]: this does nothing, since its value is never used
+    --> minus.mori:10:3
+     |
+  10 |   (left)
+     |   ^^^^^^ only gives a value
+     = note: a newline ends a statement, so `(` starts a new one here
+  
+  10 10 [5, 6] 10
+  $ mori check --json minus.mori > found.json
+  $ python3 - <<'PY'
+  > import json
+  > text = open("minus.mori").read()
+  > edits = [e for d in json.load(open("found.json")) for f in d["fixes"] for e in f["edits"]]
+  > for e in sorted(edits, key=lambda e: -e["span"]["start"]["offset"]):
+  >     text = text[:e["span"]["start"]["offset"]] + e["replacement"] + text[e["span"]["end"]["offset"]:]
+  > open("moved.mori", "w").write(text)
+  > PY
+  $ head -6 moved.mori
+  let total = 10 - // trees
+    4 * 2
+  var left = total
+  left = left -
+    total -
+    1
+  $ mori run moved.mori 2> /dev/null
+  2 -1 [5, 6] 2

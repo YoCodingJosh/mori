@@ -87,12 +87,12 @@ let wrong_end (ctx : Ctx.t) ~(span : Span.t) ~expected ~found (last : stmt optio
 (** Checks a plugin's statements, in order, and that the last one gives [expected]. [span] is the
     plugin's file, where a plugin with no statements ends. *)
 let statements (ctx : Ctx.t) (ss : stmt list) ~(span : Span.t) expected =
-  let rec go = function
+  let rec go ?before = function
     | [] -> (Ty.unit, None)
     | [ last ] -> (Stmts.last_stmt ctx last Infer ~ends_script:true, Some last)
     | s :: rest ->
-        Stmts.stmt ctx s;
-        go rest
+        Stmts.stmt ?before ctx s;
+        go ~before:s rest
   in
   let found, last = go ss in
   match Unify.unify (Ctx.known ctx) found expected with

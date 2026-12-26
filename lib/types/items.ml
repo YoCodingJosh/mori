@@ -426,11 +426,14 @@ let bodies (env : Env.t) (m : P.module_) =
       Infer.within_item ctx (fun () ->
           Plugin_result.statements ctx statements ~span:m.file.span expected)
   | Some _ | None ->
-      let rec go = function
+      (* A plugin's last statement is its value, though nothing says here what type the host asks
+         for. *)
+      let expect : Ctx.expect = if Option.is_some env.prog.plugin then Infer else Discard in
+      let rec go ?before = function
         | [] -> ()
-        | [ last ] -> ignore (Stmts.last_stmt ctx last Discard ~ends_script:true)
+        | [ last ] -> ignore (Stmts.last_stmt ?before ctx last expect ~ends_script:true)
         | s :: rest ->
-            Stmts.stmt ctx s;
-            go rest
+            Stmts.stmt ?before ctx s;
+            go ~before:s rest
       in
       if statements <> [] then Infer.within_item ctx (fun () -> go statements)

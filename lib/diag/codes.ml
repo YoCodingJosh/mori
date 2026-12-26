@@ -214,6 +214,8 @@ let unused_result = { id = "W0004"; title = "`Result` that nothing uses" }
 let comptime_interrupted =
   { id = "W0006"; title = "compile-time code that takes too long for an editor" }
 
+let unused_value = { id = "W0007"; title = "statement that does nothing" }
+
 (* Holes are numbered apart from errors and warnings: a hole is a report, not a mistake. *)
 let hole = { id = "H0001"; title = "typed hole" }
 
@@ -356,5 +358,6 @@ let all =
     catch_all;
     unused_result;
     comptime_interrupted;
+    unused_value;
     hole;
   ]

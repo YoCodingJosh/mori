@@ -57,7 +57,7 @@ A plain send waits until its message is handled, whatever the handler returns, a
   > actor Store {
   >   on save() {
   >     dbg("saved")
-  >     true
+  >     "saved".is_empty()
   >   }
   >   on lose() {
   >     panic("the disk is full")

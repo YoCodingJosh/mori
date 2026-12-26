@@ -11,15 +11,66 @@ let body_note = "a body's value is its last expression"
 
 (** {1 Bodies and statements} *)
 
+(* The expression [s] ends with, which a line that starts with an operator may have been meant to
+   continue. *)
+let ends_with (s : stmt) =
+  match s.stmt with
+  | S_let { value; else_ = None; _ }
+  | S_var { value; _ }
+  | S_assign { value; _ }
+  | S_jump { jump = { jump = J_return (Some value); _ }; guard = None } ->
+      Some value
+  | S_expr { expr = E_if _ | E_match _; _ } -> None
+  | S_expr e -> Some e
+  | S_let { else_ = Some _; _ } | S_for _ | S_jump _ | S_assert _ | S_forall _ | S_error -> None
+
+(* Whether evaluating [e] can only give a value: what is at its top does nothing else, though its
+   operands may (D0165). *)
+let rec only_a_value (e : expr) =
+  match e.expr with
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_tuple _ | E_list _ | E_map _
+  | E_record _ | E_block _ | E_binary_literal _ | E_index _ | E_field _ | E_unary _ ->
+      true
+  | E_paren e -> only_a_value e
+  | E_binary { op = And | Or | Coalesce; right; _ } -> only_a_value right
+  | E_binary { op = Pipe; _ } -> false
+  | E_binary
+      {
+        op =
+          ( Add | Sub | Mul | Div | Rem | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches
+          | Range_excl | Range_incl );
+        _;
+      } ->
+      true
+  | E_unit | E_todo | E_if _ | E_match _ | E_spawn _ | E_unsafe _ | E_call _ | E_try _ | E_message _
+  | E_within _ | E_error ->
+      false
+
+(* What [e] starts with, when that could have continued the line before: `-`, with where the
+   operand after it starts, or an opening `[` or `(`. *)
+let rec opening (e : expr) =
+  match e.expr with
+  | E_unary { op = Neg; operand } -> Some (`Minus operand.span.start)
+  | E_list _ -> Some (`Other "[")
+  | E_paren _ | E_tuple _ -> Some (`Other "(")
+  | E_binary { left; _ } -> opening left
+  | E_index { target; _ } | E_field { target; _ } -> opening target
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_map _
+  | E_record _ | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _
+  | E_call _ | E_try _ | E_message _ | E_within _ | E_error
+  | E_unary { op = Not; _ } ->
+      None
+
 let rec body ctx (b : body) expect = stmts ctx b.stmts ~span:b.span expect
 
-and stmts ctx (ss : stmt list) ~span expect =
+(* [before] is the statement before these. *)
+and stmts ?before ctx (ss : stmt list) ~span expect =
   match ss with
   | [] -> no_value ctx span expect
-  | [ last ] -> last_stmt ctx last expect
+  | [ last ] -> last_stmt ?before ctx last expect
   | s :: rest ->
-      stmt ctx s;
-      stmts ctx rest ~span expect
+      stmt ?before ctx s;
+      stmts ~before:s ctx rest ~span expect
 
 (* A body that ends without a value has the value [()]. *)
 and no_value ctx span expect =
@@ -31,10 +82,10 @@ and no_value ctx span expect =
 
 (* [ends_script] says that [s] is a script's last statement, after which the script ends
    anyway, so a `return` there can simply go. *)
-and last_stmt ?(ends_script = false) ctx (s : stmt) expect =
+and last_stmt ?before ?(ends_script = false) ctx (s : stmt) expect =
   match (s.stmt, expect) with
   | S_expr e, Discard ->
-      discard ctx e ~statement:true;
+      discard ?before ctx e ~statement:true;
       Ty.unit
   | S_expr e, Check t ->
       Ctx.check ctx e t;
@@ -50,8 +101,9 @@ and last_stmt ?(ends_script = false) ctx (s : stmt) expect =
 
 (* An expression whose value nothing uses. An `if` or `match` here may have branches of
    different types, each of whose values goes unused in turn. [statement] says whether [e]
-   is a statement of its own, rather than a `match` arm's expression. *)
-and discard ?(statement = false) ctx (e : expr) =
+   is a statement of its own, rather than a `match` arm's expression, and [before] is the one
+   before it. *)
+and discard ?before ?(statement = false) ctx (e : expr) =
   match e.expr with
   | E_if i -> Env.record ctx.env e.span e.id (if_ ctx e.span i Discard)
   | E_match { scrutinee; arms } ->
@@ -62,12 +114,12 @@ and discard ?(statement = false) ctx (e : expr) =
   | E_binary _ | E_error ->
       let t = Ctx.infer ctx e in
       let result = ctx.result in
-      Env.later ctx.env (fun () -> unused_result ctx e t ~result ~statement)
+      Env.later ctx.env (fun () -> unused ?before ctx e t ~result ~statement)
 
 (* A [Result] that nothing uses hides its [Err] (D0078). The fixes propagate the error with
    `?` when the function returns the same kind of error, and drop it on purpose with
    `let _ =`, which only a statement can take. *)
-and unused_result ctx (e : expr) t ~result ~statement =
+and unused ?before ctx (e : expr) t ~result ~statement =
   let k = Ctx.known ctx in
   let error_of t =
     match Ty.repr t with
@@ -75,7 +127,7 @@ and unused_result ctx (e : expr) t ~result ~statement =
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
   in
   match error_of t with
-  | None -> ()
+  | None -> if only_a_value e then does_nothing ?before ctx e t
   | Some error ->
       let at offset = Span.make ~file:e.span.file ~start:offset ~stop:offset in
       let propagate =
@@ -109,7 +161,38 @@ and unused_result ctx (e : expr) t ~result ~statement =
              [ "handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)" ]
            ~fixes:(propagate @ drop))
 
-and stmt ctx (s : stmt) =
+(* [e], which can only give a value, is a statement (D0165). It may have been meant to continue the
+   line before, which a newline ended (D0001). *)
+and does_nothing ?before ctx (e : expr) t =
+  let continues =
+    Option.bind (Option.bind before ends_with) (fun v -> Option.map (fun o -> (v, o)) (opening e))
+  in
+  let ended first =
+    Printf.sprintf "a newline ends a statement, so `%s` starts a new one here" first
+  in
+  let notes, fixes =
+    match continues with
+    | Some ((v : expr), `Minus operand) ->
+        let edits =
+          [
+            Diagnostic.replace (Span.point ~file:v.span.file v.span.stop) " -";
+            Diagnostic.replace (Span.make ~file:e.span.file ~start:e.span.start ~stop:operand) "";
+          ]
+        in
+        ([ ended "-" ], [ Diagnostic.fix "continue the line before, with the `-` at its end" edits ])
+    | Some (_, `Other first) -> ([ ended first ], [])
+    | None -> ([ "use the value or remove it, or drop it on purpose with `let _ = ...`" ], [])
+  in
+  match Ty.repr t with
+  | Error -> ()
+  | t when Ty.is_unit t -> ()
+  | Con _ | Tuple _ | Fn _ | Var _ | Param _ ->
+      Ctx.report ctx
+        (Diagnostic.warning Codes.unused_value e.span
+           "this does nothing, since its value is never used" ~label:"only gives a value" ~notes
+           ~fixes)
+
+and stmt ?before ctx (s : stmt) =
   match s.stmt with
   | S_let { pattern; annot; value; else_ } -> let_ ctx pattern annot value else_
   | S_var { pattern; annot; value } ->
@@ -130,7 +213,7 @@ and stmt ctx (s : stmt) =
   | S_forall { bindings; body = b } ->
       List.iter (forall_binding ctx) bindings;
       ignore (body ctx b Discard)
-  | S_expr e -> discard ctx e ~statement:true
+  | S_expr e -> discard ?before ctx e ~statement:true
   | S_error -> ()
 
 and annotated ctx annot value =

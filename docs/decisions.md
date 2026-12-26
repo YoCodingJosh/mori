@@ -1544,7 +1544,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0078 · A `Result` that nothing uses is a warning
 
-- **Status:** accepted; Josh approved it after the M7 review
+- **Status:** accepted; Josh approved it after the M7 review. D0165 adds a warning for a statement
+  that does nothing
 - **Context:** A review of M7 ran `save()` followed by `print("saved")`, where `save`
   returned `Err`. The program printed `saved` and the checker said nothing. A `Result` is
   Mori's only way to report a failure (design: No null, no exceptions), so dropping one
@@ -4191,3 +4192,27 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A hard link or a mount inside the directory is part of it, since nothing tells them apart from
     any other file.
   - A deep name holds a descriptor for each directory on its way while it opens.
+
+## D0165 · A statement that does nothing is a warning
+
+- **Status:** proposed; made for finding 7 of the Phase 4 review, and waits for Josh's approval. It
+  extends D0078
+- **Context:** A newline ends a statement (D0001), and `-` can begin one. So `let total = 10` with
+  `- 4` on the next line gave 10, and `mori check` said nothing. A next line that starts with `[` or
+  `(` has the same trap.
+- **Decision:**
+  - D0001 stays. An expression whose value nothing uses is warning W0007 when it can have no effect
+    of its own: at its top, inside any parentheses, is an operator, a literal, a name, a field, an
+    index or a block. It covers the same places as D0078, and `let _ = e` silences it.
+  - A call or a message is never one, since it may be made for its effect. So `a |> f` is not, and
+    nor is `a && f()`, `a || f()` or `a ?? f()`, whose right side is a call that only sometimes runs.
+  - A value of type `()` is not one: `_ -> ()` says that an arm does nothing.
+  - A `Result` still gives W0004, and not both.
+  - When the statement starts with `-` after one that ends in an expression, the fix moves the `-` up
+    to the end of that line.
+- **Consequences:**
+  - The operands may still have effects, as `f() + 1` does. The warning is about the sum.
+  - `- 1` on the line after a function's last `return n` gives no warning. It is the function's last
+    expression, and so used, though it is never reached.
+  - A copying method whose result is dropped, such as `xs.appended(4)`, still gives no warning. It
+    needs a mark on the method, which D0029 foresaw and which is a change to the language.

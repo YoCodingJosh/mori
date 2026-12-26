@@ -306,6 +306,13 @@ let a = noisy(1)
 |};
   [%expect
     {|
+    warning[W0007]: this does nothing, since its value is never used
+     --> /p/main.mori:1:22
+      |
+    1 | fn noisy(_ n: Int) { n + 1 }
+      |                      ^^^^^ only gives a value
+      = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+
     error[E0057]: expected `Int`, found `()`
      --> /p/main.mori:3:3
       |
@@ -355,6 +362,41 @@ let%expect_test "branches agree, unless nothing uses their value (D0062)" =
       |
     5 |     false -> 2.5
       |              ^^^ expected an integer
+
+    warning[W0007]: this does nothing, since its value is never used
+     --> /p/main.mori:7:21
+      |
+    7 |   let c = if flag { 1 }
+      |                     ^ only gives a value
+      = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+
+    warning[W0007]: this does nothing, since its value is never used
+     --> /p/main.mori:8:13
+      |
+    8 |   if flag { 1 } else { "one" }
+      |             ^ only gives a value
+      = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+
+    warning[W0007]: this does nothing, since its value is never used
+     --> /p/main.mori:8:24
+      |
+    8 |   if flag { 1 } else { "one" }
+      |                        ^^^^^ only gives a value
+      = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+
+    warning[W0007]: this does nothing, since its value is never used
+      --> /p/main.mori:10:13
+       |
+    10 |     true -> 1
+       |             ^ only gives a value
+       = note: use the value or remove it, or drop it on purpose with `let _ = ...`
+
+    warning[W0007]: this does nothing, since its value is never used
+      --> /p/main.mori:11:14
+       |
+    11 |     false -> "two"
+       |              ^^^^^ only gives a value
+       = note: use the value or remove it, or drop it on purpose with `let _ = ...`
 
     1:4 pick: (Bool) -> Int
     1:11 flag: Bool
