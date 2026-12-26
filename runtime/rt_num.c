@@ -597,6 +597,8 @@ mv mori_p_float_to_fixed(mv f, mv places, const char *site) {
   /* printf takes an int, and text that long could not be allocated anyway. */
   if (p > INT32_MAX / 2) mori_crash(site, "out of memory");
   double d = mori_float_value(f);
+  /* C has its own names for what is not a number. */
+  if (!isfinite(d)) return mori_show_float_value(d);
   int len = snprintf(NULL, 0, "%.*f", (int)p, d);
   if (len < 0) mori_crash(site, "out of memory");
   mv s = mori_string_alloc((size_t)len);

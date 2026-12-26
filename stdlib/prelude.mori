@@ -113,7 +113,8 @@ pub fn Int.to_big_int(self) -> BigInt
 pub fn Float.sqrt(self) -> Float
 
 /// The number rounded to `places` digits after the point, as text. It rounds the exact value of the
-/// `Float`, which may be a little less than was written, and a tie goes to the even digit.
+/// `Float`, which may be a little less than was written, and a tie goes to the even digit. `NaN`
+/// and `Infinity` have no digits to round, and show as they do anywhere.
 ///
 /// > 3.14159.to_fixed(2)
 /// "3.14"

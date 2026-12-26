@@ -26,6 +26,21 @@ Dividing by zero crashes.
     at zero.mori:2:10
   [101]
 
+What is not a number has no digits to round, and has one name everywhere, built or run.
+
+  $ cat > odd.mori <<'MORI'
+  > let none = (-1.0).sqrt()
+  > let inf = 1.0 / 0.0
+  > print("#{none} #{none.to_fixed(1)} #{(-none).to_fixed(1)}")
+  > print("#{inf} #{inf.to_fixed(2)} #{(-inf).to_fixed(2)} #{2.5.to_fixed(0)} #{(-0.0).to_fixed(1)}")
+  > MORI
+  $ mori run odd.mori
+  NaN NaN NaN
+  Infinity Infinity -Infinity 2 -0.0
+  $ mori build odd.mori -o odd && ./odd
+  NaN NaN NaN
+  Infinity Infinity -Infinity 2 -0.0
+
 A range says whether it includes its end (D0032), and shows the way it was written. One
 that ends at `Int`'s largest value stops there instead of wrapping, and two ranges are
 equal when they hold the same numbers.

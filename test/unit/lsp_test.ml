@@ -384,7 +384,7 @@ let%expect_test "methods, messages, fields, variants and bindings" =
     "né".length()
     // 2
     ```
-    defined at file:///std/prelude.mori 542:14
+    defined at file:///std/prelude.mori 543:14
     --- spawn P
     ```mori
     actor Pen

@@ -566,7 +566,9 @@ let entries : entry list =
               match f with
               | V.Float f ->
                   let places = fixed_places rt at ~bytes:1.0 n in
-                  str (Printf.sprintf "%.*f" places f)
+                  (* C has its own names for what is not a number. *)
+                  str
+                    (if Float.is_finite f then Printf.sprintf "%.*f" places f else Num.float_text f)
               | v -> V.wrong "a Float" v));
       rt_at "forall" (fun rt at ->
           A3

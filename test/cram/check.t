@@ -77,7 +77,7 @@ file itself, in an imported module or in the standard library.
   $ mori query def query.mori:8:3
   query.mori:1:8: module `json`
   $ mori query def query.mori:6:22
-  stdlib/prelude.mori:511:10: type `String`
+  stdlib/prelude.mori:512:10: type `String`
   $ mori query def query.mori:6:37
   stdlib/json.mori:8:10: type `Value`
   $ mori query def query.mori:2:1
@@ -122,9 +122,9 @@ protocol declares. A position anywhere in the name finds it.
   $ mori query def chosen.mori:22:15
   chosen.mori:2:9: method `Tree.label()`
   $ mori query def chosen.mori:22:31
-  stdlib/prelude.mori:1173:14: method `Show.show`
+  stdlib/prelude.mori:1174:14: method `Show.show`
   $ mori query def chosen.mori:22:47
-  stdlib/prelude.mori:543:15: method `String.length()`
+  stdlib/prelude.mori:544:15: method `String.length()`
   $ mori query def chosen.mori:3:8
   chosen.mori:1:15: field `name`
   $ mori query def chosen.mori:23:15
