@@ -210,6 +210,7 @@ let arith at op (a : V.t) (b : V.t) : V.t =
   | Sized (s, x), Sized (_, y) -> Sized (s, Num.sized at s op x y)
   | Decimal x, Decimal y -> (
       let zero () = V.crash at "division by zero" in
+      Too_big.crash_at at @@ fun () : V.t ->
       match op with
       | `Add -> Decimal (Decimal.add x y)
       | `Sub -> Decimal (Decimal.sub x y)
@@ -219,6 +220,7 @@ let arith at op (a : V.t) (b : V.t) : V.t =
       | `Div -> ( match Decimal.div x y with Some q -> Decimal q | None -> zero ())
       | `Rem -> ( match Decimal.rem x y with Some r -> Decimal r | None -> zero ()))
   | Big x, Big y -> (
+      Too_big.crash_at at @@ fun () : V.t ->
       match op with
       | `Add -> Big (Z.add x y)
       | `Sub -> Big (Z.sub x y)
@@ -964,21 +966,36 @@ let compile rt name at (args : (V.frame -> V.t) list) : V.frame -> V.t =
         | None -> Ice.fail "primitive `%s` is not implemented" name
         | Some make -> make
       in
-      match (make (Rt.at_site rt at) at, args) with
-      | A0 f, [] -> fun _ -> f ()
-      | A1 f, [ a ] -> fun fr -> f (a fr)
+      let rt = Rt.at_site rt at in
+      match (make rt at, args) with
+      | A0 f, [] ->
+          fun _ ->
+            Rt.building rt;
+            f ()
+      | A1 f, [ a ] ->
+          fun fr ->
+            let x = a fr in
+            Rt.building rt;
+            f x
       | A2 f, [ a; b ] ->
           fun fr ->
             let x = a fr in
-            f x (b fr)
+            let y = b fr in
+            Rt.building rt;
+            f x y
       | A3 f, [ a; b; c ] ->
           fun fr ->
             let x = a fr in
             let y = b fr in
-            f x y (c fr)
+            let z = c fr in
+            Rt.building rt;
+            f x y z
       | An f, args ->
           let args = Array.of_list args in
-          fun fr -> f (Array.map (fun a -> a fr) args)
+          fun fr ->
+            let xs = Array.map (fun a -> a fr) args in
+            Rt.building rt;
+            f xs
       | (A0 _ | A1 _ | A2 _ | A3 _), _ ->
           Ice.fail "primitive `%s` takes another number of arguments than %d" name
             (List.length args))

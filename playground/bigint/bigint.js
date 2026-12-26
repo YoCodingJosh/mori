@@ -58,19 +58,34 @@ function mori_z_lognot(a) {
   return ~a;
 }
 
+//Provides: mori_z_sized
+// What `make` gives, or null when it is a BigInt too long for JavaScript, which `of_js` in
+// bigint.wat raises as OCaml's Out_of_memory.
+function mori_z_sized(make) {
+  try {
+    return make();
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
 //Provides: mori_z_add
+//Requires: mori_z_sized
 function mori_z_add(a, b) {
-  return a + b;
+  return mori_z_sized(() => a + b);
 }
 
 //Provides: mori_z_sub
+//Requires: mori_z_sized
 function mori_z_sub(a, b) {
-  return a - b;
+  return mori_z_sized(() => a - b);
 }
 
 //Provides: mori_z_mul
+//Requires: mori_z_sized
 function mori_z_mul(a, b) {
-  return a * b;
+  return mori_z_sized(() => a * b);
 }
 
 // BigInt's division truncates toward zero, as Zarith's does.
@@ -85,13 +100,15 @@ function mori_z_rem(a, b) {
 }
 
 //Provides: mori_z_pow
+//Requires: mori_z_sized
 function mori_z_pow(a, n) {
-  return a ** BigInt(n);
+  return mori_z_sized(() => a ** BigInt(n));
 }
 
 //Provides: mori_z_shift_left
+//Requires: mori_z_sized
 function mori_z_shift_left(a, n) {
-  return a << BigInt(n);
+  return mori_z_sized(() => a << BigInt(n));
 }
 
 //Provides: mori_z_shift_right

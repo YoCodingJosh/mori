@@ -13,6 +13,7 @@
    (import "env" "caml_invalid_argument"
       (func $caml_invalid_argument (param (ref eq))))
    (import "env" "caml_raise_zero_divide" (func $caml_raise_zero_divide))
+   (import "env" "caml_raise_out_of_memory" (func $caml_raise_out_of_memory))
    (import "env" "Int64_val" (func $Int64_val (param (ref eq)) (result i64)))
    (import "env" "caml_copy_int64"
       (func $caml_copy_int64 (param i64) (result (ref eq))))
@@ -74,7 +75,10 @@
          (then (return (call $js_from_int (call $int (local.get $v))))))
       (return_call $unwrap (local.get $v)))
 
+   ;; Null is a result too long for JavaScript.
    (func $of_js (param $z anyref) (result (ref eq))
+      (if (ref.is_null (local.get $z))
+         (then (call $caml_raise_out_of_memory)))
       (if (call $js_is_small (local.get $z))
          (then (return (ref.i31 (call $js_to_int (local.get $z))))))
       (return_call $wrap (local.get $z)))

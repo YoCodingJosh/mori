@@ -3983,6 +3983,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     needs more, an option of the command could.
   - The memory limit is an estimate, and one step can pass it by what it makes. Doubling a list took
     1.9 GB before it stopped.
+  - A browser gives no memory to sample. A text, list or `BigInt` that keeps growing there meets the
+    longest one that the browser can hold instead, which is the crash `out of memory`, as it is in a
+    program that runs, and so E0095 here.
 
 ## D0156 · An editor warns about compile-time code it cannot wait for
 

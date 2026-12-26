@@ -186,3 +186,27 @@ test("compile-time code that never ends, or would fill the memory, is stopped", 
   const endless = await run("fn spin(_ n: Int) -> Int { spin(n % 9 + 1) }\nconst a = spin(1)\nprint(\"#{a}\")\n");
   assert.match(JSON.stringify(endless), /had not finished after/);
 });
+
+test("a value too long for the browser is Mori's own crash, where it was made", async () => {
+  const growing = [
+    ['"ab"', '"#{v}#{v}"'],
+    ['"ab"', '[v, v, v].join("")'],
+    ["[1]", "[v, v].flatten()"],
+    ["3.to_big_int() ** 1_000_000", "v * v"],
+  ];
+  for (const [start, next] of growing) {
+    const source = `var v = ${start}\nfor _ in 1..=40 {\n  v = ${next}\n}\nprint("#{v}")\n`;
+    // Multiplying the longest numbers that do fit takes seconds.
+    const loop = await run(source, { timeout: 60_000 });
+    assert.equal(loop.error, undefined);
+    assert.equal(loop.exit, 101);
+    assert.equal(loop.stderr, "crash: out of memory\n  at main.mori:3:7\n");
+  }
+  const constant = await run(
+    'fn grow(_ s: String) -> String { grow("#{s}#{s}") }\nconst big = grow("ab")\nprint(big)\n',
+  );
+  assert.match(constant.report, /E0095.*constant `big` failed while compiling: out of memory/);
+  assert.match(constant.report, /it failed at main\.mori:1:39 in grow\(_:\)/);
+  // The page goes on, with the worker it had.
+  assert.equal((await run('print("still here")\n')).stdout, "still here\n");
+});

@@ -43,6 +43,9 @@ type state = {
   mutable sites : int array;  (** where each was called, by its number in [spans] *)
   mutable callees : int array;  (** what each called, by its number in [names] *)
   mutable depth : int;
+  mutable building : int;
+      (** the site of the primitive running, in case what it makes is too big (Too_big). Noting it
+          costs a store, where a handler around each would slow a browser's by a third. *)
   spans : Span.t Dynarray.t;  (** each call site, by number; [no_site] is none *)
   names : (string * bool) Dynarray.t;  (** each callee's name, and whether it is built in *)
   natives : (string, int) Hashtbl.t;  (** the number of each built-in callee met so far *)
@@ -110,6 +113,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         sites = Array.make 64 no_site;
         callees = Array.make 64 0;
         depth = 0;
+        building = no_site;
         spans;
         names = Dynarray.create ();
         natives = Hashtbl.create 16;
@@ -155,8 +159,14 @@ let native st name =
 (** The view of the run for a primitive called at [span]. *)
 let at_site rt span = { rt with site = site rt.st span }
 
-(** Calls function value [f] from the primitive holding [rt]. *)
-let call rt f args = rt.st.apply rt.site f args
+(** Notes that the primitive holding [rt] runs from here. *)
+let[@inline] building rt = rt.st.building <- rt.site
+
+(** Calls function value [f] from the primitive holding [rt], which goes on when it returns. *)
+let call rt f args =
+  let v = rt.st.apply rt.site f args in
+  building rt;
+  v
 
 (** {1 The calls the program is inside} *)
 
@@ -349,6 +359,10 @@ let catching rt f =
               calls = List.filteri (fun j _ -> j > i) calls;
             }
       | None -> Ice.fail "Rt.catching: the stack overflowed outside the program")
+  | exception e when Too_big.says e && st.building <> no_site ->
+      let calls = calls_above st depth in
+      st.depth <- depth;
+      Error { message = "out of memory"; at = Dynarray.get st.spans st.building; calls }
 
 (** {1 Reports} *)
 
