@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -554,8 +555,14 @@ mv mori_p_net_only(mv net, mv hosts) {
 
 enum { SENT, TIMED_OUT, FAILED };
 
-/* Sends all of `data`, or says why not in `why`. */
-static int send_all(mori_socket *s, const char *data, size_t len, int64_t deadline, char **why) {
+/* How long a server's client has to send its request, and may go without taking any of its
+   answer, in nanoseconds (D0163). */
+#define PATIENCE INT64_C(10000000000)
+
+/* Sends all of `data`, or says why not in `why`. It gives up at the deadline, or when `patience`
+   is not negative, once the other end has taken nothing for that long. */
+static int send_all(mori_socket *s, const char *data, size_t len, int64_t deadline,
+                    int64_t patience, char **why) {
   for (size_t off = 0; off < len;) {
     if (mori_socket_closed(s)) {
       *why = format("the connection is closed");
@@ -564,7 +571,8 @@ static int send_all(mori_socket *s, const char *data, size_t len, int64_t deadli
     ssize_t n = send(mori_socket_fd(s), data + off, len - off, MSG_NOSIGNAL);
     if (n >= 0) off += (size_t)n;
     else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-      if (mori_socket_wait(s, true, deadline) == MORI_TIMED_OUT) return TIMED_OUT;
+      int64_t until = patience >= 0 ? mori_run_clock() + patience : deadline;
+      if (mori_socket_wait(s, true, until) == MORI_TIMED_OUT) return TIMED_OUT;
     } else {
       *why = mori_system_reason(errno);
       return FAILED;
@@ -701,9 +709,11 @@ typedef struct server {
   char *failure; /* why it stopped serving, if nobody stopped it */
   mori_wait *listening; /* the process in Server.listen, if one is */
   bool done;            /* the acceptor has stopped */
+  uint32_t open;        /* the connections it holds: atomic, since requests' jobs end anywhere */
 } server;
 
 typedef struct {
+  server *server;
   mori_socket *socket;
   mv handler; /* in this job's heap */
   char *meth, *path;
@@ -720,7 +730,7 @@ static void send_plain(mori_socket *s, int64_t code) {
   mv r = plain(code);
   mori_buffer out = {0};
   char *why = response_text(r, &out);
-  send_all(s, out.data, out.len, -1, &why);
+  send_all(s, out.data, out.len, -1, PATIENCE, &why);
   free(why);
   free(out.data);
   mori_drop(r);
@@ -732,7 +742,9 @@ static int request_complete(mori_buffer *in, bool ended, void *out) {
   return verdict;
 }
 
+/* The request is over, and its connection has closed. */
 static void free_request(request_job *rq) {
+  __atomic_fetch_sub(&rq->server->open, 1, __ATOMIC_RELAXED);
   if (rq->handler != 0) mori_drop(rq->handler);
   free(rq->meth);
   free(rq->path);
@@ -746,7 +758,7 @@ static void answer(void *data) {
   mori_buffer in = {0};
   request r;
   char *why = NULL;
-  int verdict = receive(rq->socket, &in, -1, &why, request_complete, &r);
+  int verdict = receive(rq->socket, &in, mori_run_clock() + PATIENCE, &why, request_complete, &r);
   if (verdict == 1) {
     rq->meth = format("%.*s", (int)r.meth_len, r.meth);
     rq->path = format("%.*s", (int)r.path_len, r.path);
@@ -755,7 +767,7 @@ static void answer(void *data) {
     mv answer = mori_apply1(rq->handler, req);
     mori_buffer out = {0};
     char *unsendable = response_text(answer, &out);
-    if (unsendable == NULL) send_all(rq->socket, out.data, out.len, -1, &why);
+    if (unsendable == NULL) send_all(rq->socket, out.data, out.len, -1, PATIENCE, &why);
     else {
       report_crash(rq, unsendable);
       free(unsendable);
@@ -764,6 +776,7 @@ static void answer(void *data) {
     free(out.data);
     mori_drop(answer);
   } else if (verdict >= 400) send_plain(rq->socket, verdict);
+  else if (verdict == GOT_TIMED_OUT) send_plain(rq->socket, 408);
   free(why);
   free(in.data);
   mori_socket_free(rq->socket);
@@ -786,15 +799,41 @@ static void request_crashed(void *data) {
 
 static const mori_job REQUEST = {answer, request_heading, request_crashed};
 
-/* The descriptor of the next connection on `listener`, -1 once it has closed, or -2 with why the
-   system refused. */
-static int accept_next(mori_socket *listener, char **why) {
+/* How many connections a server holds at once: three quarters of the descriptors the program may
+   have, which leaves some for its files and clients (D0163). */
+static uint32_t max_open(void) {
+  struct rlimit limit;
+  if (getrlimit(RLIMIT_NOFILE, &limit) != 0) return 192;
+  if (limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur > INT32_MAX) return INT32_MAX;
+  uint32_t most = (uint32_t)(limit.rlim_cur / 4 * 3);
+  return most > 0 ? most : 1;
+}
+
+/* What the system says when it has no room for another connection now, but may once others
+   close. */
+static bool out_of_room(int e) {
+  return e == EMFILE || e == ENFILE || e == ENOBUFS || e == ENOMEM;
+}
+
+/* How long a server with no room for another connection waits before it looks again. The
+   connection still waits, so the listener stays ready to read, and only time can say when. */
+#define NO_ROOM_PAUSE INT64_C(10000000)
+
+/* The descriptor of the next connection on `sv`'s listener, -1 once it has closed, or -2 with why
+   the system refused. With no room for another, it leaves the next one waiting until there is. */
+static int accept_next(server *sv, uint32_t most, char **why) {
+  mori_socket *listener = sv->listener;
   for (;;) {
     if (mori_socket_closed(listener)) return -1;
+    if (__atomic_load_n(&sv->open, __ATOMIC_RELAXED) >= most) {
+      mori_sleep(NO_ROOM_PAUSE);
+      continue;
+    }
     int fd = accept(mori_socket_fd(listener), NULL, NULL);
     if (fd >= 0) return fd;
     if (errno == ECONNABORTED || errno == EINTR) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) mori_socket_wait(listener, false, -1);
+    else if (out_of_room(errno)) mori_sleep(NO_ROOM_PAUSE);
     else {
       *why = mori_system_reason(errno);
       return -2;
@@ -810,9 +849,10 @@ static void serve(void *data) {
     free(sv);
     return;
   }
+  uint32_t most = max_open();
   for (;;) {
     char *why = NULL;
-    int fd = accept_next(sv->listener, &why);
+    int fd = accept_next(sv, most, &why);
     if (fd == -1) break;
     if (fd == -2) {
       sv->failure = format("the server on port %lld stopped accepting connections: %s",
@@ -822,6 +862,8 @@ static void serve(void *data) {
     }
     request_job *rq = calloc(1, sizeof *rq);
     if (rq == NULL) mori_crash(NULL, "out of memory");
+    rq->server = sv;
+    __atomic_fetch_add(&sv->open, 1, __ATOMIC_RELAXED);
     mori_proc *p = mori_job_new("request", &REQUEST, rq);
     rq->socket = mori_socket_hold(fd, p);
     rq->handler = mori_copy(sv->handler, mori_proc_pid(p));
@@ -1019,7 +1061,7 @@ static mv fetch(mv client, const char *meth, mv url, const char *type, const cha
   if (outcome == SENT) {
     mori_buffer out = {0};
     request_text(&out, meth, &t, type, body, body_len);
-    outcome = send_all(s, out.data, out.len, deadline, &why);
+    outcome = send_all(s, out.data, out.len, deadline, -1, &why);
     free(out.data);
     if (outcome == FAILED) {
       char *was = why;

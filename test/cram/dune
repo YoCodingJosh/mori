@@ -64,4 +64,5 @@
   (alias build-walks)
   (alias build-within)
   (alias fuzz-found)
+  (alias http-idle)
   (alias map-keys)))

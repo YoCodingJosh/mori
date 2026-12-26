@@ -61,8 +61,12 @@ let connect (s : Proc.t) ~host ~port ~deadline =
   if addresses = [] then Error (Failed (Printf.sprintf "could not find the host %s" host))
   else attempt "no address answered" addresses
 
-(** Sends all of [text]. *)
-let send (s : Proc.t) (socket : Proc.socket) text ~deadline =
+(** Sends all of [text], giving up at [deadline], or once the other end has taken none of it for
+    [patience] nanoseconds. *)
+let send ?patience (s : Proc.t) (socket : Proc.socket) text ~deadline =
+  let until () =
+    match patience with Some ns -> Some (Int64.add (Sched.now s) ns) | None -> deadline
+  in
   let bytes = Bytes.unsafe_of_string text in
   let rec go off =
     if off >= Bytes.length bytes then Ok ()
@@ -70,7 +74,9 @@ let send (s : Proc.t) (socket : Proc.socket) text ~deadline =
       match Unix.write socket.fd bytes off (Bytes.length bytes - off) with
       | n -> go (off + n)
       | exception Unix.Unix_error (e, _, _) when would_block e -> (
-          match wait s socket ~writing:true ~deadline with Ok () -> go off | Error e -> Error e)
+          match wait s socket ~writing:true ~deadline:(until ()) with
+          | Ok () -> go off
+          | Error e -> Error e)
       | exception Unix.Unix_error (e, _, _) -> Error (Failed (reason e))
   in
   if socket.closed then Error (Failed "the connection is closed") else go 0
@@ -112,18 +118,24 @@ let listen (s : Proc.t) ~holder port =
       Sched.close_socket s socket;
       Error (Printf.sprintf "could not listen on port %d: %s" port (reason e))
 
+(* What the system says when it has no room for another connection now, but may once others close. *)
+let out_of_room = function Unix.EMFILE | ENFILE | ENOBUFS | ENOMEM -> true | _ -> false
+
 (** The descriptor of the next connection waiting on the listening [socket], non-blocking, for the
-    caller to hold at once: [None] when [socket] has closed. *)
+    caller to hold at once: [`Closed] when [socket] has closed, and [`No_room] when the system
+    cannot take one now. The connection still waits then, so [socket] stays ready to read, and only
+    time can say when to try again. *)
 let rec accept (s : Proc.t) (socket : Proc.socket) =
-  if socket.closed then Ok None
+  if socket.closed then Ok `Closed
   else
     match Unix.accept ~cloexec:true socket.fd with
     | fd, _ ->
         Unix.set_nonblock fd;
-        Ok (Some fd)
+        Ok (`Connection fd)
     | exception Unix.Unix_error (ECONNABORTED, _, _) -> accept s socket
     | exception Unix.Unix_error (e, _, _) when would_block e -> (
         match wait s socket ~writing:false ~deadline:None with
         | Ok () -> accept s socket
         | Error _ -> Mori_diag.Ice.fail "Sockets.accept: a wait with no deadline timed out")
+    | exception Unix.Unix_error (e, _, _) when out_of_room e -> Ok `No_room
     | exception Unix.Unix_error (e, _, _) -> Error (reason e)

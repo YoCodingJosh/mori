@@ -73,7 +73,8 @@ pub type Server
 pub type Client
 
 /// Serves on `localhost` in the background, each request in its own process. Port 0 asks the system
-/// for a free one. `net` must reach `localhost`.
+/// for a free one. `net` must reach `localhost`. A client that takes more than 10 seconds to send
+/// its request is answered 408.
 pub fn Server.start(_ net: Net, port: Int, handler: (Request) -> Response) -> Result[Server, Error]
 
 /// Serves as `Server.start` does, until the program ends.

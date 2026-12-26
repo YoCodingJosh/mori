@@ -110,9 +110,21 @@ let refuse_simulated (rt : Rt.t) ~at what =
 
 (** {1 Serving} *)
 
+(* How long a client has to send its request, and may go without taking any of its answer, in
+   nanoseconds (D0163). *)
+let patience = 10_000_000_000L
+
+(* How many connections a server holds at once: three quarters of 256, the lowest default limit on
+   descriptors among the systems Mori runs on, and well within what `select` can take (D0163). *)
+let max_open = 192
+
+(* How long a server with no room for another connection waits before it looks again. *)
+let no_room_pause = 10_000_000L
+
 type server = {
   listener : Proc.socket;
   port : int;
+  mutable open_ : int;  (** the connections it holds *)
   mutable failure : string option;  (** why it stopped serving, if it was not stopped *)
   mutable waiting : (unit -> unit) list;  (** what wakes the processes in `Server.listen` *)
 }
@@ -142,28 +154,37 @@ let answer (rt : Rt.t) handler socket =
     | Ok r -> Ok (Option.map (fun r -> `Request r) r)
     | Error code -> Ok (Some (`Refuse code))
   in
-  let send w = ignore (Sockets.send s socket (W.response_text w) ~deadline:None) in
+  let send w = ignore (Sockets.send ~patience s socket (W.response_text w) ~deadline:None) in
+  let deadline = Some (Int64.add (Sched.now s) patience) in
   Fun.protect
     ~finally:(fun () -> Sched.close_socket s socket)
     (fun () ->
-      match Sockets.receive s socket ~deadline:None ~complete with
-      | Error _ -> ()
+      match Sockets.receive s socket ~deadline ~complete with
+      | Error Timed_out -> send (wire_of_plain 408)
+      | Error (Failed _) -> ()
       | Ok (`Refuse code) -> send (wire_of_plain code)
       | Ok (`Request r) -> send (handle rt handler r))
 
 (* The server's process: accepts each connection and starts a process to answer it, until the
-   server stops or the system refuses to accept. *)
+   server stops or the system refuses to accept. With no room for another, it leaves the next one
+   waiting until there is. *)
 let serve (rt : Rt.t) (sv : server) handler =
   let s = rt.st.sched in
+  let answer socket =
+    Fun.protect ~finally:(fun () -> sv.open_ <- sv.open_ - 1) (fun () -> answer rt handler socket)
+  in
   let rec loop () =
-    match Sockets.accept s sv.listener with
-    | Ok None -> ()
-    | Ok (Some fd) ->
+    let next = if sv.open_ >= max_open then Ok `No_room else Sockets.accept s sv.listener in
+    match next with
+    | Ok `Closed -> ()
+    | Ok `No_room ->
+        Sched.sleep rt no_room_pause;
+        if not sv.listener.closed then loop ()
+    | Ok (`Connection fd) ->
         let socket = ref None in
-        let p =
-          Life.start_process rt ~name:"request" (fun () -> Option.iter (answer rt handler) !socket)
-        in
+        let p = Life.start_process rt ~name:"request" (fun () -> Option.iter answer !socket) in
         socket := Some (Sched.hold s p fd);
+        sv.open_ <- sv.open_ + 1;
         loop ()
     | Error why ->
         sv.failure <-
@@ -198,7 +219,7 @@ let start (rt : Rt.t) ~at net port handler =
     match listening with
     | Error why -> Error (failed why)
     | Ok (listener, port) ->
-        let sv = { listener; port; failure = None; waiting = [] } in
+        let sv = { listener; port; open_ = 0; failure = None; waiting = [] } in
         server := Some sv;
         let stop () = Sched.close_socket s listener in
         Ok (sv, V.Handle (Server { serving = acceptor.self; port; stop }))

@@ -1988,7 +1988,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 - **Status:** accepted; Josh approved it at the M12 gate, and suggested a simulated
   network for later, so that `simulate` can test servers and clients from a seed. D0162
-  refuses headers and URLs that would add lines
+  refuses headers and URLs that would add lines, and D0163 limits what a slow client holds
 - **Context:** M12 runs D0050's surface, so url-shortener and http-retry match their
   `.out` files. D0050 names the functions and two errors, and leaves open where a server
   listens and who may serve, how a request reaches the scheduler without blocking the
@@ -4126,3 +4126,32 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A URL with a space in it used to be sent and be refused by most servers. A program has to escape
     it, for which the library has no function yet.
   - Text outside ASCII still goes as its UTF-8 bytes, in URLs and in headers.
+
+## D0163 · A server outlasts clients that hold connections open
+
+- **Status:** proposed; made for finding 3 of the Phase 4 review, and waits for Josh's approval. It
+  amends D0092
+- **Context:** A server set no timeout, so a client that sent half a request held a connection for as
+  long as it liked. Enough of them used up the program's file descriptors. The system then refused
+  to accept another, which ended the server for good, though the connections closed later.
+- **Decision:**
+  - A client has 10 seconds from when its connection is accepted to send its whole request, and is
+    answered 408 when they pass.
+  - An answer that its client takes none of for 10 seconds is dropped. Any progress starts the 10
+    seconds again, so a large answer may take as long as it needs.
+  - A server holds a limited number of connections at once, and leaves the rest waiting in the
+    system's queue until one closes. A built program takes three quarters of its descriptor limit,
+    which leaves the rest for files and clients. The interpreter cannot ask for that limit without C
+    of its own, and its `select` takes no descriptor above 1023, so it holds 192: three quarters of
+    256, the lowest default among the systems Mori runs on.
+  - When the system still refuses a connection for want of descriptors or memory (`EMFILE`,
+    `ENFILE`, `ENOBUFS`, `ENOMEM`), the server tries again 10 milliseconds later. Any other refusal
+    ends it, as before.
+- **Consequences:**
+  - None of these limits can be set. They suit a server that only its own machine can reach. When
+    `listen` takes a host, 16 MiB in 10 seconds may be too much to ask of a client.
+  - How long a handler takes is still the program's to limit, and a slow one counts as an open
+    connection.
+  - Each server counts its own connections, so two busy ones can still run out together. They then
+    wait and try again.
+  - A program that uses up its descriptors itself has a server that waits without saying so.
