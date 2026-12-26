@@ -82,7 +82,7 @@ standard library's and what the compiler makes.
   app/main.mori:6:7: actor Desk: Clerk
   $ mori query impls Show app | head -2
   app/lib/store.mori:3:49: derive Show: store.Store
-  stdlib/fs.mori:22:15: impl Show: fs.FsError
+  stdlib/fs.mori:24:15: impl Show: fs.FsError
   $ mkdir empty
   $ mori query impls Show empty | tail -2
   built-in Show: VersionError

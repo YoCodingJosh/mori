@@ -7,6 +7,7 @@
 // `List[String]`, is in an `extend` of that instantiation (D0066). The methods are those
 // the corpus calls (coverage.md, Library surface), with the obvious partners.
 
+/// The types, functions and protocols that every file has, with no import.
 module Prelude
 
 import std/fs
@@ -15,70 +16,201 @@ import std/random
 
 // Numbers (design: Numbers and collections; D0031).
 
+/// A whole number of 64 bits. Arithmetic that does not fit crashes; see `Int.wrapping_add` for the
+/// kind that wraps. `/` rounds toward zero, and dividing by zero crashes.
+///
+/// > 7 / 2
+/// 3
+/// > 2 ** 10
+/// 1024
 pub type Int
+
+/// A 64-bit floating-point number. `Float`s are ordered, `NaN` included, so sorting by one never
+/// fails.
+///
+/// > 0.5 + 0.25
+/// 0.75
 pub type Float
+
+/// An exact decimal number, as money needs, written `9.99d`. It keeps the places it is written
+/// with, and shows them.
+///
+/// > 0.1d + 0.2d == 0.3d
+/// true
+/// > "#{59.00d}"
+/// "59.00"
 pub type Decimal
+
+/// A whole number of any size. A literal is one where the context asks for a `BigInt`.
+///
+/// > "#{2.to_big_int() ** 70}"
+/// "1180591620717411303424"
 pub type BigInt
+
+/// A signed whole number of 8 bits, from `-128` to `127`. Arithmetic that does not fit crashes.
 pub type Int8
+
+/// A signed whole number of 16 bits, from `-32_768` to `32_767`. Arithmetic that does not fit
+/// crashes.
 pub type Int16
+
+/// A signed whole number of 32 bits, from `-2_147_483_648` to `2_147_483_647`. Arithmetic that does
+/// not fit crashes.
 pub type Int32
+
+/// A signed whole number of 64 bits, from `-9_223_372_036_854_775_808` to
+/// `9_223_372_036_854_775_807`. Arithmetic that does not fit crashes.
 pub type Int64
+
+/// An unsigned whole number of 8 bits, from `0` to `255`. Arithmetic that does not fit crashes.
 pub type UInt8
+
+/// An unsigned whole number of 16 bits, from `0` to `65_535`. Arithmetic that does not fit crashes.
 pub type UInt16
+
+/// An unsigned whole number of 32 bits, from `0` to `4_294_967_295`. Arithmetic that does not fit
+/// crashes.
 pub type UInt32
+
+/// An unsigned whole number of 64 bits, from `0` to `18_446_744_073_709_551_615`. Arithmetic that
+/// does not fit crashes.
 pub type UInt64
 
-/// The Float nearest π (D0059).
+/// The `Float` nearest π.
 pub const pi: Float = 3.141592653589793
 
 /// The smaller of two values; `a` when they are equal.
+///
+/// > min(2, 3)
+/// 2
 pub fn min[T: Ord](_ a: T, _ b: T) -> T
 
 /// The larger of two values; `a` when they are equal.
+///
+/// > max(2, 3)
+/// 3
 pub fn max[T: Ord](_ a: T, _ b: T) -> T
 
+/// The nearest `Float`.
+///
+/// > 3.to_float() / 2.0
+/// 1.5
 pub fn Int.to_float(self) -> Float
+
+/// The number as a `Decimal` with no places.
+///
+/// > 3.to_decimal() * 1.50d
+/// 4.50d
 pub fn Int.to_decimal(self) -> Decimal
+
+/// The number as a `BigInt`, whose arithmetic never overflows.
 pub fn Int.to_big_int(self) -> BigInt
 
 /// The nearest `Float` to the square root; `NaN` for a negative number.
+///
+/// > 9.0.sqrt()
+/// 3.0
 pub fn Float.sqrt(self) -> Float
 
-/// The number rounded to `places` digits after the point, as text.
+/// The number rounded to `places` digits after the point, as text. It rounds the exact value of the
+/// `Float`, which may be a little less than was written, and a tie goes to the even digit.
+///
+/// > 3.14159.to_fixed(2)
+/// "3.14"
+/// > 2.5.to_fixed(0)
+/// "2"
 pub fn Float.to_fixed(self, _ places: Int) -> String
 
 /// How many digits follow the point, as written: `59.00d` has 2.
+///
+/// > 59.00d.places()
+/// 2
 pub fn Decimal.places(self) -> Int
 
-/// The number rounded to `places` digits after the point, as text.
+/// The number rounded to `places` digits after the point, as text. A tie goes to the even digit.
+///
+/// > 2.675d.to_fixed(2)
+/// "2.68"
+/// > 2.665d.to_fixed(2)
+/// "2.66"
 pub fn Decimal.to_fixed(self, _ places: Int) -> String
 
 // Integers convert explicitly: `UInt8.from(n)` crashes when `n` does not fit, as overflow
 // does, and `to_int()` when a UInt64 is past Int's largest.
 
+/// `n` as an `Int8`. Crashes when it does not fit.
 pub fn Int8.from(_ n: Int) -> Int8
+
+/// The number as an `Int`.
 pub fn Int8.to_int(self) -> Int
+
+/// The number as a `Float`.
 pub fn Int8.to_float(self) -> Float
+
+/// `n` as an `Int16`. Crashes when it does not fit.
 pub fn Int16.from(_ n: Int) -> Int16
+
+/// The number as an `Int`.
 pub fn Int16.to_int(self) -> Int
+
+/// The number as a `Float`.
 pub fn Int16.to_float(self) -> Float
+
+/// `n` as an `Int32`. Crashes when it does not fit.
 pub fn Int32.from(_ n: Int) -> Int32
+
+/// The number as an `Int`.
 pub fn Int32.to_int(self) -> Int
+
+/// The number as a `Float`.
 pub fn Int32.to_float(self) -> Float
+
+/// `n` as an `Int64`.
 pub fn Int64.from(_ n: Int) -> Int64
+
+/// The number as an `Int`.
 pub fn Int64.to_int(self) -> Int
+
+/// The nearest `Float`.
 pub fn Int64.to_float(self) -> Float
+
+/// `n` as a `UInt8`. Crashes when it does not fit.
+///
+/// > UInt8.from(200).to_int()
+/// 200
 pub fn UInt8.from(_ n: Int) -> UInt8
+
+/// The number as an `Int`.
 pub fn UInt8.to_int(self) -> Int
+
+/// The number as a `Float`.
 pub fn UInt8.to_float(self) -> Float
+
+/// `n` as a `UInt16`. Crashes when it does not fit.
 pub fn UInt16.from(_ n: Int) -> UInt16
+
+/// The number as an `Int`.
 pub fn UInt16.to_int(self) -> Int
+
+/// The number as a `Float`.
 pub fn UInt16.to_float(self) -> Float
+
+/// `n` as a `UInt32`. Crashes when it does not fit.
 pub fn UInt32.from(_ n: Int) -> UInt32
+
+/// The number as an `Int`.
 pub fn UInt32.to_int(self) -> Int
+
+/// The number as a `Float`.
 pub fn UInt32.to_float(self) -> Float
+
+/// `n` as a `UInt64`. Crashes when it does not fit.
 pub fn UInt64.from(_ n: Int) -> UInt64
+
+/// The number as an `Int`. Crashes when it is past `Int`'s largest.
 pub fn UInt64.to_int(self) -> Int
+
+/// The nearest `Float`.
 pub fn UInt64.to_float(self) -> Float
 
 // Arithmetic that wraps where `+`, `-` and `*` would crash, and an integer's bits (D0129).
@@ -86,208 +218,548 @@ pub fn UInt64.to_float(self) -> Float
 // has none of, so it fills with zeros. A shift by less than 0, or by as many bits as the
 // type has or more, crashes.
 
+/// The sum, wrapped around when it does not fit in 64 bits.
+///
+/// > 9223372036854775807.wrapping_add(1)
+/// -9223372036854775808
 pub fn Int.wrapping_add(self, _ other: Int) -> Int
+
+/// The difference, wrapped around when it does not fit in 64 bits.
 pub fn Int.wrapping_sub(self, _ other: Int) -> Int
+
+/// The product, wrapped around when it does not fit in 64 bits.
 pub fn Int.wrapping_mul(self, _ other: Int) -> Int
+
+/// The bits that are 1 in both numbers.
+///
+/// > 6.bit_and(3)
+/// 2
 pub fn Int.bit_and(self, _ other: Int) -> Int
+
+/// The bits that are 1 in either number, or both.
+///
+/// > 6.bit_or(3)
+/// 7
 pub fn Int.bit_or(self, _ other: Int) -> Int
+
+/// The bits that are 1 in just one of the numbers.
+///
+/// > 6.bit_xor(3)
+/// 5
 pub fn Int.bit_xor(self, _ other: Int) -> Int
+
+/// The number with every bit flipped.
+///
+/// > 0.bit_not()
+/// -1
 pub fn Int.bit_not(self) -> Int
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 63.
+///
+/// > 1.shl(4)
+/// 16
 pub fn Int.shl(self, _ count: Int) -> Int
+
+/// The bits moved `count` places right, filling with the sign. Crashes unless `count` is from 0 to
+/// 63.
+///
+/// > (-16).shr(2)
+/// -4
 pub fn Int.shr(self, _ count: Int) -> Int
 
+/// The sum, wrapped around when it does not fit in 8 bits.
 pub fn Int8.wrapping_add(self, _ other: Int8) -> Int8
+
+/// The difference, wrapped around when it does not fit in 8 bits.
 pub fn Int8.wrapping_sub(self, _ other: Int8) -> Int8
+
+/// The product, wrapped around when it does not fit in 8 bits.
 pub fn Int8.wrapping_mul(self, _ other: Int8) -> Int8
+
+/// The bits that are 1 in both numbers.
 pub fn Int8.bit_and(self, _ other: Int8) -> Int8
+
+/// The bits that are 1 in either number, or both.
 pub fn Int8.bit_or(self, _ other: Int8) -> Int8
+
+/// The bits that are 1 in just one of the numbers.
 pub fn Int8.bit_xor(self, _ other: Int8) -> Int8
+
+/// The number with every bit flipped.
 pub fn Int8.bit_not(self) -> Int8
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 7.
 pub fn Int8.shl(self, _ count: Int) -> Int8
+
+/// The bits moved `count` places right, filling with the sign. Crashes unless `count` is from 0 to
+/// 7.
 pub fn Int8.shr(self, _ count: Int) -> Int8
 
+/// The sum, wrapped around when it does not fit in 16 bits.
 pub fn Int16.wrapping_add(self, _ other: Int16) -> Int16
+
+/// The difference, wrapped around when it does not fit in 16 bits.
 pub fn Int16.wrapping_sub(self, _ other: Int16) -> Int16
+
+/// The product, wrapped around when it does not fit in 16 bits.
 pub fn Int16.wrapping_mul(self, _ other: Int16) -> Int16
+
+/// The bits that are 1 in both numbers.
 pub fn Int16.bit_and(self, _ other: Int16) -> Int16
+
+/// The bits that are 1 in either number, or both.
 pub fn Int16.bit_or(self, _ other: Int16) -> Int16
+
+/// The bits that are 1 in just one of the numbers.
 pub fn Int16.bit_xor(self, _ other: Int16) -> Int16
+
+/// The number with every bit flipped.
 pub fn Int16.bit_not(self) -> Int16
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 15.
 pub fn Int16.shl(self, _ count: Int) -> Int16
+
+/// The bits moved `count` places right, filling with the sign. Crashes unless `count` is from 0 to
+/// 15.
 pub fn Int16.shr(self, _ count: Int) -> Int16
 
+/// The sum, wrapped around when it does not fit in 32 bits.
 pub fn Int32.wrapping_add(self, _ other: Int32) -> Int32
+
+/// The difference, wrapped around when it does not fit in 32 bits.
 pub fn Int32.wrapping_sub(self, _ other: Int32) -> Int32
+
+/// The product, wrapped around when it does not fit in 32 bits.
 pub fn Int32.wrapping_mul(self, _ other: Int32) -> Int32
+
+/// The bits that are 1 in both numbers.
 pub fn Int32.bit_and(self, _ other: Int32) -> Int32
+
+/// The bits that are 1 in either number, or both.
 pub fn Int32.bit_or(self, _ other: Int32) -> Int32
+
+/// The bits that are 1 in just one of the numbers.
 pub fn Int32.bit_xor(self, _ other: Int32) -> Int32
+
+/// The number with every bit flipped.
 pub fn Int32.bit_not(self) -> Int32
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 31.
 pub fn Int32.shl(self, _ count: Int) -> Int32
+
+/// The bits moved `count` places right, filling with the sign. Crashes unless `count` is from 0 to
+/// 31.
 pub fn Int32.shr(self, _ count: Int) -> Int32
 
+/// The sum, wrapped around when it does not fit in 64 bits.
 pub fn Int64.wrapping_add(self, _ other: Int64) -> Int64
+
+/// The difference, wrapped around when it does not fit in 64 bits.
 pub fn Int64.wrapping_sub(self, _ other: Int64) -> Int64
+
+/// The product, wrapped around when it does not fit in 64 bits.
 pub fn Int64.wrapping_mul(self, _ other: Int64) -> Int64
+
+/// The bits that are 1 in both numbers.
 pub fn Int64.bit_and(self, _ other: Int64) -> Int64
+
+/// The bits that are 1 in either number, or both.
 pub fn Int64.bit_or(self, _ other: Int64) -> Int64
+
+/// The bits that are 1 in just one of the numbers.
 pub fn Int64.bit_xor(self, _ other: Int64) -> Int64
+
+/// The number with every bit flipped.
 pub fn Int64.bit_not(self) -> Int64
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 63.
 pub fn Int64.shl(self, _ count: Int) -> Int64
+
+/// The bits moved `count` places right, filling with the sign. Crashes unless `count` is from 0 to
+/// 63.
 pub fn Int64.shr(self, _ count: Int) -> Int64
 
+/// The sum, wrapped around when it does not fit in 8 bits.
+///
+/// > UInt8.from(200).wrapping_add(UInt8.from(100)).to_int()
+/// 44
 pub fn UInt8.wrapping_add(self, _ other: UInt8) -> UInt8
+
+/// The difference, wrapped around when it does not fit in 8 bits.
 pub fn UInt8.wrapping_sub(self, _ other: UInt8) -> UInt8
+
+/// The product, wrapped around when it does not fit in 8 bits.
 pub fn UInt8.wrapping_mul(self, _ other: UInt8) -> UInt8
+
+/// The bits that are 1 in both numbers.
 pub fn UInt8.bit_and(self, _ other: UInt8) -> UInt8
+
+/// The bits that are 1 in either number, or both.
 pub fn UInt8.bit_or(self, _ other: UInt8) -> UInt8
+
+/// The bits that are 1 in just one of the numbers.
 pub fn UInt8.bit_xor(self, _ other: UInt8) -> UInt8
+
+/// The number with every bit flipped.
 pub fn UInt8.bit_not(self) -> UInt8
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 7.
 pub fn UInt8.shl(self, _ count: Int) -> UInt8
+
+/// The bits moved `count` places right, filling with zeros. Crashes unless `count` is from 0 to 7.
 pub fn UInt8.shr(self, _ count: Int) -> UInt8
 
+/// The sum, wrapped around when it does not fit in 16 bits.
 pub fn UInt16.wrapping_add(self, _ other: UInt16) -> UInt16
+
+/// The difference, wrapped around when it does not fit in 16 bits.
 pub fn UInt16.wrapping_sub(self, _ other: UInt16) -> UInt16
+
+/// The product, wrapped around when it does not fit in 16 bits.
 pub fn UInt16.wrapping_mul(self, _ other: UInt16) -> UInt16
+
+/// The bits that are 1 in both numbers.
 pub fn UInt16.bit_and(self, _ other: UInt16) -> UInt16
+
+/// The bits that are 1 in either number, or both.
 pub fn UInt16.bit_or(self, _ other: UInt16) -> UInt16
+
+/// The bits that are 1 in just one of the numbers.
 pub fn UInt16.bit_xor(self, _ other: UInt16) -> UInt16
+
+/// The number with every bit flipped.
 pub fn UInt16.bit_not(self) -> UInt16
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 15.
 pub fn UInt16.shl(self, _ count: Int) -> UInt16
+
+/// The bits moved `count` places right, filling with zeros. Crashes unless `count` is from 0 to 15.
 pub fn UInt16.shr(self, _ count: Int) -> UInt16
 
+/// The sum, wrapped around when it does not fit in 32 bits.
 pub fn UInt32.wrapping_add(self, _ other: UInt32) -> UInt32
+
+/// The difference, wrapped around when it does not fit in 32 bits.
 pub fn UInt32.wrapping_sub(self, _ other: UInt32) -> UInt32
+
+/// The product, wrapped around when it does not fit in 32 bits.
 pub fn UInt32.wrapping_mul(self, _ other: UInt32) -> UInt32
+
+/// The bits that are 1 in both numbers.
 pub fn UInt32.bit_and(self, _ other: UInt32) -> UInt32
+
+/// The bits that are 1 in either number, or both.
 pub fn UInt32.bit_or(self, _ other: UInt32) -> UInt32
+
+/// The bits that are 1 in just one of the numbers.
 pub fn UInt32.bit_xor(self, _ other: UInt32) -> UInt32
+
+/// The number with every bit flipped.
 pub fn UInt32.bit_not(self) -> UInt32
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 31.
 pub fn UInt32.shl(self, _ count: Int) -> UInt32
+
+/// The bits moved `count` places right, filling with zeros. Crashes unless `count` is from 0 to 31.
 pub fn UInt32.shr(self, _ count: Int) -> UInt32
 
+/// The sum, wrapped around when it does not fit in 64 bits.
 pub fn UInt64.wrapping_add(self, _ other: UInt64) -> UInt64
+
+/// The difference, wrapped around when it does not fit in 64 bits.
 pub fn UInt64.wrapping_sub(self, _ other: UInt64) -> UInt64
+
+/// The product, wrapped around when it does not fit in 64 bits.
 pub fn UInt64.wrapping_mul(self, _ other: UInt64) -> UInt64
+
+/// The bits that are 1 in both numbers.
 pub fn UInt64.bit_and(self, _ other: UInt64) -> UInt64
+
+/// The bits that are 1 in either number, or both.
 pub fn UInt64.bit_or(self, _ other: UInt64) -> UInt64
+
+/// The bits that are 1 in just one of the numbers.
 pub fn UInt64.bit_xor(self, _ other: UInt64) -> UInt64
+
+/// The number with every bit flipped.
 pub fn UInt64.bit_not(self) -> UInt64
+
+/// The bits moved `count` places left. Those moved out are dropped. Crashes unless `count` is from
+/// 0 to 63.
 pub fn UInt64.shl(self, _ count: Int) -> UInt64
+
+/// The bits moved `count` places right, filling with zeros. Crashes unless `count` is from 0 to 63.
 pub fn UInt64.shr(self, _ count: Int) -> UInt64
 
 // Text, regex and binaries.
 
+/// `true` or `false`.
 pub type Bool
+
+/// Text, as Unicode. Lengths and positions count Unicode scalar values, unless they say otherwise.
+///
+/// > "né".length()
+/// 2
 pub type String
+
+/// Raw bytes, which shows as `<<104, 105>>`. A `Bytes` literal is written the same way.
+///
+/// > "hi".to_utf8()
+/// <<104, 105>>
 pub type Bytes
+
+/// A regular expression, written `/[a-z]+/`. `text =~ regex` says whether it matches anywhere in
+/// the text.
+///
+/// > "moss 12" =~ /\d+/
+/// true
 pub type Regex
 
-/// A regex match. Its fields are the regex's named captures, which the checker types for
-/// each regex literal.
+/// A regex match. Its fields are the regex's named captures, which the checker types for each regex
+/// literal.
+///
+/// > /(?<year>\d{4})-/.find("2026-12").map { it.year }
+/// Some("2026")
 pub type Match
 
 /// The text of `bytes`, or `None` if they are not valid UTF-8.
+///
+/// > String.from_utf8(<<104, 105>>)
+/// Some("hi")
 pub fn String.from_utf8(_ bytes: Bytes) -> String?
 
 /// How many Unicode scalar values the text has.
+///
+/// > "né".length()
+/// 2
 pub fn String.length(self) -> Int
+
+/// Whether the text has nothing in it.
+///
+/// > " ".is_empty()
+/// false
 pub fn String.is_empty(self) -> Bool {
   self == ""
 }
+
+/// The text with the letters `A` to `Z` in lowercase. Other letters stay as they are.
+///
+/// > "Fern MOSS".lower()
+/// "fern moss"
 pub fn String.lower(self) -> String
+
+/// The text with the letters `a` to `z` in uppercase. Other letters stay as they are.
+///
+/// > "fern".upper()
+/// "FERN"
 pub fn String.upper(self) -> String
 
 /// The text without whitespace at either end.
+///
+/// > "  fern ".trim()
+/// "fern"
 pub fn String.trim(self) -> String
 
 /// The text without whitespace at its end.
+///
+/// > "  fern ".trim_end()
+/// "  fern"
 pub fn String.trim_end(self) -> String
 
-/// The text with its first scalar value uppercased.
+/// The text with its first character in uppercase, if that is a letter from `a` to `z`.
+///
+/// > "red oak".capitalized()
+/// "Red oak"
 pub fn String.capitalized(self) -> String
 
-/// The first `count` scalar values.
+/// The first `count` scalar values, or all of a shorter text.
+///
+/// > "lichen".take(3)
+/// "lic"
+/// > "fern".take(9)
+/// "fern"
 pub fn String.take(self, _ count: Int) -> String
 
 /// The text without its last `count` scalar values.
+///
+/// > "lichen".drop_last(2)
+/// "lich"
 pub fn String.drop_last(self, _ count: Int) -> String
 
+/// Whether the text starts with `prefix`.
+///
+/// > "lichen".starts_with("li")
+/// true
 pub fn String.starts_with(self, _ prefix: String) -> Bool
+
+/// Whether the text ends with `suffix`.
+///
+/// > "lichen".ends_with("en")
+/// true
 pub fn String.ends_with(self, _ suffix: String) -> Bool
 
 /// The text without `suffix`, or `None` if it does not end with it.
+///
+/// > "notes.txt".strip_suffix(".txt")
+/// Some("notes")
+/// > "notes".strip_suffix(".txt")
+/// None
 pub fn String.strip_suffix(self, _ suffix: String) -> String? {
   return None if !self.ends_with(suffix)
   Some(self.drop_last(suffix.length()))
 }
 
-/// The text `times` times over.
+/// The text `times` times over, or no text when `times` is below 1.
+///
+/// > "ab".repeat(3)
+/// "ababab"
 pub fn String.repeat(self, _ times: Int) -> String
 
-/// The text with spaces added up to `width` scalar values.
+/// The text with spaces added up to `width` scalar values. A longer text stays as it is.
+///
+/// > "oak".pad_right(5)
+/// "oak  "
 pub fn String.pad_right(self, _ width: Int) -> String {
   let length = self.length()
   return self if width <= length
   "#{self}#{" ".repeat(width - length)}"
 }
 
-/// The text with every occurrence of `target` replaced.
+/// The text with every occurrence of `target` replaced. An empty `target` replaces nothing.
+///
+/// > "a-b-c".replace("-", with: "+")
+/// "a+b+c"
 pub fn String.replace(self, _ target: String, with replacement: String) -> String
 
-/// The text with every match of `pattern`, left to right, replaced by what `replace`
-/// returns for it.
+/// The text with every match of `pattern`, left to right, replaced by what `replace` returns for
+/// it.
+///
+/// > "red oak".replace(matches: /\w+/, with: { it.text().capitalized() })
+/// "Red Oak"
 pub fn String.replace(self, matches pattern: Regex, with replace: (Match) -> String) -> String
 
-/// The text of every match of `pattern`, as Ruby's `scan`.
+/// The text of every match of `pattern`, from left to right.
+///
+/// > "3 oaks, 12 ferns".scan(/\d+/)
+/// ["3", "12"]
 pub fn String.scan(self, _ pattern: Regex) -> List[String]
 
-/// One string per Unicode scalar value (D0018).
+/// One string per Unicode scalar value.
+///
+/// > "né".chars()
+/// ["n", "é"]
 pub fn String.chars(self) -> List[String]
 
-/// The pieces between each `separator`, keeping empty ones.
+/// The pieces between each `separator`, keeping empty ones. An empty `separator` gives the same as
+/// `String.chars`.
+///
+/// > "a,b,,c".split(",")
+/// ["a", "b", "", "c"]
 pub fn String.split(self, _ separator: String) -> List[String]
 
 /// The lines, without a final empty one.
+///
+/// > "oak\nfern\n".lines()
+/// ["oak", "fern"]
 pub fn String.lines(self) -> List[String]
 
-/// The number the text reads as, or `None` if it is not one or does not fit.
+/// The `Int` the text reads as, or `None` if it is not one or does not fit. Spaces are not skipped.
+///
+/// > "-12".to_int()
+/// Some(-12)
+/// > "12 oaks".to_int()
+/// None
 pub fn String.to_int(self) -> Int?
+
+/// The `Float` the text reads as, or `None` if it is not a number.
+///
+/// > "1e3".to_float()
+/// Some(1000.0)
 pub fn String.to_float(self) -> Float?
+
+/// The `Decimal` the text reads as, with its places, or `None` if it is not a number.
+///
+/// > "2.50".to_decimal().map { it.places() }
+/// Some(2)
 pub fn String.to_decimal(self) -> Decimal?
 
-/// The duration a literal such as `2500ms` reads as.
+/// The duration that a literal such as `2500ms` reads as, or `None` if the text is not one.
+///
+/// > "2500ms".to_duration()
+/// Some(2500ms)
 pub fn String.to_duration(self) -> Duration?
 
+/// The text as UTF-8.
+///
+/// > "é".to_utf8().to_hex()
+/// "c3a9"
 pub fn String.to_utf8(self) -> Bytes
 
-/// Two hex digits per byte, in either case, with optional whitespace between bytes.
+/// The bytes that `text` has as two hex digits each, in either case, with optional whitespace
+/// between bytes. `None` if it has anything else.
+///
+/// > Bytes.from_hex("68 69")
+/// Some(<<104, 105>>)
 pub fn Bytes.from_hex(_ text: String) -> Bytes?
 
+/// How many bytes there are.
+///
+/// > "é".to_utf8().length()
+/// 2
 pub fn Bytes.length(self) -> Int
+
+/// Whether there are no bytes.
 pub fn Bytes.is_empty(self) -> Bool {
   self.length() == 0
 }
 
-/// `count` zero bytes, as a buffer for C to fill through a `var` parameter (D0120). No bytes for
-/// a count below one.
+/// `count` zero bytes, as a buffer for C to fill through a `var` parameter. No bytes for a count
+/// below one.
+///
+/// > Bytes.zeroed(2)
+/// <<0, 0>>
 pub fn Bytes.zeroed(_ count: Int) -> Bytes
 
-/// The first `count` bytes.
+/// The first `count` bytes, or all of fewer.
+///
+/// > <<1, 2, 3>>.take(2)
+/// <<1, 2>>
 pub fn Bytes.take(self, _ count: Int) -> Bytes
 
 /// Two lowercase hex digits per byte, with no separators.
+///
+/// > "hi".to_utf8().to_hex()
+/// "6869"
 pub fn Bytes.to_hex(self) -> String
 
+/// The bytes as numbers.
+///
+/// > "hi".to_utf8().to_list()
+/// [104, 105]
 pub fn Bytes.to_list(self) -> List[UInt8]
 
-/// A pointer to the first byte, for C (D0054).
+/// A pointer to the first byte, for C. A zero byte follows the last, so `text.to_utf8().ptr()` is a
+/// C string.
 pub fn Bytes.ptr(self) -> Ptr[UInt8]
 
-/// The first match in `text`.
+/// The first match in `text`, or `None` if there is none.
+///
+/// > /\d+/.find("moss 12").map { it.text() }
+/// Some("12")
 pub fn Regex.find(self, _ text: String) -> Match?
 
 /// Every match in `text` that does not overlap an earlier one.
+///
+/// > /\d+/.find_all("3 oaks, 12 ferns").map { it.start() }
+/// [0, 8]
 pub fn Regex.find_all(self, _ text: String) -> List[Match]
 
 /// The text the whole regex matched.
@@ -298,106 +770,264 @@ pub fn Match.start(self) -> Int
 
 // Collections.
 
+/// Values of one type, in order. `xs[0]` is the first, and an index out of range crashes;
+/// `List.get` gives an option instead. A list never changes: a `var` that holds one gets a new
+/// list.
+///
+/// > [1, 2] == [1, 2]
+/// true
 pub type List[T]
+
+/// Values under keys, in the order the keys were added. A literal is `%{ "oak" => 3 }`. `m[key]`
+/// crashes when the key is missing; `Map.get` gives an option instead.
+///
+/// > %{ "oak" => 3 }["oak"]
+/// 3
 pub type Map[K, V]
 
-/// A range of `Int`s, written `a..<b` or `a..=b` (D0032).
+/// A range of `Int`s, written `a..<b`, which leaves out `b`, or `a..=b`, which has it.
+///
+/// > (1..<4).to_list()
+/// [1, 2, 3]
 pub type Range
 
 /// A map of the pairs in order. A repeated key keeps its first position and its last value.
+///
+/// > Map.from_list([("oak", 1), ("fern", 2), ("oak", 3)]).entries()
+/// [("oak", 3), ("fern", 2)]
 pub fn Map.from_list[K: Eq, V](_ pairs: List[(K, V)]) -> Map[K, V]
 
+/// How many elements there are.
+///
+/// > [4, 5, 6].length()
+/// 3
 pub fn List.length(self) -> Int
+
+/// Whether there are no elements.
+///
+/// > [4].is_empty()
+/// false
 pub fn List.is_empty(self) -> Bool {
   self.length() == 0
 }
 
 /// The element at `index`, or `None` for any index out of range, negative ones included.
+///
+/// > [4, 5, 6].get(0)
+/// Some(4)
+/// > [4, 5, 6].get(3)
+/// None
 pub fn List.get(self, _ index: Int) -> T?
 
+/// The last element, or `None` when the list is empty.
+///
+/// > [4, 5, 6].last()
+/// Some(6)
 pub fn List.last(self) -> T?
 
-/// The first `count` elements.
+/// The first `count` elements, or all of a shorter list.
+///
+/// > [4, 5, 6].take(2)
+/// [4, 5]
 pub fn List.take(self, _ count: Int) -> List[T]
 
 /// The list without its first `count` elements.
+///
+/// > [4, 5, 6].drop(2)
+/// [6]
 pub fn List.drop(self, _ count: Int) -> List[T]
 
 /// The list without its last `count` elements.
+///
+/// > [4, 5, 6].drop_last(2)
+/// [4]
 pub fn List.drop_last(self, _ count: Int) -> List[T]
 
+/// The elements from last to first.
+///
+/// > [4, 5, 6].reversed()
+/// [6, 5, 4]
 pub fn List.reversed(self) -> List[T]
 
-/// Adds `item` at the end (D0029).
+/// Adds `item` at the end of the list in a `var`. `List.appended` gives a longer copy instead.
 pub fn List.append(var self, _ item: T)
 
 /// A copy with `item` at the end.
+///
+/// > [4, 5].appended(6)
+/// [4, 5, 6]
 pub fn List.appended(self, _ item: T) -> List[T]
 
-/// Takes out the element at `index` and returns it; crashes when `index` is out of range.
+/// Takes the element at `index` out of the list in a `var`, and returns it. Crashes when `index` is
+/// out of range.
 pub fn List.remove(var self, at index: Int) -> T
 
+/// What `transform` gives for each element.
+///
+/// > [4, 5].map { it * 10 }
+/// [40, 50]
 pub fn List.map[U](self, _ transform: (T) -> U) -> List[U]
+
+/// The elements for which `keep` gives `true`.
+///
+/// > [4, 5, 6].filter { it % 2 == 0 }
+/// [4, 6]
 pub fn List.filter(self, _ keep: (T) -> Bool) -> List[T]
 
 /// The values `transform` gives, leaving out each `None`.
+///
+/// > ["4", "oak", "6"].filter_map { it.to_int() }
+/// [4, 6]
 pub fn List.filter_map[U](self, _ transform: (T) -> U?) -> List[U]
 
+/// The first element for which `predicate` gives `true`.
+///
+/// > [4, 5, 6].find { it > 4 }
+/// Some(5)
 pub fn List.find(self, _ predicate: (T) -> Bool) -> T?
+
+/// How many elements `predicate` gives `true` for.
+///
+/// > [4, 5, 6].count { it > 4 }
+/// 2
 pub fn List.count(self, _ predicate: (T) -> Bool) -> Int
+
+/// Whether `predicate` gives `true` for every element, as it does for an empty list.
+///
+/// > [4, 5, 6].all { it > 4 }
+/// false
 pub fn List.all(self, _ predicate: (T) -> Bool) -> Bool
+
+/// Whether `predicate` gives `true` for any element.
+///
+/// > [4, 5, 6].any { it > 4 }
+/// true
 pub fn List.any(self, _ predicate: (T) -> Bool) -> Bool
+
+/// One value made from every element: `step` takes the value so far, `initial` at first, and the
+/// next element, and gives the next value.
+///
+/// > [4, 5, 6].fold(1) { product, n -> product * n }
+/// 120
 pub fn List.fold[A](self, _ initial: A, _ step: (A, T) -> A) -> A
 
 /// Each element with its position, counting from 0.
+///
+/// > ["oak", "fern"].enumerate()
+/// [(0, "oak"), (1, "fern")]
 pub fn List.enumerate(self) -> List[(Int, T)]
 
 /// Pairs of elements at the same position, as long as the shorter list.
+///
+/// > [1, 2, 3].zip(["oak", "fern"])
+/// [(1, "oak"), (2, "fern")]
 pub fn List.zip[U](self, _ other: List[U]) -> List[(T, U)]
 
 /// A copy in the order of `key`, keeping the order of elements with equal keys.
+///
+/// > ["fern", "oak", "ivy"].sorted_by { it.length() }
+/// ["oak", "ivy", "fern"]
 pub fn List.sorted_by[K: Ord](self, _ key: (T) -> K) -> List[T]
 
 /// The elements under each key, keys in the order they first appear.
+///
+/// > ["fir", "oak", "fern"].group_by { it.take(1) }
+/// %{ "f" => ["fir", "fern"], "o" => ["oak"] }
 pub fn List.group_by[K: Eq](self, _ key: (T) -> K) -> Map[K, List[T]]
 
+/// Whether an element equals `item`.
+///
+/// > [4, 5, 6].contains(5)
+/// true
 pub fn List.contains[T: Eq](self, _ item: T) -> Bool
 
-/// The first position of `item`.
+/// The first position of `item`, counting from 0, or `None` if it is not there.
+///
+/// > [4, 5, 6].index_of(6)
+/// Some(2)
 pub fn List.index_of[T: Eq](self, _ item: T) -> Int?
 
+/// The largest element, or `None` when the list is empty.
+///
+/// > [4, 6, 5].max()
+/// Some(6)
 pub fn List.max[T: Ord](self) -> T?
+
+/// The smallest element, or `None` when the list is empty.
+///
+/// > [4, 6, 5].min()
+/// Some(4)
 pub fn List.min[T: Ord](self) -> T?
 
 extend List[List[T]] {
+  /// The elements of each list, one list after another.
+  ///
+  /// > [[4], [5, 6]].flatten()
+  /// [4, 5, 6]
   pub fn flatten(self) -> List[T]
 }
 
 extend List[String] {
+  /// The strings as one, with `separator` between them.
+  ///
+  /// > ["oak", "fern"].join(", ")
+  /// "oak, fern"
   pub fn join(self, _ separator: String) -> String
 }
 
 extend List[Int] {
+  /// The elements added up, or 0 when there are none. Crashes when the sum does not fit.
+  ///
+  /// > [4, 5, 6].sum()
+  /// 15
   pub fn sum(self) -> Int
 }
 
 extend List[Float] {
+  /// The elements added up, or 0.0 when there are none.
+  ///
+  /// > [0.5, 0.25].sum()
+  /// 0.75
   pub fn sum(self) -> Float
 }
 
 extend List[Decimal] {
+  /// The elements added up exactly, or 0 when there are none.
+  ///
+  /// > [0.10d, 0.20d].sum()
+  /// 0.30d
   pub fn sum(self) -> Decimal
 }
 
+/// How many keys there are.
+///
+/// > %{ "oak" => 3 }.length()
+/// 1
 pub fn Map.length(self) -> Int
+
+/// Whether there are no keys.
 pub fn Map.is_empty(self) -> Bool {
   self.length() == 0
 }
+
+/// The value under `key`, or `None` if it is missing.
+///
+/// > %{ "oak" => 3 }.get("oak")
+/// Some(3)
 pub fn Map.get(self, _ key: K) -> V?
+
+/// The value under `key`, or `default` if it is missing.
+///
+/// > %{ "oak" => 3 }.get("fern", default: 0)
+/// 0
 pub fn Map.get(self, _ key: K, default: V) -> V {
   self.get(key) ?? default
 }
 
+/// Whether there is a value under `key`.
+///
+/// > %{ "oak" => 3 }.contains_key("fern")
+/// false
 pub fn Map.contains_key(self, _ key: K) -> Bool {
   match self.get(key) {
     Some(_) -> true
@@ -406,30 +1036,73 @@ pub fn Map.contains_key(self, _ key: K) -> Bool {
 }
 
 /// The keys, in insertion order.
+///
+/// > %{ "oak" => 3, "fern" => 5 }.keys()
+/// ["oak", "fern"]
 pub fn Map.keys(self) -> List[K]
 
 /// The values, in insertion order.
+///
+/// > %{ "oak" => 3, "fern" => 5 }.values()
+/// [3, 5]
 pub fn Map.values(self) -> List[V]
 
 /// The pairs, in insertion order.
+///
+/// > %{ "oak" => 3, "fern" => 5 }.entries()
+/// [("oak", 3), ("fern", 5)]
 pub fn Map.entries(self) -> List[(K, V)]
 
-/// Takes out the value under `key` and returns it (D0029).
+/// Takes the value under `key` out of the map in a `var`, and returns it, or `None` if it is
+/// missing.
 pub fn Map.remove(var self, _ key: K) -> V?
 
+/// Whether `n` is in the range.
+///
+/// > (1..<4).contains(4)
+/// false
 pub fn Range.contains(self, _ n: Int) -> Bool
+
+/// What `transform` gives for each number.
+///
+/// > (1..=3).map { it * it }
+/// [1, 4, 9]
 pub fn Range.map[U](self, _ transform: (Int) -> U) -> List[U]
+
+/// The numbers for which `keep` gives `true`.
+///
+/// > (1..=5).filter { it % 2 == 1 }
+/// [1, 3, 5]
 pub fn Range.filter(self, _ keep: (Int) -> Bool) -> List[Int]
+
+/// One value made from every number, as `List.fold` makes one from a list.
+///
+/// > (1..=5).fold(1) { product, n -> product * n }
+/// 120
 pub fn Range.fold[A](self, _ initial: A, _ step: (A, Int) -> A) -> A
+
+/// The numbers, in order.
+///
+/// > (1..=3).to_list()
+/// [1, 2, 3]
 pub fn Range.to_list(self) -> List[Int]
 
 // Options and results (design: No null, no exceptions).
 
+/// A value that may be missing: `Some(value)` or `None`. The type is written `T?`. `??` gives a
+/// value to use for `None`, and `?.` calls a method only when there is a value.
+///
+/// > "12".to_int() ?? 0
+/// 12
+/// > "oak".to_int() ?? 0
+/// 0
 pub type Option[T] =
   | Some(T)
   | None
   derive(Eq, Ord, Show, Json)
 
+/// What something that can fail gives: `Ok(value)`, or `Err(error)` with why. In a function that
+/// returns a `Result`, `result?` gives the value, or returns the error.
 pub type Result[T, E] =
   | Ok(T)
   | Err(E)
@@ -440,6 +1113,9 @@ pub type Result[T, E] =
 // for what loops over a collection, and for `min` and `max`, which inner loops call.
 
 /// Every value, or the first error.
+///
+/// > Result.all([Ok(1), Err("no"), Ok(3)])
+/// Err("no")
 pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E] {
   var values: List[T] = []
   for result in results {
@@ -451,6 +1127,10 @@ pub fn Result.all[T, E](_ results: List[Result[T, E]]) -> Result[List[T], E] {
   Ok(values)
 }
 
+/// What `transform` gives for the value, if there is one.
+///
+/// > Some(4).map { it * 10 }
+/// Some(40)
 pub fn Option.map[U](self, _ transform: (T) -> U) -> U? {
   match self {
     Some(value) -> Some(transform(value))
@@ -459,6 +1139,9 @@ pub fn Option.map[U](self, _ transform: (T) -> U) -> U? {
 }
 
 /// The value, or `Err(error)` when there is none.
+///
+/// > [4].get(3).ok_or("too far")
+/// Err("too far")
 pub fn Option.ok_or[E](self, _ error: E) -> Result[T, E] {
   match self {
     Some(value) -> Ok(value)
@@ -466,6 +1149,7 @@ pub fn Option.ok_or[E](self, _ error: E) -> Result[T, E] {
   }
 }
 
+/// What `transform` gives for the value. An error stays as it is.
 pub fn Result.map[U](self, _ transform: (T) -> U) -> Result[U, E] {
   match self {
     Ok(value)  -> Ok(transform(value))
@@ -473,6 +1157,7 @@ pub fn Result.map[U](self, _ transform: (T) -> U) -> Result[U, E] {
   }
 }
 
+/// What `transform` gives for the error. A value stays as it is.
 pub fn Result.map_err[F](self, _ transform: (E) -> F) -> Result[T, F] {
   match self {
     Ok(value)  -> Ok(value)
@@ -483,24 +1168,35 @@ pub fn Result.map_err[F](self, _ transform: (E) -> F) -> Result[T, F] {
 // Protocols. Operators call the protocols in D0045; `==` and the orderings come from `Eq`
 // and `Ord`. The members that no record fixes yet arrive with the checker in M6.
 
-/// How a value reads in a string (D0017).
+/// How a value reads in a string: `"#{value}"` calls `show`. `derive(Show)` writes a value as the
+/// code that builds it.
 pub protocol Show {
+  /// The value as text.
   fn show(self) -> String
 }
 
+/// Values that `==` and `!=` compare. `derive(Eq)` compares each field.
 pub protocol Eq {}
 
+/// Values in an order, which `<`, `<=`, `>` and `>=` compare, and which can be sorted by.
+/// `derive(Ord)` compares the first field that differs, and puts a variant type's constructors in
+/// the order they are listed. Tuples compare the same way.
+///
+/// > (1, 9) < (2, 0)
+/// true
 pub protocol Ord {}
 
 /// Values that `json.encode` can write. `derive(ToJson)` writes a record as an object of its
-/// fields, and an opaque type as its value (D0153).
+/// fields, and an opaque type as its value.
 pub protocol ToJson {
+  /// The value as JSON.
   fn to_json(self) -> json.Value
 }
 
 /// Types that `json.decode` can make. `derive(FromJson)` reads what `derive(ToJson)` writes. An
-/// opaque type writes an `impl` that checks the value, so none is made without its check (D0153).
+/// opaque type writes an `impl` that checks the value, so none is made without its check.
 pub protocol FromJson {
+  /// The value that `value` holds, or why it holds none. `json.invalid` makes an error.
   fn from_json(_ value: json.Value) -> Result[Self, json.Error]
 }
 
@@ -508,61 +1204,123 @@ pub protocol FromJson {
 pub protocol Json {}
 
 /// Values that can name a member of a JSON object, so that a `Map` with them as keys has a JSON
-/// form: `String`, and the integer types, written as their digits (D0076).
+/// form: `String`, and the integer types, written as their digits. No other type can implement it.
 pub protocol JsonKey {}
 
-/// Values a handler can answer with; `derive(IntoResponse)` is built in (D0050).
+/// Errors a handler can answer with, through `Response.from_result` of `std/http`.
+/// `derive(IntoResponse)` answers 400 Bad Request with the variant's name and fields.
 pub protocol IntoResponse {}
 
+/// Values that `a + b` works on.
 pub protocol Add {
+  /// The sum. `a + b` calls this.
   fn plus(self, other: Self) -> Self
 }
 
+/// Values that `a - b` works on.
 pub protocol Subtract {
+  /// The difference. `a - b` calls this.
   fn minus(self, other: Self) -> Self
 }
 
+/// Values that `-a` works on.
 pub protocol Negate {
+  /// The value with its sign changed. `-a` calls this.
   fn negated(self) -> Self
 }
 
+/// Values that `a * b` works on, where `b` is a `By`. The result has the type of `a`.
 pub protocol Multiply[By] {
+  /// The product. `a * b` calls this.
   fn times(self, factor: By) -> Self
 }
 
+/// Values that `a / b` works on, where `b` is a `By`. The result has the type of `a`.
 pub protocol Divide[By] {
+  /// The quotient. `a / b` calls this.
   fn divided(self, by divisor: By) -> Self
 }
 
+/// Values that `a % b` works on, where `b` is a `By`. The result has the type of `a`.
 pub protocol Remainder[By] {
+  /// What is left after dividing. `a % b` calls this.
   fn remainder(self, divisor: By) -> Self
 }
 
 // Time (D0042).
 
+/// A length of time in whole nanoseconds, written `250ms`. The units are `ns`, `us`, `ms`, `s`, `m`
+/// and `h`. Durations add and subtract, `*` and `/` take an `Int`, and dividing two gives how many
+/// times one fits in the other.
+///
+/// > 90s / 1m
+/// 1
+/// > "#{5000ms}"
+/// "5s"
 pub type Duration
+
+/// A moment, which `Clock.now` gives. Two of them subtract to a `Duration`, and adding or
+/// subtracting a `Duration` gives another.
 pub type Instant
 
 // Values with sigils (D0024).
 
+/// A web address, such as `~u"https://mori-lang.org"`. It shows as its text.
 pub type Url
+
+/// Why text is not a `Url`. It shows as a sentence.
 pub type UrlError
+
+/// A semantic version, such as `~v"1.4.2"`. Versions compare as semantic versioning says.
+///
+/// > ~v"1.10.0" > ~v"1.9.0"
+/// true
 pub type Version
+
+/// Why text is not a `Version`. It shows as a sentence.
 pub type VersionError
+
+/// A calendar date, such as `~d"2027-03-01"`. Dates compare from earlier to later.
+///
+/// > ~d"2027-03-01" > ~d"2026-12-25"
+/// true
 pub type Date
+
+/// Why text is not a `Date`. It shows as a sentence.
 pub type DateError
 
+/// Reads a web address, which needs a scheme such as `https`.
+///
+/// > Url.parse("forest").map_err { "#{it}" }
+/// Err("`forest` has no scheme")
 pub fn Url.parse(_ text: String) -> Result[Url, UrlError]
+
+/// Reads a version written `MAJOR.MINOR.PATCH`.
+///
+/// > Version.parse("1.4").map_err { "#{it}" }
+/// Err("`1.4` is not a version written `MAJOR.MINOR.PATCH`")
 pub fn Version.parse(_ text: String) -> Result[Version, VersionError]
+
+/// Reads a date written `YYYY-MM-DD`, which must be in the calendar.
+///
+/// > Date.parse("2026-02-30").map_err { "#{it}" }
+/// Err("`2026-02-30` has no day 30 in month 2")
 pub fn Date.parse(_ text: String) -> Result[Date, DateError]
 
+/// Makes a `Url` while compiling: `~u"https://mori-lang.org"`. Text that is not one is a compile
+/// error.
 pub comptime fn ~u(text: String) -> Result[Url, String]
+
+/// Makes a `Version` while compiling: `~v"1.4.2"`. Text that is not one is a compile error.
 pub comptime fn ~v(text: String) -> Result[Version, String]
+
+/// Makes a `Date` while compiling: `~d"2027-03-01"`. Text that is not one is a compile error.
 pub comptime fn ~d(text: String) -> Result[Date, String]
 
 // Capabilities (design: Capabilities; D0035, D0051).
 
-/// What `main` receives: the root capabilities, and the command-line arguments.
+/// What `main` receives: the root capabilities, and the command-line arguments. Nothing reaches the
+/// outside world except through one of these.
 pub type Env = {
   fs: Fs,
   net: Net,
@@ -573,19 +1331,29 @@ pub type Env = {
   args: List[String],
 }
 
+/// The file system. `Fs.dir` narrows it to one directory.
 pub type Fs
+
+/// The network, which `std/http` needs. `Net.only` narrows it to some hosts.
 pub type Net
+
+/// A clock. A simulated run has its own, and so has a `ManualClock` of `std/time`.
 pub type Clock
+
+/// Standard input and output.
 pub type Stdio
+
+/// The environment variables.
 pub type Vars
 
-/// A handle that reaches only the directory at `path` and what is under it. Nothing is
-/// touched until it is used.
+/// A handle that reaches only the directory at `path` and what is under it. Nothing is touched
+/// until it is used.
 pub fn Fs.dir(self, _ path: String) -> fs.Dir
 
 /// A `Net` that reaches only `hosts`.
 pub fn Net.only(self, hosts hosts: List[String]) -> Net
 
+/// The time now.
 pub fn Clock.now(self) -> Instant
 
 /// Returns once the clock has moved `duration` on.
@@ -600,33 +1368,44 @@ pub fn Stdio.lines(self) -> List[String]
 /// All of standard input.
 pub fn Stdio.read_all(self) -> String
 
-/// An environment variable.
+/// The environment variable `name`, or `None` if it is not set.
 pub fn Vars.get(self, _ name: String) -> String?
 
-/// Writes `value` and the expression that made it to standard error, and returns it.
+/// Writes `value` and the expression that made it to standard error, and returns it. It needs no
+/// capability. `mori build --release` leaves out the writing.
 pub fn dbg[T: Show](_ value: T) -> T
 
 // Actors (D0041, D0047, D0058).
 
+/// A running actor, or one that handles the messages of the protocol `T`. `spawn` gives one, and
+/// `ref.name(...)` sends to it. A `Ref` of an actor converts to one of each protocol the actor
+/// declares.
 pub type Ref[T]
+
+/// A result still on its way, which `async ref.name(...)` gives.
 pub type Task[T]
+
+/// A watch on an actor, which `monitor` gives.
 pub type Monitor
 
 /// Every actor implements `Actor`, so any `Ref[T]` converts to a `Ref[Actor]`.
 pub protocol Actor {}
 
-/// An actor that declares `MainThread` runs on the program's main thread, and so do its C
-/// calls, for libraries that must be called from one thread, as OpenGL and macOS windowing
-/// must. The others run on every core (D0115).
+/// An actor that declares `MainThread` runs on the program's main thread, and so do its C calls,
+/// for libraries that must be called from one thread, as OpenGL and macOS windowing must. The
+/// others run on every core.
 pub protocol MainThread {}
 
 /// How a process ended.
+///
+/// > "#{Crashed("out of ink")}"
+/// "crashed: out of ink"
 pub type ExitReason =
   | Crashed(String)
   | Stopped
   derive(Eq)
 
-/// Shows as a phrase: `crashed: REASON` or `stopped` (D0047).
+/// Shows as a phrase: `crashed: REASON` or `stopped`.
 impl Show for ExitReason {
   fn show(self) -> String {
     match self {
@@ -637,12 +1416,15 @@ impl Show for ExitReason {
 }
 
 /// Why a call failed: it timed out, or the actor ended.
+///
+/// > "#{Timeout}"
+/// "timed out"
 pub type CallError =
   | Timeout
   | Ended(ExitReason)
   derive(Eq)
 
-/// Shows as a phrase: `timed out`, or how the actor ended (D0058).
+/// Shows as a phrase: `timed out`, or how the actor ended.
 impl Show for CallError {
   fn show(self) -> String {
     match self {
@@ -652,33 +1434,37 @@ impl Show for CallError {
   }
 }
 
-/// Every task's result, in the tasks' order.
+/// Waits for every task, and gives their results in the tasks' order. Crashes if any of their calls
+/// failed.
 pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]
 
 /// Waits for the task's result; crashes if its call failed.
 pub fn Task.await(self) -> T
 
-/// Ties the caller's life to `ref`'s, and returns `ref`.
+/// Ties the caller's life to `ref`'s, and returns `ref`: when either crashes, so does the other.
+/// Linking to an actor that has ended crashes the caller.
 pub fn link[T](_ ref: Ref[T]) -> Ref[T]
 
-/// Asks for `down(watch:reason:)` when `ref` ends.
+/// Asks for `down(watch:reason:)` when `ref` ends. The actor that calls this must have that
+/// handler.
 pub fn monitor(_ ref: Ref[Actor]) -> Monitor
 
+/// Ends a watch, so that `down` does not come for it.
 pub fn demonitor(_ watch: Monitor)
 
 // Simulation tests (D0048, D0083).
 
-/// A simulated run. Its `clock` reads the run's time, which moves only when every process
-/// waits.
+/// A simulated run. Its `clock` reads the run's time, which moves only when every process waits.
 pub type Sim = { clock: Clock }
 
-/// Runs `body` under a simulated scheduler, once per seed.
+/// Runs `body` under a simulated scheduler, `runs` times, each with a seed of its own that decides
+/// the order things happen in. A run that fails says its seed, and `mori test --seed` repeats it.
 pub fn simulate(runs runs: Int, _ body: (Sim) -> ())
 
-/// Returns once every other process in the run is idle: none has a message to handle, and
-/// none waits for time. An actor that crashed is idle too, so settling does not check that
-/// actors survived. Link to an actor whose crash should fail the test; monitor it, or `try`
-/// its calls, when the crash is what the test checks.
+/// Returns once every other process in the run is idle: none has a message to handle, and none
+/// waits for time. An actor that crashed is idle too, so settling does not check that actors
+/// survived. Link to an actor whose crash should fail the test; monitor it, or `try` its calls,
+/// when the crash is what the test checks.
 pub fn Sim.settle(self)
 
 // Sandboxed evaluation (D0049, D0058).
@@ -686,6 +1472,8 @@ pub fn Sim.settle(self)
 /// The namespace of `Mori.eval`.
 pub type Mori
 
+/// A capability to give to evaluated code. Its `env` has only those it is granted, by their usual
+/// names, and a `Dir` as `env.dir`.
 pub type Grant =
   | Stdio(Stdio)
   | Clock(Clock)
@@ -693,22 +1481,28 @@ pub type Grant =
   | Net(Net)
   | Dir(fs.Dir)
 
+/// What evaluated code may use: `reductions` counts its function calls and loop steps, and `bytes`
+/// the memory it holds.
 pub type Budget = { reductions: Int, bytes: Int } derive(Eq, Show)
 
 /// A problem in evaluated code; `line` counts from the start of that code.
 pub type Diagnostic = { line: Int, message: String } derive(Eq, Show)
 
-/// The budget a plugin ran out of.
+/// The budget that evaluated code ran out of. It shows as `1000000 reductions` or `16000000 bytes`.
 pub type Limit
 
+/// Why `Mori.eval` gave no value: the code has errors, ran out of its budget, or crashed.
 pub type EvalError =
   | Rejected(List[Diagnostic])
   | OutOfBudget(Limit)
   | Failed(String)
   derive(Eq, Show)
 
-/// Checks `code` as a script and runs it in a process of its own, with only the
-/// capabilities granted. Its last statement is its value.
+/// Checks `code` as a script and runs it in a process of its own, with only the capabilities
+/// granted. Its last statement is its value. A budget below 1 crashes.
+///
+/// > Mori.eval[Int]("6 * 7", caps: [], budget: Budget { reductions: 1000, bytes: 1_000_000 })
+/// Ok(42)
 pub fn Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result[T, EvalError]
 
 // C interop (D0054). Each C integer type is as wide as the platform's C type: `CInt` and
@@ -718,34 +1512,68 @@ pub fn Mori.eval[T](_ code: String, caps: List[Grant], budget: Budget) -> Result
 // (D0119): `from` rounds to the nearest one, and a number past its range becomes an
 // infinity.
 
-/// A raw C pointer, which may be null. `bytes.ptr()` and a C struct's `s.ptr()` make one,
-/// and `read()` copies what it points to into Mori (D0118).
+/// A raw C pointer, which may be null. `bytes.ptr()` and a C struct's `s.ptr()` make one, and
+/// `read()` copies what it points to into Mori.
 pub type Ptr[T]
+
+/// C's `int`: 32 bits.
 pub type CInt
+
+/// C's `unsigned int`: 32 bits.
 pub type CUInt
+
+/// C's `long`: 64 bits on Linux and macOS, and 32 on Windows.
 pub type CLong
+
+/// C's `unsigned long`: 64 bits on Linux and macOS, and 32 on Windows.
 pub type CULong
+
+/// C's `size_t`: 64 bits.
 pub type CSize
+
+/// C's `float`, of 32 bits.
 pub type CFloat
 
+/// `n` as a `CInt`. Crashes when it does not fit.
 pub fn CInt.from(_ n: Int) -> CInt
+
+/// `n` as a `CUInt`. Crashes when it does not fit.
 pub fn CUInt.from(_ n: Int) -> CUInt
+
+/// `n` as a `CLong`. Crashes when it does not fit.
 pub fn CLong.from(_ n: Int) -> CLong
+
+/// `n` as a `CULong`. Crashes when it does not fit.
 pub fn CULong.from(_ n: Int) -> CULong
+
+/// `n` as a `CSize`. Crashes when it does not fit.
 pub fn CSize.from(_ n: Int) -> CSize
+
+/// The `float` nearest `x`. A number past its range becomes an infinity.
 pub fn CFloat.from(_ x: Float) -> CFloat
 
+/// The number as an `Int`.
 pub fn CInt.to_int(self) -> Int
+
+/// The number as an `Int`.
 pub fn CUInt.to_int(self) -> Int
+
+/// The number as an `Int`.
 pub fn CLong.to_int(self) -> Int
+
+/// The number as an `Int`. Crashes when it is past `Int`'s largest.
 pub fn CULong.to_int(self) -> Int
+
+/// The number as an `Int`. Crashes when it is past `Int`'s largest.
 pub fn CSize.to_int(self) -> Int
+
+/// The number as a `Float`, exactly.
 pub fn CFloat.to_float(self) -> Float
 
 /// Whether the pointer is null, which `read()` crashes on.
 pub fn Ptr.is_null(self) -> Bool
 
-/// Copies the C value the pointer points to into Mori: a C struct, or a type C takes. C may
-/// have freed what it points to, or written something else there, so reading needs `unsafe`
-/// (D0118). A null pointer crashes.
+/// Copies the C value the pointer points to into Mori: a C struct, or a type C takes. C may have
+/// freed what it points to, or written something else there, so reading needs `unsafe`. A null
+/// pointer crashes.
 pub fn Ptr.read(self) -> T

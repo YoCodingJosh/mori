@@ -379,7 +379,12 @@ let%expect_test "methods, messages, fields, variants and bindings" =
     ```
 
     How many Unicode scalar values the text has.
-    defined at file:///std/prelude.mori 193:14
+
+    ```mori
+    "né".length()
+    // 2
+    ```
+    defined at file:///std/prelude.mori 542:14
     --- spawn P
     ```mori
     actor Pen
@@ -404,7 +409,12 @@ let%expect_test "a name in the standard library opens its source, which has no d
     ```
 
     Parses a document. A number without a fraction or exponent is an `Int` when it fits.
-    defined at file:///std/json.mori 25:7
+
+    ```mori
+    json.parse("[1, 2.5]")
+    // Ok(json.Array([json.Int(1), json.Float(2.5)]))
+    ```
+    defined at file:///std/json.mori 32:7
     |}]
 
 let%expect_test "names have answers in a file with errors" =

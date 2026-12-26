@@ -112,7 +112,7 @@ let%expect_test "asking runs no code, and an offset is in the text" =
   [%expect
     {|
     from 112, 20: "bit_and" "bit_not" "bit_or" "bit_xor"
-    {"text":"bit_and","detail":"pub fn Int.bit_and(self, _ other: Int) -> Int","docs":""}
+    {"text":"bit_and","detail":"pub fn Int.bit_and(self, _ other: Int) -> Int","docs":"The bits that are 1 in both numbers.\n\n> 6.bit_and(3)\n2"}
     {"error":"`offset` is missing or malformed"}
     |}]
 

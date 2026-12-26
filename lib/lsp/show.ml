@@ -77,11 +77,30 @@ let workspace_edit encoding ~locate (fix : Diagnostic.fix) : json option =
   let edits = List.filter_map edit fix.edits in
   if List.length edits < List.length fix.edits then None else Some (changes edits)
 
+(* [docs] with its examples (D0040) as code, each value a comment under what gives it. As they are
+   written, an editor would take an example for a quotation and run the value into it. *)
+let examples_as_code docs =
+  let example line =
+    let line = String.trim line in
+    if String.starts_with ~prefix:">" line then
+      Some (String.trim (String.sub line 1 (String.length line - 1)))
+    else None
+  in
+  let rec go ~inside = function
+    | line :: value :: rest when Option.is_some (example line) && Option.is_none (example value) ->
+        let shown = [ Option.get (example line); "// " ^ String.trim value ] in
+        (if inside then shown else "```mori" :: shown) @ go ~inside:true rest
+    | rest when inside -> "```" :: go ~inside:false rest
+    | line :: rest -> line :: go ~inside rest
+    | [] -> []
+  in
+  String.concat "\n" (go ~inside:false (String.split_on_char '\n' docs))
+
 let markdown text : json = `Assoc [ ("kind", `String "markdown"); ("value", `String text) ]
 
 let hover encoding src (s : Query.summary) : json =
   let code = Printf.sprintf "```mori\n%s\n```" s.code in
-  let value = if s.docs = "" then code else code ^ "\n\n" ^ s.docs in
+  let value = if s.docs = "" then code else code ^ "\n\n" ^ examples_as_code s.docs in
   `Assoc [ ("contents", markdown value); ("range", Position.range encoding src s.span) ]
 
 (* The protocol's CompletionItemKind. *)
@@ -112,7 +131,9 @@ let completion encoding src (c : Complete.t) : json =
          ("textEdit", `Assoc [ ("range", range); ("newText", `String i.text) ]);
        ]
       @ List.map (fun (name, text) -> (name, `String text)) (some "detail" i.detail)
-      @ List.map (fun (name, text) -> (name, markdown text)) (some "documentation" i.docs))
+      @ List.map
+          (fun (name, text) -> (name, markdown text))
+          (some "documentation" (examples_as_code i.docs)))
   in
   `Assoc [ ("isIncomplete", `Bool false); ("items", `List (List.map item c.items)) ]
 

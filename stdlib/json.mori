@@ -1,9 +1,10 @@
-// JSON values, and conversion from types that implement `ToJson` and to those that implement
-// `FromJson` (coverage.md, std/json). `derive(Json)`, for both, is built in.
+// D0064, D0076 and D0153 have the protocols.
 
+/// JSON values, and conversion from types that implement `ToJson` and to those that implement
+/// `FromJson`. `derive(Json)`, for both, is built in.
 module Json
 
-/// A JSON document. Object keys keep their order in the document.
+/// A JSON document. An object keeps the order of its keys.
 pub type Value =
   | Null
   | Bool(Bool)
@@ -14,22 +15,39 @@ pub type Value =
   | Object(Map[String, Value])
   derive(Eq, Show)
 
-/// Why text is not JSON, or a value not the type asked for. Shows as
-/// `year: expected an integer, found a string`.
+/// Why text is not JSON, or a value not the type asked for. Shows as `year: expected an integer,
+/// found a string`.
 pub type Error
 
-/// The error for a value that `message` says is wrong, for an `impl` of `FromJson` that checks
-/// more than the value's shape. Where the value was is added as the error leaves each field.
+/// The error for a value that `message` says is wrong, for an `impl` of `FromJson` that checks more
+/// than the value's shape. Where the value was is added as the error leaves each field.
+///
+/// > "#{json.invalid("not an email address")}"
+/// "not an email address"
 pub fn invalid(_ message: String) -> Error
 
 /// Parses a document. A number without a fraction or exponent is an `Int` when it fits.
+///
+/// > json.parse("[1, 2.5]")
+/// Ok(json.Array([json.Int(1), json.Float(2.5)]))
 pub fn parse(_ text: String) -> Result[Value, Error]
 
 /// Compact JSON for `value`, with record fields in declaration order.
+///
+/// > json.encode(%{ "oak" => [1, 2] })
+/// "{\"oak\":[1,2]}"
 pub fn encode[T: ToJson](_ value: T) -> String
 
 /// Parses `text`, then converts it as `from_value` does.
+///
+/// > json.decode[List[Int]]("[1, 2]")
+/// Ok([1, 2])
+/// > json.decode[List[Int]]("[1, true]").map_err { "#{it}" }
+/// Err("[1]: expected an integer, found a boolean")
 pub fn decode[T: FromJson](_ text: String) -> Result[T, Error]
 
 /// Converts a parsed value, checking record fields in declaration order.
+///
+/// > json.from_value[Int](json.Int(3))
+/// Ok(3)
 pub fn from_value[T: FromJson](_ value: Value) -> Result[T, Error]

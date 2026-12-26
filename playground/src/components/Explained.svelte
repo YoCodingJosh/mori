@@ -10,5 +10,9 @@
   <p class="max-w-none font-mono wrap-anywhere whitespace-pre-wrap">{@html highlight(code)}</p>
 {/if}
 {#if docs}
-  <p class="max-w-none whitespace-pre-wrap not-first:mt-1.5"><Prose text={docs} /></p>
+  {#each docs.split("\n\n") as part}
+    <p class="max-w-none whitespace-pre-wrap not-first:mt-1.5">
+      {#if part.startsWith("> ")}<code>{part}</code>{:else}<Prose text={part} />{/if}
+    </p>
+  {/each}
 {/if}

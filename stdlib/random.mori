@@ -1,12 +1,13 @@
-// Randomness, reached through the `env.random` capability (coverage.md, Other
-// capabilities).
+// docs/coverage.md, Other capabilities.
 
+/// Randomness, which a program reaches through `env.random`.
 module Random
 
 /// A source of random values.
 pub type Random
 
-/// The characters a random string draws from.
+/// The characters that a random string draws from. `UrlSafe` has the letters, the digits, `-` and
+/// `_`.
 pub type Alphabet =
   | UrlSafe
   derive(Eq, Show)

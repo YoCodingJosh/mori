@@ -4049,3 +4049,21 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     known.
   - Links to a dependency's types, or from a project to the standard library, wait for pages of
     those to be somewhere. The JSON names the module and the type already.
+
+## D0159 · The standard library documents everything it offers
+
+- **Status:** accepted; Josh approved the plan
+- **Context:** `mori doc --std` (D0158) showed a signature alone for two in three of the standard
+  library's public declarations, and no example at all.
+- **Decision:**
+  - Each has a doc comment, and an example where one helps. A test fails when one has none, or
+    when one names a decision record, which its readers do not have. An `impl` needs none.
+  - An example in the standard library is written as a module that imports the library would write
+    it: `json.parse("[1]")`, not `parse("[1]")`. The test runs them all in such a module. A
+    program's own examples still run in their module's scope (D0040).
+- **Consequences:**
+  - Whoever copies an example from the reference or from an editor's hover can run it.
+  - `mori test` does not run the standard library's examples, since a file whose functions are
+    built in is no program. Only the test here does.
+  - Functions that change a `var`, wait, or need a capability have no example, since an example is
+    one expression that gives a value.

@@ -1,10 +1,12 @@
 // The HTTP surface the corpus uses (D0050, D0092), over plain sockets with no TLS. Phase 4
 // designs the full module.
 
+/// HTTP servers and clients, over plain sockets. There is no TLS yet, so an `https` address cannot
+/// be reached.
 module Http
 
-/// A request's method. A server receives whatever a client sends, so a method outside the
-/// list arrives as `Other`, with its name in capitals: `Other("PROPFIND")`.
+/// A request's method. A server receives whatever a client sends, so a method outside the list
+/// arrives as `Other`, with its name in capitals: `Other("PROPFIND")`.
 pub type Method =
   | Get
   | Post
@@ -16,9 +18,13 @@ pub type Method =
   | Other(String)
   derive(Eq, Show)
 
+/// What a server's handler receives.
 pub type Request = { method: Method, path: String, body: String } derive(Eq, Show)
 
 /// A status code, which shows as `404 Not Found`.
+///
+/// > "#{http.Status { code: 404 }}"
+/// "404 Not Found"
 pub type Status = { code: Int } derive(Eq)
 
 /// Shows the code and its reason phrase, or only the code when it has no standard phrase.
@@ -34,15 +40,15 @@ impl Show for Status {
 /// The standard reason phrase for a status code, such as `Not Found` for 404.
 fn reason(_ code: Int) -> String?
 
-/// A response, with its headers in order. A server adds `Content-Length` and
-/// `Connection` when it sends one.
+/// A response, with its headers in order. A server adds `Content-Length` and `Connection` when it
+/// sends one.
 pub type Response = { status: Status, headers: List[(String, String)], body: String } derive(
   Eq,
   Show,
 )
 
-/// Why a request failed. Shows as `timed out after 250ms`, `not allowed: example.com`, or
-/// what `Failed` says, such as `could not connect to localhost:9: connection refused`.
+/// Why a request failed. Shows as `timed out after 250ms`, `not allowed: example.com`, or what
+/// `Failed` says, such as `could not connect to localhost:9: connection refused`.
 pub type Error =
   | TimedOut(Duration)
   | NotAllowed(String)
@@ -59,54 +65,77 @@ impl Show for Error {
   }
 }
 
+/// A running server, which `Server.start` gives.
 pub type Server
+
+/// What makes requests, which `Client.new` gives.
 pub type Client
 
-/// Serves on `localhost` in the background, each request in its own process. Port 0 asks
-/// the system for a free one. `net` must reach `localhost`.
+/// Serves on `localhost` in the background, each request in its own process. Port 0 asks the system
+/// for a free one. `net` must reach `localhost`.
 pub fn Server.start(_ net: Net, port: Int, handler: (Request) -> Response) -> Result[Server, Error]
 
-/// Serves until the program ends.
+/// Serves as `Server.start` does, until the program ends.
 pub fn Server.listen(_ net: Net, port: Int, handler: (Request) -> Response) -> Result[(), Error]
 
 /// A client that reaches what `net` allows. It does not follow redirects.
 pub fn Client.new(_ net: Net) -> Client
 
 /// 201 Created, with `body` as JSON.
+///
+/// > http.Response.created(json: ["oak"]).body
+/// "[\"oak\"]"
 pub fn Response.created[T: ToJson](json body: T) -> Response
 
 /// 302 Found, pointing at `url`.
+///
+/// > http.Response.redirect(~u"https://mori-lang.org").header("location")
+/// Some("https://mori-lang.org")
 pub fn Response.redirect(_ url: Url) -> Response
 
 /// 404 Not Found.
+///
+/// > http.Response.not_found().status.code
+/// 404
 pub fn Response.not_found() -> Response
 
 /// 200 OK with a text body.
+///
+/// > http.Response.text("hello").status.code
+/// 200
 pub fn Response.text(_ body: String) -> Response
 
 /// A text body with another status.
+///
+/// > http.Response.text("no tea", status: 418).status.code
+/// 418
 pub fn Response.text(_ body: String, status: Int) -> Response
 
-/// The response, or the error's own answer.
+/// The response, or the error's own answer, which `IntoResponse` gives.
 pub fn Response.from_result[E: IntoResponse](_ result: Result[Response, E]) -> Response
 
-/// The port it listens on.
+/// The port the server listens on.
 pub fn Server.port(self) -> Int
 
 /// Stops serving.
 pub fn Server.stop(self)
 
+/// Asks for `url`, and gives what the server answers.
 pub fn Client.get(self, _ url: String) -> Result[Response, Error]
 
-/// A request that fails with `TimedOut` when no answer comes in time.
+/// Asks for `url`, and fails with `TimedOut` when no answer comes in time.
 pub fn Client.get(self, _ url: String, timeout: Duration) -> Result[Response, Error]
 
 /// Posts `json` as a JSON object.
 pub fn Client.post(self, _ url: String, json: Map[String, String]) -> Result[Response, Error]
 
+/// Posts `body` as it is.
 pub fn Client.post(self, _ url: String, body: String) -> Result[Response, Error]
 
 /// The value of the first header called `name`, in any case.
+///
+/// > http.Response.text("hello").header("content-type")
+/// Some("text/plain; charset=utf-8")
 pub fn Response.header(self, _ name: String) -> String? {
   let wanted = name.lower()
   for (key, value) in self.headers {

@@ -1,10 +1,10 @@
-// Files, reached through a directory handle that `env.fs.dir(path)` gives (coverage.md,
-// std/fs). A handle reaches only its directory and what is under it.
+// D0063 has the access types.
 
+/// Files, reached through a directory handle that `env.fs.dir(path)` gives. A handle reaches only
+/// its directory and what is under it.
 module Fs
 
-/// A directory handle. `Dir[Read]` can read; `Dir`, short for `Dir[ReadWrite]`, can also
-/// write (D0063).
+/// A directory handle. `Dir[Read]` can read; `Dir`, short for `Dir[ReadWrite]`, can also write.
 pub type Dir[Access]
 
 /// The access of a handle that can only read.
@@ -13,6 +13,8 @@ pub type Read
 /// The access of a handle that can read and write.
 pub type ReadWrite
 
+/// Why a file could not be read or written: it is not there, or its name leads outside the
+/// directory.
 pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)
@@ -39,6 +41,6 @@ extend Dir[ReadWrite] {
   /// Creates the directory and any missing parents.
   pub fn create(self) -> Result[(), FsError]
 
-  /// Replaces the file `name` with `text`.
+  /// Replaces the file `name` with `text`, or makes it. `name` must not lead outside the directory.
   pub fn write(self, _ name: String, text: String) -> Result[(), FsError]
 }

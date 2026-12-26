@@ -1,13 +1,19 @@
-// Supervisors restart crashed children in place (D0047).
+// D0047 and D0084 have the rules.
 
+/// Supervisors, which restart crashed actors in place.
 module Supervisor
 
+/// What a supervisor restarts when a child crashes: that child, every child, or that child and
+/// those listed after it.
 pub type Strategy =
   | OneForOne
   | OneForAll
   | RestForOne
   derive(Eq, Show)
 
+/// An actor that restarts its children when they crash. A restarted child keeps its `Ref` and its
+/// waiting messages, and its state starts over. After more than 3 restarts within 5 seconds, the
+/// supervisor crashes too.
 pub actor Supervisor {
   /// How many restarts this supervisor has made.
   on restarts() -> Int

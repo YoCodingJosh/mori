@@ -721,6 +721,8 @@ Choices:
 
 **Step 1 done 2026-12-25** (D0158). `--std` was not in the plan; step 3 needs it, and it gives every install a reference to read offline.
 
+**Step 2 done 2026-12-25** (D0159). [std-docs.t](test/cram/std-docs.t) is the check, and it runs every example.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.

@@ -150,9 +150,8 @@ let of_module page ~target (m : module_) =
     printf "<h2>%s</h2>\n%s" title (String.concat "" (List.map (entry page ~target ~docs_link) es))
   in
   let import =
-    (* Every program has these without an import (D0057, D0060). *)
-    if m.path = "std/prelude" then "<p class=\"note\">Every file has these names.</p>\n"
-    else if m.path = "std/script" then "<p class=\"note\">Every script has these names.</p>\n"
+    (* Every program has these without an import (D0057, D0060), as their docs say. *)
+    if m.path = "std/prelude" || m.path = "std/script" then ""
     else printf "<p><code><span class=\"keyword\">import</span> %s</code></p>\n" (escape m.path)
   in
   html page ~current:m

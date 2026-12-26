@@ -1,13 +1,14 @@
-// What a script has in scope besides the prelude: `env`, `print` and `stdin`, for its
-// top-level statements only (D0060). A module never sees these, and neither does a
-// script's function, which takes what it needs as parameters.
+// D0060 says what sees these.
 
+/// What a script has besides the prelude, for its top-level statements only. A module never sees
+/// these, and neither does a script's function, which takes what it needs as parameters.
 module Script
 
 /// The root capabilities and the command-line arguments, as `main` receives them.
 pub const env: Env
 
-/// Writes `text` and a newline to standard output.
+/// Writes `text` and a newline to standard output. Interpolation writes any other value:
+/// `print("#{n}")`.
 pub fn print(_ text: String)
 
 /// Standard input; also `env.stdio`.
