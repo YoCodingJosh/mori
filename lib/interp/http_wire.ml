@@ -44,6 +44,28 @@ let reason = function
 (** Whether [code] can go on the wire: three digits, from 100 to 599. *)
 let valid_status code = code >= 100 && code <= 599
 
+(** {1 Text that keeps to its line}
+
+    A message's head is lines, so text from a program that held a line break could end its line and
+    begin another. It is refused before it is sent (D0162). *)
+
+let control c = c < ' ' || c = '\127'
+
+(** Whether a request line can carry [url]: it has no space and no control character. *)
+let valid_url url = not (String.exists (fun c -> c = ' ' || control c) url)
+
+(* RFC 9110's tchar. *)
+let token_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+  | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~' -> true
+  | _ -> false
+
+(** Whether a header can be called [name]: an HTTP token. *)
+let valid_name name = name <> "" && String.for_all token_char name
+
+(** Whether a header can have [value]: a tab is the only control character it may hold. *)
+let valid_value value = not (String.exists (fun c -> control c && c <> '\t') value)
+
 (** {1 URLs} *)
 
 type target = {
@@ -228,15 +250,28 @@ type response = { code : int; fields : (string * string) list; text : string }
 (* Headers the sender of a message sets itself, which a handler's own are not allowed to
    repeat. *)
 let framing = [ "content-length"; "connection"; "transfer-encoding" ]
+let is_framing name = List.mem (String.lowercase_ascii name) framing
+
+(** Why [r] cannot go on the wire, as a clause that reads after "the handler's answer has", if it
+    cannot. *)
+let unsendable (r : response) =
+  if not (valid_status r.code) then
+    Some (Printf.sprintf "status %d, but statuses run from 100 to 599" r.code)
+  else
+    List.find_map
+      (fun (name, value) ->
+        if is_framing name then None
+        else if not (valid_name name) then Some "a header whose name is not an HTTP token"
+        else if not (valid_value value) then
+          Some (Printf.sprintf "a control character in its %s header" name)
+        else None)
+      r.fields
 
 (** A response as a server sends it, closing the connection after it. *)
 let response_text (r : response) =
   let b = Buffer.create (256 + String.length r.text) in
   Printf.bprintf b "HTTP/1.1 %d %s\r\n" r.code (Option.value (reason r.code) ~default:"");
-  List.iter
-    (fun (k, v) ->
-      if not (List.mem (String.lowercase_ascii k) framing) then Printf.bprintf b "%s: %s\r\n" k v)
-    r.fields;
+  List.iter (fun (k, v) -> if not (is_framing k) then Printf.bprintf b "%s: %s\r\n" k v) r.fields;
   Printf.bprintf b "Content-Length: %d\r\nConnection: close\r\n\r\n" (String.length r.text);
   Buffer.add_string b r.text;
   Buffer.contents b

@@ -82,11 +82,9 @@ let wire_of_response = function
                | _ -> Mori_diag.Ice.fail "Prims_http: a header is not a pair")
              (V.to_list headers))
       in
-      if W.valid_status code then Ok { W.code; fields = headers; text = V.to_string body }
-      else
-        Error
-          (Printf.sprintf "the handler's answer has status %d, but statuses run from 100 to 599"
-             code)
+      let answer = { W.code; fields = headers; text = V.to_string body } in
+      Option.fold (W.unsendable answer) ~none:(Ok answer) ~some:(fun why ->
+          Error ("the handler's answer has " ^ why))
   | v -> V.wrong "a Response" v
 
 let response_of_wire (r : W.response) = response ~code:r.code ~headers:r.fields r.text
@@ -223,6 +221,8 @@ let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
   let s = rt.st.sched in
   let url = V.to_string url in
   match W.target url with
+  | _ when not (W.valid_url url) ->
+      V.err (failed "a URL cannot have a space or a control character")
   | Error why -> V.err (failed (Printf.sprintf "`%s` %s" url why))
   | Ok t when not (reaches (net_of client) t.host) -> V.err (not_allowed t.host)
   | Ok t -> (

@@ -41,7 +41,8 @@ impl Show for Status {
 fn reason(_ code: Int) -> String?
 
 /// A response, with its headers in order. A server adds `Content-Length` and `Connection` when it
-/// sends one.
+/// sends one. A header needs a name that HTTP allows, and a value with no line break or other
+/// control character, or the client gets a 500 instead.
 pub type Response = { status: Status, headers: List[(String, String)], body: String } derive(
   Eq,
   Show,
@@ -120,7 +121,8 @@ pub fn Server.port(self) -> Int
 /// Stops serving.
 pub fn Server.stop(self)
 
-/// Asks for `url`, and gives what the server answers.
+/// Asks for `url`, and gives what the server answers. A URL with a space or a control character is
+/// `Failed`, and nothing is sent.
 pub fn Client.get(self, _ url: String) -> Result[Response, Error]
 
 /// Asks for `url`, and fails with `TimedOut` when no answer comes in time.

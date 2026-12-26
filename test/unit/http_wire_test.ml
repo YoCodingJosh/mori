@@ -142,6 +142,42 @@ let%expect_test "what a server sends" =
     forest
     |}]
 
+let%expect_test "text that would add a line is refused" =
+  let show what valid texts =
+    List.iter (fun t -> Printf.printf "%s %S: %b\n" what t (valid t)) texts
+  in
+  show "name" W.valid_name
+    [ "X-User"; "a!#$%&'*+-.^_`|~9"; ""; "a b"; "a:"; "a\r"; "a\n"; "a\000"; "\xc3\xa9" ];
+  show "value" W.valid_value [ ""; "a b\tc"; "\xc3\xa9"; "a\r"; "a\n"; "a\000"; "\127" ];
+  show "url" W.valid_url
+    [ "http://x/\xc3\xa9"; "http://x/a b"; "x\t"; "x\r"; "x\n"; "x\000"; "x\127" ];
+  [%expect
+    {|
+    name "X-User": true
+    name "a!#$%&'*+-.^_`|~9": true
+    name "": false
+    name "a b": false
+    name "a:": false
+    name "a\r": false
+    name "a\n": false
+    name "a\000": false
+    name "\195\169": false
+    value "": true
+    value "a b\tc": true
+    value "\195\169": true
+    value "a\r": false
+    value "a\n": false
+    value "a\000": false
+    value "\127": false
+    url "http://x/\195\169": true
+    url "http://x/a b": false
+    url "x\t": false
+    url "x\r": false
+    url "x\n": false
+    url "x\000": false
+    url "x\127": false
+    |}]
+
 let%expect_test "methods as std/http names them" =
   List.iter
     (fun m -> print_endline (Mori_interp.Debug_text.value (Mori_interp.Prims_http.method_value m)))

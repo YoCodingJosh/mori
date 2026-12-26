@@ -123,6 +123,37 @@ static const char *phrase(int64_t code) {
 
 static bool valid_status(int64_t code) { return code >= 100 && code <= 599; }
 
+/* {2 Text that keeps to its line}
+
+   A message's head is lines, so text from a program that held a line break could end its line
+   and begin another. It is refused before it is sent (D0162). */
+
+static bool control(char c) { return (unsigned char)c < ' ' || c == 127; }
+
+/* Whether a request line can carry `url`: it has no space and no control character. */
+static bool valid_url(const char *url, size_t n) {
+  for (size_t i = 0; i < n; i++)
+    if (url[i] == ' ' || control(url[i])) return false;
+  return true;
+}
+
+/* Whether a header can be called `name`: an HTTP token, of RFC 9110's tchars. */
+static bool valid_name(const char *name, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    char c = name[i];
+    bool alphanumeric = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    if (!alphanumeric && (c == '\0' || strchr("!#$%&'*+-.^_`|~", c) == NULL)) return false;
+  }
+  return n > 0;
+}
+
+/* Whether a header can have `value`: a tab is the only control character it may hold. */
+static bool valid_value(const char *value, size_t n) {
+  for (size_t i = 0; i < n; i++)
+    if (control(value[i]) && value[i] != '\t') return false;
+  return true;
+}
+
 /* How long a message's head may be, and a request's body, before a server refuses it. */
 #define MAX_HEAD 65536
 #define MAX_BODY (16 * 1024 * 1024)
@@ -461,21 +492,23 @@ static mv method_value(const char *name, size_t n) {
   return mori_con1(7, upper);
 }
 
-/* A handler's Response as the wire carries it, or false, with its status in `bad`, when the
-   status cannot go. */
-static bool response_text(mv r, mori_buffer *out, int64_t *bad) {
+/* A handler's Response as the wire carries it, in `out`, or why it cannot go, from malloc, as a
+   clause that reads after "the handler's answer has". */
+static char *response_text(mv r, mori_buffer *out) {
   mv *f = MORI_FIELDS(r);
   int64_t code = mori_int_value(MORI_FIELDS(f[0])[0]);
-  if (!valid_status(code)) {
-    *bad = code;
-    return false;
-  }
+  if (!valid_status(code))
+    return format("status %lld, but statuses run from 100 to 599", (long long)code);
   const char *p = phrase(code);
   addf(out, "HTTP/1.1 %lld %s\r\n", (long long)code, p ? p : "");
   for (uint32_t i = 0; i < mori_length(f[1]); i++) {
     mv pair = MORI_FIELDS(f[1])[i];
     mv k = MORI_FIELDS(pair)[0], v = MORI_FIELDS(pair)[1];
     if (framing(mori_text(k), mori_text_len(k))) continue;
+    if (!valid_name(mori_text(k), mori_text_len(k)))
+      return format("a header whose name is not an HTTP token");
+    if (!valid_value(mori_text(v), mori_text_len(v)))
+      return format("a control character in its %s header", mori_text(k));
     mori_buffer_text(out, k);
     add(out, ": ");
     mori_buffer_text(out, v);
@@ -483,7 +516,7 @@ static bool response_text(mv r, mori_buffer *out, int64_t *bad) {
   }
   addf(out, "Content-Length: %zu\r\nConnection: close\r\n\r\n", mori_text_len(f[2]));
   mori_buffer_text(out, f[2]);
-  return true;
+  return NULL;
 }
 
 /* {1 Reach} */
@@ -676,18 +709,17 @@ typedef struct {
   char *meth, *path;
 } request_job;
 
-static void report_crash(const request_job *rq, const char *message) {
+/* Reports an answer that cannot go on the wire. */
+static void report_crash(const request_job *rq, const char *why) {
   fflush(stdout);
-  fprintf(stderr, "crash handling %s %s: %s\n", rq->meth, rq->path, message);
+  fprintf(stderr, "crash handling %s %s: the handler's answer has %s\n", rq->meth, rq->path, why);
   fflush(stderr);
 }
 
 static void send_plain(mori_socket *s, int64_t code) {
   mv r = plain(code);
   mori_buffer out = {0};
-  int64_t bad;
-  response_text(r, &out, &bad);
-  char *why = NULL;
+  char *why = response_text(r, &out);
   send_all(s, out.data, out.len, -1, &why);
   free(why);
   free(out.data);
@@ -722,14 +754,11 @@ static void answer(void *data) {
                      mori_string_new(r.body, r.body_len));
     mv answer = mori_apply1(rq->handler, req);
     mori_buffer out = {0};
-    int64_t bad;
-    if (response_text(answer, &out, &bad))
-      send_all(rq->socket, out.data, out.len, -1, &why);
+    char *unsendable = response_text(answer, &out);
+    if (unsendable == NULL) send_all(rq->socket, out.data, out.len, -1, &why);
     else {
-      char *message = format(
-          "the handler's answer has status %lld, but statuses run from 100 to 599", (long long)bad);
-      report_crash(rq, message);
-      free(message);
+      report_crash(rq, unsendable);
+      free(unsendable);
       send_plain(rq->socket, 500);
     }
     free(out.data);
@@ -972,6 +1001,8 @@ static mv response_of(const response *r) {
    negative. */
 static mv fetch(mv client, const char *meth, mv url, const char *type, const char *body,
                 size_t body_len, int64_t timeout) {
+  if (!valid_url(mori_text(url), mori_text_len(url)))
+    return mori_err(failed(format("a URL cannot have a space or a control character")));
   target t = {0};
   const char *bad = target_of(mori_text(url), mori_text_len(url), &t);
   if (bad != NULL) return mori_err(failed(format("`%s` %s", mori_text(url), bad)));

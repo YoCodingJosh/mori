@@ -1987,7 +1987,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0092 · How std/http runs over local sockets
 
 - **Status:** accepted; Josh approved it at the M12 gate, and suggested a simulated
-  network for later, so that `simulate` can test servers and clients from a seed
+  network for later, so that `simulate` can test servers and clients from a seed. D0162
+  refuses headers and URLs that would add lines
 - **Context:** M12 runs D0050's surface, so url-shortener and http-retry match their
   `.out` files. D0050 names the functions and two errors, and leaves open where a server
   listens and who may serve, how a request reaches the scheduler without blocking the
@@ -4102,3 +4103,26 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - A `match` that named both cases with no `_` needs a third arm.
   - The reason is the system's text, so it can differ between systems. A program should not match
     on it.
+
+## D0162 · std/http refuses text that would add lines to a message
+
+- **Status:** proposed; made for finding 4 of the Phase 4 review, and waits for Josh's approval. It
+  amends D0092
+- **Context:** A client wrote a URL's path into its request line as it was, and a server wrote a
+  handler's headers. Text from outside that held a line break could end the line and begin another:
+  a second header, a body, or a whole second request, which `Net.only` does not limit.
+- **Decision:**
+  - Such text is refused, not cleaned, since what is left after cleaning is not what anyone meant.
+  - A URL that holds a space or a control character is `Failed`, before anything is looked up or
+    sent. Control characters are those below U+0020, and U+007F. The error does not repeat the
+    URL, whose line breaks would reach a log.
+  - An answer is refused when a header's name is not an HTTP token (RFC 9110), or its value holds a
+    control character other than a tab. It is reported and answered as a status outside 100 to
+    599 is: `crash handling GET /path: ...`, and 500. The report names the header, but does not
+    repeat a bad name or value.
+  - `Response` is a public record that anyone can build, so the check is where an answer is sent.
+    Headers that the server sets itself, which it drops from the handler's, are not checked.
+- **Consequences:**
+  - A URL with a space in it used to be sent and be refused by most servers. A program has to escape
+    it, for which the library has no function yet.
+  - Text outside ASCII still goes as its UTF-8 bytes, in URLs and in headers.

@@ -194,6 +194,85 @@ refuses connections, and stopping it again does nothing.
   error: could not listen on port PORT: address already in use
   error: could not connect to localhost:PORT: connection refused
 
+Text that would add a line to a message is refused (D0162). A URL with a space or a control
+character fails before anything is sent, and an answer with one in a header, or with a name
+that HTTP does not allow, is reported and becomes a 500. A tab may be in a value.
+
+  $ cat > lines.mori <<'MORI'
+  > import std/http.{Client, Response, Server, Status}
+  > let names = %{
+  >   "/name-cr" => "X\rY",
+  >   "/name-lf" => "X\nY",
+  >   "/name-nul" => "X\u{0}Y",
+  >   "/name-space" => "X Y",
+  >   "/name-colon" => "X: Y",
+  >   "/name-empty" => "",
+  >   "/name-letter" => "Forêt",
+  > }
+  > let values = %{
+  >   "/value-cr" => "a\rb",
+  >   "/value-lf" => "a\nb",
+  >   "/value-nul" => "a\u{0}b",
+  >   "/value-del" => "a\u{7f}b",
+  >   "/value-lines" => "ada\r\nSet-Cookie: admin=1\r\n\r\n<b>not the body</b>",
+  >   "/value-tab" => "a\tb",
+  >   "/value-letter" => "forêt",
+  > }
+  > let Ok(server) = Server.start(env.net, port: 0) { req ->
+  >   let header = (names.get(req.path) ?? "X-User", values.get(req.path) ?? "ada")
+  >   Response { status: Status { code: 200 }, headers: [header], body: "hi" }
+  > } else { panic("no server") }
+  > let client = Client.new(env.net)
+  > let base = "http://localhost:#{server.port()}"
+  > for path in names.keys() {
+  >   print("#{client.get("#{base}#{path}").map { (it.status, it.header("set-cookie"), it.body) }}")
+  > }
+  > for path in values.keys() {
+  >   print("#{client.get("#{base}#{path}").map { (it.status, it.header("x-user"), it.body) }}")
+  > }
+  > for end in ["\r", "\n", "\u{0}", " ", "\t", "\u{7f}", "7 HTTP/1.1\r\nHost: x\r\n\r\nDELETE /7"] {
+  >   print("#{client.get("#{base}/items/#{end}")} #{client.post("#{base}/#{end}", body: "x")}")
+  > }
+  > print("#{client.get("http://local\nhost/")} #{client.get("#{base}/#a b")}")
+  > print("#{client.get("#{base}/forêt").map { it.body }}")
+  > MORI
+  $ mori run lines.mori
+  crash handling GET /name-cr: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /name-lf: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /name-nul: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /name-space: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /name-colon: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /name-empty: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /name-letter: the handler's answer has a header whose name is not an HTTP token
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /value-cr: the handler's answer has a control character in its X-User header
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /value-lf: the handler's answer has a control character in its X-User header
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /value-nul: the handler's answer has a control character in its X-User header
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /value-del: the handler's answer has a control character in its X-User header
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  crash handling GET /value-lines: the handler's answer has a control character in its X-User header
+  Ok((500 Internal Server Error, None, "Internal Server Error"))
+  Ok((200 OK, Some("a\tb"), "hi"))
+  Ok((200 OK, Some("forêt"), "hi"))
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Err(a URL cannot have a space or a control character) Err(a URL cannot have a space or a control character)
+  Ok("hi")
+
 Each request runs in its own process, and a client waits in the process that sent it. Here
 an actor's request for /slow waits on the server while the main process's request for /fast
 is answered.
