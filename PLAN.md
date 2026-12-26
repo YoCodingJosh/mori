@@ -87,6 +87,7 @@ mori/
 ├── runtime/                  # the C runtime that native binaries link (D0093)
 ├── native/                   # C, C++ or Rust stubs; empty until needed
 ├── editors/vscode/           # the VS Code extension (D0144)
+├── editors/tree-sitter-mori/ # colors and folds for Neovim and others (D0157)
 ├── playground/               # Mori as WebAssembly (D0142), and mori-lang.org (D0143)
 ├── examples/                 # the corpus, each with expected output
 ├── docs/
@@ -717,6 +718,7 @@ Golden tests carry most of the weight, because a compiler's behavior is its outp
 | Error docs | A unit test over the code registry | Every code has a page in `docs/errors/` and at least one negative test | `docs/errors/` |
 | Playground | `node --test` in Chrome | The WebAssembly's output matches the corpus, and the site's pages work | `playground/test/` |
 | VS Code extension | `node --test` | Every keyword has a color, and examples are colored as expected | `editors/vscode/test/` |
+| Tree-sitter grammar | `tree-sitter test`, `node --test` | Every program has the compiler's tree, and examples are colored as expected | `editors/tree-sitter-mori/test/` |
 | CI | GitHub Actions | Everything above, plus `dune fmt` and `mori fmt --check` | `.github/workflows/` |
 
 `dune promote` accepts new golden output. Review the diff before committing it, because a promoted diff is a behavior change.

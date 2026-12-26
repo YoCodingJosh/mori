@@ -52,8 +52,8 @@ vim.lsp.enable("mori")
 
 `CTRL-X CTRL-O` completes a name, `K` shows a type, `grr` finds references, `grn` renames, `gra`
 offers fixes, `gO` lists what the file declares and `CTRL-]` goes to a definition. `:lua
-vim.lsp.buf.format()` formats. There are no syntax colors yet, since those need a tree-sitter
-grammar.
+vim.lsp.buf.format()` formats. The colors come from
+[a tree-sitter grammar](../tree-sitter-mori/README.md), which takes a few commands to install.
 
 ## Working on the extension
 

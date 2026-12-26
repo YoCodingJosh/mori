@@ -1,0 +1,14 @@
+{
+  "name": "tree-sitter-mori",
+  "version": "0.1.0",
+  "description": "Mori's grammar for tree-sitter",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test && node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.26.11"
+  }
+}

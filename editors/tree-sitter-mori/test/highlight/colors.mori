@@ -1,0 +1,75 @@
+import std/json
+// <- keyword.import
+//     ^ module
+//         ^ module
+
+/// Adds.
+// <- comment.documentation
+pub fn add(_ a: Int, to total: money.Total) -> Int { a + total.cents }
+// <- keyword.modifier
+//  ^ keyword.function
+//     ^ function
+//         ^ label
+//           ^ variable.parameter
+//              ^ type.builtin
+//                   ^ label
+//                             ^ module
+//                                   ^ type
+//                                          ^ punctuation.delimiter
+//                                                     ^ operator
+//                                                             ^ variable.member
+
+actor Counter(clock: Clock) {
+// <- keyword
+//    ^ type
+  state count: Int = 0
+//^ keyword
+//      ^ variable.member
+//                   ^ number
+  on wait(for time: Duration) {
+//^ keyword.function
+//   ^ function.method
+//        ^ label
+    clock.sleep(for: time)
+//        ^ function.method.call
+//              ^ label
+  }
+}
+
+const limit = 1_000
+//    ^ constant
+//            ^ number
+let c = spawn Counter(clock: env.clock)
+//      ^ keyword
+//            ^ type
+let n = (try c.wait(for: 1s) within 2s)?.value
+//       ^ keyword.coroutine
+//                           ^ keyword
+//                                     ^ punctuation.delimiter
+let within = n.map { it / 2 }
+//  ^ variable
+//             ^ function.method.call
+//                   ^ variable.parameter.builtin
+//                      ^ operator
+print("sum: #{add(1, to: Total(2))}\n")
+// <- function.builtin
+//    ^ string
+//          ^ punctuation.special
+//            ^ function.call
+//                       ^ constructor
+//                                ^ punctuation.special
+//                                 ^ string.escape
+let found = ~v"1.2" == "a // b".matches(/a+/i)
+//          ^ function.macro
+//            ^ string
+//                          ^ string
+//                                      ^ string.regexp
+//                                          ^ string.special
+let made = json.Null
+//         ^ module
+//              ^ constructor
+for x in [true] { return if x }
+// <- keyword.repeat
+//        ^ boolean
+//                ^ keyword.return
+//                       ^ keyword.conditional

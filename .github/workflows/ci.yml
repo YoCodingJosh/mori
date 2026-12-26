@@ -34,6 +34,10 @@ jobs:
       # The M5 gate: every corpus program resolves cleanly.
       - run: opam exec -- dune exec mori -- check examples/*.mori examples/lib/*.mori
 
+      # The tree-sitter grammar reads every program as the compiler does (D0157).
+      - run: npm ci && npm test
+        working-directory: editors/tree-sitter-mori
+
       # Check the portable implementations even on builders with native SIMD.
       - run: opam exec -- dune build @test/cram/build-json @test/cram/build-text @test/cram/build-regex @test/cram/build-binary
         env:

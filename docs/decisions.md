@@ -4002,3 +4002,23 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - `mori check` never gives W0006, so an editor can now show one thing that the command does not.
   - Half a second of a slow or busy machine is less work than of a fast one, so code near the limit
     may get the warning on one and not on the other.
+
+## D0157 · A tree-sitter grammar, held to the compiler's own trees
+
+- **Status:** accepted; Josh asked for it, and `docs/design.md` planned it
+- **Context:** Neovim, Helix and others color a language from a tree-sitter grammar. That is a second
+  parser of Mori, which can come to disagree with the first.
+- **Decision:**
+  - `editors/tree-sitter-mori` has the grammar, its queries for colors and folds, and a scanner of
+    about 60 lines in C, the language tree-sitter runs one in. The scanner decides where a newline
+    ends a statement (D0001). No part of the compiler uses any of it.
+  - `docs/grammar.md` stays the source of truth. A test writes tree-sitter's tree as `mori parse`
+    writes the compiler's, and the two must be the same for every program in the repository, its
+    documents and its tests. CI runs it.
+  - The parser that tree-sitter makes from the grammar is committed, so that installing it takes only
+    a C compiler. A test makes it again and compares.
+- **Consequences:**
+  - A change to Mori's syntax changes this grammar too, or CI fails.
+  - The grammar takes some programs that the compiler refuses, since a color need not wait for a
+    program to be right. It refuses a few layouts that the compiler takes and `mori fmt` never
+    writes, such as a line break before a block's `->`.

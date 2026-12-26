@@ -4,3 +4,8 @@
 
 # Exclude benchmark implementations from language statistics.
 bench/** -linguist-detectable
+
+# Made by tree-sitter from grammar.js.
+editors/tree-sitter-mori/src/parser.c linguist-generated
+editors/tree-sitter-mori/src/*.json linguist-generated
+editors/tree-sitter-mori/src/tree_sitter/* linguist-generated

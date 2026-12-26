@@ -1,0 +1,21 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "mori",
+      "camelcase": "Mori",
+      "title": "Mori",
+      "scope": "source.mori",
+      "file-types": ["mori"],
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "injection-regex": "^mori$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "Apache-2.0",
+    "description": "Mori's grammar for tree-sitter",
+    "links": { "repository": "https://github.com/YoCodingJosh/mori" }
+  }
+}

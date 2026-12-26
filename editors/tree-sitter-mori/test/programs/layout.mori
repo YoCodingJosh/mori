@@ -1,0 +1,71 @@
+#!/usr/bin/env mori
+// Where statements end, and what else depends on more than the next token.
+import std/json.{Value}
+import std/http
+
+type Shape =
+  | Circle(Float) // a comment between
+  | Square(side: Float)
+  derive(Show)
+
+derive Tag for T {
+  fn tag(self) -> String { "tag" }
+}
+
+const limit = 250ms
+const half: Float = 1.0 / 2.0
+
+fn first(_ xs: List[Int], or other: Int) -> Int? {
+  return if xs.is_empty()
+  return other if xs.length() == 1
+
+  // A line that starts with a dot goes on.
+  xs
+    // even after a comment
+    .map { it * 2 }
+    .filter { x -> x > 0 } // and here
+    |> List.first()
+    ?? None
+}
+
+let a = 1
+-a
+let b = a -
+  1
+(a, b)
+[a, b]
+let c = (a
+  + b
+  - 1)
+let ratio = a / b / 2
+let found = "a/b".matches(/a\/[^"\/]+/i)
+let pair = { (x, y) -> x + y }
+let tuple = { (a, b) }
+let words = %{ "a" => 1, "b" => 2, }
+let point = { x: 1, y: a }
+let moved = { ..point, x: -2 ** 2 }
+let null = json.Null
+let read = json.parse("{#{a}}")
+let text = "http://#{words.get("a") ?? 0}/# \#{x}"
+let long = """
+  "quoted" and ""twice"" // no comment
+  #{first([1], or: 2)
+    ?? 3}
+  """
+
+if a == b { print("same") } else if let Some(n) = first([], or: 1) { print("#{n}") }
+for x in ([a].map { it }) { print("#{x}") }
+match point.x {
+  -1 -> panic("negative")
+  0 -> { print("zero") }
+  n -> [n].map { it + n }
+}
+match "a=b" {
+  /(?<key>\w+)=/ -> print(key)
+  _ -> return
+}
+
+let slow = try store.save(for: 1, _x) within limit * 2 + 1
+let safe = (async store.get(1) within 5s)?.value
+let within = 1
+let from = within ** -from
