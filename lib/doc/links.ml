@@ -35,18 +35,27 @@ let within (m : module_) =
 (** The page of the module at [path], from the folder of pages. *)
 let page path = "modules/" ^ String.map (fun c -> if c = '/' then '.' else c) path ^ ".html"
 
-(** The address of the entry that a signature names, from the folder of pages, if one of [modules]
-    has it. *)
-let target modules =
+(** The page on the web of the standard library's module at [path]: `std/json`. *)
+let std_page path = "https://mori-lang.org/docs/" ^ path
+
+(** The address of the entry that a signature names, if there is a page with it. [modules] have
+    theirs in the folder of pages, which [up] leads to, and those of [std] are on the web. *)
+let target ~std modules =
   let anchors = Hashtbl.create 256 in
+  let add page (m : module_) =
+    List.iter
+      (fun (e : entry) ->
+        if can_have_members e then
+          Hashtbl.replace anchors (m.path, e.name) (page m.path ^ "#" ^ encode e.anchor))
+      m.entries
+  in
+  let here = Hashtbl.create 16 in
   List.iter
     (fun (m : module_) ->
-      List.iter
-        (fun (e : entry) ->
-          if can_have_members e then Hashtbl.replace anchors (m.path, e.name) e.anchor)
-        m.entries)
+      Hashtbl.replace here m.path ();
+      add page m)
     modules;
-  fun (t : target) ->
-    Option.map
-      (fun anchor -> page t.module_path ^ "#" ^ encode anchor)
-      (Hashtbl.find_opt anchors (t.module_path, t.name))
+  List.iter (add std_page) std;
+  fun ~up (t : target) ->
+    let up = if Hashtbl.mem here t.module_path then up else "" in
+    Option.map (( ^ ) up) (Hashtbl.find_opt anchors (t.module_path, t.name))

@@ -153,7 +153,8 @@ private is not there.
       fn is_big(self) -> Bool
       provided: True
 
-The pages go to `doc`, which git ignores. A page of a module that is gone goes too.
+The pages go to `doc`, which git ignores. A page of a module that is gone goes too. The standard
+library's types link to its reference on the web (D0160).
 
   $ mori doc
   wrote doc/index.html, on 2 modules
@@ -170,8 +171,8 @@ The pages go to `doc`, which git ignores. A page of a module that is gone goes t
   *
   $ grep -o '<h3>.*</h3>' doc/modules/lib.shapes.html
   <h3><a class="self" href="#Sized" aria-label="Link to Sized">#</a><code><span class="keyword">protocol</span> <b>Sized</b></code></h3>
-  <h3><a class="self" href="#Sized.size" aria-label="Link to Sized.size">#</a><code><span class="keyword">fn</span> <b>size</b>(<span class="keyword">self</span>) -&gt; Int</code></h3>
-  <h3><a class="self" href="#Sized.is_big" aria-label="Link to Sized.is_big">#</a><code><span class="keyword">fn</span> <b>is_big</b>(<span class="keyword">self</span>) -&gt; Bool</code></h3>
+  <h3><a class="self" href="#Sized.size" aria-label="Link to Sized.size">#</a><code><span class="keyword">fn</span> <b>size</b>(<span class="keyword">self</span>) -&gt; <a href="https://mori-lang.org/docs/std/prelude#Int">Int</a></code></h3>
+  <h3><a class="self" href="#Sized.is_big" aria-label="Link to Sized.is_big">#</a><code><span class="keyword">fn</span> <b>is_big</b>(<span class="keyword">self</span>) -&gt; <a href="https://mori-lang.org/docs/std/prelude#Bool">Bool</a></code></h3>
   $ sed 's/^module Money/module Coins/' src/lib/money.mori > src/lib/coins.mori
   $ rm src/lib/money.mori
   $ (cd src/lib && mori doc)

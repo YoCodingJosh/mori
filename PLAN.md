@@ -725,6 +725,8 @@ Choices:
 
 **Step 3 done 2026-12-25.** The reference is under `/docs/std`, made from the JSON each time the site is built. [page.test.mjs](playground/test/page.test.mjs) follows every link and runs every example's playground link.
 
+A project's own pages link to it for the standard library's types (D0160).
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.

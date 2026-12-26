@@ -47,7 +47,9 @@ let signature page ~target (e : entry) =
       | Keyword -> printf "<span class=\"keyword\">%s</span>" text
       | Declared -> printf "<b>%s</b>" text
     in
-    match Option.bind p.target target with Some url -> link (page.up ^ url) shown | None -> shown
+    match Option.bind p.target (target ~up:page.up) with
+    | Some url -> link url shown
+    | None -> shown
   in
   String.concat "" (List.map part e.signature)
 
@@ -185,9 +187,10 @@ let names modules =
   in
   "window.mori_names = [\n" ^ String.concat ",\n" (List.map Yojson.Safe.to_string rows) ^ "\n];\n"
 
-(** The files of the pages, by their paths from the folder that holds them. *)
-let files ~name ~version modules =
+(** The files of the pages, by their paths from the folder that holds them. Types of [std], the
+    standard library's modules, link to its reference on the web. *)
+let files ~name ~version ~std modules =
   let page up = { up; package = name; version; modules } in
-  let target = Links.target modules in
+  let target = Links.target ~std modules in
   (("index.html", front (page "")) :: ("names.js", names modules) :: Assets.all)
   @ List.map (fun (m : module_) -> (Links.page m.path, of_module (page "../") ~target m)) modules

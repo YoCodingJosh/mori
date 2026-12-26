@@ -4067,3 +4067,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     built in is no program. Only the test here does.
   - Functions that change a `var`, wait, or need a capability have no example, since an example is
     one expression that gives a value.
+
+## D0160 · A project's reference links to the standard library's on the web
+
+- **Status:** accepted; Josh asked for it
+- **Context:** D0158 left a project's signatures with no links to the standard library's types, since
+  its pages were nowhere. They are on mori-lang.org now.
+- **Decision:** `mori doc` links a standard library type, protocol or actor in a signature to its
+  entry at `https://mori-lang.org/docs/std/`. The pages of `mori doc --std` still link to each other.
+  The JSON names the module and type, as before, and leaves the address to its reader.
+- **Consequences:**
+  - The pages still open with no network, and fetch nothing. Only following one of these links
+    needs it.
+  - The site has the latest reference, which may differ from the version a project uses. Before
+    Mori has releases there is only one to link to.
+  - The site's addresses are now in other people's pages, so they should stay as they are. A test
+    checks that the two agree.
+  - Types of other packages still have no links.

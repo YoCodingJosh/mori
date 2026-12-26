@@ -1,7 +1,10 @@
 // The site's pages in a browser, as a reader uses them, with the playground's gate (PLAN.md).
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launch, open, serve } from "./chrome.mjs";
@@ -100,6 +103,36 @@ test("every link in the standard library's reference leads somewhere", async () 
     if (origin !== here || !pathname.startsWith("/docs")) continue;
     assert.ok(ids.has(pathname), link);
     if (hash) assert.ok(ids.get(pathname).has(decodeURIComponent(hash.slice(1))), link);
+  }
+});
+
+test("a project's own pages link to entries that the reference has", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mori-project-"));
+  try {
+    execFileSync(root + "_build/default/bin/main.exe", ["new", "grove"], { cwd: dir, stdio: "pipe" });
+    writeFileSync(dir + "/grove/src/trees.mori", `module Trees
+
+import std/fs
+import std/json
+
+pub fn first(_ trees: Map[String, List[Int]], or other: json.Value) -> Result[Int?, json.Error] {
+  Ok(None)
+}
+
+pub fn open(_ dir: fs.Dir) -> Float {
+  1.0
+}
+`);
+    execFileSync(root + "_build/default/bin/main.exe", ["doc"], { cwd: dir + "/grove", stdio: "pipe" });
+    const page = readFileSync(dir + "/grove/doc/modules/trees.html", "utf8");
+    const links = [...page.matchAll(/href="https:\/\/mori-lang\.org([^"#]+)#([^"]+)">([^<]+)</g)];
+    assert.deepEqual(links.map((link) => link[3]),
+      ["Map", "String", "List", "Int", "Value", "Result", "Int", "Error", "Dir", "Float"]);
+    for (const [, path, anchor] of links) {
+      assert.ok(read(`playground/dist${path}.html`).includes(`id="${decodeURIComponent(anchor)}"`), path + anchor);
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
   }
 });
 

@@ -142,9 +142,12 @@ let run ~json ~std output =
       Ok ()
     end
     else
+      (* The standard library's own pages have it beside them. *)
+      let elsewhere = if std then [] else (of_std ()).modules in
       let dir = Option.value output ~default:folder in
       let* () =
-        write_pages ~chosen:(Option.is_some output) dir (Pages.files ~name ~version modules)
+        write_pages ~chosen:(Option.is_some output) dir
+          (Pages.files ~name ~version ~std:elsewhere modules)
       in
       Printf.printf "wrote %s, on %d %s\n"
         (Filename.concat dir "index.html")
