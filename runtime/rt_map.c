@@ -35,28 +35,67 @@ static bool live(const mori_map *m, uint32_t i) {
 
 /* {1 Hashing} */
 
-static uint64_t mix(uint64_t z) {
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  return z ^ (z >> 31);
+/* Who chooses a program's keys, as a client's JSON does, must not be able to choose where they go,
+   or every one could go to the same place and each lookup pass all the others (D0166). So every
+   hash starts from words drawn as the program starts, which nothing it prints depends on. */
+static uint64_t text_key[2], word_key[2];
+
+void mori_map_start(void) {
+  mori_entropy(text_key, sizeof text_key);
+  mori_entropy(word_key, sizeof word_key);
+  word_key[1] |= 1;
 }
+
+/* Both halves of the product with a secret word, so that every bit of `x` reaches the high bits,
+   which say where a key goes. */
+static inline uint64_t hash_word(uint64_t x) {
+  unsigned __int128 p = (unsigned __int128)(x ^ word_key[0]) * word_key[1];
+  return (uint64_t)(p >> 64) ^ (uint64_t)p;
+}
+
+uint64_t mori_hash_word(uint64_t x) { return hash_word(x); }
 
 /* 0.0 and -0.0 are one key. */
 static uint64_t hash_double(double d) {
   uint64_t bits;
   if (d == 0.0) d = 0.0;
   memcpy(&bits, &d, sizeof bits);
-  return mix(bits ^ 0x5A5A5A5A5A5A5A5AULL);
+  return hash_word(bits);
 }
 
+static inline uint64_t rotate(uint64_t x, int by) { return x << by | x >> (64 - by); }
+
+static inline void sip_round(uint64_t v[4]) {
+  v[0] += v[1], v[2] += v[3];
+  v[1] = rotate(v[1], 13) ^ v[0], v[3] = rotate(v[3], 16) ^ v[2];
+  v[0] = rotate(v[0], 32);
+  v[2] += v[1], v[0] += v[3];
+  v[1] = rotate(v[1], 17) ^ v[2], v[3] = rotate(v[3], 21) ^ v[0];
+  v[2] = rotate(v[2], 32);
+}
+
+/* SipHash-1-3, as Rust's and Python's maps use, of the text in words of this machine's order. */
 static uint64_t hash_bytes(const char *t, size_t n) {
-  uint64_t h = 0xCBF29CE484222325ULL;
-  for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)t[i]) * 0x100000001B3ULL;
-  return mix(h);
+  uint64_t v[4] = {text_key[0] ^ 0x736F6D6570736575ULL, text_key[1] ^ 0x646F72616E646F6DULL,
+                   text_key[0] ^ 0x6C7967656E657261ULL, text_key[1] ^ 0x7465646279746573ULL};
+  uint64_t word, last = (uint64_t)n << 56;
+  size_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    memcpy(&word, t + i, 8);
+    v[3] ^= word;
+    sip_round(v);
+    v[0] ^= word;
+  }
+  for (size_t j = i; j < n; j++) last |= (uint64_t)(unsigned char)t[j] << (8 * (j - i));
+  v[3] ^= last;
+  sip_round(v);
+  v[0] ^= last;
+  v[2] ^= 0xFF;
+  for (int r = 0; r < 3; r++) sip_round(v);
+  return v[0] ^ v[1] ^ v[2] ^ v[3];
 }
 
-/* Fibonacci hashing spreads consecutive Int keys over the high bits. */
-static uint64_t hash_int(int64_t i) { return (uint64_t)i * UINT64_C(0x9E3779B97F4A7C15); }
+static inline uint64_t hash_int(int64_t i) { return hash_word((uint64_t)i); }
 
 static uint64_t key_hash(const mori_map *m, uint32_t i) {
   return m->hashes ? m->hashes[i] : hash_int(mori_small_value(m->pairs[2 * i]));
@@ -64,13 +103,13 @@ static uint64_t key_hash(const mori_map *m, uint32_t i) {
 
 uint64_t mori_hash(mv v) {
   if (mori_is_small(v)) return hash_int(mori_small_value(v));
-  if (!mori_is_ptr(v)) return mix(v);
+  if (!mori_is_ptr(v)) return hash_word(v);
   mori_block *b = MORI_BLOCK(v);
   switch ((enum mori_kind)b->kind) {
   case MK_WIDE:
     return hash_int(mori_int_value(v));
   case MK_SIZED:
-    return mix((uint64_t)((mori_int64 *)(uintptr_t)v)->i);
+    return hash_word((uint64_t)((mori_int64 *)(uintptr_t)v)->i);
   case MK_FLOAT:
     return hash_double(mori_float_value(v));
   case MK_STRING:
@@ -80,50 +119,50 @@ uint64_t mori_hash(mv v) {
   case MK_RECORD:
   case MK_TUPLE:
   case MK_LIST: {
-    uint64_t h = mix(((uint64_t)b->kind << 16) | b->tag);
+    uint64_t h = hash_word(((uint64_t)b->kind << 16) | b->tag);
     /* A raw list hashes as one of the same numbers' blocks. */
     if (b->kind == MK_LIST && mori_raw(v)) {
       bool doubles = mori_doubles(v);
       for (uint32_t i = 0; i < b->n; i++) {
         mv x = MORI_FIELDS(v)[i];
-        h = mix(h ^ (doubles ? hash_double(mori_bits_double(x)) : mix(x)));
+        h = hash_word(h ^ (doubles ? hash_double(mori_bits_double(x)) : hash_word(x)));
       }
       return h;
     }
     uint32_t some = mori_double_fields(b), n = mori_seen_fields(b);
     for (uint32_t i = 0; i < n; i++) {
       mv x = MORI_FIELDS(v)[i];
-      h = mix(h ^ (mori_holds_double(some, i) ? hash_double(mori_bits_double(x)) : mori_hash(x)));
+      h = hash_word(h ^ (mori_holds_double(some, i) ? hash_double(mori_bits_double(x)) : mori_hash(x)));
     }
     return h;
   }
   case MK_RANGE: {
     /* By the numbers it holds, as ranges compare. */
     int64_t first, last;
-    if (!mori_range_ends(v, &first, &last)) return mix(7);
-    return mix(mix((uint64_t)first) ^ (uint64_t)last);
+    if (!mori_range_ends(v, &first, &last)) return hash_word(7);
+    return hash_word(hash_word((uint64_t)first) ^ (uint64_t)last);
   }
   case MK_MAP: {
     /* Entries in any order give one hash, as two maps with the same entries are equal. */
     uint64_t h = 0;
     mori_map *m = MAP(v);
     for (uint32_t i = m->head; i < m->used; i++)
-      if (live(m, i)) h += mix(key_hash(m, i) ^ mori_hash(m->pairs[2 * i + 1]));
-    return mix(h);
+      if (live(m, i)) h += hash_word(key_hash(m, i) ^ mori_hash(m->pairs[2 * i + 1]));
+    return hash_word(h);
   }
   case MK_HANDLE:
-    return mix(b->tag);
+    return hash_word(b->tag);
   case MK_DURATION:
   case MK_INSTANT:
   case MK_MONITOR:
-    return mix((uint64_t)mori_nanoseconds(v));
+    return hash_word((uint64_t)mori_nanoseconds(v));
   case MK_REF:
-    return mix(mori_ref_number(v));
+    return hash_word(mori_ref_number(v));
   case MK_TASK:
-    return mix((uint64_t)(uintptr_t)v);
+    return hash_word((uint64_t)(uintptr_t)v);
   case MK_BIG:
   case MK_DECIMAL:
-    return mix(mori_number_hash(v));
+    return hash_word(mori_number_hash(v));
   case MK_REGEX:
   case MK_LAYOUT:
   case MK_CLOSURE:
@@ -133,6 +172,18 @@ uint64_t mori_hash(mv v) {
 }
 
 /* {1 The table} */
+
+/* Test builds count the slots looked at, and say so as the program ends (build-flood.t). */
+#ifdef MORI_COUNT_PROBES
+#include <stdio.h>
+static uint64_t probes;
+#define COUNT_PROBE() __atomic_fetch_add(&probes, 1, __ATOMIC_RELAXED)
+__attribute__((destructor)) static void say_probes(void) {
+  fprintf(stderr, "probes: %llu\n", (unsigned long long)probes);
+}
+#else
+#define COUNT_PROBE() ((void)0)
+#endif
 
 /* Keep immediate integer hashing inline even after a map needs an index. */
 static inline uint64_t lookup_hash(mv k) {
@@ -146,7 +197,11 @@ static uint32_t home(const mori_map *m, uint64_t hash) {
 
 static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
   uint32_t mask = m->nslots - 1, s = home(m, hash);
-  while (m->slots[s] != 0) s = (s + 1) & mask;
+  COUNT_PROBE();
+  while (m->slots[s] != 0) {
+    COUNT_PROBE();
+    s = (s + 1) & mask;
+  }
   return s;
 }
 
@@ -161,6 +216,7 @@ static void index_entries(mori_map *m) {
 static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
   uint32_t mask = m->nslots - 1, gap = UINT32_MAX;
   for (uint32_t s = home(m, h);; s = (s + 1) & mask) {
+    COUNT_PROBE();
     if (m->slots[s] == 0) {
       if (vacant) *vacant = gap == UINT32_MAX ? s : gap;
       return -1;

@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <sys/random.h> /* getentropy, which glibc has in unistd.h */
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -551,12 +554,24 @@ mv mori_p_script_env(void) {
 static pthread_once_t random_once = PTHREAD_ONCE_INIT;
 static uint64_t random_state;
 
-static void seed_random(void) {
+/* From the system call, and where that is refused, from the device, or at worst from the time. */
+void mori_entropy(void *out, size_t n) {
+  if (getentropy(out, n) == 0) return;
   int fd = open("/dev/urandom", O_RDONLY);
-  if (fd < 0 || read(fd, &random_state, sizeof random_state) != sizeof random_state)
-    random_state = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 32);
+  bool got = fd >= 0 && read(fd, out, n) == (ssize_t)n;
   if (fd >= 0) close(fd);
+  if (got) return;
+  struct timespec now;
+  clock_gettime(CLOCK_REALTIME, &now);
+  uint64_t z = (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
+  z ^= (uint64_t)getpid() << 40;
+  for (size_t i = 0; i < n; i++) {
+    z = z * 6364136223846793005ULL + 1442695040888963407ULL;
+    ((unsigned char *)out)[i] = (unsigned char)(z >> 56);
+  }
 }
+
+static void seed_random(void) { mori_entropy(&random_state, sizeof random_state); }
 
 static uint64_t next_random(void) {
   uint64_t z = __atomic_add_fetch(&random_state, 0x9E3779B97F4A7C15ULL, __ATOMIC_RELAXED);

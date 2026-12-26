@@ -811,8 +811,8 @@ uint64_t mori_number_hash(mv v) {
     places--;
   }
   if (u.n == 0) places = 0;
-  uint64_t h = 0x9E3779B97F4A7C15ULL ^ (uint64_t)places ^ ((uint64_t)u.neg << 40);
-  for (uint32_t i = 0; i < u.n; i++) h = (h ^ u.d[i]) * 0x100000001B3ULL;
+  uint64_t h = mori_hash_word((uint64_t)places ^ ((uint64_t)u.neg << 40));
+  for (uint32_t i = 0; i < u.n; i++) h = mori_hash_word(h ^ u.d[i]);
   big_free(&u);
   return h;
 }

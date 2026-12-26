@@ -4165,8 +4165,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0164 · A directory handle follows a symlink only while it stays inside
 
-- **Status:** proposed; Josh asked for finding 2 of the Phase 4 review to be fixed, and has not seen
-  this record yet. It amends D0063, and is the record CLAUDE.md asks for before C goes in `native/`
+- **Status:** accepted; Josh approved it. Made for finding 2 of the Phase 4 review. It amends
+  D0063, and is the record CLAUDE.md asks for before C goes in `native/`
 - **Context:** A handle checked only the text of a name, so a symlink inside the directory led out
   of it: `Dir[Read]` read files beyond it and `Dir.write` made them. What came back also said
   whether the link's target was there, which D0161 rules out for names.
@@ -4195,7 +4195,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0165 · A statement that does nothing is a warning
 
-- **Status:** proposed; made for finding 7 of the Phase 4 review, and waits for Josh's approval. It
+- **Status:** accepted; Josh approved it. Made for finding 7 of the Phase 4 review. It
   extends D0078
 - **Context:** A newline ends a statement (D0001), and `-` can begin one. So `let total = 10` with
   `- 4` on the next line gave 10, and `mori check` said nothing. A next line that starts with `[` or
@@ -4216,3 +4216,29 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     expression, and so used, though it is never reached.
   - A copying method whose result is dropped, such as `xs.appended(4)`, still gives no warning. It
     needs a mark on the method, which D0029 foresaw and which is a change to the language.
+
+## D0166 · A built program's maps hash from a seed of each run's own
+
+- **Status:** proposed; made for finding 5 of the Phase 4 review, and waits for Josh's approval
+- **Context:** A map placed text by FNV-1a from a fixed start, and an `Int` by its product with a
+  constant. Anyone could work out keys that share a place, so that each lookup passed all the
+  others: 100,000 such keys in 1.3 MB of JSON took 32.8 seconds to decode. The interpreter's maps are
+  trees, and have no such keys.
+- **Decision:**
+  - A program draws 32 bytes from the system's entropy as it starts, before any other thread, and
+    every hash of a key depends on them.
+  - `String` and `Bytes` keys use SipHash-1-3, as Rust's and Python's maps do. Numbers, and the parts
+    of a composite key, are multiplied by a secret word into 128 bits, whose halves are combined.
+  - Consecutive `Int` keys still need no index and no hash.
+  - The seed is always used, not only once a probe runs long. That would need a second hash and a
+    rebuild, and would save about a nanosecond for each use of a short key.
+  - Built with `MORI_COUNT_PROBES` in `$CFLAGS`, the runtime counts the slots its maps look at, for the
+    test.
+- **Consequences:**
+  - Nothing a program prints changes, since maps keep insertion order and no hash is ever shown.
+  - Measured on one machine, setting and reading a key took about 20% longer for numbers of up to 7
+    digits as text and 25% longer for scattered `Int`s in a map of 1,000, and 5 to 10% longer in one
+    of 200,000. Text of 20 to 30 bytes took a third less time, and of 100 or more a quarter of it.
+    Startup did not change.
+  - The multiplication is not a cryptographic hash. It is meant for someone who cannot see the seed or
+    time single lookups closely, which is what other languages' fast maps assume too.

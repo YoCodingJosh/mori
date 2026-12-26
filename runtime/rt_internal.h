@@ -288,6 +288,14 @@ mv mori_buffer_string(mori_buffer *b);
 /* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries in order,
    and what equality, order and freeing need. */
 uint64_t mori_hash(mv v);
+
+/* A word's hash, from this run's seed, and what draws the seed, before any other thread starts
+   (rt_map.c, D0166). */
+uint64_t mori_hash_word(uint64_t x);
+void mori_map_start(void);
+
+/* Fills `out` from the system's entropy (rt_text.c). */
+void mori_entropy(void *out, size_t n);
 mv mori_map_new(void);
 uint32_t mori_map_length(mv m);
 /* Start cursor at zero. Each call borrows the next key/value pair, or NULL at the end. */
