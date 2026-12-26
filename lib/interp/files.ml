@@ -57,10 +57,13 @@ let write_all text fd =
 
 let system =
   let rec make_dir path =
-    if path <> "" && path <> "." && path <> "/" && not (Sys.file_exists path) then begin
-      make_dir (Filename.dirname path);
-      Unix.mkdir path 0o755
-    end
+    if path <> "" && path <> "." && path <> "/" then
+      if not (Sys.file_exists path) then begin
+        make_dir (Filename.dirname path);
+        Unix.mkdir path 0o755
+      end
+      else if not (Sys.is_directory path) then
+        raise (Refused (Because (System_error.reason ENOTDIR)))
   in
   {
     make_dir = refusing make_dir;

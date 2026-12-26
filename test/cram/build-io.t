@@ -95,3 +95,33 @@ missing file is still `NotFound`, and anything else the system refuses is `Faile
   under a file: Err(could not use locked/x: not a directory) Err(could not use refused/locked/x: not a directory)
   missing: true
   locked: true
+
+A name that leads outside the directory gets the same answer whether or not something is there, so
+a handle says nothing about what is beyond it (D0161). `create` fails when a file is in the way.
+
+  $ mkdir -p yard/fence yard/folder && echo secret > yard/file && chmod 000 yard/file
+  $ cat > beyond.mori <<'MORI'
+  > import std/fs.{Outside}
+  > let dir = env.fs.dir("yard/fence")
+  > for name in ["../file", "../folder", "../missing", "../missing/x", "../file/x", "/etc", "/missing"] {
+  >   let outside = Outside(name, dir: "yard/fence")
+  >   print("#{name}: #{dir.read(name) == Err(outside)} #{dir.write(name, text: "") == Err(outside)}")
+  > }
+  > print("#{env.fs.dir("yard/file").create()} #{env.fs.dir("yard/file/x").create()}")
+  > print("#{env.fs.dir("yard/folder").create()} #{env.fs.dir("yard/new/deep/").create()}")
+  > MORI
+  $ mori build --check-leaks beyond.mori
+  $ mori run beyond.mori > run.txt
+  $ rm -r yard/new
+  $ ./beyond > built.txt
+  $ diff run.txt built.txt
+  $ cat built.txt
+  ../file: true true
+  ../folder: true true
+  ../missing: true true
+  ../missing/x: true true
+  ../file/x: true true
+  /etc: true true
+  /missing: true true
+  Err(could not use yard/file: not a directory) Err(could not use yard/file/x: not a directory)
+  Ok(()) Ok(())

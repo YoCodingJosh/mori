@@ -14,7 +14,8 @@ pub type Read
 pub type ReadWrite
 
 /// Why a file could not be read or written: it is not there, its name leads outside the directory,
-/// or the system refused for the reason `why`, such as `permission denied`.
+/// or the system refused for the reason `why`, such as `permission denied`. A name that leads outside
+/// is `Outside` whether or not a file is there.
 pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)
@@ -40,7 +41,7 @@ pub fn Dir.read(self, _ name: String) -> Result[String, FsError]
 
 // Only a handle that can write can change what is on disk (D0063).
 extend Dir[ReadWrite] {
-  /// Creates the directory and any missing parents.
+  /// Creates the directory and any missing parents. It fails when a file is in the way.
   pub fn create(self) -> Result[(), FsError]
 
   /// Replaces the file `name` with `text`, or makes it. `name` must not lead outside the directory.

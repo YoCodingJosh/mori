@@ -101,10 +101,9 @@ mv mori_p_dir_create(mv dir) {
     if ((i < n && s[i] != '/') || s[i - 1] == '/') continue;
     char saved = s[i];
     s[i] = 0;
-    if (stat(s, &st) != 0 && mkdir(s, 0755) != 0) {
-      error = errno;
-      break;
-    }
+    if (stat(s, &st) == 0) error = S_ISDIR(st.st_mode) ? 0 : ENOTDIR;
+    else if (mkdir(s, 0755) != 0) error = errno;
+    if (error != 0) break;
     s[i] = saved;
   }
   free(s);

@@ -4088,7 +4088,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0161 · A file operation says why it failed
 
-- **Status:** proposed; made for finding 1 of the Phase 4 review, and waits for Josh's approval
+- **Status:** accepted; Josh approved it. Made for finding 1 of the Phase 4 review
 - **Context:** `FsError` had `NotFound` and `Outside`. A full disk, a missing permission and a path
   that is a directory were all `NotFound`, so a program could not tell a file that is not there yet,
   which it may create, from one it must not replace.
@@ -4097,17 +4097,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     `http.Error`'s `Failed` words it. It shows as `could not use notes.txt: permission denied`.
   - `NotFound` means only that the system found no such file or directory. A name that holds a NUL
     is one, since no file can have it.
+  - A name that leads outside the directory is `Outside` whether or not anything is there. The answer
+    comes from the name alone, before the disk is touched, so a program cannot use a handle to find
+    out what exists beyond it.
+  - `create` gives `Ok` only when the path is a directory in the end. When it or a parent is a file,
+    it is `Failed`, with `not a directory`.
   - `write` gives `Ok` once the system has taken every byte and the file has closed. It does not
     wait for the disk to have them, as `fsync` would.
 - **Consequences:**
   - A `match` that named both cases with no `_` needs a third arm.
+  - A symlink inside the directory can still lead out of it, and what comes back then depends on what
+    is there. The record for links has to keep the promise about `Outside` too.
   - The reason is the system's text, so it can differ between systems. A program should not match
     on it.
 
 ## D0162 · std/http refuses text that would add lines to a message
 
-- **Status:** proposed; made for finding 4 of the Phase 4 review, and waits for Josh's approval. It
-  amends D0092
+- **Status:** accepted; Josh approved it. Made for finding 4 of the Phase 4 review. It amends
+  D0092
 - **Context:** A client wrote a URL's path into its request line as it was, and a server wrote a
   handler's headers. Text from outside that held a line break could end the line and begin another:
   a second header, a body, or a whole second request, which `Net.only` does not limit.
@@ -4129,8 +4136,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0163 · A server outlasts clients that hold connections open
 
-- **Status:** proposed; made for finding 3 of the Phase 4 review, and waits for Josh's approval. It
-  amends D0092
+- **Status:** accepted; Josh approved it. Made for finding 3 of the Phase 4 review. It amends
+  D0092
 - **Context:** A server set no timeout, so a client that sent half a request held a connection for as
   long as it liked. Enough of them used up the program's file descriptors. The system then refused
   to accept another, which ended the server for good, though the connections closed later.
