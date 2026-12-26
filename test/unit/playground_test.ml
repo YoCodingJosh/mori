@@ -124,15 +124,16 @@ let show what f =
   match f () with
   | text -> Printf.printf "%s: %s\n" what text
   | exception Files.Refused Missing -> Printf.printf "%s: missing\n" what
+  | exception Files.Refused Beyond -> Printf.printf "%s: outside\n" what
   | exception Files.Refused (Because why) -> Printf.printf "%s: %s\n" what why
 
 let%expect_test "files in memory need their directory, and no path climbs past the root" =
   let files = Files.in_memory () in
   let write path text () =
-    files.write path text;
+    files.write "." path text;
     "written"
   in
-  let read path () = files.read path in
+  let read path () = files.read "." path in
   show "no directory" (write "a/b/c.txt" "1");
   files.make_dir "a/b";
   show "with it" (write "a/b/c.txt" "1");
@@ -155,5 +156,5 @@ let%expect_test "files in memory need their directory, and no path climbs past t
     |}]
 
 let%expect_test "each run starts with no files" =
-  show "another run's" (fun () -> (Files.in_memory ()).read "a/b/c.txt");
+  show "another run's" (fun () -> (Files.in_memory ()).read "." "a/b/c.txt");
   [%expect {| another run's: missing |}]

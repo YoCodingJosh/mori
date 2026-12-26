@@ -92,7 +92,7 @@ let first_evaluated_file = 1_000_000
 let any_rerun seed = Printf.sprintf "mori test --seed %016Lx" seed
 
 let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ?c
-    ?(files = Files.system) ?offline ?input ~args () =
+    ?(files = Files.none) ?offline ?input ~args () =
   let started = Unix.gettimeofday () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };

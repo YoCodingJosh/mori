@@ -1,10 +1,25 @@
-; The compiler's only C (D0122): what lets `mori run` and `mori test` load the library of
-; thunks they compile for a program's C functions, and call them. The `mori` command links
-; it; the interpreter holds no C, so a build that leaves this out, as the playground's will,
-; refuses C calls (E0113).
+; The compiler's only C. The `mori` command links both libraries and hands the interpreter what
+; they do. The interpreter holds no C, so a build that leaves them out, as the playground's does,
+; refuses C calls (E0113) and has only files in memory.
+
+; What lets `mori run` and `mori test` load the library of thunks they compile for a program's C
+; functions, and call them (D0122).
 
 (library
  (name mori_ffi)
+ (modules mori_ffi)
  (foreign_stubs
   (language c)
   (names mori_ffi_stubs)))
+
+; Opening files under a directory without leaving it, with the runtime's own C (D0164).
+
+(copy_files ../runtime/rt_beneath.{c,h})
+
+(library
+ (name mori_files)
+ (modules mori_files)
+ (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names mori_files_stubs rt_beneath)))

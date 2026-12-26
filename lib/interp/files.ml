@@ -4,29 +4,33 @@
    cannot be done. *)
 
 (** Why the system would not do something. *)
-type refusal = Missing  (** there is no such file or directory *) | Because of string
+type refusal =
+  | Missing  (** there is no such file or directory *)
+  | Beyond  (** a link leads outside the directory *)
+  | Because of string
 
 exception Refused of refusal
 
 type t = {
   make_dir : string -> unit;  (** makes the directory and those above it, unless they exist *)
-  read : string -> string;
-  write : string -> string -> unit;  (** [write path text] makes the file or replaces it *)
+  read : string -> string -> string;  (** [read dir name] gives the text of a file under [dir] *)
+  write : string -> string -> string -> unit;
+      (** [write dir name text] makes a file under [dir], or replaces it *)
 }
 
 (* Runs [f] again when a signal cut it short. *)
 let rec unbroken f = try f () with Unix.Unix_error (EINTR, _, _) -> unbroken f
 
-(* [f path]'s result, with the system's errors as [Refused]. *)
-let refusing f path =
-  try f path with
+(* [f ()]'s result, with the system's errors as [Refused]. *)
+let refusing f =
+  try f () with
   | Unix.Unix_error (ENOENT, _, _) -> raise (Refused Missing)
+  | Unix.Unix_error (EXDEV, _, _) -> raise (Refused Beyond)
   | Unix.Unix_error (e, _, _) -> raise (Refused (Because (System_error.reason e)))
 
-(* Opens [path], gives [f] the descriptor, and closes it. A write's failure may show only as the
-   file closes, so closing can fail too. *)
-let with_file path flags f =
-  let fd = unbroken (fun () -> Unix.openfile path (O_CLOEXEC :: flags) 0o666) in
+(* Gives [f] the descriptor [fd], and closes it. A write's failure may show only as the file
+   closes, so closing can fail too. *)
+let using fd f =
   match f fd with
   | v ->
       Unix.close fd;
@@ -55,7 +59,10 @@ let write_all text fd =
   in
   go 0
 
-let system =
+(** The system's files. [open_beneath dir name ~writing] opens a file without leaving [dir], and
+    raises [EXDEV] when a link leads outside. It takes C, which the interpreter does not hold, so
+    the `mori` command gives it (D0164). *)
+let system ~(open_beneath : string -> string -> writing:bool -> Unix.file_descr) =
   let rec make_dir path =
     if path <> "" && path <> "." && path <> "/" then
       if not (Sys.file_exists path) then begin
@@ -66,16 +73,22 @@ let system =
         raise (Refused (Because (System_error.reason ENOTDIR)))
   in
   {
-    make_dir = refusing make_dir;
-    read = refusing (fun path -> with_file path [ O_RDONLY ] read_all);
+    make_dir = (fun path -> refusing (fun () -> make_dir path));
+    read =
+      (fun dir name -> refusing (fun () -> using (open_beneath dir name ~writing:false) read_all));
     write =
-      (fun path text ->
-        refusing (fun path -> with_file path [ O_WRONLY; O_CREAT; O_TRUNC ] (write_all text)) path);
+      (fun dir name text ->
+        refusing (fun () -> using (open_beneath dir name ~writing:true) (write_all text)));
   }
+
+(** For a run whose code no capability reaches, such as compile-time code. *)
+let none =
+  let unreachable _ = Mori_diag.Ice.fail "Files.none: a run given no files used them" in
+  { make_dir = unreachable; read = unreachable; write = unreachable }
 
 type entry = Directory | File of string
 
-(** An empty directory in memory, whose parent is itself. *)
+(** An empty directory in memory, whose parent is itself. It has no links. *)
 let in_memory () =
   let entries = Hashtbl.create 8 in
   (* A path's names from the root down, without `.` and with each `..` taken. *)
@@ -104,13 +117,15 @@ let in_memory () =
     in
     make (names path)
   in
-  let read path =
+  let read dir name =
+    let path = Filename.concat dir name in
     match find (names path) with
     | Some (File text) -> text
     | Some Directory -> is_directory ()
     | None -> missing ()
   in
-  let write path text =
+  let write dir name text =
+    let path = Filename.concat dir name in
     match (names path, find (names path)) with
     | _ :: parent, (Some (File _) | None) when find parent = Some Directory ->
         Hashtbl.replace entries (names path) (File text)

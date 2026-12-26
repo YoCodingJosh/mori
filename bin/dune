@@ -23,6 +23,7 @@
   mori_lsp
   yojson
   mori_ffi
+  mori_files
   mori_bindgen))
 
 ; Avoid loading a separate GMP dylib on each short-lived macOS invocation.

@@ -125,3 +125,83 @@ a handle says nothing about what is beyond it (D0161). `create` fails when a fil
   /missing: true true
   Err(could not use yard/file: not a directory) Err(could not use yard/file/x: not a directory)
   Ok(()) Ok(())
+
+A handle follows a symlink while it stays inside the directory, and refuses one that leads out
+whether or not anything is there (D0164). `..` after a link goes up from where the link led.
+
+  $ setup() {
+  >   rm -rf tree && mkdir -p tree/home/sub/deep tree/away
+  >   echo secret > tree/away/secret
+  >   echo top > tree/home/top && echo sub > tree/home/sub/file && echo deep > tree/home/sub/deep/file
+  >   (cd tree/home
+  >     ln -s sub/deep dir-in; ln -s sub/file file-in; ln -s file-in link-to-link; ln -s ../top sub/up
+  >     ln -s ../away dir-out; ln -s ../away/secret file-out; ln -s ../away/missing gone-out
+  >     ln -s file-out link-to-out; ln -s dir-in/../../../away/secret roundabout
+  >     ln -s "$PWD/top" absolute; ln -s /nowhere absolute-gone
+  >     ln -s new-file dangling; ln -s loop loop)
+  >   ln -s home tree/home-link
+  > }
+  $ cat > links.mori <<'MORI'
+  > import std/fs.{Outside}
+  > let dir = env.fs.dir("tree/home-link")
+  > print("inside")
+  > for name in ["top", "dir-in/file", "dir-in/../file", "file-in", "link-to-link", "sub/up"] {
+  >   print("  #{name}: #{dir.read(name)} #{dir.write(name, text: name)} #{dir.read(name)}")
+  > }
+  > print("outside")
+  > for name in [
+  >   "dir-out/secret",
+  >   "dir-out/missing",
+  >   "dir-out/../top",
+  >   "dir-out/",
+  >   "file-out",
+  >   "gone-out",
+  >   "link-to-out",
+  >   "roundabout",
+  >   "absolute",
+  >   "absolute-gone",
+  > ] {
+  >   let outside = Outside(name, dir: "tree/home-link")
+  >   print("  #{name}: #{dir.read(name) == Err(outside)} #{dir.write(name, text: "x") == Err(outside)}")
+  > }
+  > print("others")
+  > for name in ["dangling", "loop", "dir-in", "dir-in/", "file-in/", "file-in/x", "missing/../top", "."] {
+  >   print("  #{name}: #{dir.read(name)} #{dir.write(name, text: "made")}")
+  > }
+  > print("made: #{dir.read("new-file")}")
+  > MORI
+  $ mori build --check-leaks links.mori
+  $ setup; mori run links.mori > run.txt; ls tree/away >> run.txt; cat tree/away/secret >> run.txt
+  $ setup; ./links > built.txt; ls tree/away >> built.txt; cat tree/away/secret >> built.txt
+  $ diff run.txt built.txt
+  $ cat built.txt
+  inside
+    top: Ok("top\n") Ok(()) Ok("top")
+    dir-in/file: Ok("deep\n") Ok(()) Ok("dir-in/file")
+    dir-in/../file: Ok("sub\n") Ok(()) Ok("dir-in/../file")
+    file-in: Ok("dir-in/../file") Ok(()) Ok("file-in")
+    link-to-link: Ok("file-in") Ok(()) Ok("link-to-link")
+    sub/up: Ok("top") Ok(()) Ok("sub/up")
+  outside
+    dir-out/secret: true true
+    dir-out/missing: true true
+    dir-out/../top: true true
+    dir-out/: true true
+    file-out: true true
+    gone-out: true true
+    link-to-out: true true
+    roundabout: true true
+    absolute: true true
+    absolute-gone: true true
+  others
+    dangling: Err(dangling was not found) Ok(())
+    loop: Err(could not use loop: too many levels of symbolic links) Err(could not use loop: too many levels of symbolic links)
+    dir-in: Err(could not use dir-in: is a directory) Err(could not use dir-in: is a directory)
+    dir-in/: Err(could not use dir-in/: is a directory) Err(could not use dir-in/: is a directory)
+    file-in/: Err(could not use file-in/: not a directory) Err(could not use file-in/: not a directory)
+    file-in/x: Err(could not use file-in/x: not a directory) Err(could not use file-in/x: not a directory)
+    missing/../top: Err(missing/../top was not found) Err(missing/../top was not found)
+    .: Err(could not use .: is a directory) Err(could not use .: is a directory)
+  made: Ok("made")
+  secret
+  secret

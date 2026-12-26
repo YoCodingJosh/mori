@@ -1,7 +1,7 @@
 // D0063 has the access types.
 
 /// Files, reached through a directory handle that `env.fs.dir(path)` gives. A handle reaches only
-/// its directory and what is under it.
+/// its directory and what is under it. A symlink works while it stays inside.
 module Fs
 
 /// A directory handle. `Dir[Read]` can read; `Dir`, short for `Dir[ReadWrite]`, can also write.
@@ -14,8 +14,8 @@ pub type Read
 pub type ReadWrite
 
 /// Why a file could not be read or written: it is not there, its name leads outside the directory,
-/// or the system refused for the reason `why`, such as `permission denied`. A name that leads outside
-/// is `Outside` whether or not a file is there.
+/// or the system refused for the reason `why`, such as `permission denied`. A name or a symlink that leads
+/// outside is `Outside` whether or not a file is there.
 pub type FsError =
   | NotFound(String)
   | Outside(String, dir: String)

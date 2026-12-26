@@ -2,12 +2,15 @@
    like Prims_caps' Dir. No file is touched until create, read or write. */
 
 #include "mori.h"
+#include "rt_beneath.h"
 #include "rt_internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* What the system's message for `e` says, as a clause: "connection refused". From malloc. */
 char *mori_system_reason(int e) {
@@ -111,28 +114,34 @@ mv mori_p_dir_create(mv dir) {
 }
 
 /* The file, or NULL with why not in errno. No file has a NUL in its name. */
-static FILE *open_file(mv path, mv name, const char *mode) {
+static FILE *open_file(mv path, mv name, bool writing) {
   if (has_nul(path) || has_nul(name)) {
     errno = ENOENT;
     return NULL;
   }
-  mori_buffer b = {0};
-  mori_buffer_text(&b, path);
-  if (b.len && b.data[b.len - 1] != '/') mori_buffer_add(&b, "/", 1);
-  mori_buffer_text(&b, name);
-  mori_buffer_add(&b, "", 1);
-  FILE *f = fopen(b.data, mode);
-  int error = errno;
-  free(b.data);
-  errno = error;
+  int flags = writing ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY;
+  int fd = mori_open_beneath(mori_text(path), mori_text(name), flags);
+  if (fd < 0) return NULL;
+  FILE *f = fdopen(fd, writing ? "wb" : "rb");
+  if (f == NULL) {
+    int error = errno;
+    close(fd);
+    errno = error;
+  }
   return f;
+}
+
+/* Why `name` in the directory `path` did not open. A link that leads outside is refused as a name
+   that does is (D0164). */
+static mv unopened(mv name, mv path) {
+  return errno == EXDEV ? outside(name, path) : refused(name, errno);
 }
 
 mv mori_p_dir_read(mv dir, mv name) {
   mv path = MORI_FIELDS(dir)[0];
   if (!inside(name)) return outside(name, path);
-  FILE *f = open_file(path, name, "rb");
-  if (!f) return refused(name, errno);
+  FILE *f = open_file(path, name, false);
+  if (!f) return unopened(name, path);
   mori_buffer b = {0};
   char buf[8192];
   size_t n;
@@ -149,8 +158,8 @@ mv mori_p_dir_read(mv dir, mv name) {
 mv mori_p_dir_write(mv dir, mv name, mv text) {
   mv path = writable_path(dir);
   if (!inside(name)) return outside(name, path);
-  FILE *f = open_file(path, name, "wb");
-  if (!f) return refused(name, errno);
+  FILE *f = open_file(path, name, true);
+  if (!f) return unopened(name, path);
   size_t n = fwrite(mori_text(text), 1, mori_text_len(text), f);
   int error = n != mori_text_len(text) ? errno : 0;
   /* What is still in the buffer is written here, so this is where a small write fails. */

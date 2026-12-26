@@ -1,6 +1,7 @@
 (* The capabilities' primitives (design: Capabilities; D0035, D0063). A directory handle
    reaches only its directory and what is under it: a name that is absolute, or whose `..`
-   climbs above the directory, fails with `Outside` before anything is touched. Paths are
+   climbs above the directory, fails with `Outside` before anything is touched, and so does a
+   link that leads out, before anything beyond is (D0164). Paths are
    relative to the directory the program runs in. *)
 
 open Prim
@@ -10,8 +11,9 @@ module V = Value
 let not_found name = V.Con { tag = 0; name = "NotFound"; args = [| V.Str name |] }
 let outside name dir = V.Con { tag = 1; name = "Outside"; args = [| V.Str name; V.Str dir |] }
 
-let refused name = function
+let refused name ~dir = function
   | Files.Missing -> not_found name
+  | Beyond -> outside name dir
   | Because why -> V.Con { tag = 2; name = "Failed"; args = [| V.Str name; V.Str why |] }
 
 let dir_of = function
@@ -102,7 +104,7 @@ let entries : entry list =
             let path = writable_dir "create" d in
             match rt.st.files.make_dir path with
             | () -> V.ok V.Unit
-            | exception Files.Refused why -> V.err (refused path why)));
+            | exception Files.Refused why -> V.err (refused path ~dir:path why)));
     pure "fs.Dir.read_only()"
       (A1
          (fun d ->
@@ -114,18 +116,18 @@ let entries : entry list =
             let path, _ = dir_of d and name = V.to_string name in
             if not (inside name) then V.err (outside name path)
             else
-              match rt.st.files.read (Filename.concat path name) with
+              match rt.st.files.read path name with
               | text -> V.ok (V.Str text)
-              | exception Files.Refused why -> V.err (refused name why)));
+              | exception Files.Refused why -> V.err (refused name ~dir:path why)));
     with_rt "fs.Dir[ReadWrite].write(_:text:)" (fun rt ->
         A3
           (fun d name text ->
             let path = writable_dir "write" d and name = V.to_string name in
             if not (inside name) then V.err (outside name path)
             else
-              match rt.st.files.write (Filename.concat path name) (V.to_string text) with
+              match rt.st.files.write path name (V.to_string text) with
               | () -> V.ok V.Unit
-              | exception Files.Refused why -> V.err (refused name why)));
+              | exception Files.Refused why -> V.err (refused name ~dir:path why)));
     pure "Vars.get(_:)"
       (A2 (fun _ name -> V.of_option (Option.map str (Sys.getenv_opt (V.to_string name)))));
   ]

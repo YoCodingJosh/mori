@@ -216,8 +216,8 @@ counts bytes.
 - `read(_ name: String) -> Result[String, FsError]` on both, and on `Dir` only
   `write(_ name: String, text: String) -> Result[(), FsError]` and
   `create() -> Result[(), FsError]`, which creates the directory and any missing parents. A
-  name that leads outside the directory, through `..` or an absolute path, fails with
-  `Outside`.
+  name that leads outside the directory, through `..`, an absolute path or a symlink
+  (D0164), fails with `Outside`.
 - `FsError` has `NotFound(String)`, `Outside(String, dir: String)` and
   `Failed(String, why: String)` for any other failure (D0161), and shows `Outside` as
   `../secrets.txt is outside todo-data`.

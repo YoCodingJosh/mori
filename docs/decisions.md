@@ -1162,7 +1162,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0063 · Directory handles: `Dir` and `Dir[Read]`
 
-- **Status:** accepted (M6 default)
+- **Status:** accepted (M6 default); D0164 says what a handle does with symlinks
 - **Context:** The design writes `run_pipeline(src: Dir[Read], dst: Dir, ...)`, and todo-cli
   saves through a `Dir` and loads through a `Dir[Read]` that `read_only()` made. std/fs
   declared `Dir` without parameters and left how the two relate to M6.
@@ -3107,7 +3107,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 - **Status:** accepted; Josh approved it at the start of M19. It settles M19's "`mori run`
   and `mori test` call C", revising D0104's rule that the interpreter refuses C. It is the
-  record CLAUDE.md asks for before C goes in `native/`.
+  record CLAUDE.md asks for before C goes in `native/`. D0164 adds a second stub there
 - **Context:** Under D0104 a program that calls C runs only built, so zlib-crc has no
   interpreted run, and a game gets neither `mori run`'s quick loop nor `mori test`. The
   interpreter is OCaml. Calling a C function whose signature it learns at run time needs
@@ -4106,8 +4106,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     wait for the disk to have them, as `fsync` would.
 - **Consequences:**
   - A `match` that named both cases with no `_` needs a third arm.
-  - A symlink inside the directory can still lead out of it, and what comes back then depends on what
-    is there. The record for links has to keep the promise about `Outside` too.
+  - A symlink inside the directory could still lead out of it. D0164 closes that way too.
   - The reason is the system's text, so it can differ between systems. A program should not match
     on it.
 
@@ -4162,3 +4161,33 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Each server counts its own connections, so two busy ones can still run out together. They then
     wait and try again.
   - A program that uses up its descriptors itself has a server that waits without saying so.
+
+## D0164 · A directory handle follows a symlink only while it stays inside
+
+- **Status:** proposed; Josh asked for finding 2 of the Phase 4 review to be fixed, and has not seen
+  this record yet. It amends D0063, and is the record CLAUDE.md asks for before C goes in `native/`
+- **Context:** A handle checked only the text of a name, so a symlink inside the directory led out
+  of it: `Dir[Read]` read files beyond it and `Dir.write` made them. What came back also said
+  whether the link's target was there, which D0161 rules out for names.
+- **Decision:**
+  - A link that stays inside the directory works, in any part of a name, to a file, a directory or
+    another link. `..` after a link goes up from where the link led, as the system has it.
+  - A link that leads out is `Outside`, whether or not its target is there, and so is any link to an
+    absolute path, even one that points back inside. The answer comes from the link's own text,
+    before anything beyond the directory is touched.
+  - The handle's own path may go through links. Whoever made the handle chose it.
+  - A name is followed one part at a time, from an open descriptor of the directory, with `openat`
+    and `O_NOFOLLOW`. Links are read and followed by hand, and `..` returns to the directory the
+    walk came from. Nothing is looked up twice, so a link swapped in meanwhile is not followed.
+    After 40 links the name is `Failed`.
+  - One C file, `runtime/rt_beneath.c`, does this for both tiers. OCaml has no `openat`, so a second
+    stub in `native/` compiles that file for the `mori` command, which hands it to the interpreter
+    as it does D0122's. `lib/interp` still holds no C.
+- **Consequences:**
+  - A link to an absolute path, such as `/dev/stdin` or many in `/etc`, no longer opens. A handle to
+    where it leads does.
+  - Linux's `openat2` could do the walk in one call, but other systems have nothing like it, and two
+    ways to follow a name could come to disagree.
+  - A hard link or a mount inside the directory is part of it, since nothing tells them apart from
+    any other file.
+  - A deep name holds a descriptor for each directory on its way while it opens.

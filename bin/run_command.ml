@@ -28,13 +28,16 @@ let c_library ~command ~sources (program : Mori_core.Ir.program) =
       Report.print Human ~sources errors;
       None
 
+(* What a program's `Fs` reaches: the system's files, opened by the stub in native/ (D0164). *)
+let files = Mori_interp.Files.system ~open_beneath:Mori_files.open_beneath
+
 let run_file ?replay path args =
   match checked ~command:"run" path with
   | Error code -> code
   | Ok (program, found) -> (
       match c_library ~command:"run" ~sources:found.sources program with
       | None -> 1
-      | Some c -> Running.run ?replay ?c ~path ~args program found)
+      | Some c -> Running.run ?replay ?c ~files ~path ~args program found)
 
 (** Runs each file's tests, and exits with 1 if any fail or a file has errors. With [replay], each
     `simulate` makes only the run with that seed (D0083). In a [project], each file's path comes
@@ -48,7 +51,7 @@ let test_files ?replay ?(project = false) paths =
         if project then Printf.printf "%s\n%!" path;
         match c_library ~command:"test" ~sources:found.sources program with
         | None -> false
-        | Some c -> Running.test ?replay ?c ~path program found)
+        | Some c -> Running.test ?replay ?c ~files ~path program found)
   in
   if List.for_all Fun.id (List.map ok paths) then 0 else 1
 
