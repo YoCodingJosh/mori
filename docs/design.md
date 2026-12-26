@@ -551,10 +551,11 @@ The bootstrap CLI provides these commands. Run `mori --help` for the full list a
 | `mori build` | Compiles a program through C. Use `--emit-c` to see the generated source, `--release` for a binary to ship, `--cpu=native` to build for this machine's processor (D0140), and `--explain-loops` to see which loops over Floats run several steps at once, and why others do not (D0141). |
 | `mori new NAME` | Makes a project: a `mori.toml`, and code in `src/`, where its imports start. In a project, `check`, `fmt`, `test`, `run` and `build` need no file (D0147) |
 | `mori add [SOURCE] [VERSION]` | Adds a package from a folder or a git repository. Alone, installs what `mori.toml` and `mori.lock` say (D0149) |
+| `mori doc` | Writes the reference of what a project offers, from its `///` comments, as pages to open or with `--json` as data. `--std` documents the standard library (D0158) |
 | `mori bindgen HEADER` | Writes an `extern "C"` block for the functions a C header declares |
 | `mori dump core`, `mori dump native` | Show the compiler's intermediate representations |
 
-Planned tooling includes live development (`dev`, `repl`, `attach`), automatic edits (`fix`), documentation (`doc`, `spec --compact`) and WASM output.
+Planned tooling includes live development (`dev`, `repl`, `attach`), automatic edits (`fix`), a compact language reference (`spec --compact`) and WASM output.
 
 ### Testing
 

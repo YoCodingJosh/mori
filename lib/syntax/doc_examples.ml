@@ -106,4 +106,5 @@ let items (src : Source.t) (file : file) ~first_id =
       (function Top_item i -> List.concat_map (examples st src) (item_docs i) | Top_stmt _ -> [])
       file.top
   in
+  let items = examples st src file.module_docs @ items in
   (items, List.rev st.diagnostics)

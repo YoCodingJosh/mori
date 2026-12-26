@@ -92,17 +92,24 @@ let once ~(sources : Source.t list) diagnostics =
       end)
     diagnostics
 
-let check_files ~json ?plugin ~project paths =
+(* Checks each file as a program of its own; [None] for one that cannot be read. *)
+let check_each ?plugin paths =
   (* Source ids run on from one file to the next, so one report can show them all. *)
   let first_file = ref 0 in
-  let results =
-    List.map
-      (fun path ->
-        let c = check_one ?plugin ~first_file:!first_file path in
-        Option.iter (fun c -> first_file := !first_file + List.length c.resolved.sources) c;
-        c)
-      paths
-  in
+  List.map
+    (fun path ->
+      let c = check_one ?plugin ~first_file:!first_file path in
+      Option.iter (fun c -> first_file := !first_file + List.length c.resolved.sources) c;
+      c)
+    paths
+
+(** The programs at [paths], checked, or the exit code when one cannot be read. *)
+let programs paths =
+  let results = check_each paths in
+  if List.mem None results then Error 1 else Ok (List.filter_map Fun.id results)
+
+let check_files ~json ?plugin ~project paths =
+  let results = check_each ?plugin paths in
   let found = List.filter_map Fun.id results in
   let sources = List.concat_map (fun c -> c.resolved.sources) found in
   let diagnostics = List.concat_map (fun c -> c.diagnostics) found in

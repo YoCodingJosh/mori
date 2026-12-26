@@ -1,0 +1,283 @@
+/* The pages that `mori doc` writes. The colors are mori-lang.org's. */
+
+:root {
+  color-scheme: light dark;
+  --paper: #f8fbf9;
+  --mist: #e4eeea;
+  --line: #bfd3c9;
+  --ink: #0f2b25;
+  --quiet: #446b5e;
+  --link: #17594a;
+  --keyword: #8f2f1a;
+  --ginkgo: #f3bd1d;
+  --serif: "Zen Old Mincho", "Hiragino Mincho ProN", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f2b25;
+    --mist: #173a32;
+    --line: #2f5a4d;
+    --ink: #e6f0eb;
+    --quiet: #a9c6b9;
+    --link: #bfe3d3;
+    --keyword: #f0a48f;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.6 system-ui, sans-serif;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ginkgo);
+  outline-offset: 2px;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+/* The list of modules */
+
+nav {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 1.75rem 1.25rem;
+  background: var(--mist);
+  font-size: 0.95rem;
+}
+
+.package {
+  color: inherit;
+  font: 700 1.3rem/1.2 var(--serif);
+  text-decoration: none;
+}
+
+.version {
+  color: var(--quiet);
+}
+
+input {
+  width: 100%;
+  margin: 1rem 0 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--quiet);
+  border-radius: 4px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+
+nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+nav .modules {
+  margin-top: 1.25rem;
+}
+
+nav li a {
+  display: block;
+  padding: 0.15rem 0;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+nav li a:hover {
+  text-decoration: underline;
+}
+
+nav [aria-current] {
+  color: inherit;
+  font-weight: 700;
+}
+
+.contents {
+  margin: 0.25rem 0 1rem;
+  padding-left: 0.9rem;
+}
+
+.contents p {
+  margin: 0.75rem 0 0.1rem;
+  color: var(--quiet);
+}
+
+/* The page */
+
+main {
+  min-width: 0;
+  max-width: 58rem;
+  padding: 2.5rem clamp(1.25rem, 5vw, 4rem) 6rem;
+}
+
+h1,
+h2 {
+  font-family: var(--serif);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 1rem;
+  font-size: 2.4rem;
+}
+
+h2 {
+  margin: 3.5rem 0 1.25rem;
+  font-size: 1.6rem;
+}
+
+p,
+main li {
+  max-width: 42rem;
+}
+
+.note {
+  color: var(--quiet);
+}
+
+.front {
+  padding: 0;
+  list-style: none;
+}
+
+.front li {
+  margin: 0 0 1rem;
+}
+
+.front span {
+  display: block;
+}
+
+.entry {
+  margin: 0 0 2rem;
+  scroll-margin-top: 1rem;
+}
+
+.entry h3 {
+  position: relative;
+  margin: 0 0 0.6rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 4px;
+  background: var(--mist);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.entry h3 code {
+  display: block;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.entry:target > h3 {
+  box-shadow: inset 0.3rem 0 var(--ginkgo);
+}
+
+.entry > :not(h3, .members) {
+  margin-left: 0.9rem;
+}
+
+.members {
+  margin: 1.5rem 0 0 0.9rem;
+  padding-left: 1.1rem;
+  border-left: 1px solid var(--line);
+}
+
+.keyword {
+  color: var(--keyword);
+}
+
+/* A link to the entry itself, in the margin beside it. */
+.self {
+  position: absolute;
+  right: 100%;
+  padding-right: 0.4rem;
+  opacity: 0;
+  text-decoration: none;
+}
+
+.entry h3:hover .self,
+.self:focus {
+  opacity: 1;
+}
+
+.entry pre {
+  overflow-x: auto;
+  padding-left: 0.9rem;
+  border-left: 1px solid var(--line);
+}
+
+.example::before {
+  content: "> ";
+  color: var(--quiet);
+}
+
+/* The search's results */
+
+#results ol {
+  padding: 0;
+  list-style: none;
+}
+
+#results li {
+  margin: 0 0 1rem;
+}
+
+#results small {
+  margin-left: 0.6rem;
+  color: var(--quiet);
+  font-size: 0.9em;
+}
+
+#results span {
+  display: block;
+}
+
+@media (max-width: 48rem) {
+  body {
+    display: block;
+  }
+
+  nav {
+    position: static;
+    height: auto;
+    max-height: none;
+  }
+
+  .contents {
+    display: none;
+  }
+
+  .self {
+    display: none;
+  }
+}
+
+@media print {
+  nav {
+    display: none;
+  }
+}

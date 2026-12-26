@@ -374,6 +374,47 @@ let explain_cmd name =
   let explain_exits = Cmd.Exit.info 1 ~doc:"when a code does not exist." :: Cmd.Exit.defaults in
   Cmd.v (Cmd.info name ~doc ~exits:explain_exits) Term.(const Explain_command.run $ codes)
 
+let doc_cmd name =
+  let doc = "Write the reference of what the project offers, from its doc comments." in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Writes a folder of HTML pages about the project's $(b,pub) types, functions, protocols \
+         and actors, with what their $(b,///) comments say. Open its $(b,index.html); the pages \
+         need no server and no network.";
+      `P
+        "Running it again replaces the pages. It never writes into a folder that has anything else \
+         in it.";
+    ]
+  in
+  let output =
+    Arg.(
+      value
+      & opt (some string) None
+      & info [ "o"; "output" ] ~docv:"DIR"
+          ~doc:
+            "The folder to write: by default, $(b,doc) in the project, which git ignores, or \
+             $(b,std-doc) here with $(b,--std).")
+  in
+  let json =
+    Arg.(
+      value & flag
+      & info [ "json" ] ~doc:"Print the reference as JSON on standard output, and write no pages.")
+  in
+  let std =
+    Arg.(
+      value & flag
+      & info [ "std" ] ~doc:"Document the standard library that this $(b,mori) has, instead.")
+  in
+  let exits =
+    Cmd.Exit.info exit_errors
+      ~doc:"when the project has errors or nothing $(b,pub), or the folder is not free."
+    :: Cmd.Exit.defaults
+  in
+  Cmd.v (Cmd.info name ~doc ~man ~exits)
+    Term.(const (fun json std output -> Doc_command.run ~json ~std output) $ json $ std $ output)
+
 let new_cmd name =
   let doc = "Make a project: a directory with a $(b,mori.toml) and a first program." in
   let package =
@@ -456,6 +497,7 @@ let main_cmd =
       ("query", query_cmd);
       ("new", new_cmd);
       ("add", add_cmd);
+      ("doc", doc_cmd);
       ("lsp", lsp_cmd);
       ("run", run_cmd);
       ("build", build_cmd);

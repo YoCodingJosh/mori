@@ -28,6 +28,7 @@
   mori_driver
   mori_lsp
   mori_query
+  mori_doc
   mori_playground
   mori_fuzz
   unix

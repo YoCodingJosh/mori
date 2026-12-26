@@ -81,6 +81,7 @@ mori/
 │   ├── interp/               # values, evaluator, prelude, scheduler
 │   ├── driver/               # what the CLI and the playground share (D0142)
 │   ├── query/                # what `mori query` and editors ask of a program (D0144)
+│   ├── doc/                  # what `mori doc` writes: a reference, as pages or JSON (D0158)
 │   ├── lsp/                  # the language server (D0144)
 │   └── native/               # Nir, reference counting, C emission (Phase 3)
 ├── stdlib/prelude.mori       # stdlib written in Mori where possible
@@ -97,6 +98,7 @@ mori/
 │   └── errors/               # one page per error code, E0001.md onward
 └── test/
     ├── cram/                 # CLI golden tests (*.t)
+    ├── doc/                  # the pages of `mori doc`, in Chrome
     └── unit/                 # ppx_expect and QCheck tests
 ```
 
@@ -704,6 +706,21 @@ In CI, a new project adds one git package and one local one, then checks, runs, 
 - A repository needs version tags, such as `v1.2.0`.
 - The first package is [inflect](https://github.com/YoCodingJosh/inflect), from string-ext's module. Adding it over https and ssh was tried by hand; CI uses `file://` addresses.
 
+### Reference documentation
+
+`mori doc` writes a reference from `///` comments. Josh approved this plan on 2026-12-25. Stop after each step.
+
+1. **The command.** Pages for a project's `pub` declarations, whose signatures link to the types they name, with a search, and which need no server. `--json` gives the same as data, and `--std` documents the standard library.
+2. **The standard library's docs.** Every public function gets a sentence, and an example where that helps. CI fails when one has no docs.
+3. **The site.** The standard library's reference on mori-lang.org, from the JSON, with examples that open in the playground.
+
+Choices:
+- Docs come only from `///` comments, and only `pub` declarations are shown. An opaque type keeps what it is made of to itself.
+- The standard library's docs do not mention decision records, which are for those who work on Mori.
+- Pages for other people's packages wait for the registry.
+
+**Step 1 done 2026-12-25** (D0158). `--std` was not in the plan; step 3 needs it, and it gives every install a reference to read offline.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.
@@ -718,6 +735,7 @@ Golden tests carry most of the weight, because a compiler's behavior is its outp
 | Error docs | A unit test over the code registry | Every code has a page in `docs/errors/` and at least one negative test | `docs/errors/` |
 | Playground | `node --test` in Chrome | The WebAssembly's output matches the corpus, and the site's pages work | `playground/test/` |
 | VS Code extension | `node --test` | Every keyword has a color, and examples are colored as expected | `editors/vscode/test/` |
+| Reference pages | `node --test` in Chrome | Every link of the standard library's pages leads somewhere, and their search works | `test/doc/` |
 | Tree-sitter grammar | `tree-sitter test`, `node --test` | Every program has the compiler's tree, and examples are colored as expected | `editors/tree-sitter-mori/test/` |
 | CI | GitHub Actions | Everything above, plus `dune fmt` and `mori fmt --check` | `.github/workflows/` |
 

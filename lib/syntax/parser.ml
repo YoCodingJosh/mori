@@ -106,16 +106,17 @@ let top_level p ~is_module =
   loop [] [] ~seen_code:false
 
 let file_of p =
-  let module_name =
+  let module_docs, module_name =
     if P.at_keyword p Module then begin
-      ignore (P.advance p);
-      C.upper_name p ~what:"a module name"
+      let docs = Parse_item.docs_of (P.advance p) in
+      (docs, C.upper_name p ~what:"a module name")
     end
-    else None
+    else ([], None)
   in
   let imports, top = top_level p ~is_module:(Option.is_some module_name) in
   let eof = P.peek p in
   {
+    module_docs;
     module_name;
     imports;
     top;

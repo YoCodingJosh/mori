@@ -1,0 +1,16 @@
+; `mori doc` (D0158): what a module offers those who import it, as data, JSON and HTML pages. It
+; sits above the stages it asks, as lib/query/ does.
+
+(library
+ (name mori_doc)
+ (libraries mori_diag mori_syntax mori_resolve mori_query yojson))
+
+; The pages' style and search, which each set of pages gets a copy of.
+
+(rule
+ (target assets.ml)
+ (deps assets/doc.css assets/doc.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../../tools/embed/embed.exe} --names %{deps}))))

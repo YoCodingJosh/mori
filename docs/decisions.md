@@ -4022,3 +4022,30 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - The grammar takes some programs that the compiler refuses, since a color need not wait for a
     program to be right. It refuses a few layouts that the compiler takes and `mori fmt` never
     writes, such as a line break before a block's `->`.
+
+## D0158 · A reference from doc comments
+
+- **Status:** accepted; Josh approved the plan, and `docs/design.md` planned the command
+- **Context:** Someone who uses a module finds what it offers by reading its source or pointing at
+  names in an editor. The doc comments are there, and `mori test` runs their examples (D0040).
+- **Decision:**
+  - `mori doc` writes a folder of HTML pages about a project's `pub` declarations, one for each
+    module, with a search. A page opens as a file, with no server and no network. `--json` prints
+    the same as data, which `docs/reference-json.md` describes. `--std` documents the standard
+    library.
+  - A signature is the text its author wrote, without `pub`. Each type, protocol and actor in it
+    links to its own entry, by what the resolver says it means. An opaque type is shown without its
+    representation. A project's `main` is left out, and so is a module that offers nothing.
+  - A doc comment before the `module` header is about the module. The parser took one there before
+    and nothing read it. Its examples run as tests, like any others.
+  - Doc comments are Markdown, of which the pages show paragraphs, lists, headings, fenced code,
+    code, emphasis and links to web pages. The rest is shown as written, and no HTML in a comment
+    is let through. Code that is the name of an entry in the module links to it.
+  - The pages go to `doc` in the project, which holds a `.gitignore` for itself, or where `-o` says.
+    The command writes only into a folder that is new, empty or its own, which a list of its files
+    in there tells it.
+- **Consequences:**
+  - A project with errors has no reference until they are fixed, since what a name means may not be
+    known.
+  - Links to a dependency's types, or from a project to the standard library, wait for pages of
+    those to be somewhere. The JSON names the module and the type already.

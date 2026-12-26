@@ -25,6 +25,10 @@ The help lists every subcommand.
          check [OPTION]… [FILE]…
              Check files and report diagnostics.
   
+         doc [--json] [--output=DIR] [--std] [OPTION]…
+             Write the reference of what the project offers, from its doc
+             comments.
+  
          dump COMMAND …
              Print what the compiler makes of a program, for tests.
   

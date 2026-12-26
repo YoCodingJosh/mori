@@ -301,6 +301,7 @@ type import = {
 type top = Top_item of item | Top_stmt of stmt
 
 type file = {
+  module_docs : Token.comment list;  (** the doc comments right before [module] (D0158) *)
   module_name : name option;  (** [None] for a script *)
   imports : import list;
   top : top list;  (** items and, in a script, statements, in source order *)

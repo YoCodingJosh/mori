@@ -18,6 +18,7 @@
   mori_native
   mori_driver
   mori_query
+  mori_doc
   mori_project
   mori_lsp
   yojson
