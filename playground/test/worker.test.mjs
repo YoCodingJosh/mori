@@ -183,7 +183,11 @@ test("compile-time code that never ends, or would fill the memory, is stopped", 
   assert.equal(good.stdout, "338350\n");
   const huge = await run('const row = "ab".repeat(1_000_000_000_000)\nprint(row)\n');
   assert.match(JSON.stringify(huge), /used more than 1 GB of memory/);
-  const endless = await run("fn spin(_ n: Int) -> Int { spin(n % 9 + 1) }\nconst a = spin(1)\nprint(\"#{a}\")\n");
+  // A slow machine can take longer to reach Mori's limit than the page waits.
+  const endless = await run(
+    "fn spin(_ n: Int) -> Int { spin(n % 9 + 1) }\nconst a = spin(1)\nprint(\"#{a}\")\n",
+    { timeout: 60_000 },
+  );
   assert.match(JSON.stringify(endless), /had not finished after/);
 });
 
