@@ -4275,7 +4275,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:**
   - A budget that was enough may no longer be, for code that handles much text or long lists. Copying
     a megabyte takes about 16,000 reductions, where it took one.
-  - A step still takes longer in some built-ins than in others: from 2 to 270 ns in the ones measured.
+  - A step still takes longer in some built-ins than in others: from 2 to 270 ns in most of the ones
+    measured, and about 3 µs in `Url.parse` of a short address and in `spawn`.
   - Code that is charged goes through a value once more before it compares it or writes it as JSON.
   - `Decimal`s of very different sizes now compare without being given the same places. The results
     are the same.

@@ -58,6 +58,19 @@ however few steps of its own it takes; one that did, or that ended in another wa
   $ mori run work.mori
   67 ran out of reductions
 
+Skipping text means reading it, so these pay for what they skip as well as for what they give.
+
+  $ cat > skipping.mori <<'MORI'
+  > for op in ["drop", "drop_last"] {
+  >   let code = "let s = \"a\".repeat(100_000)\nfor _ in 0..<200 { let _y = s.#{op}(99_999) }\n1"
+  >   let budget = Budget { reductions: 10_000, bytes: 64_000_000 }
+  >   print("#{op}: #{Mori.eval[Int](code, caps: [], budget)}")
+  > }
+  > MORI
+  $ mori run skipping.mori
+  drop: Err(OutOfBudget(10000 reductions))
+  drop_last: Err(OutOfBudget(10000 reductions))
+
 A value that holds one list many times is small, and takes for ever to compare or to write. It is
 charged as it is gone through, so it stops too.
 
