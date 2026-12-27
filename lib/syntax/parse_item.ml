@@ -68,9 +68,25 @@ let param p : param option =
       C.expected p "a parameter, such as `name: Type`";
       None
 
+(* Whether a parameter starts at the cursor with a keyword that elsewhere starts a statement: the
+   `for` of `for time: Duration`, or the `var` of `var self`. *)
+let labeled_param p =
+  let named n =
+    match (P.peek_nth p n).kind with
+    | Lower _ | Keyword _ -> next_is p (n + 1) (Punct Colon)
+    | _ -> false
+  in
+  match P.kind p with
+  | Keyword Var ->
+      next_is p 1 (Keyword Self) || named 1
+      || (named 2 && (next_is p 1 Underscore || Option.is_some (C.label_at p 1)))
+  | _ -> C.at_label_colon p || (Option.is_some (C.label_at p 0) && named 1)
+
 let params p =
   match C.expect p Lparen with
-  | Some opener -> List.filter_map Fun.id (fst (C.delimited p ~opener ~close:Token.Rparen param))
+  | Some opener ->
+      List.filter_map Fun.id
+        (fst (C.delimited p ~labeled:labeled_param ~opener ~close:Token.Rparen param))
   | None -> []
 
 (** {1 Values} *)
@@ -220,7 +236,7 @@ let variant p : variant option =
       let fields =
         if P.at p Lparen && P.continues p then
           let opener = (P.advance p).span in
-          fst (C.delimited p ~opener ~close:Token.Rparen variant_field)
+          fst (C.delimited p ~labeled:C.at_label_colon ~opener ~close:Token.Rparen variant_field)
         else []
       in
       { variant_name; fields; span = P.span_from p start })

@@ -264,3 +264,38 @@ What `pub fn` means in an actor is a handler.
     = help: remove `pub`
   
   [1]
+
+A label may be a keyword that elsewhere starts a statement. In a list of one item per line it
+starts its line, and so does the `var` of `var self`.
+
+  $ cat > labels.mori <<'MORI'
+  > type Loan = | Lent(
+  >   return: Int,
+  >   for: Int,
+  > )
+  > fn wait(
+  >   for time: Int,
+  >   return value: Int,
+  > ) -> Int {
+  >   wait(
+  >     time,
+  >     return: 2,
+  >   )
+  > }
+  > fn List.fill(
+  >   var self,
+  >   type kind: Int,
+  > ) {}
+  > extern "C" {
+  >   fn size(
+  >     var w: CInt,
+  >     var _ h: CInt,
+  >     var for d: CInt,
+  >   )
+  > }
+  > MORI
+  $ mori parse labels.mori
+  (type Loan (variants (Lent (return: Int) (for: Int))))
+  (fn wait (params (for time Int) (return value Int)) (-> Int) (body (call wait time (return: 2))))
+  (fn List.fill (params (var self) (type kind Int)) (body))
+  (extern "C" (fn size (params (var w CInt) (var _ h CInt) (var for d CInt))))

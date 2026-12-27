@@ -23,7 +23,15 @@ let%expect_test "every corpus and stdlib file is committed formatted" =
   Printf.printf "%d files\n" (List.length files);
   [%expect {| 46 files |}]
 
-let show text = print_string (format text)
+(* Prints [text] formatted, and says so if formatting that again fails or changes it. *)
+let show text =
+  let out = format text in
+  print_string out;
+  match Mori_fmt.Formatter.format (Source.make ~id:0 ~path:"test.mori" text) with
+  | Error _ -> ()
+  | Ok _ ->
+      let again = format out in
+      if again <> out then Printf.printf "formatted again:\n%s" again
 
 let%expect_test "spacing is canonical" =
   show "fn f( a :Int,b:Int )->Int{ a+b*2 }\nlet m=%{\"a\"=>1}\nlet r=Point{x:1,y}\nlet u={..r,x:3}";
@@ -291,4 +299,29 @@ let%expect_test "a file with errors is not formatted" =
       |
     1 | fn f( {
       |       ^
+    |}]
+
+(* The parser once took such a keyword for a statement, so it refused the formatter's output. *)
+let%expect_test "a keyword label may start a line" =
+  show
+    {|fn wait(for time: Duration, on clock: Clock,
+
+return value: Int) { wait(time, on: clock,
+
+return: value) }|};
+  [%expect
+    {|
+    fn wait(
+      for time: Duration,
+      on clock: Clock,
+
+      return value: Int,
+    ) {
+      wait(
+        time,
+        on: clock,
+
+        return: value,
+      )
+    }
     |}]

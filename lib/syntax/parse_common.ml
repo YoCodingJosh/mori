@@ -173,6 +173,9 @@ let label_colon p : Ast.name option =
       Some { text; span = t.span }
   | _ -> None
 
+(** Whether the tokens at the cursor are a label and its colon. *)
+let at_label_colon p = Option.is_some (label_at p 0) && (P.peek_nth p 1).kind = Punct Colon
+
 (** {1 Skipping} *)
 
 let closes_bracket : Token.kind -> bool = function
@@ -249,12 +252,13 @@ let unclosed p ~(opener : Span.t) ~close =
          ])
 
 (* Whether the list cannot go on: the file ended, a different bracket closes, or a
-   line starts with a keyword no list element can start with. *)
-let list_stops p ~close =
+   line starts with a keyword no list element can start with. A label may be such a
+   keyword (D0056), so [labeled] says whether the tokens there begin an element. *)
+let list_stops ?(labeled = fun _ -> false) p ~close =
   let t = P.peek p in
   P.at_eof p
   || (closes_bracket t.kind && not (P.at p close))
-  || (t.newline_before && starts_statement_only t.kind)
+  || (t.newline_before && starts_statement_only t.kind && not (labeled p))
 
 (* Whether the current token starts a line and could start a list's element. *)
 let starts_element p =
@@ -287,8 +291,9 @@ let missing_comma p ~close ~forgotten =
 
 (** Parses [item]s separated by commas, with an optional trailing comma, up to and including
     [close]. The opening bracket, at [opener], is already consumed. Returns the items and the span
-    of [close], if it was found. *)
-let delimited p ~(opener : Span.t) ~close item =
+    of [close], if it was found. In a list whose items may start with a label, [labeled] says
+    whether one does at the cursor. *)
+let delimited ?(labeled = fun _ -> false) p ~(opener : Span.t) ~close item =
   P.nested p (fun () ->
       let finish acc closing = (List.rev acc, closing) in
       let rec loop acc =
@@ -296,7 +301,7 @@ let delimited p ~(opener : Span.t) ~close item =
           P.synced p;
           finish acc (Some (P.advance p).span)
         end
-        else if list_stops p ~close then begin
+        else if list_stops p ~close ~labeled then begin
           unclosed p ~opener ~close;
           finish acc None
         end
@@ -307,12 +312,13 @@ let delimited p ~(opener : Span.t) ~close item =
             P.synced p;
             loop (x :: acc)
           end
-          else if P.at p close || list_stops p ~close then loop (x :: acc)
+          else if P.at p close || list_stops p ~close ~labeled then loop (x :: acc)
           else begin
             (* An element that read nothing was no element, so no comma is missing after it. *)
             let forgotten = p.P.pos > before && starts_element p in
             missing_comma p ~close ~forgotten;
-            if not forgotten then skip p ~stop:(fun p -> P.at p Comma || list_stops p ~close);
+            if not forgotten then
+              skip p ~stop:(fun p -> P.at p Comma || list_stops p ~close ~labeled);
             if forgotten || P.eat p Comma then P.synced p;
             loop (x :: acc)
           end

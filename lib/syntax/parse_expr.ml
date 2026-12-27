@@ -421,7 +421,8 @@ and head_block p call_start =
          ]);
   b
 
-and arguments p ~opener ~close = fst (C.delimited p ~opener ~close argument)
+and arguments p ~opener ~close =
+  fst (C.delimited p ~labeled:C.at_label_colon ~opener ~close argument)
 
 (* `value` or `label: value`. *)
 and argument p : arg =
