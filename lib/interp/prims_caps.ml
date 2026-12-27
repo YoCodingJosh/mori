@@ -60,12 +60,33 @@ let read_duration ~charge text =
       Some (Mori_core.Lbasic.nanoseconds amount unit)
   | Some _ | None -> None
 
-(* 64 random bits. A program that cannot get them stops, rather than go on with a token that someone
+(* 64 random bits, from the source [rng]. A program that cannot get them stops, rather than go on with a token that someone
    could guess (D0169). *)
-let random_bits (rt : Rt.t) at =
-  match Entropy.next rt.st.entropy with
-  | Some bits -> bits
-  | None -> V.crash at "the system gave no random bytes"
+let random_bits (rt : Rt.t) at = function
+  | V.Handle (Seeded_random r) -> Splitmix.next r
+  | _ -> (
+      match Entropy.next rt.st.entropy with
+      | Some bits -> bits
+      | None -> V.crash at "the system gave no random bytes")
+
+(* A number from [range]. What is drawn is cut to as many bits as the range's size has, and drawn
+   again while it is past the end, so that no number is likelier than another. A seeded source must
+   give a built program's numbers, so this and the runtime's `mori_p_random_int` change together. *)
+let random_int rt at rng range =
+  match V.range_ends range with
+  | None -> V.crash at "there is no number to draw from an empty range"
+  | Some (first, last) ->
+      let most = Int64.sub last first in
+      let mask =
+        List.fold_left
+          (fun m by -> Int64.logor m (Int64.shift_right_logical m by))
+          most [ 1; 2; 4; 8; 16; 32 ]
+      in
+      let rec draw () =
+        let n = Int64.logand (random_bits rt at rng) mask in
+        if Int64.unsigned_compare n most > 0 then draw () else Int64.add first n
+      in
+      draw ()
 
 let entries : entry list =
   [
@@ -96,9 +117,19 @@ let entries : entry list =
               (Option.map
                  (fun ns -> V.Duration ns)
                  (read_duration ~charge:(Rt.work rt.st) (V.to_string s)))));
+    pure "random.Random.seeded(_:)"
+      (A1 (fun seed -> V.Handle (Seeded_random (Splitmix.make (V.to_int seed)))));
+    rt_at "random.Random.int(in:)" (fun rt at ->
+        A2 (fun rng range -> V.int64 (random_int rt at rng range)));
+    (* A Float holds 53 bits. *)
+    rt_at "random.Random.float()" (fun rt at ->
+        A1
+          (fun rng ->
+            let bits = Int64.shift_right_logical (random_bits rt at rng) 11 in
+            V.Float (Int64.to_float bits *. 0x1p-53)));
     rt_at "random.Random.string(length:from:)" (fun rt at ->
         A3
-          (fun _ length _ ->
+          (fun rng length _ ->
             let length =
               allocation_count rt at ~limit:Sys.max_string_length ~bytes:1.0 (V.to_int length)
             in
@@ -106,7 +137,7 @@ let entries : entry list =
             let bits = ref 0L in
             str
               (String.init length (fun i ->
-                   if i mod 10 = 0 then bits := random_bits rt at;
+                   if i mod 10 = 0 then bits := random_bits rt at rng;
                    let c = url_safe.[Int64.to_int !bits land 63] in
                    bits := Int64.shift_right_logical !bits 6;
                    c))));

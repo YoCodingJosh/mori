@@ -111,7 +111,8 @@ and handle =
   | Stdio
   | Clock
   | Manual_clock of manual
-  | Random
+  | Random  (** the system's, which nobody can predict *)
+  | Seeded_random of Splitmix.t
   | Vars
   | Fs
   | Net of net

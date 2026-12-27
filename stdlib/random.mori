@@ -1,6 +1,7 @@
 // docs/coverage.md, Other capabilities.
 
-/// Randomness, which a program reaches through `env.random`.
+/// Random values. `env.random` is secure, so use it for tokens, and for anything else unless a run
+/// must repeat. `Random.seeded` gives the same values each run, for games, simulations and tests.
 module Random
 
 /// A source of random values. `env.random` draws the system's own, which nobody can predict, so they
@@ -12,6 +13,50 @@ pub type Random
 pub type Alphabet =
   | UrlSafe
   derive(Eq, Show)
+
+/// A source that gives the same values on every run and machine, chosen by `seed`. It needs no
+/// capability. Never make a token or a password with it, since anyone can work out what comes next.
+/// A copy is the same source, so drawing from one moves the other on.
+///
+/// > random.Random.seeded(7).int(in: 1..=6)
+/// 5
+pub fn Random.seeded(_ seed: Int) -> Random
+
+/// A number from `range`, each as likely as the others. It crashes when the range is empty.
+///
+/// > random.Random.seeded(7).int(in: 1..=1)
+/// 1
+pub fn Random.int(self, in range: Range) -> Int
+
+/// A number from 0 up to but not including 1.
+///
+/// > random.Random.seeded(7).float() < 1.0
+/// true
+pub fn Random.float(self) -> Float
+
+/// One of `items`, each as likely as the others, or `None` when there are none.
+///
+/// > random.Random.seeded(7).pick(["oak"])
+/// Some("oak")
+pub fn Random.pick[T](self, _ items: List[T]) -> T? {
+  return None if items.is_empty()
+  items.get(self.int(in: 0..<items.length()))
+}
+
+/// `items` in a random order, each order as likely as the others.
+///
+/// > random.Random.seeded(7).shuffled([1, 2, 3, 4, 5])
+/// [5, 4, 1, 3, 2]
+pub fn Random.shuffled[T](self, _ items: List[T]) -> List[T] {
+  var mixed = items
+  for i in 0..<items.length() {
+    let j = self.int(in: i..<items.length())
+    let held = mixed[i]
+    mixed[i] = mixed[j]
+    mixed[j] = held
+  }
+  mixed
+}
 
 /// `length` characters drawn from `alphabet`. 22 of them make a token that cannot be guessed.
 pub fn Random.string(self, length length: Int, from alphabet: Alphabet) -> String

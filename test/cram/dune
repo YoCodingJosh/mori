@@ -54,6 +54,7 @@
   (alias build-loops)
   (alias build-maps)
   (alias build-numbers)
+  (alias build-random)
   (alias build-regex)
   (alias build-release)
   (alias build-sigils)

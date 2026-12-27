@@ -4392,6 +4392,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     - The seeded one is SplitMix64, which `forall` already uses. Its state is a single word, so actors
       on different threads can share one without a lock. `rand` is weak and differs between systems.
       The Mersenne Twister (mt19937) keeps 2.5 KB, would need a lock, and can be predicted as well.
+      Copies of a seeded source are one source, so what each actor draws from a shared one depends on
+      which asks first. An actor that must repeat needs a source of its own.
   - **Text and lists.** `String` gains `contains`, `strip_prefix`, `trim_start` and `pad_left`. `List`
     gains `first`, `sorted()`, and `append(all: ys)` with its copying form `appended(all: ys)`. `+`
     still does not join lists (D0045), and its error suggests `appended(all:)`.

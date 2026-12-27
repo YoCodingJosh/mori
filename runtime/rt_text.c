@@ -545,10 +545,11 @@ mv mori_p_script_env(void) {
   return env;
 }
 
-/* {1 Random text}
+/* {1 Random values}
 
    `env.random` draws the system's own random bytes, so nobody can work out a token from the ones
-   before it (D0169). */
+   before it (D0169). `Random.seeded` is SplitMix64, as the interpreter's Splitmix is, and gives the
+   same values as it does. */
 
 /* `n` bytes, at most 256, from the system call, and where that is refused, from the device. */
 static bool system_entropy(void *out, size_t n) {
@@ -574,7 +575,7 @@ void mori_entropy(void *out, size_t n) {
 
 /* 64 random bits. Each thread reads the system's a block at a time, since a read is a system call.
    A program that cannot get them stops, rather than go on with a token that someone could guess. */
-static uint64_t random_bits(const char *site) {
+static uint64_t secure_bits(const char *site) {
   static _Thread_local uint64_t block[32];
   static _Thread_local size_t left;
   if (left == 0) {
@@ -584,11 +585,48 @@ static uint64_t random_bits(const char *site) {
   return block[--left];
 }
 
+/* A seeded source, which every process that has it shares. So its count is atomic, and its state is
+   one word that a draw adds to. */
+typedef struct { mori_block h; uint64_t state; } seeded;
+
+mv mori_p_random_seeded(mv seed) {
+  seeded *r = mori_alloc(sizeof *r);
+  r->h = (mori_block){-1, MK_HANDLE, 0, MH_SEEDED, 0, 0};
+  r->state = (uint64_t)mori_int_value(seed);
+  return MORI_VALUE(r);
+}
+
+static uint64_t random_bits(mv random, const char *site) {
+  if (MORI_BLOCK(random)->tag != MH_SEEDED) return secure_bits(site);
+  seeded *r = (seeded *)(uintptr_t)random;
+  uint64_t z = __atomic_add_fetch(&r->state, 0x9E3779B97F4A7C15ULL, __ATOMIC_RELAXED);
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+
+/* As the interpreter's `random_int` draws it: cut to as many bits as the range's size has, and drawn
+   again while it is past the end, so that no number is likelier than another. */
+mv mori_p_random_int(mv random, mv range, const char *site) {
+  int64_t first, last;
+  if (!mori_range_ends(range, &first, &last))
+    mori_crash(site, "there is no number to draw from an empty range");
+  uint64_t most = (uint64_t)last - (uint64_t)first, mask = most, n;
+  for (int by = 1; by < 64; by *= 2) mask |= mask >> by;
+  do n = random_bits(random, site) & mask;
+  while (n > most);
+  return mori_int((int64_t)((uint64_t)first + n));
+}
+
+/* A Float holds 53 bits. */
+mv mori_p_random_float(mv random, const char *site) {
+  return mori_float_new((double)(random_bits(random, site) >> 11) * 0x1p-53);
+}
+
 static const char url_safe[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site) {
-  (void)random;
   (void)alphabet;
   int64_t n = mori_int_value(length);
   if (n < 0) n = 0;
@@ -597,7 +635,7 @@ mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site) {
   /* A character takes 6 bits, so each draw makes ten. */
   uint64_t bits = 0;
   for (int64_t i = 0; i < n; i++, bits >>= 6) {
-    if (i % 10 == 0) bits = random_bits(site);
+    if (i % 10 == 0) bits = random_bits(random, site);
     MORI_STRING(s)->data[i] = url_safe[bits & 63];
   }
   return s;

@@ -260,6 +260,9 @@ let entries () =
       prim "fs.Dir[ReadWrite].create()" "mori_p_dir_create";
       prim "fs.Dir[ReadWrite].write(_:text:)" "mori_p_dir_write";
       prim ~site:true "random.Random.string(length:from:)" "mori_p_random_string";
+      prim "random.Random.seeded(_:)" "mori_p_random_seeded";
+      prim ~site:true "random.Random.int(in:)" "mori_p_random_int";
+      prim ~site:true "random.Random.float()" "mori_p_random_float";
       (* Lists: those that change a list consume it, so a unique one changes in place. *)
       prim "List.of" ~consumes:All ~variadic:true "mori_p_list_of";
       prim "List.index" ~site:true "mori_list_index_fast";

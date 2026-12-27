@@ -408,7 +408,7 @@ A function type describes its inputs and result. A closure may also capture capa
 
 ### What needs no capability
 
-Pure computation, allocation, `spawn`, messages to refs you hold and `panic` need no additional capability. `dbg(value)` also works anywhere and writes to standard error. `mori build --release` strips it, keeping the value (D0105).
+Pure computation, allocation, `spawn`, messages to refs you hold and `panic` need no additional capability. Neither do `Random.seeded` and `ManualClock`, whose values are the same on every run. `dbg(value)` also works anywhere and writes to standard error. `mori build --release` strips it, keeping the value (D0105).
 
 ### Script mode
 
