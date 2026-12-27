@@ -710,7 +710,12 @@ typedef struct server {
   mori_wait *listening; /* the process in Server.listen, if one is */
   bool done;            /* the acceptor has stopped */
   uint32_t open;        /* the connections it holds: atomic, since requests' jobs end anywhere */
+  struct server *next;  /* in `servers` */
 } server;
+
+/* Every server that started. One is never freed, since a Server may still be asked for its port
+   after it stops, and nothing else points at it then: this is what says it is not a leak. */
+static server *servers;
 
 typedef struct {
   server *server;
@@ -934,6 +939,9 @@ static mv start(mv net, mv port, mv handler, server **made) {
   if (sv->listener != NULL) sv->handler = mori_copy(handler, mori_proc_pid(acceptor));
   mori_job_go(acceptor);
   if (why != NULL) return mori_err(failed(why));
+  sv->next = __atomic_load_n(&servers, __ATOMIC_RELAXED);
+  while (!__atomic_compare_exchange_n(&servers, &sv->next, sv, true, __ATOMIC_RELEASE,
+                                      __ATOMIC_RELAXED)) {}
   *made = sv;
   return mori_ok(MORI_VALUE(&sv->h));
 }
