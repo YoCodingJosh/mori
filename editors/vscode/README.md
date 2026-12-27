@@ -24,6 +24,9 @@ code --install-extension mori.vsix
 If `mori` is not on your `PATH`, set `mori.path`. After you rebuild Mori, run **Mori: Restart
 Language Server**.
 
+A `.mori` file has Mori's trees as its icon, unless your file icon theme has one of its own for it or
+hides such icons.
+
 To format each file when you save it, add this to your settings:
 
 ```json

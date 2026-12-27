@@ -4,4 +4,5 @@
 !README.md
 !language-configuration.json
 !syntaxes/**
+!icons/**
 !dist/extension.js
