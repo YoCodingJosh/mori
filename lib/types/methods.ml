@@ -98,25 +98,28 @@ let protocol_methods ?(self = true) (p : Proto.protocol) =
       { name = m.name; labels = m.labels; scheme = m.scheme; source = Of_protocol (p, m) })
 
 (* The protocols whose methods [receiver] has: a type parameter's bounds, or those with an
-   impl that fits. *)
+   impl that fits. They are in the order they are declared, as notes list them. *)
 let protocols (env : Env.t) receiver =
   let all = Hashtbl.fold (fun _ p acc -> p :: acc) env.protos [] in
-  match Ty.repr receiver with
-  | Param p ->
-      let bounds = Option.value (Hashtbl.find_opt env.bounds p.pid) ~default:[] in
-      List.filter
-        (fun (q : Proto.protocol) -> List.exists (fun (b : Def.t) -> b.id = q.def.id) bounds)
-        all
-  | Con _ ->
-      List.filter
-        (fun (q : Proto.protocol) ->
-          List.exists
-            (fun (i : Proto.impl) ->
-              let s = { Ty.quantified = i.params; body = Ty.Fn ([ i.target ], Ty.unit) } in
-              takes env s receiver)
-            (Option.value (Hashtbl.find_opt env.impls q.def.id) ~default:[]))
-        all
-  | Tuple _ | Fn _ | Var _ | Error -> []
+  let having =
+    match Ty.repr receiver with
+    | Param p ->
+        let bounds = Option.value (Hashtbl.find_opt env.bounds p.pid) ~default:[] in
+        List.filter
+          (fun (q : Proto.protocol) -> List.exists (fun (b : Def.t) -> b.id = q.def.id) bounds)
+          all
+    | Con _ ->
+        List.filter
+          (fun (q : Proto.protocol) ->
+            List.exists
+              (fun (i : Proto.impl) ->
+                let s = { Ty.quantified = i.params; body = Ty.Fn ([ i.target ], Ty.unit) } in
+                takes env s receiver)
+              (Option.value (Hashtbl.find_opt env.impls q.def.id) ~default:[]))
+          all
+    | Tuple _ | Fn _ | Var _ | Error -> []
+  in
+  List.sort (fun (p : Proto.protocol) (q : Proto.protocol) -> compare p.def.id q.def.id) having
 
 (** Every method [receiver] has, in the module [m]: its own and extensions first, then its
     protocols'. *)
