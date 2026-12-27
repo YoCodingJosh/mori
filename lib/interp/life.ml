@@ -153,6 +153,7 @@ and close rt (p : Proc.process) reason ~keep =
     evaluating;
   p.life <- Ended reason;
   p.gen <- gen + 1;
+  Proc.give_up_fiber rt.st.sched p;
   Proc.timers_ended rt.st.sched p;
   p.state <- V.Unit;
   p.supervisor <- None;

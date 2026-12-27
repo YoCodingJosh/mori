@@ -62,6 +62,9 @@ and process = {
   watched_by : int ties;  (** the monitors on its life, by number. A cancelled one leaves *)
   mutable cause : (string * Mori_diag.Span.t option) option;
       (** when a link ended its life: why, as its crash says, and where the link was made *)
+  mutable fiber : (unit, unit) Effect.Deep.continuation option;
+      (** where it waits, if it does. OCaml frees a fiber's stack only when the fiber ends, so one
+          that nothing will wake is stopped, and never just forgotten (Sched.stop_fibers) *)
   mutable receiving : (unit -> unit) option;  (** wakes it when it waits for a message *)
   mutable handling : envelope option;  (** the message it is handling, if any *)
   mutable finishing : bool;  (** whether its life ends once its handler returns (D0168) *)
@@ -210,6 +213,8 @@ type t = {
   mutable held : string list;
       (** a simulated run's crash reports, newest first, shown only if the run fails *)
   mutable running : process option;  (** the process running now *)
+  mutable stopped : (unit, unit) Effect.Deep.continuation list;
+      (** the fibers of lives that ended while they waited, to stop once no process is running *)
   mutable plugins : plugin list;  (** the plugins started in the run, newest first *)
   mutable io : io_wait list;  (** the processes waiting for a socket, newest first *)
   mutable sockets : socket list;  (** the sockets its processes hold open, newest first *)
@@ -233,6 +238,7 @@ let create ~run ?outer mode =
     settling = [];
     held = [];
     running = None;
+    stopped = [];
     plugins = [];
     io = [];
     sockets = [];
@@ -275,6 +281,7 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ?job ?plugin ~sites ~call
     supervision = None;
     watched_by = no_ties ();
     cause = None;
+    fiber = None;
     receiving = None;
     handling = None;
     finishing = false;
@@ -287,6 +294,11 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ?job ?plugin ~sites ~call
     evaluating = None;
     compiling = false;
   }
+
+(** Notes that [p]'s fiber, if it waits, will not go on. *)
+let give_up_fiber (s : t) (p : process) =
+  Option.iter (fun k -> s.stopped <- k :: s.stopped) p.fiber;
+  p.fiber <- None
 
 (** {1 Plugins} *)
 

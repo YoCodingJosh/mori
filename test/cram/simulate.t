@@ -536,3 +536,22 @@ outside it.
     at across.mori:38:3
   1 passed, 2 failed
   [1]
+
+A run's end frees the actors it leaves waiting. Kept, those of this test's runs would need more
+memory than it may use here.
+
+  $ cat > many.mori <<'MORI'
+  > actor Idle {
+  >   on ask() -> Int { 1 }
+  > }
+  > 
+  > test "actors left waiting" {
+  >   simulate(runs: 400_000) { sim ->
+  >     let idle = spawn Idle()
+  >     assert idle.ask() == 1
+  >   }
+  > }
+  > MORI
+  $ (ulimit -d 200000; mori test many.mori)
+  test "actors left waiting" ... ok (400000 runs)
+  1 passed, 0 failed

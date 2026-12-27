@@ -62,11 +62,26 @@ let start (s : Proc.t) (p : Proc.process) body =
               Some
                 (fun (k : (a, unit) continuation) ->
                   let gen = p.gen in
-                  register (fun () -> ready s { proc = p; gen; run = (fun () -> continue k ()) }))
+                  p.fiber <- Some k;
+                  let run () =
+                    p.fiber <- None;
+                    continue k ()
+                  in
+                  register (fun () -> ready s { proc = p; gen; run }))
           | _ -> None);
     }
   in
   ready s { proc = p; gen = p.gen; run = (fun () -> match_with body () handler) }
+
+(* Stops the fibers whose lives have ended, each where it waits, which frees its stack. Nothing they
+   pass on the way out waits. No process may be running, since the calls noted in Rt are its own. *)
+let rec stop_fibers (s : Proc.t) =
+  match s.stopped with
+  | [] -> ()
+  | fibers ->
+      s.stopped <- [];
+      List.iter (fun k -> Effect.Deep.discontinue k V.Halted) fibers;
+      stop_fibers s
 
 (** {1 Time} *)
 
@@ -199,6 +214,7 @@ let never_finishes =
 let rec drive (st : Rt.state) (s : Proc.t) ~finished =
   if finished () then Ok ()
   else begin
+    stop_fibers s;
     (* A process whose time has come or whose socket is ready takes its turn among the others. *)
     Proc.wake_due s;
     match pick s with
@@ -291,20 +307,27 @@ let run_main (rt : Rt.t) mode (f : unit -> V.t) =
   let finished () =
     Option.is_some !result || match p.life with Alive -> false | Ended _ -> true
   in
-  let outcome =
+  (* What [f] gave is read before the fibers still waiting are stopped, [f]'s among them. *)
+  let ended, outcome =
     Fun.protect
       ~finally:(fun () ->
         (* The run's processes stop with it, and so their sockets close. *)
         List.iter (close_socket s) s.sockets;
+        Hashtbl.iter (fun _ q -> Proc.give_up_fiber s q) s.procs;
+        Proc.give_up_fiber s p;
+        List.iter (fun (pl : Proc.plugin) -> Option.iter (Proc.give_up_fiber s) pl.root) s.plugins;
+        stop_fibers s;
         st.sched <- outer;
         Rt.start_slice st budget)
-      (fun () -> drive st s ~finished)
+      (fun () ->
+        let outcome = drive st s ~finished in
+        (!result, outcome))
   in
   load st p;
   let halted =
     List.exists (fun (pl : Proc.plugin) -> Option.is_some pl.ended) (Proc.plugins plugin)
   in
-  match (!result, p.life, outcome) with
+  match (ended, p.life, outcome) with
   | Some r, _, _ -> (r, s)
   | None, Ended _, _ when halted ->
       (* Its plugin ended, and the process that started the run stops too. *)
