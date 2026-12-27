@@ -74,6 +74,25 @@ length and characters.
   > MORI
   $ mori run token.mori
   12 true true
+  $ mori build token.mori && ./token
+  12 true true
+
+The bytes are the system's own, not numbers worked out from a seed (D0169): a built program asks for
+them again once it has used a block of 256, which makes 320 characters.
+
+  $ cat > many.mori <<'MORI'
+  > import std/random.{UrlSafe}
+  > let codes = (0..<2_000).map { _ -> env.random.string(length: 22, from: UrlSafe) }
+  > print("#{codes.group_by { it }.length()}")
+  > let letters = codes.join("").chars().group_by { it }
+  > print("#{letters.length()} #{letters.values().all { it.length() > 500 && it.length() < 900 }}")
+  > MORI
+  $ mori run many.mori
+  2000
+  64 true
+  $ mori build many.mori && ./many
+  2000
+  64 true
 
 `env.clock` reads the time and sleeps, and `env.vars` reads environment variables.
 

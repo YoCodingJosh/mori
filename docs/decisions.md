@@ -4344,3 +4344,78 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Left for later:** Ending an actor from outside, freeing the last record, and collecting idle actors
   that no `Ref` reaches. The last two need counted refs between threads. Restart policies for each
   child, and a limit that can be set, wait for a program that needs them.
+
+## D0169 · The library grows past the corpus
+
+- **Status:** accepted; Josh approved it. Made for finding 9 of the Phase 4 review. It amends D0050, D0060 and D0092
+- **Context:** The library has what the corpus calls and little else. A program cannot turn a `Float`
+  into an `Int`, list a directory or see a request's headers. Checking the review's list found more:
+  - `stdin.lines()` waits for the end of input, and what was printed stays in a buffer until then. So
+    a prompt shows only after the answer. `mori run` holds output back during a `sleep` too, even on
+    a terminal.
+  - On a terminal, a built program's `stdin.lines()` needs Ctrl-D twice.
+  - `Random.string` makes tokens, but neither tier draws from a cryptographic generator. Built
+    programs step a 64-bit counter, and `mori run` uses OCaml's `Random`. Someone who sees enough
+    tokens could work out the next.
+- **Decision:**
+  - **What gets in.** A function is added when a program needs it. When one side of a pair is there,
+    the other may join it, as `first` joins `last`. Ten new programs join the corpus, written before
+    the functions they need: a guessing game, a log filter, a file tree walker, a duplicate finder, a
+    journal that appends, an image writer, a text diff, a statistics report, a forest fire simulation
+    and a notes service with tokens. What they need beyond this list is added to this record and
+    flagged.
+  - **Reading input.** `stdin.lines()` gives a `Stream[String]`, which `for` accepts and which hands
+    over each line as it arrives. The design's `for line in stdin.lines().filter({ ... })` stays as it
+    is written, and becomes true of a log that grows.
+    - A `Stream` has `map`, `filter`, `filter_map` and `enumerate`, which wait for nothing, and
+      `to_list()`, which reads to the end. `next() -> T?` gives one element.
+    - `Stdio.read_line() -> String?` answers a prompt, and is `None` at the end of input.
+    - Each line is given once. A second `lines()`, `read_line` or `read_all` goes on from where the
+      last one stopped, and two actors that read share the lines between them.
+    - Only the process that reads waits. The others go on.
+  - **Writing output.** `Stdio.write(text)` prints with no newline, and `Stdio.print_error(text)`
+    writes a line to standard error. A program sends what it has printed before it waits for input,
+    a clock or a socket.
+  - **Numbers.** `Float` gains `to_int`, `floor`, `ceil`, `round`, `abs`, `sin`, `cos`, `tan`, `atan2`,
+    `exp`, `ln`, `log2` and `log10`. `Int` and `Decimal` gain `abs`.
+    - `to_int` drops the fraction. It crashes on a NaN or a number that does not fit, as overflow and
+      `UInt8.from` do.
+    - `round` takes a half to the even side, as `to_fixed` does (D0072).
+  - **Randomness.** `Random` gains `int(in: 1..=6)`, `float()`, from 0 up to but not including 1,
+    `pick(xs) -> T?` and `shuffled(xs)`.
+    - `env.random` is the secure one. It draws the system's own random bytes, a block at a time, in
+      both tiers, and the browser's in the playground. A program that cannot get them crashes. It no
+      longer falls back to the time.
+    - `Random.seeded(7)` is the one for games, simulations and tests. It gives the same values on every
+      run, tier and machine. It needs no capability, as `ManualClock` does not, and its docs say never
+      to make a token with it.
+    - The seeded one is SplitMix64, which `forall` already uses. Its state is a single word, so actors
+      on different threads can share one without a lock. `rand` is weak and differs between systems.
+      The Mersenne Twister (mt19937) keeps 2.5 KB, would need a lock, and can be predicted as well.
+  - **Text and lists.** `String` gains `contains`, `strip_prefix`, `trim_start` and `pad_left`. `List`
+    gains `first`, `sorted()`, and `append(all: ys)` with its copying form `appended(all: ys)`. `+`
+    still does not join lists (D0045), and its error suggests `appended(all:)`.
+  - **Files.** `Dir` gains `read_bytes(name)` and `list(name) -> Result[List[Entry], FsError]`. A
+    `Dir` that can write gains `write(name, bytes:)` and `append(name, text:)`.
+    - An `Entry` has a `name` and a `kind`: `File`, `Directory`, `Symlink` or `Other`. Entries are
+      sorted by name, so both tiers agree. `list(".")` lists the directory itself.
+    - A symlink is listed as one, so a walker that enters only directories always ends. D0161 and
+      D0164 hold for all of these.
+  - **HTTP.** `Request` gains `headers`, in order as `Response` has them, and `header(name)`.
+    `Client.with_header(name, value)` gives a client that sends that header with every request. D0162
+    decides what a header may hold.
+- **Consequences:**
+  - A program that indexes `stdin.lines()`, counts it or reads it twice adds `.to_list()`. In the
+    corpus that is the programs that keep the lines in a `let` or pass them on. The type error says
+    so, with a fix.
+  - `Stream` is the third type that `for` accepts. A program cannot make one of its own yet.
+  - A program that builds a `Request` itself must give its `headers`. A shown `Request` includes them,
+    so a log of requests can hold tokens.
+  - `with_header` sends its header to every host the client is asked to reach. `Net.only` narrows that.
+  - The last digits of `sin`, `exp` and the like come from the system's C library, and can differ
+    between systems.
+  - Output is sent more often. A loop that prints and sleeps makes a system call each time round.
+- **Left for later:** Reading `Bytes` from standard input, writing a file in pieces, deleting and
+  renaming, a `Dir` for a subdirectory, cookies as a type, comparing secrets in constant time, the
+  other inverse functions, and streams of a program's own. What text that is not UTF-8 becomes, in a
+  line, a file or a file's name, is for finding 11.

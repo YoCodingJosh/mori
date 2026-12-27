@@ -60,6 +60,13 @@ let read_duration ~charge text =
       Some (Mori_core.Lbasic.nanoseconds amount unit)
   | Some _ | None -> None
 
+(* 64 random bits. A program that cannot get them stops, rather than go on with a token that someone
+   could guess (D0169). *)
+let random_bits (rt : Rt.t) at =
+  match Entropy.next rt.st.entropy with
+  | Some bits -> bits
+  | None -> V.crash at "the system gave no random bytes"
+
 let entries : entry list =
   [
     (* A clock other than a manual one reads the run's clock, so in a simulated run it reads
@@ -95,10 +102,14 @@ let entries : entry list =
             let length =
               allocation_count rt at ~limit:Sys.max_string_length ~bytes:1.0 (V.to_int length)
             in
-            let rng = Lazy.force rt.st.random in
+            (* A character takes 6 bits, so each draw makes ten. *)
+            let bits = ref 0L in
             str
-              (String.init length (fun _ ->
-                   url_safe.[Random.State.int rng (String.length url_safe)]))));
+              (String.init length (fun i ->
+                   if i mod 10 = 0 then bits := random_bits rt at;
+                   let c = url_safe.[Int64.to_int !bits land 63] in
+                   bits := Int64.shift_right_logical !bits 6;
+                   c))));
     pure "Fs.dir(_:)"
       (A2 (fun _ path -> V.Handle (Dir { path = V.to_string path; writable = true })));
     with_rt "fs.Dir[ReadWrite].create()" (fun rt ->

@@ -137,16 +137,16 @@ let running ?tests r go =
           Ok (("exit", `Int code) :: idle)
       | refused -> Error refused)
 
-let run r =
+let run ?entropy r =
   running r
-    (Running.run ?replay:r.seed ~files:(Mori_interp.Files.in_memory ()) ~offline ~input:r.input
-       ~path:r.file ~args:r.args)
+    (Running.run ?replay:r.seed ~files:(Mori_interp.Files.in_memory ()) ?entropy ~offline
+       ~input:r.input ~path:r.file ~args:r.args)
 
-let test r =
+let test ?entropy r =
   running ~tests:true r (fun program found ->
       if
-        Running.test ?replay:r.seed ~files:(Mori_interp.Files.in_memory ()) ~offline ~input:r.input
-          ~path:r.file program found
+        Running.test ?replay:r.seed ~files:(Mori_interp.Files.in_memory ()) ?entropy ~offline
+          ~input:r.input ~path:r.file program found
       then 0
       else 1)
 
@@ -193,7 +193,7 @@ let hover r : Yojson.Safe.t =
           ("docs", `String docs);
         ]
 
-let answer r =
+let answer ?entropy r =
   let path = r.file in
   match r.op with
   | "version" -> `Assoc [ ("version", `String Build_info.version) ]
@@ -201,8 +201,8 @@ let answer r =
   | "check" -> check r
   | "complete" -> complete r
   | "hover" -> hover r
-  | "run" -> run r
-  | "test" -> test r
+  | "run" -> run ?entropy r
+  | "test" -> test ?entropy r
   | "core" -> lowered r (fun program found -> Ok (text (Views.core program found)))
   | "nir" -> lowered r (fun program found -> Result.map text (Views.nir ~path program found))
   | "c" ->
@@ -210,10 +210,11 @@ let answer r =
   | op -> raise (Bad_request (Printf.sprintf "there is no operation `%s`" op))
 
 (** Answers the request in [json]. A request that is no request, or one that meets a bug in Mori,
-    gets an [error] and nothing else. *)
-let handle json =
+    gets an [error] and nothing else. [entropy] is what `env.random` draws from, where the system
+    has no device for it, as a browser has not. *)
+let handle ?entropy json =
   let answer =
-    match answer (request_of_json (Yojson.Safe.from_string json)) with
+    match answer ?entropy (request_of_json (Yojson.Safe.from_string json)) with
     | answer -> answer
     | exception Bad_request why -> `Assoc [ ("error", `String why) ]
     | exception Yojson.Json_error why -> `Assoc [ ("error", `String why) ]

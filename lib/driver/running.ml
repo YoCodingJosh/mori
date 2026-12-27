@@ -73,16 +73,17 @@ let rerun command words seed =
     @ List.map shell_word words)
 
 (** Runs [program], the file at [path], with its arguments, and gives the exit code. [c] is its C
-    functions, loaded (D0122); [files] what its `Fs` reaches; [offline] says why it cannot reach the
-    network, where it cannot; and [input] is its standard input, which is otherwise read when it
-    asks. With [replay], each `simulate` makes only the run with that seed (D0083). *)
-let run ?replay ?c ~files ?offline ?input ~path ~args (program : Mori_core.Ir.program)
+    functions, loaded (D0122); [files] what its `Fs` reaches; [entropy] what `env.random` draws
+    from, where that is not the system; [offline] says why it cannot reach the network, where it
+    cannot; and [input] is its standard input, which is otherwise read when it asks. With [replay],
+    each `simulate` makes only the run with that seed (D0083). *)
+let run ?replay ?c ~files ?entropy ?offline ?input ~path ~args (program : Mori_core.Ir.program)
     ({ sources; main; _ } : Mori_resolve.Resolver.result) =
   let position = position sources in
   let rt =
     Mori_interp.Rt.create ~position ?replay
       ~rerun:(rerun "run" (path :: args))
-      ?c ~files ?offline ?input ~args ()
+      ?c ~files ?entropy ?offline ?input ~args ()
   in
   match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
   | Ok () ->
@@ -99,11 +100,11 @@ let run ?replay ?c ~files ?offline ?input ~path ~args (program : Mori_core.Ir.pr
       exit_crash
 
 (** Runs [program]'s tests, as [run] runs a program, and says whether all passed. *)
-let test ?replay ?c ~files ?offline ?input ~path program
+let test ?replay ?c ~files ?entropy ?offline ?input ~path program
     ({ sources; _ } : Mori_resolve.Resolver.result) =
   let position = position sources in
   let rt =
-    Mori_interp.Rt.create ~position ?replay ~rerun:(rerun "test" [ path ]) ?c ~files ?offline ?input
-      ~args:[] ()
+    Mori_interp.Rt.create ~position ?replay ~rerun:(rerun "test" [ path ]) ?c ~files ?entropy
+      ?offline ?input ~args:[] ()
   in
   Mori_interp.Test_runner.run rt program ~position

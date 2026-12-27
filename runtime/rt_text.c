@@ -547,20 +547,21 @@ mv mori_p_script_env(void) {
 
 /* {1 Random text}
 
-   SplitMix64, seeded from the system's entropy. Only `Random.string` draws from it. */
+   `env.random` draws the system's own random bytes, so nobody can work out a token from the ones
+   before it (D0169). */
 
-/* Programs that never draw a character need no entropy at startup. The
-   first draw can come from any worker, before the atomic updates below. */
-static pthread_once_t random_once = PTHREAD_ONCE_INIT;
-static uint64_t random_state;
-
-/* From the system call, and where that is refused, from the device, or at worst from the time. */
-void mori_entropy(void *out, size_t n) {
-  if (getentropy(out, n) == 0) return;
+/* `n` bytes, at most 256, from the system call, and where that is refused, from the device. */
+static bool system_entropy(void *out, size_t n) {
+  if (getentropy(out, n) == 0) return true;
   int fd = open("/dev/urandom", O_RDONLY);
   bool got = fd >= 0 && read(fd, out, n) == (ssize_t)n;
   if (fd >= 0) close(fd);
-  if (got) return;
+  return got;
+}
+
+/* The seed of the maps' hashes, which at worst comes from the time. */
+void mori_entropy(void *out, size_t n) {
+  if (system_entropy(out, n)) return;
   struct timespec now;
   clock_gettime(CLOCK_REALTIME, &now);
   uint64_t z = (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
@@ -571,13 +572,16 @@ void mori_entropy(void *out, size_t n) {
   }
 }
 
-static void seed_random(void) { mori_entropy(&random_state, sizeof random_state); }
-
-static uint64_t next_random(void) {
-  uint64_t z = __atomic_add_fetch(&random_state, 0x9E3779B97F4A7C15ULL, __ATOMIC_RELAXED);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  return z ^ (z >> 31);
+/* 64 random bits. Each thread reads the system's a block at a time, since a read is a system call.
+   A program that cannot get them stops, rather than go on with a token that someone could guess. */
+static uint64_t random_bits(const char *site) {
+  static _Thread_local uint64_t block[32];
+  static _Thread_local size_t left;
+  if (left == 0) {
+    if (!system_entropy(block, sizeof block)) mori_crash(site, "the system gave no random bytes");
+    left = sizeof block / sizeof *block;
+  }
+  return block[--left];
 }
 
 static const char url_safe[] =
@@ -590,8 +594,12 @@ mv mori_p_random_string(mv random, mv length, mv alphabet, const char *site) {
   if (n < 0) n = 0;
   if ((uint64_t)n > PTRDIFF_MAX - sizeof(mori_string) - 1) mori_crash(site, "out of memory");
   mv s = mori_string_alloc((size_t)n);
-  if (n > 0) pthread_once(&random_once, seed_random);
-  for (int64_t i = 0; i < n; i++) MORI_STRING(s)->data[i] = url_safe[next_random() % 64];
+  /* A character takes 6 bits, so each draw makes ten. */
+  uint64_t bits = 0;
+  for (int64_t i = 0; i < n; i++, bits >>= 6) {
+    if (i % 10 == 0) bits = random_bits(site);
+    MORI_STRING(s)->data[i] = url_safe[bits & 63];
+  }
   return s;
 }
 

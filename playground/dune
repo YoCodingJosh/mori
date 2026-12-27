@@ -8,7 +8,7 @@
  (enabled_if
   (= %{env:MORI_PLAYGROUND=no} yes))
  (modes wasm)
- (libraries mori_playground js_of_ocaml zarith)
+ (libraries mori_playground mori_interp js_of_ocaml zarith)
  (wasm_of_ocaml
   (compilation_mode whole_program)
   (flags

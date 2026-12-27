@@ -191,6 +191,15 @@ test("compile-time code that never ends, or would fill the memory, is stopped", 
   assert.match(JSON.stringify(endless), /had not finished after/);
 });
 
+test("env.random draws the browser's secure random bytes", async () => {
+  const draw = `import std/random.{UrlSafe}
+print(env.random.string(length: 1_000, from: UrlSafe))
+`;
+  const [one, two] = [await run(draw), await run(draw)];
+  assert.match(one.stdout, /^[A-Za-z0-9_-]{1000}\n$/, one.report + one.stderr);
+  assert.notEqual(one.stdout, two.stdout);
+});
+
 test("a value too long for the browser is Mori's own crash, where it was made", async () => {
   const growing = [
     ['"ab"', '"#{v}#{v}"'],

@@ -158,3 +158,28 @@ let%expect_test "files in memory need their directory, and no path climbs past t
 let%expect_test "each run starts with no files" =
   show "another run's" (fun () -> (Files.in_memory ()).read "." "a/b/c.txt");
   [%expect {| another run's: missing |}]
+
+(* `env.random` gives what the system's bytes say and nothing else, and a program stops when there are
+   none (D0169). *)
+let%expect_test "where random strings come from" =
+  let draw read =
+    let source =
+      "import std/random.{UrlSafe}\nprint(env.random.string(length: 12, from: UrlSafe))\n"
+    in
+    print_endline
+      (Mori_playground.Api.handle ~entropy:(Mori_interp.Entropy.make read)
+         (Yojson.Safe.to_string (`Assoc [ ("op", `String "run"); ("source", `String source) ])))
+  in
+  draw (fun n -> Some (String.make n '\000'));
+  draw (fun n -> Some (String.make n '\255'));
+  draw (fun _ -> None);
+  [%expect
+    {|
+    AAAAAAAAAAAA
+    {"diagnostics":[],"report":"","exit":0}
+    ____________
+    {"diagnostics":[],"report":"","exit":0}
+    crash: the system gave no random bytes
+      at main.mori:2:7
+    {"diagnostics":[],"report":"","exit":101}
+    |}]

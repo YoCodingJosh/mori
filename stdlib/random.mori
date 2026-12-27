@@ -3,7 +3,8 @@
 /// Randomness, which a program reaches through `env.random`.
 module Random
 
-/// A source of random values.
+/// A source of random values. `env.random` draws the system's own, which nobody can predict, so they
+/// are fit for tokens and passwords.
 pub type Random
 
 /// The characters that a random string draws from. `UrlSafe` has the letters, the digits, `-` and
@@ -12,5 +13,5 @@ pub type Alphabet =
   | UrlSafe
   derive(Eq, Show)
 
-/// `length` characters drawn from `alphabet`.
+/// `length` characters drawn from `alphabet`. 22 of them make a token that cannot be guessed.
 pub fn Random.string(self, length length: Int, from alphabet: Alphabet) -> String

@@ -49,7 +49,7 @@ type state = {
   spans : Span.t Dynarray.t;  (** each call site, by number; [no_site] is none *)
   names : (string * bool) Dynarray.t;  (** each callee's name, and whether it is built in *)
   natives : (string, int) Hashtbl.t;  (** the number of each built-in callee met so far *)
-  random : Random.State.t Lazy.t;  (** seeded from the system the first time it is used *)
+  entropy : Entropy.t;  (** what `env.random` draws from *)
   started : float;  (** when the run began, in seconds; an `Instant` counts from here *)
   mutable sched : Proc.t;  (** the processes of the program running now (Sched) *)
   mutable budget : int;  (** calls and loop steps left before the running process yields *)
@@ -97,7 +97,7 @@ let first_evaluated_file = 1_000_000
 let any_rerun seed = Printf.sprintf "mori test --seed %016Lx" seed
 
 let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ?c
-    ?(files = Files.none) ?offline ?input ~args () =
+    ?(files = Files.none) ?(entropy = Entropy.system ()) ?offline ?input ~args () =
   let started = Unix.gettimeofday () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
@@ -122,7 +122,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         spans;
         names = Dynarray.create ();
         natives = Hashtbl.create 16;
-        random = lazy (Random.State.make_self_init ());
+        entropy;
         started;
         sched = Proc.create ~run:0 (Plain { started });
         budget = Proc.slice;

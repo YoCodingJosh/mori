@@ -14,9 +14,19 @@ let send stream channel =
            (Js.Unsafe.get Js.Unsafe.global (Js.string "moriWrite"))
            [| Js.Unsafe.inject stream; Js.Unsafe.inject (Js.bytestring text) |]))
 
+(* The browser's secure random bytes, which `env.random` draws from (D0169). *)
+let entropy =
+  Mori_interp.Entropy.make (fun n ->
+      let bytes = Js.Unsafe.new_obj Typed_array.uint8Array [| Js.Unsafe.inject n |] in
+      let crypto = Js.Unsafe.get Js.Unsafe.global (Js.string "crypto") in
+      match Js.Unsafe.meth_call crypto "getRandomValues" [| Js.Unsafe.inject bytes |] with
+      | (_ : Js.Unsafe.any) -> Some (Typed_array.String.of_uint8Array bytes)
+      | exception Js_error.Exn _ -> None)
+
 let () =
   send 1 stdout;
   send 2 stderr;
   Js.Unsafe.set Js.Unsafe.global (Js.string "moriHandle")
-    (Js.wrap_callback (fun request -> Js.string (Mori_playground.Api.handle (Js.to_string request))));
+    (Js.wrap_callback (fun request ->
+         Js.string (Mori_playground.Api.handle ~entropy (Js.to_string request))));
   ignore (Js.Unsafe.fun_call (Js.Unsafe.get Js.Unsafe.global (Js.string "moriReady")) [||])
