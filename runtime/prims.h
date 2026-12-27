@@ -132,6 +132,9 @@ mv mori_p_dir_read_only(mv dir);
 mv mori_p_dir_read(mv dir, mv name);
 mv mori_p_dir_create(mv dir);
 mv mori_p_dir_write(mv dir, mv name, mv text);
+mv mori_p_dir_append(mv dir, mv name, mv text);
+mv mori_p_dir_read_bytes(mv dir, mv name);
+mv mori_p_dir_list(mv dir, mv name);
 
 /* Prelude types with sigils (rt_sigils.c). */
 mv mori_p_url_literal(mv text);

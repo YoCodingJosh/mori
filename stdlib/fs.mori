@@ -33,11 +33,30 @@ impl Show for FsError {
   }
 }
 
+/// What a name in a directory is. A symlink is one wherever it leads, so a program that enters only
+/// directories always comes to an end.
+pub type EntryKind =
+  | File
+  | Directory
+  | Symlink
+  | Other
+  derive(Eq, Show)
+
+/// One name in a directory, as `Dir.list` gives it.
+pub type Entry = { name: String, kind: EntryKind } derive(Eq, Show)
+
 /// A handle to the same directory that can read but not write.
 pub fn Dir.read_only(self) -> Dir[Read]
 
 /// The text of the file `name`, which must not lead outside the directory.
 pub fn Dir.read(self, _ name: String) -> Result[String, FsError]
+
+/// The bytes of the file `name`, whatever they are.
+pub fn Dir.read_bytes(self, _ name: String) -> Result[Bytes, FsError]
+
+/// What the directory `name` holds, sorted by name. `list(".")` lists this directory itself. A name
+/// that is not UTF-8 has U+FFFD for what is not, and does not open.
+pub fn Dir.list(self, _ name: String) -> Result[List[Entry], FsError]
 
 // Only a handle that can write can change what is on disk (D0063).
 extend Dir[ReadWrite] {
@@ -46,4 +65,10 @@ extend Dir[ReadWrite] {
 
   /// Replaces the file `name` with `text`, or makes it. `name` must not lead outside the directory.
   pub fn write(self, _ name: String, text: String) -> Result[(), FsError]
+
+  /// Replaces the file `name` with `bytes`, or makes it.
+  pub fn write(self, _ name: String, bytes: Bytes) -> Result[(), FsError]
+
+  /// Adds `text` to the end of the file `name`, or makes it.
+  pub fn append(self, _ name: String, text: String) -> Result[(), FsError]
 }

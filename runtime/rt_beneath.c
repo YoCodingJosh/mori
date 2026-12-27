@@ -1,4 +1,4 @@
-/* Opening a file without leaving a directory (D0164). It uses nothing else of the runtime, since
+/* Opening a file, and listing a directory, without leaving another (D0164). It uses nothing else of the runtime, since
    the `mori` command compiles it too, for the interpreter (native/mori_files_stubs.c).
 
    The walk holds a descriptor for each directory from the root down to where it is. It opens each
@@ -10,12 +10,14 @@
 #endif
 #include "rt_beneath.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 /* A directory to look names up in needs no permission to list it. */
@@ -164,4 +166,83 @@ int mori_open_beneath(const char *root, const char *name, int flags) {
   free(w.fds);
   errno = error;
   return fd;
+}
+
+/* The directory read says what most entries are. Some file systems leave it to a second call, and an
+   entry gone by then is `Other`. */
+static enum mori_entry_kind kind_of(int dir, const struct dirent *e) {
+#ifdef DT_UNKNOWN
+  switch (e->d_type) {
+  case DT_REG: return MORI_ENTRY_FILE;
+  case DT_DIR: return MORI_ENTRY_DIRECTORY;
+  case DT_LNK: return MORI_ENTRY_SYMLINK;
+  case DT_UNKNOWN: break;
+  default: return MORI_ENTRY_OTHER;
+  }
+#endif
+  struct stat st;
+  if (fstatat(dir, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) return MORI_ENTRY_OTHER;
+  return S_ISREG(st.st_mode)   ? MORI_ENTRY_FILE
+         : S_ISDIR(st.st_mode) ? MORI_ENTRY_DIRECTORY
+         : S_ISLNK(st.st_mode) ? MORI_ENTRY_SYMLINK
+                               : MORI_ENTRY_OTHER;
+}
+
+static int by_name(const void *a, const void *b) {
+  return strcmp(((const mori_entry *)a)->name, ((const mori_entry *)b)->name);
+}
+
+void mori_free_entries(mori_entry *entries, size_t count) {
+  for (size_t i = 0; i < count; i++) free(entries[i].name);
+  free(entries);
+}
+
+int mori_list_beneath(const char *root, const char *name, mori_entry **entries, size_t *count) {
+  int fd = mori_open_beneath(root, name, O_RDONLY | O_DIRECTORY);
+  if (fd < 0) return -1;
+  DIR *dir = fdopendir(fd);
+  if (dir == NULL) {
+    int error = errno;
+    close(fd);
+    errno = error;
+    return -1;
+  }
+  mori_entry *found = NULL;
+  size_t n = 0, room = 0;
+  int error = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *e = readdir(dir);
+    if (e == NULL) {
+      error = errno;
+      break;
+    }
+    if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+    if (n == room) {
+      room = room ? 2 * room : 16;
+      mori_entry *more = realloc(found, room * sizeof *more);
+      if (more == NULL) {
+        error = ENOMEM;
+        break;
+      }
+      found = more;
+    }
+    found[n].kind = kind_of(fd, e);
+    found[n].name = strdup(e->d_name);
+    if (found[n].name == NULL) {
+      error = ENOMEM;
+      break;
+    }
+    n++;
+  }
+  closedir(dir);
+  if (error != 0) {
+    mori_free_entries(found, n);
+    errno = error;
+    return -1;
+  }
+  if (n > 1) qsort(found, n, sizeof *found, by_name);
+  *entries = found;
+  *count = n;
+  return 0;
 }

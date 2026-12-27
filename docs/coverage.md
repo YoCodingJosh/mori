@@ -223,10 +223,15 @@ counts bytes.
   `create() -> Result[(), FsError]`, which creates the directory and any missing parents. A
   name that leads outside the directory, through `..`, an absolute path or a symlink
   (D0164), fails with `Outside`.
+- `read_bytes(_ name: String) -> Result[Bytes, FsError]` and `list(_ name: String) ->
+  Result[List[Entry], FsError]` on both, and on `Dir` only `write(_ name: String, bytes: Bytes)` and
+  `append(_ name: String, text: String)` (D0169). An `Entry` has a `name` and a `kind`, an
+  `EntryKind`: `File`, `Directory`, `Symlink` or `Other`. Entries are sorted by name.
 - `FsError` has `NotFound(String)`, `Outside(String, dir: String)` and
   `Failed(String, why: String)` for any other failure (D0161), and shows `Outside` as
   `../secrets.txt is outside todo-data`.
-- `std/fs` exports `Dir`, `Read`, `ReadWrite`, `FsError` and its constructors.
+- `std/fs` exports `Dir`, `Read`, `ReadWrite`, `Entry`, and `EntryKind` and `FsError` with their
+  constructors.
 - A corpus program runs in an empty temporary directory (`examples/README.md`).
 
 ### String

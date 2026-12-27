@@ -4414,8 +4414,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     `appended(all:)`.
   - **Files.** `Dir` gains `read_bytes(name)` and `list(name) -> Result[List[Entry], FsError]`. A
     `Dir` that can write gains `write(name, bytes:)` and `append(name, text:)`.
-    - An `Entry` has a `name` and a `kind`: `File`, `Directory`, `Symlink` or `Other`. Entries are
-      sorted by name, so both tiers agree. `list(".")` lists the directory itself.
+    - An `Entry` has a `name` and a `kind`, an `EntryKind`: `File`, `Directory`, `Symlink` or
+      `Other`. Entries are sorted by name, so both tiers agree. `list(".")` lists the directory
+      itself.
     - A symlink is listed as one, so a walker that enters only directories always ends. D0161 and
       D0164 hold for all of these.
   - **HTTP.** `Request` gains `headers`, in order as `Response` has them, and `header(name)`.

@@ -40,6 +40,45 @@ let inside name =
   in
   depth >= 0
 
+(* What [f] makes of the directory's path and [name], as a Result, once [name] is known to stay
+   inside. *)
+let at_name d name f =
+  let path, _ = dir_of d and name = V.to_string name in
+  if not (inside name) then V.err (outside name path)
+  else
+    match f path name with
+    | v -> V.ok v
+    | exception Files.Refused why -> V.err (refused name ~dir:path why)
+
+(* A method that puts text or bytes in a file: [op], done by the function [how] picks. *)
+let changing op how (rt : Rt.t) =
+  A3
+    (fun d name contents ->
+      ignore (writable_dir op d);
+      let bytes =
+        match contents with V.Str s | Bytes s -> s | v -> V.wrong "a String or Bytes" v
+      in
+      at_name d name (fun path name ->
+          how rt.st.files path name bytes;
+          V.Unit))
+
+(* std/fs's Entry, its kind numbered as std/fs declares it. A name that is not text is repaired
+   (D0170). *)
+let entry_value (name, (kind : Files.kind)) =
+  let tag, kind =
+    match kind with
+    | File -> (0, "File")
+    | Directory -> (1, "Directory")
+    | Symlink -> (2, "Symlink")
+    | Other -> (3, "Other")
+  in
+  V.Record
+    {
+      type_name = "Entry";
+      fields = [| V.Str (Utf8.repaired name); V.Con { tag; name = kind; args = [||] } |];
+      floats = [];
+    }
+
 (* `UrlSafe`: the characters a URL carries without escaping (RFC 4648's base64url). *)
 let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -158,22 +197,23 @@ let entries : entry list =
     with_rt "fs.Dir.read(_:)" (fun rt ->
         A2
           (fun d name ->
-            let path, _ = dir_of d and name = V.to_string name in
-            if not (inside name) then V.err (outside name path)
-            else
-              match rt.st.files.read path name with
-              | text when Utf8.valid text -> V.ok (V.Str text)
-              | _ -> V.err (refused name ~dir:path (Because "it is not UTF-8 text"))
-              | exception Files.Refused why -> V.err (refused name ~dir:path why)));
-    with_rt "fs.Dir[ReadWrite].write(_:text:)" (fun rt ->
-        A3
-          (fun d name text ->
-            let path = writable_dir "write" d and name = V.to_string name in
-            if not (inside name) then V.err (outside name path)
-            else
-              match rt.st.files.write path name (V.to_string text) with
-              | () -> V.ok V.Unit
-              | exception Files.Refused why -> V.err (refused name ~dir:path why)));
+            at_name d name (fun path name ->
+                let text = rt.st.files.read path name in
+                if Utf8.valid text then V.Str text
+                else raise (Files.Refused (Because "it is not UTF-8 text")))));
+    with_rt "fs.Dir.read_bytes(_:)" (fun rt ->
+        A2 (fun d name -> at_name d name (fun path name -> V.Bytes (rt.st.files.read path name))));
+    with_rt "fs.Dir.list(_:)" (fun rt ->
+        A2
+          (fun d name ->
+            at_name d name (fun path name ->
+                V.of_list (List.map entry_value (rt.st.files.list path name)))));
+    with_rt "fs.Dir[ReadWrite].write(_:text:)"
+      (changing "write" (fun (files : Files.t) -> files.write));
+    with_rt "fs.Dir[ReadWrite].write(_:bytes:)"
+      (changing "write" (fun (files : Files.t) -> files.write));
+    with_rt "fs.Dir[ReadWrite].append(_:text:)"
+      (changing "append" (fun (files : Files.t) -> files.append));
     pure "Vars.get(_:)"
       (A2
          (fun _ name ->

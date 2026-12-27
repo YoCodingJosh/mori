@@ -144,6 +144,22 @@ let%expect_test "files in memory need their directory, and no path climbs past t
   show "a directory over a file" (fun () ->
       files.make_dir "a/b/c.txt/d";
       "made");
+  let append path text () =
+    files.append "." path text;
+    files.read "." path
+  and list path () =
+    files.list "." path
+    |> List.map (fun (name, (kind : Files.kind)) ->
+        match kind with Directory -> name ^ "/" | File -> name | Symlink | Other -> "?")
+    |> String.concat " "
+  in
+  show "added to" (append "a/b/c.txt" "2");
+  show "added to nothing" (append "a/b/a.txt" "3");
+  show "added to a directory" (append "a/b" "4");
+  show "the root's list" (list "");
+  show "a list" (list "a/x/../b");
+  show "a file's list" (list "a/b/c.txt");
+  show "no list" (list "b");
   [%expect
     {|
     no directory: missing
@@ -153,6 +169,13 @@ let%expect_test "files in memory need their directory, and no path climbs past t
     a directory: is a directory
     over a directory: is a directory
     a directory over a file: not a directory
+    added to: 12
+    added to nothing: 3
+    added to a directory: is a directory
+    the root's list: a/
+    a list: a.txt c.txt
+    a file's list: not a directory
+    no list: missing
     |}]
 
 let%expect_test "each run starts with no files" =

@@ -299,7 +299,11 @@ let entries () =
       prim "fs.Dir.read_only()" "mori_p_dir_read_only";
       prim "fs.Dir.read(_:)" "mori_p_dir_read";
       prim "fs.Dir[ReadWrite].create()" "mori_p_dir_create";
+      prim "fs.Dir.read_bytes(_:)" "mori_p_dir_read_bytes";
+      prim "fs.Dir.list(_:)" "mori_p_dir_list";
       prim "fs.Dir[ReadWrite].write(_:text:)" "mori_p_dir_write";
+      prim "fs.Dir[ReadWrite].write(_:bytes:)" "mori_p_dir_write";
+      prim "fs.Dir[ReadWrite].append(_:text:)" "mori_p_dir_append";
       prim ~site:true "random.Random.string(length:from:)" "mori_p_random_string";
       prim "random.Random.seeded(_:)" "mori_p_random_seeded";
       prim ~site:true "random.Random.int(in:)" "mori_p_random_int";

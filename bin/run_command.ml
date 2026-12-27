@@ -29,7 +29,22 @@ let c_library ~command ~sources (program : Mori_core.Ir.program) =
       None
 
 (* What a program's `Fs` reaches: the system's files, opened by the stub in native/ (D0164). *)
-let files = Mori_interp.Files.system ~open_beneath:Mori_files.open_beneath
+let files =
+  let open_beneath dir name : Mori_interp.Files.mode -> _ = function
+    | Read -> Mori_files.open_beneath dir name Read
+    | Write -> Mori_files.open_beneath dir name Write
+    | Append -> Mori_files.open_beneath dir name Append
+  and list_beneath dir name =
+    Array.to_list (Mori_files.list_beneath dir name)
+    |> List.map (fun (entry, (kind : Mori_files.kind)) : (string * Mori_interp.Files.kind) ->
+        ( entry,
+          match kind with
+          | File -> File
+          | Directory -> Directory
+          | Symlink -> Symlink
+          | Other -> Other ))
+  in
+  Mori_interp.Files.system ~open_beneath ~list_beneath
 
 let run_file ?replay path args =
   match checked ~command:"run" path with

@@ -11,11 +11,22 @@ type refusal =
 
 exception Refused of refusal
 
+(** How a file is opened: to read it, to replace or make it, or to add to its end or make it. *)
+type mode = Read | Write | Append
+
+(** What a name in a directory is. A link is a link, wherever it leads. *)
+type kind = File | Directory | Symlink | Other
+
 type t = {
   make_dir : string -> unit;  (** makes the directory and those above it, unless they exist *)
-  read : string -> string -> string;  (** [read dir name] gives the text of a file under [dir] *)
+  read : string -> string -> string;  (** [read dir name] gives the bytes of a file under [dir] *)
   write : string -> string -> string -> unit;
-      (** [write dir name text] makes a file under [dir], or replaces it *)
+      (** [write dir name bytes] makes a file under [dir], or replaces it *)
+  append : string -> string -> string -> unit;
+      (** [append dir name bytes] adds to the end of a file under [dir], or makes it *)
+  list : string -> string -> (string * kind) list;
+      (** [list dir name] is what the directory [name] under [dir] holds, in the order of the names'
+          bytes *)
 }
 
 (* Runs [f] again when a signal cut it short. *)
@@ -59,10 +70,13 @@ let write_all text fd =
   in
   go 0
 
-(** The system's files. [open_beneath dir name ~writing] opens a file without leaving [dir], and
-    raises [EXDEV] when a link leads outside. It takes C, which the interpreter does not hold, so
-    the `mori` command gives it (D0164). *)
-let system ~(open_beneath : string -> string -> writing:bool -> Unix.file_descr) =
+(** The system's files. [open_beneath dir name mode] opens a file without leaving [dir], and
+    [list_beneath dir name] lists a directory so. Both raise [EXDEV] when a link leads outside. They
+    take C, which the interpreter does not hold, so the `mori` command gives them (D0164). *)
+let system ~(open_beneath : string -> string -> mode -> Unix.file_descr) ~list_beneath =
+  let put mode dir name text =
+    refusing (fun () -> using (open_beneath dir name mode) (write_all text))
+  in
   let rec make_dir path =
     if path <> "" && path <> "." && path <> "/" then
       if not (Sys.file_exists path) then begin
@@ -74,19 +88,24 @@ let system ~(open_beneath : string -> string -> writing:bool -> Unix.file_descr)
   in
   {
     make_dir = (fun path -> refusing (fun () -> make_dir path));
-    read =
-      (fun dir name -> refusing (fun () -> using (open_beneath dir name ~writing:false) read_all));
-    write =
-      (fun dir name text ->
-        refusing (fun () -> using (open_beneath dir name ~writing:true) (write_all text)));
+    read = (fun dir name -> refusing (fun () -> using (open_beneath dir name Read) read_all));
+    write = put Write;
+    append = put Append;
+    list = (fun dir name -> refusing (fun () -> list_beneath dir name));
   }
 
 (** For a run whose code no capability reaches, such as compile-time code. *)
 let none =
   let unreachable _ = Mori_diag.Ice.fail "Files.none: a run given no files used them" in
-  { make_dir = unreachable; read = unreachable; write = unreachable }
+  {
+    make_dir = unreachable;
+    read = unreachable;
+    write = unreachable;
+    append = unreachable;
+    list = unreachable;
+  }
 
-type entry = Directory | File of string
+type entry = Folder | Text of string
 
 (** An empty directory in memory, whose parent is itself. It has no links. *)
 let in_memory () =
@@ -102,34 +121,58 @@ let in_memory () =
       [] (String.split_on_char '/' path)
   in
   (* Names are innermost first, so a path's tail is its parent. *)
-  let find = function [] -> Some Directory | names -> Hashtbl.find_opt entries names in
+  let find = function [] -> Some Folder | names -> Hashtbl.find_opt entries names in
   let missing () = raise (Refused Missing) in
   let is_directory () = raise (Refused (Because "is a directory")) in
+  let not_directory () = raise (Refused (Because "not a directory")) in
   let make_dir path =
     let rec make names =
       match (find names, names) with
-      | Some Directory, _ -> ()
-      | Some (File _), _ -> raise (Refused (Because "not a directory"))
+      | Some Folder, _ -> ()
+      | Some (Text _), _ -> not_directory ()
       | None, [] -> missing ()
       | None, _ :: parent ->
           make parent;
-          Hashtbl.replace entries names Directory
+          Hashtbl.replace entries names Folder
     in
     make (names path)
   in
   let read dir name =
     let path = Filename.concat dir name in
     match find (names path) with
-    | Some (File text) -> text
-    | Some Directory -> is_directory ()
+    | Some (Text text) -> text
+    | Some Folder -> is_directory ()
     | None -> missing ()
   in
   let write dir name text =
     let path = Filename.concat dir name in
     match (names path, find (names path)) with
-    | _ :: parent, (Some (File _) | None) when find parent = Some Directory ->
-        Hashtbl.replace entries (names path) (File text)
-    | _, Some Directory -> is_directory ()
+    | _ :: parent, (Some (Text _) | None) when find parent = Some Folder ->
+        Hashtbl.replace entries (names path) (Text text)
+    | _, Some Folder -> is_directory ()
     | _ -> missing ()
   in
-  { make_dir; read; write }
+  let append dir name text =
+    let before =
+      match find (names (Filename.concat dir name)) with
+      | Some (Text before) -> before
+      | Some Folder | None -> ""
+    in
+    write dir name (before ^ text)
+  in
+  let list dir name =
+    let within = names (Filename.concat dir name) in
+    match find within with
+    | None -> missing ()
+    | Some (Text _) -> not_directory ()
+    | Some Folder ->
+        Hashtbl.fold
+          (fun path entry found ->
+            match path with
+            | name :: parent when parent = within ->
+                (name, match entry with Folder -> Directory | Text _ -> File) :: found
+            | _ :: _ | [] -> found)
+          entries []
+        |> List.sort compare
+  in
+  { make_dir; read; write; append; list }

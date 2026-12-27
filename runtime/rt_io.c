@@ -7,8 +7,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -118,22 +118,13 @@ mv mori_p_dir_create(mv dir) {
   return error == 0 ? mori_ok(MORI_UNIT) : refused(path, error);
 }
 
-/* The file, or NULL with why not in errno. No file has a NUL in its name. */
-static FILE *open_file(mv path, mv name, bool writing) {
+/* A file's descriptor, or -1 with why not in errno. No file has a NUL in its name. */
+static int open_file(mv path, mv name, int flags) {
   if (has_nul(path) || has_nul(name)) {
     errno = ENOENT;
-    return NULL;
+    return -1;
   }
-  int flags = writing ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY;
-  int fd = mori_open_beneath(mori_text(path), mori_text(name), flags);
-  if (fd < 0) return NULL;
-  FILE *f = fdopen(fd, writing ? "wb" : "rb");
-  if (f == NULL) {
-    int error = errno;
-    close(fd);
-    errno = error;
-  }
-  return f;
+  return mori_open_beneath(mori_text(path), mori_text(name), flags);
 }
 
 /* Why `name` in the directory `path` did not open. A link that leads outside is refused as a name
@@ -142,21 +133,40 @@ static mv unopened(mv name, mv path) {
   return errno == EXDEV ? outside(name, path) : refused(name, errno);
 }
 
-mv mori_p_dir_read(mv dir, mv name) {
+/* The whole file `name`, for `b`, or false with the answer to give instead in `*answer`. */
+static bool read_file(mv dir, mv name, mori_buffer *b, mv *answer) {
   mv path = MORI_FIELDS(dir)[0];
-  if (!inside(name)) return outside(name, path);
-  FILE *f = open_file(path, name, false);
-  if (!f) return unopened(name, path);
-  mori_buffer b = {0};
-  char buf[8192];
-  size_t n;
-  while ((n = fread(buf, 1, sizeof buf, f)) > 0) mori_buffer_add(&b, buf, n);
-  int error = ferror(f) ? errno : 0;
-  if (fclose(f) != 0 && error == 0) error = errno;
-  if (error != 0) {
-    free(b.data);
-    return refused(name, error);
+  if (!inside(name)) {
+    *answer = outside(name, path);
+    return false;
   }
+  int fd = open_file(path, name, O_RDONLY);
+  if (fd < 0) {
+    *answer = unopened(name, path);
+    return false;
+  }
+  char chunk[8192];
+  int error = 0;
+  for (;;) {
+    ssize_t n = read(fd, chunk, sizeof chunk);
+    if (n > 0) mori_buffer_add(b, chunk, (size_t)n);
+    else if (n == 0) break;
+    else if (errno != EINTR) {
+      error = errno;
+      break;
+    }
+  }
+  if (close(fd) != 0 && error == 0) error = errno;
+  if (error == 0) return true;
+  free(b->data);
+  *answer = refused(name, error);
+  return false;
+}
+
+mv mori_p_dir_read(mv dir, mv name) {
+  mori_buffer b = {0};
+  mv answer;
+  if (!read_file(dir, name, &b, &answer)) return answer;
   if (!mori_valid_utf8(b.data, b.len)) {
     free(b.data);
     return failed(name, "it is not UTF-8 text");
@@ -164,15 +174,61 @@ mv mori_p_dir_read(mv dir, mv name) {
   return mori_ok(mori_buffer_string(&b));
 }
 
-mv mori_p_dir_write(mv dir, mv name, mv text) {
+mv mori_p_dir_read_bytes(mv dir, mv name) {
+  mori_buffer b = {0};
+  mv answer;
+  if (!read_file(dir, name, &b, &answer)) return answer;
+  mv bytes = mori_bytes_new(b.data, b.len);
+  free(b.data);
+  return mori_ok(bytes);
+}
+
+/* Puts all of `contents`, a String or Bytes, in the file. A write's failure may show only as the
+   file closes. */
+static mv put(mv dir, mv name, mv contents, int flags) {
   mv path = writable_path(dir);
   if (!inside(name)) return outside(name, path);
-  FILE *f = open_file(path, name, true);
-  if (!f) return unopened(name, path);
-  size_t n = fwrite(mori_text(text), 1, mori_text_len(text), f);
-  int error = n != mori_text_len(text) ? errno : 0;
-  /* What is still in the buffer is written here, so this is where a small write fails. */
-  if (fclose(f) != 0 && error == 0) error = errno;
-  if (error != 0) return refused(name, error);
-  return mori_ok(MORI_UNIT);
+  int fd = open_file(path, name, O_WRONLY | O_CREAT | flags);
+  if (fd < 0) return unopened(name, path);
+  const char *at = mori_text(contents);
+  size_t left = mori_text_len(contents);
+  int error = 0;
+  while (left > 0) {
+    ssize_t n = write(fd, at, left);
+    if (n >= 0) {
+      at += n;
+      left -= (size_t)n;
+    } else if (errno != EINTR) {
+      error = errno;
+      break;
+    }
+  }
+  if (close(fd) != 0 && error == 0) error = errno;
+  return error == 0 ? mori_ok(MORI_UNIT) : refused(name, error);
+}
+
+mv mori_p_dir_write(mv dir, mv name, mv contents) { return put(dir, name, contents, O_TRUNC); }
+
+mv mori_p_dir_append(mv dir, mv name, mv text) { return put(dir, name, text, O_APPEND); }
+
+/* std/fs's Entry is its name and its kind, whose constructors are in mori_entry_kind's order. A
+   name that is not text is repaired (D0170). */
+mv mori_p_dir_list(mv dir, mv name) {
+  mv path = MORI_FIELDS(dir)[0];
+  if (!inside(name)) return outside(name, path);
+  mori_entry *entries;
+  size_t count;
+  if (has_nul(path) || has_nul(name)) return not_found(name);
+  if (mori_list_beneath(mori_text(path), mori_text(name), &entries, &count) != 0)
+    return unopened(name, path);
+  if (count > UINT32_MAX) mori_crash(NULL, "out of memory");
+  mv list = mori_list_new((uint32_t)count);
+  for (size_t i = 0; i < count; i++) {
+    mv entry = mori_make(MK_RECORD, 0, 2);
+    MORI_FIELDS(entry)[0] = mori_text_from(entries[i].name, strlen(entries[i].name));
+    MORI_FIELDS(entry)[1] = mori_nullary((uint16_t)entries[i].kind);
+    MORI_FIELDS(list)[i] = entry;
+  }
+  mori_free_entries(entries, count);
+  return mori_ok(list);
 }
