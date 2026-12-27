@@ -55,6 +55,8 @@ def messaging(out):
 
 def cases(words):
     if not words:
+        yield "tak", ["18", "12", "6"], "7"
+        yield "trees", ["3", "4"], "93"
         yield "fibonacci", ["20"], "10945"
         yield "loops", ["40", "1", "100"], "1750"
         sample = ["kitten", "sitting", "saturday", "sunday"]
@@ -62,6 +64,9 @@ def cases(words):
         yield "levenshtein", ["a", "a"], "times: 2\nmin_distance: 0"
         return
 
+    # Ordinary calls, then allocation.
+    yield "tak", ["30", "20", "10"], "11"
+    yield "trees", ["40", "17"], "10485720"
     yield "fibonacci", ["37"], "39088168"
     for outer, inner in [(100, 100_000), (1_000, 10_000), (10_000, 1_000)]:
         # Each element gets the same sum and an offset in [0, outer).
@@ -138,7 +143,7 @@ def main():
             sys.exit(result.returncode)
 
     with tempfile.TemporaryDirectory() as tmp:
-        names = ("fibonacci", "loops", "levenshtein")
+        names = ("tak", "trees", "fibonacci", "loops", "levenshtein")
         commands = {name: programs(name, Path(tmp)) for name in names}
         if words:
             print_row("Benchmark (s)", commands["fibonacci"])

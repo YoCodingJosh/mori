@@ -1,6 +1,32 @@
 # Benchmarks
 
-The three CPU benchmarks follow the original ("legacy") programs in
+## Calls and allocation
+
+Two programs measure what most code does all the time:
+
+- `tak.mori X Y Z`: Takeuchi's function, which does little but call itself.
+- `trees.mori COUNT DEPTH`: `COUNT` full binary trees, each built and then walked to count its
+  nodes. It allocates small values and frees them again.
+
+| Benchmark | Input | `mori run` | Python | Ruby | `mori build` | C | Go | Built / C |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tak | 30, 20, 10 | 2.25 | 1.75 | 1.35 | 0.083 | 0.068 | 0.092 | 1.2× |
+| trees | 40 of depth 17 | 1.55 | 0.97 | 0.94 | 0.230 | 0.129 | 0.199 | 1.8× |
+| fibonacci | 37 | 2.05 | 2.65 | 2.12 | 0.002 | 0.036 | 0.125 | 0.07× |
+
+Wall-clock seconds on a Ryzen AI MAX+ 395 (32 threads) running x86-64 Linux: the best of fifteen for
+the binaries and of three for the rest, taken in turn. Mori is `89cb21e` in Dune's release profile,
+with GCC 16.2.1, CPython 3.14.10, Ruby 4.0.10 with YJIT off and Go 1.26.11. The C is built at `-O2`. It
+has a `malloc` and a `free` for each node of a tree. Go's collector may use other cores.
+
+**Read `fibonacci` with care.** It no longer measures calls. The compiler
+[proves its recursion safe](blood/README.md#recursive-fibonacci) to run unchecked, and the C compiler then
+collapses most of the repeated work. That works for small functions from `Int` to `Int`, and `tak`
+shows what a call costs elsewhere.
+
+## The other benchmarks
+
+Three more CPU benchmarks follow the original ("legacy") programs in
 [bddicken/languages](https://github.com/bddicken/languages). Each reads command-line
 arguments and prints its result. The [language comparison](#comparing-languages) runs
 both Mori modes, Ruby, Python, Go and C on the same inputs. Add `--blood` to include
@@ -37,7 +63,7 @@ dune build --profile release
 
 ## Comparing languages
 
-From the repository root, run the small checks or pass the 88-word file to time the six
+From the repository root, run the small checks or pass the 88-word file to time the eight
 CPU inputs, the three `Float` ones and the ring's three. The comparison uses `cc`, Python 3, Ruby 2.6+ and Go
 1.21+. Only the comparison needs Ruby, Go and Python.
 

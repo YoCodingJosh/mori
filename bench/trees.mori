@@ -1,0 +1,32 @@
+// Full binary trees, one after another, each built and then walked to count its nodes. It measures
+// allocating small values and freeing them again.
+
+module Trees
+
+type Tree =
+  | Leaf
+  | Node(Tree, Tree)
+
+fn make(depth: Int) -> Tree {
+  return Node(Leaf, Leaf) if depth == 0
+  Node(make(depth - 1), make(depth - 1))
+}
+
+fn count(tree: Tree) -> Int {
+  match tree {
+    Leaf              -> 0
+    Node(left, right) -> 1 + count(left) + count(right)
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let usage = "give the number of trees and their depth"
+  let Some(trees) = env.args.get(0)?.to_int() else { return Err(usage) }
+  let Some(depth) = env.args.get(1)?.to_int() else { return Err(usage) }
+  var total = 0
+  for _ in 0..<trees {
+    total += count(make(depth))
+  }
+  env.stdio.print("#{total}")
+  Ok(())
+}

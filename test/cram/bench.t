@@ -2,6 +2,15 @@ The benchmarks in bench/ (bench/README.md) run here on small inputs, so they kee
 working. With one outer iteration, `loops` adds no random offset.
 
   $ cp ../../bench/*.mori .
+  $ mori run tak.mori 18 12 6
+  7
+  $ mori run trees.mori 3 4
+  93
+  $ mori run trees.mori 3
+  error: give the number of trees and their depth
+  [1]
+  $ mori build --check-leaks trees.mori && ./trees 3 4
+  93
   $ mori run fibonacci.mori 20
   10945
   $ mori run loops.mori 40 1 100

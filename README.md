@@ -111,8 +111,8 @@ unsupported feature. Add `--release` for a smaller binary to ship, or `--cpu=nat
 build for your own processor.
 
 ```sh
-dune exec mori -- build bench/fibonacci.mori -o fibonacci
-./fibonacci 37
+dune exec mori -- build bench/tak.mori -o tak
+./tak 30 20 10
 dune exec mori -- build examples/frame-parser.mori -o frame-parser
 ./frame-parser < examples/frame-parser.in
 dune exec mori -- build --release examples/url-shortener.mori -o url-shortener
