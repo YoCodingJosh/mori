@@ -251,6 +251,7 @@ static int64_t content_length(const head *h) {
 typedef struct {
   const char *meth, *path, *body;
   size_t meth_len, path_len, body_len;
+  head h; /* its fields are the caller's to free */
 } request;
 
 /* What a server makes of the text read so far: 0 while more must arrive, 1 with the whole
@@ -286,8 +287,8 @@ static int read_request(const char *t, size_t n, request *r) {
     goto done;
   }
   *r = (request){h.first,      sp1 + 1, t + h.body_start, (size_t)(sp1 - h.first),
-                 (size_t)(sp2 - sp1 - 1), (size_t)length};
-  verdict = 1;
+                 (size_t)(sp2 - sp1 - 1), (size_t)length, h};
+  return 1;
 done:
   free(h.fields);
   return verdict;
@@ -352,6 +353,30 @@ static bool framing(const char *name, size_t n) {
   for (size_t i = 0; i < sizeof names / sizeof *names; i++)
     if (n == strlen(names[i]) && strncasecmp(name, names[i], n) == 0) return true;
   return false;
+}
+
+/* The same for a client, which also says what host it asks. */
+static bool clients_own(const char *name, size_t n) {
+  return framing(name, n) || (n == 4 && strncasecmp(name, "host", 4) == 0);
+}
+
+/* Writes the headers of a Mori list, but for those that `own` says the sender sets itself, or gives
+   why one cannot go, from malloc, as a clause that reads after "has" or "cannot have". */
+static char *add_headers(mori_buffer *out, mv headers, bool (*own)(const char *, size_t)) {
+  for (uint32_t i = 0; i < mori_length(headers); i++) {
+    mv pair = MORI_FIELDS(headers)[i];
+    mv k = MORI_FIELDS(pair)[0], v = MORI_FIELDS(pair)[1];
+    if (own(mori_text(k), mori_text_len(k))) continue;
+    if (!valid_name(mori_text(k), mori_text_len(k)))
+      return format("a header whose name is not an HTTP token");
+    if (!valid_value(mori_text(v), mori_text_len(v)))
+      return format("a control character in its %s header", mori_text(k));
+    mori_buffer_text(out, k);
+    add(out, ": ");
+    mori_buffer_text(out, v);
+    add(out, "\r\n");
+  }
+  return NULL;
 }
 
 /* {1 URLs} */
@@ -422,31 +447,25 @@ static const char *target_of(const char *url, size_t n, target *t) {
   return NULL;
 }
 
-/* A request as a client sends it, asking the server to close the connection after its answer. */
-static void request_text(mori_buffer *b, const char *meth, const target *t, const char *type,
-                         const char *body, size_t body_len) {
-  addf(b, "%s %s%.*s HTTP/1.1\r\nHost: ", meth, t->slash ? "/" : "", (int)t->path_len, t->path);
+/* A request as a client sends it, in `b`, asking the server to close the connection after its answer;
+   or why its headers cannot go, as `add_headers` says it. */
+static char *request_text(mori_buffer *b, mv meth, const target *t, mv headers, mv body) {
+  addf(b, "%s %s%.*s HTTP/1.1\r\nHost: ", mori_text(meth), t->slash ? "/" : "", (int)t->path_len, t->path);
   bool v6 = strchr(t->host, ':') != NULL;
   addf(b, v6 ? "[%s]" : "%s", t->host);
   if (t->port != 80) addf(b, ":%d", t->port);
   add(b, "\r\n");
-  if (type != NULL) addf(b, "Content-Type: %s\r\n", type);
-  addf(b, "Content-Length: %zu\r\nConnection: close\r\n\r\n", body_len);
-  mori_buffer_add(b, body, body_len);
+  char *bad = add_headers(b, headers, clients_own);
+  if (bad != NULL) return bad;
+  addf(b, "Content-Length: %zu\r\nConnection: close\r\n\r\n", mori_text_len(body));
+  mori_buffer_text(b, body);
+  return NULL;
 }
 
 /* {1 Values} */
 
 static const char TEXT_TYPE[] = "text/plain; charset=utf-8";
 static const char JSON_TYPE[] = "application/json";
-
-static mv record3(mv a, mv b, mv c) {
-  mv r = mori_make(MK_RECORD, 0, 3);
-  MORI_FIELDS(r)[0] = a;
-  MORI_FIELDS(r)[1] = b;
-  MORI_FIELDS(r)[2] = c;
-  return r;
-}
 
 static mv status(int64_t code) {
   mv s = mori_make(MK_RECORD, 0, 1);
@@ -461,8 +480,23 @@ static mv one_header(const char *name, mv value) {
   return list;
 }
 
+/* The headers of a message that came, in order. */
+static mv header_list(const head *h) {
+  mv list = mori_list_new((uint32_t)h->n);
+  for (size_t i = 0; i < h->n; i++) {
+    const field *f = &h->fields[i];
+    MORI_FIELDS(list)[i] = mori_tuple2(mori_string_new(f->name, f->name_len),
+                                       mori_string_new(f->value, f->value_len));
+  }
+  return list;
+}
+
 static mv response_value(int64_t code, mv headers, mv body) {
-  return record3(status(code), headers, body);
+  mv r = mori_make(MK_RECORD, 0, 3);
+  MORI_FIELDS(r)[0] = status(code);
+  MORI_FIELDS(r)[1] = headers;
+  MORI_FIELDS(r)[2] = body;
+  return r;
 }
 
 /* A text answer whose body is its reason phrase, as the runtime's own answers are. */
@@ -502,19 +536,8 @@ static char *response_text(mv r, mori_buffer *out) {
     return format("status %lld, but statuses run from 100 to 599", (long long)code);
   const char *p = phrase(code);
   addf(out, "HTTP/1.1 %lld %s\r\n", (long long)code, p ? p : "");
-  for (uint32_t i = 0; i < mori_length(f[1]); i++) {
-    mv pair = MORI_FIELDS(f[1])[i];
-    mv k = MORI_FIELDS(pair)[0], v = MORI_FIELDS(pair)[1];
-    if (framing(mori_text(k), mori_text_len(k))) continue;
-    if (!valid_name(mori_text(k), mori_text_len(k)))
-      return format("a header whose name is not an HTTP token");
-    if (!valid_value(mori_text(v), mori_text_len(v)))
-      return format("a control character in its %s header", mori_text(k));
-    mori_buffer_text(out, k);
-    add(out, ": ");
-    mori_buffer_text(out, v);
-    add(out, "\r\n");
-  }
+  char *bad = add_headers(out, f[1], framing);
+  if (bad != NULL) return bad;
   addf(out, "Content-Length: %zu\r\nConnection: close\r\n\r\n", mori_text_len(f[2]));
   mori_buffer_text(out, f[2]);
   return NULL;
@@ -767,8 +790,12 @@ static void answer(void *data) {
   if (verdict == 1) {
     rq->meth = format("%.*s", (int)r.meth_len, r.meth);
     rq->path = format("%.*s", (int)r.path_len, r.path);
-    mv req = record3(method_value(r.meth, r.meth_len), str(rq->path),
-                     mori_string_new(r.body, r.body_len));
+    mv req = mori_make(MK_RECORD, 0, 4);
+    MORI_FIELDS(req)[0] = method_value(r.meth, r.meth_len);
+    MORI_FIELDS(req)[1] = str(rq->path);
+    MORI_FIELDS(req)[2] = header_list(&r.h);
+    MORI_FIELDS(req)[3] = mori_string_new(r.body, r.body_len);
+    free(r.h.fields);
     mv answer = mori_apply1(rq->handler, req);
     mori_buffer out = {0};
     char *unsendable = response_text(answer, &out);
@@ -1038,26 +1065,28 @@ static int response_complete(mori_buffer *in, bool ended, void *out) {
 }
 
 static mv response_of(const response *r) {
-  mv headers = mori_list_new((uint32_t)r->h.n);
-  for (size_t i = 0; i < r->h.n; i++) {
-    const field *f = &r->h.fields[i];
-    MORI_FIELDS(headers)[i] = mori_tuple2(mori_string_new(f->name, f->name_len),
-                                          mori_string_new(f->value, f->value_len));
-  }
-  return response_value(r->code, headers, mori_string_new(r->body, r->body_len));
+  return response_value(r->code, header_list(&r->h), mori_string_new(r->body, r->body_len));
 }
 
-/* Sends one request and reads its answer, within `timeout` nanoseconds when it is not
-   negative. */
-static mv fetch(mv client, const char *meth, mv url, const char *type, const char *body,
-                size_t body_len, int64_t timeout) {
+/* Sends one request and reads its answer, within `limit`, a Duration, if there is one. */
+mv mori_p_http_request(mv net, mv meth, mv url, mv headers, mv body, mv limit) {
+  int64_t timeout = MORI_BLOCK(limit)->tag == 0 ? mori_nanoseconds(MORI_FIELDS(limit)[0]) : -1;
   if (!valid_url(mori_text(url), mori_text_len(url)))
     return mori_err(failed(format("a URL cannot have a space or a control character")));
   target t = {0};
+  mori_buffer out = {0};
   const char *bad = target_of(mori_text(url), mori_text_len(url), &t);
   if (bad != NULL) return mori_err(failed(format("`%s` %s", mori_text(url), bad)));
-  if (!reaches(client, t.host, strlen(t.host))) {
+  if (!reaches(net, t.host, strlen(t.host))) {
     mv e = mori_err(not_allowed(t.host));
+    free(t.host);
+    return e;
+  }
+  char *unsendable = request_text(&out, meth, &t, headers, body);
+  if (unsendable != NULL) {
+    mv e = mori_err(failed(format("a request cannot have %s", unsendable)));
+    free(unsendable);
+    free(out.data);
     free(t.host);
     return e;
   }
@@ -1067,10 +1096,7 @@ static mv fetch(mv client, const char *meth, mv url, const char *type, const cha
   int outcome = connect_to(t.host, t.port, deadline, &s, &why);
   mv result = 0;
   if (outcome == SENT) {
-    mori_buffer out = {0};
-    request_text(&out, meth, &t, type, body, body_len);
     outcome = send_all(s, out.data, out.len, deadline, -1, &why);
-    free(out.data);
     if (outcome == FAILED) {
       char *was = why;
       why = format("could not send to %s:%d: %s", t.host, t.port, was);
@@ -1093,28 +1119,9 @@ static mv fetch(mv client, const char *meth, mv url, const char *type, const cha
     }
     mori_socket_free(s);
   }
+  free(out.data);
   free(t.host);
   if (result != 0) return result;
   if (outcome == TIMED_OUT) return mori_err(timed_out(timeout));
   return mori_err(failed(why));
-}
-
-mv mori_p_http_client_new(mv net) { return mori_shared(net); }
-
-mv mori_p_http_get(mv client, mv url) { return fetch(client, "GET", url, NULL, "", 0, -1); }
-
-mv mori_p_http_get_timeout(mv client, mv url, mv timeout) {
-  return fetch(client, "GET", url, NULL, "", 0, mori_nanoseconds(timeout));
-}
-
-/* Posts the map's strings as a JSON object. */
-mv mori_p_http_post_json(mv client, mv url, mv map) {
-  mv body = mori_json_string_map(map);
-  mv r = fetch(client, "POST", url, JSON_TYPE, mori_text(body), mori_text_len(body), -1);
-  mori_drop(body);
-  return r;
-}
-
-mv mori_p_http_post_body(mv client, mv url, mv body) {
-  return fetch(client, "POST", url, TEXT_TYPE, mori_text(body), mori_text_len(body), -1);
 }

@@ -369,11 +369,7 @@ let entries () =
       prim "http.Server.listen(_:port:handler:)" "mori_p_http_server_listen";
       prim "http.Server.port()" "mori_p_http_server_port";
       prim "http.Server.stop()" "mori_p_http_server_stop";
-      prim "http.Client.new(_:)" "mori_p_http_client_new";
-      prim "http.Client.get(_:)" "mori_p_http_get";
-      prim "http.Client.get(_:timeout:)" "mori_p_http_get_timeout";
-      prim "http.Client.post(_:json:)" "mori_p_http_post_json";
-      prim "http.Client.post(_:body:)" "mori_p_http_post_body";
+      prim "http.request(_:_:_:headers:body:timeout:)" "mori_p_http_request";
       (* JSON. *)
       prim "json.parse(_:)" "mori_p_json_parse";
       prim ~callback:true "json.encode(_:)" "mori_p_json_encode";

@@ -376,6 +376,7 @@ use it (D0083).
   $ mori run sim.mori
   crash: a request cannot run in a simulated run: the network's timing is real, so a seed could not replay it
     in run 1 of 1 (seed c3817c016ba4ff30); `mori run --seed c3817c016ba4ff30 sim.mori` replays it
+    at stdlib/http.mori:156:3 in Client.get(_:)
     at sim.mori:3:35 in a block
     at sim.mori:3:1
   [101]

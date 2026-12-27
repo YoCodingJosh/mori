@@ -4406,7 +4406,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
       D0164 hold for all of these.
   - **HTTP.** `Request` gains `headers`, in order as `Response` has them, and `header(name)`.
     `Client.with_header(name, value)` gives a client that sends that header with every request. D0162
-    decides what a header may hold.
+    decides what a header may hold: with a bad one, a request is `Failed` and nothing is sent. A
+    later header takes the place of an earlier one by the same name. The client sets `Host` and the
+    headers that frame a message itself.
 - **Consequences:**
   - A program that indexes `stdin.lines()`, counts it or reads it twice adds `.to_list()`. In the
     corpus that is the programs that keep the lines in a `let` or pass them on. The type error says

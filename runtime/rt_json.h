@@ -29,8 +29,6 @@ mv mori_json_read(mv text, bool exact);
 /* An owned Ok(record) on a complete match, or 0 to use the general reader. */
 mv mori_json_try_record(mv text, mv layout);
 
-/* An HTTP request body from a map of strings to strings. */
-mv mori_json_string_map(mv map);
 
 /* Err(json.Error(...)). The first consumes its message, the second borrows its value. */
 mv mori_json_error(mv message);

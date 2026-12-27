@@ -183,8 +183,7 @@ static void quote(writer *w, mv s) {
 
 static void encode(writer *w, mv value);
 
-/* HTTP posts string maps directly. A json.Value object already wraps its values. */
-static void object(writer *w, mv map, bool strings) {
+static void object(writer *w, mv map) {
   put(w, '{');
   uint32_t cursor = 0;
   for (uint32_t i = 0; i < mori_map_length(map); i++) {
@@ -192,16 +191,9 @@ static void object(writer *w, mv map, bool strings) {
     if (i) put(w, ',');
     quote(w, pair[0]);
     put(w, ':');
-    if (strings) quote(w, pair[1]);
-    else encode(w, pair[1]);
+    encode(w, pair[1]);
   }
   put(w, '}');
-}
-
-mv mori_json_string_map(mv map) {
-  writer w = {.ascii = true};
-  object(&w, map, true);
-  return finish(&w);
 }
 
 static void encode(writer *w, mv value) {
@@ -230,7 +222,7 @@ static void encode(writer *w, mv value) {
     break;
   }
   case J_OBJECT:
-    object(w, MORI_FIELDS(value)[0], false);
+    object(w, MORI_FIELDS(value)[0]);
     break;
   }
 }

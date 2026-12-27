@@ -5,6 +5,8 @@
 /// be reached.
 module Http
 
+import std/json
+
 /// A request's method. A server receives whatever a client sends, so a method outside the list
 /// arrives as `Other`, with its name in capitals: `Other("PROPFIND")`.
 pub type Method =
@@ -18,8 +20,14 @@ pub type Method =
   | Other(String)
   derive(Eq, Show)
 
-/// What a server's handler receives.
-pub type Request = { method: Method, path: String, body: String } derive(Eq, Show)
+/// What a server's handler receives, with the headers in the order they came. A header can hold a
+/// password or a token, so take care before logging a whole request.
+pub type Request = {
+  method: Method,
+  path: String,
+  headers: List[(String, String)],
+  body: String,
+} derive(Eq, Show)
 
 /// A status code, which shows as `404 Not Found`.
 ///
@@ -70,7 +78,7 @@ impl Show for Error {
 pub type Server
 
 /// What makes requests, which `Client.new` gives.
-pub type Client
+pub opaque type Client = { net: Net, headers: List[(String, String)] }
 
 /// Serves on `localhost` in the background, each request in its own process. Port 0 asks the system
 /// for a free one. `net` must reach `localhost`. A client that takes more than 10 seconds to send
@@ -81,7 +89,17 @@ pub fn Server.start(_ net: Net, port: Int, handler: (Request) -> Response) -> Re
 pub fn Server.listen(_ net: Net, port: Int, handler: (Request) -> Response) -> Result[(), Error]
 
 /// A client that reaches what `net` allows. It does not follow redirects.
-pub fn Client.new(_ net: Net) -> Client
+pub fn Client.new(_ net: Net) -> Client {
+  Client { net, headers: [] }
+}
+
+/// The client, sending a header with every request, in place of any it already sends by that name.
+/// It goes to every host the client asks, so narrow the `Net` with `only` before adding a token. The
+/// client sets `Host`, `Content-Length`, `Connection` and `Transfer-Encoding` itself. With a name or a
+/// value that HTTP does not allow, each request is `Failed`, and nothing is sent.
+pub fn Client.with_header(self, _ name: String, _ value: String) -> Client {
+  { ..self, headers: without(self.headers, name).appended((name, value)) }
+}
 
 /// 201 Created, with `body` as JSON.
 ///
@@ -122,27 +140,71 @@ pub fn Server.port(self) -> Int
 /// Stops serving.
 pub fn Server.stop(self)
 
+// Every request a client makes. Without a `timeout` it waits as long as the server takes.
+fn request(
+  _ net: Net,
+  _ method: String,
+  _ url: String,
+  headers: List[(String, String)],
+  body: String,
+  timeout: Duration?,
+) -> Result[Response, Error]
+
 /// Asks for `url`, and gives what the server answers. A URL with a space or a control character is
 /// `Failed`, and nothing is sent.
-pub fn Client.get(self, _ url: String) -> Result[Response, Error]
+pub fn Client.get(self, _ url: String) -> Result[Response, Error] {
+  request(self.net, "GET", url, headers: self.headers, body: "", timeout: None)
+}
 
 /// Asks for `url`, and fails with `TimedOut` when no answer comes in time.
-pub fn Client.get(self, _ url: String, timeout: Duration) -> Result[Response, Error]
+pub fn Client.get(self, _ url: String, timeout: Duration) -> Result[Response, Error] {
+  request(self.net, "GET", url, headers: self.headers, body: "", timeout: Some(timeout))
+}
 
 /// Posts `json` as a JSON object.
-pub fn Client.post(self, _ url: String, json: Map[String, String]) -> Result[Response, Error]
+pub fn Client.post(
+  self,
+  _ url: String,
+  json fields: Map[String, String],
+) -> Result[Response, Error] {
+  self.post(url, kind: "application/json", json.encode(fields))
+}
 
-/// Posts `body` as it is.
-pub fn Client.post(self, _ url: String, body: String) -> Result[Response, Error]
+/// Posts `body` as it is, as plain text unless the client has a `Content-Type` of its own.
+pub fn Client.post(self, _ url: String, body: String) -> Result[Response, Error] {
+  self.post(url, kind: "text/plain; charset=utf-8", body)
+}
+
+fn Client.post(self, _ url: String, kind: String, _ body: String) -> Result[Response, Error] {
+  let headers = match find(self.headers, "content-type") {
+    Some(_) -> self.headers
+    None    -> [("Content-Type", kind)].appended(all: self.headers)
+  }
+  request(self.net, "POST", url, headers, body, timeout: None)
+}
+
+/// The value of the first header called `name`, in any case.
+pub fn Request.header(self, _ name: String) -> String? {
+  find(self.headers, name)
+}
 
 /// The value of the first header called `name`, in any case.
 ///
 /// > http.Response.text("hello").header("content-type")
 /// Some("text/plain; charset=utf-8")
 pub fn Response.header(self, _ name: String) -> String? {
+  find(self.headers, name)
+}
+
+fn find(_ headers: List[(String, String)], _ name: String) -> String? {
   let wanted = name.lower()
-  for (key, value) in self.headers {
+  for (key, value) in headers {
     return Some(value) if key.lower() == wanted
   }
   None
+}
+
+fn without(_ headers: List[(String, String)], _ name: String) -> List[(String, String)] {
+  let dropped = name.lower()
+  headers.filter { (key, _) -> key.lower() != dropped }
 }

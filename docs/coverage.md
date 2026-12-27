@@ -464,7 +464,8 @@ Phase 4 designs the full module.
   and `client.get(_ url: String, timeout: Duration)`; `client.post(_ url: String, json:
   Map[String, String])` and `client.post(_ url: String, body: String)`. A client does not
   follow redirects. (url-shortener, http-retry)
-- A `Request` has `method` (`Get`, `Post` and the rest), `path` and `body: String`.
+- A `Request` has `method` (`Get`, `Post` and the rest), `path`, `body: String`, and since D0169
+  `headers` as a `Response` has them.
   (url-shortener)
 - A `Response` has `status: Status`, `headers: List[(String, String)]`, `body: String` and
   `header(_ name: String) -> String?`, which finds a header in any case. A `Status` has

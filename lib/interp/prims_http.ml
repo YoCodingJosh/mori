@@ -6,7 +6,7 @@
    that crashes ends only its request's process: the crash is reported as an actor's is,
    and the client gets 500 Internal Server Error.
 
-   A client is the `Net` it was made from. Its request runs in the caller's process, which
+   A client is a record in std/http, of the `Net` it was made from and its headers. Its request runs in the caller's process, which
    waits while others run, and fails with `NotAllowed` before anything is sent to a host the
    `Net` does not reach. A timeout covers the whole exchange, from looking up the host to
    the last byte of the answer.
@@ -22,16 +22,23 @@ module W = Http_wire
 
 let status code = V.Record { type_name = "Status"; fields = [| V.Int code |]; floats = [] }
 
+let header_list headers =
+  V.of_list (List.map (fun (k, v) -> V.Tuple [| V.Str k; V.Str v |]) headers)
+
+let headers_of headers =
+  Array.to_list
+    (Array.map
+       (fun h ->
+         match V.elements 2 h with
+         | [| k; v |] -> (V.to_string k, V.to_string v)
+         | _ -> Mori_diag.Ice.fail "Prims_http: a header is not a pair")
+       (V.to_list headers))
+
 let response ~code ~headers body =
   V.Record
     {
       type_name = "Response";
-      fields =
-        [|
-          status code;
-          V.of_list (List.map (fun (k, v) -> V.Tuple [| V.Str k; V.Str v |]) headers);
-          V.Str body;
-        |];
+      fields = [| status code; header_list headers; V.Str body |];
       floats = [];
     }
 
@@ -63,7 +70,7 @@ let request_value (r : W.request) =
   V.Record
     {
       type_name = "Request";
-      fields = [| method_value r.meth; V.Str r.path; V.Str r.body |];
+      fields = [| method_value r.meth; V.Str r.path; header_list r.fields; V.Str r.body |];
       floats = [];
     }
 
@@ -73,16 +80,7 @@ let wire_of_response = function
       { type_name = "Response"; fields = [| Record { fields = [| code |]; _ }; headers; body |]; _ }
     ->
       let code = Int64.to_int (V.to_int code) in
-      let headers =
-        Array.to_list
-          (Array.map
-             (fun h ->
-               match V.elements 2 h with
-               | [| k; v |] -> (V.to_string k, V.to_string v)
-               | _ -> Mori_diag.Ice.fail "Prims_http: a header is not a pair")
-             (V.to_list headers))
-      in
-      let answer = { W.code; fields = headers; text = V.to_string body } in
+      let answer = { W.code; fields = headers_of headers; text = V.to_string body } in
       Option.fold (W.unsendable answer) ~none:(Ok answer) ~some:(fun why ->
           Error ("the handler's answer has " ^ why))
   | v -> V.wrong "a Response" v
@@ -237,7 +235,7 @@ let listen (rt : Rt.t) ~at net port handler =
 (** {1 Requests} *)
 
 (* Sends one request and reads its answer, within [timeout] nanoseconds if one is given. *)
-let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
+let fetch (rt : Rt.t) ~at net ~meth url ~headers ~body ~timeout =
   refuse_simulated rt ~at "a request";
   let s = rt.st.sched in
   let url = V.to_string url in
@@ -245,7 +243,9 @@ let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
   | _ when not (W.valid_url url) ->
       V.err (failed "a URL cannot have a space or a control character")
   | Error why -> V.err (failed (Printf.sprintf "`%s` %s" url why))
-  | Ok t when not (reaches (net_of client) t.host) -> V.err (not_allowed t.host)
+  | Ok t when not (reaches (net_of net) t.host) -> V.err (not_allowed t.host)
+  | Ok _ when Option.is_some (W.unsendable_headers headers) ->
+      V.err (failed ("a request cannot have " ^ Option.get (W.unsendable_headers headers)))
   | Ok t -> (
       let place = Printf.sprintf "%s:%d" t.host t.port in
       let deadline = Option.map (fun ns -> Int64.add (Sched.now s) ns) timeout in
@@ -278,17 +278,6 @@ let fetch (rt : Rt.t) ~at client ~meth url ~headers ~body ~timeout =
       | Error (Failed why), _ -> V.err (failed why))
 
 let duration = function V.Duration ns -> ns | v -> V.wrong "a Duration" v
-
-(* The body `post(json:)` sends: a JSON object of the map's strings. *)
-let json_body (rt : Rt.t) m =
-  Cost.go_through rt.st m;
-  match m with
-  | V.Map m ->
-      Json_rt.to_text
-        (Prims_json.object_of rt
-           (List.map (fun (k, v) -> (k, Json_rt.con 4 "String" v)) (Vmap.to_list m)))
-  | v -> V.wrong "a Map" v
-
 let result = function Ok v -> V.ok v | Error e -> V.err e
 
 let entries : entry list =
@@ -335,25 +324,16 @@ let entries : entry list =
            (server_of sv).stop ();
            V.Unit));
     (* Clients. *)
-    pure "http.Client.new(_:)"
-      (A1
-         (fun n ->
-           ignore (net_of n);
-           n));
-    rt_at "http.Client.get(_:)" (fun rt at ->
-        A2 (fun c url -> fetch rt ~at c ~meth:"GET" url ~headers:[] ~body:"" ~timeout:None));
-    rt_at "http.Client.get(_:timeout:)" (fun rt at ->
-        A3
-          (fun c url t ->
-            fetch rt ~at c ~meth:"GET" url ~headers:[] ~body:"" ~timeout:(Some (duration t))));
-    rt_at "http.Client.post(_:json:)" (fun rt at ->
-        A3
-          (fun c url m ->
-            fetch rt ~at c ~meth:"POST" url ~headers:[ json_type ] ~body:(json_body rt m)
-              ~timeout:None));
-    rt_at "http.Client.post(_:body:)" (fun rt at ->
-        A3
-          (fun c url body ->
-            fetch rt ~at c ~meth:"POST" url ~headers:[ text_type ] ~body:(V.to_string body)
-              ~timeout:None));
+    rt_at "http.request(_:_:_:headers:body:timeout:)" (fun rt at ->
+        An
+          (function
+          | [| net; meth; url; headers; body; timeout |] ->
+              let timeout =
+                match timeout with
+                | V.Con { tag = 0; args = [| d |]; _ } -> Some (duration d)
+                | _ -> None
+              in
+              fetch rt ~at net ~meth:(V.to_string meth) url ~headers:(headers_of headers)
+                ~body:(V.to_string body) ~timeout
+          | _ -> Mori_diag.Ice.fail "Prims_http: a request has six arguments"));
   ]

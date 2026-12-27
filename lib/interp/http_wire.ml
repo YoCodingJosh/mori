@@ -210,7 +210,7 @@ let content_length headers =
 
 (** {1 Requests} *)
 
-type request = { meth : string; path : string; body : string }
+type request = { meth : string; path : string; fields : (string * string) list; body : string }
 
 (** What a server makes of the text read so far: a whole request, a request still arriving, or an
     answer to refuse it with. *)
@@ -231,17 +231,16 @@ let read_request text =
             | Ok length ->
                 let length = Option.value length ~default:0 in
                 if String.length text - h.body_start < length then Ok None
-                else Ok (Some { meth; path; body = String.sub text h.body_start length }))
+                else
+                  Ok
+                    (Some
+                       {
+                         meth;
+                         path;
+                         fields = h.headers;
+                         body = String.sub text h.body_start length;
+                       }))
       | _ -> Error 400)
-
-(** A request as a client sends it, asking the server to close the connection after its answer. *)
-let request_text ~meth (t : target) ~headers ~body =
-  let b = Buffer.create (256 + String.length body) in
-  Printf.bprintf b "%s %s HTTP/1.1\r\nHost: %s\r\n" meth t.path (host_header t);
-  List.iter (fun (k, v) -> Printf.bprintf b "%s: %s\r\n" k v) headers;
-  Printf.bprintf b "Content-Length: %d\r\nConnection: close\r\n\r\n" (String.length body);
-  Buffer.add_string b body;
-  Buffer.contents b
 
 (** {1 Responses} *)
 
@@ -252,20 +251,39 @@ type response = { code : int; fields : (string * string) list; text : string }
 let framing = [ "content-length"; "connection"; "transfer-encoding" ]
 let is_framing name = List.mem (String.lowercase_ascii name) framing
 
+(* Why [fields] cannot go in a message, besides those that [own] says its sender sets itself. *)
+let bad_field ~own fields =
+  List.find_map
+    (fun (name, value) ->
+      if own name then None
+      else if not (valid_name name) then Some "a header whose name is not an HTTP token"
+      else if not (valid_value value) then
+        Some (Printf.sprintf "a control character in its %s header" name)
+      else None)
+    fields
+
+(* The headers that a client sets itself. *)
+let clients_own name = is_framing name || String.lowercase_ascii name = "host"
+
+(** Why a request with [headers] cannot go on the wire, as a clause after "a request cannot have".
+*)
+let unsendable_headers headers = bad_field ~own:clients_own headers
+
+(** A request as a client sends it, asking the server to close the connection after its answer. *)
+let request_text ~meth (t : target) ~headers ~body =
+  let b = Buffer.create (256 + String.length body) in
+  Printf.bprintf b "%s %s HTTP/1.1\r\nHost: %s\r\n" meth t.path (host_header t);
+  List.iter (fun (k, v) -> if not (clients_own k) then Printf.bprintf b "%s: %s\r\n" k v) headers;
+  Printf.bprintf b "Content-Length: %d\r\nConnection: close\r\n\r\n" (String.length body);
+  Buffer.add_string b body;
+  Buffer.contents b
+
 (** Why [r] cannot go on the wire, as a clause that reads after "the handler's answer has", if it
     cannot. *)
 let unsendable (r : response) =
   if not (valid_status r.code) then
     Some (Printf.sprintf "status %d, but statuses run from 100 to 599" r.code)
-  else
-    List.find_map
-      (fun (name, value) ->
-        if is_framing name then None
-        else if not (valid_name name) then Some "a header whose name is not an HTTP token"
-        else if not (valid_value value) then
-          Some (Printf.sprintf "a control character in its %s header" name)
-        else None)
-      r.fields
+  else bad_field ~own:is_framing r.fields
 
 (** A response as a server sends it, closing the connection after it. *)
 let response_text (r : response) =

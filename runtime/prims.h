@@ -349,11 +349,7 @@ mv mori_p_http_server_start(mv net, mv port, mv handler);
 mv mori_p_http_server_listen(mv net, mv port, mv handler);
 mv mori_p_http_server_port(mv server);
 mv mori_p_http_server_stop(mv server);
-mv mori_p_http_client_new(mv net);
-mv mori_p_http_get(mv client, mv url);
-mv mori_p_http_get_timeout(mv client, mv url, mv timeout);
-mv mori_p_http_post_json(mv client, mv url, mv map);
-mv mori_p_http_post_body(mv client, mv url, mv body);
+mv mori_p_http_request(mv net, mv meth, mv url, mv headers, mv body, mv timeout);
 
 /* JSON and the ToJson, FromJson and JsonKey dictionaries (rt_json.c, rt_json_parse.c). */
 mv mori_p_json_parse(mv text);
