@@ -162,12 +162,17 @@ void mori_signal_stack(void);
    A job is a process the runtime runs rather than an actor: a server accepting connections,
    or one request it answers (D0092). It runs `run(data)` once, in a heap of its own, and its
    life ends when that returns. A crash in it writes `heading(data)`'s text where an actor's
-   name would go, then runs `crashed(data)` in the job before its life ends. */
+   name would go, then runs `crashed(data)` in the job before its life ends. However its life
+   ends, `ended(data, in_c)` runs then, before the sockets it holds close, and is where what the
+   job has is freed. A link may end it from another thread, with the lock held, so that must not
+   wait. With `in_c`, C is calling the job's code, which runs on until C returns, so the values it
+   was given must stay. */
 typedef struct mori_proc mori_proc;
 typedef struct {
   void (*run)(void *data);
   void (*heading)(void *data);
   void (*crashed)(void *data);
+  void (*ended)(void *data, bool in_c);
 } mori_job;
 /* A job, numbered now, which runs once mori_job_go starts it, so that whoever made it can give
    it what it needs first. */

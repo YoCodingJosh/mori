@@ -81,6 +81,12 @@ let send ?patience (s : Proc.t) (socket : Proc.socket) text ~deadline =
   in
   if socket.closed then Error (Failed "the connection is closed") else go 0
 
+(** Sends what [socket] takes of [text] at once, for a caller that cannot wait. *)
+let send_now (socket : Proc.socket) text =
+  if not socket.closed then
+    try ignore (Unix.single_write_substring socket.fd text 0 (String.length text))
+    with Unix.Unix_error _ -> ()
+
 (** Reads until [complete] makes something of what has arrived, which it is given each time more
     does, with whether the other end has closed the connection. *)
 let receive (s : Proc.t) (socket : Proc.socket) ~deadline ~complete =

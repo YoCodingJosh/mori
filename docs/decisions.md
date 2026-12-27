@@ -1740,7 +1740,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     reason, `Crashed` or `Stopped`. D0047 names crashes; a supervisor stopping a sibling is
     the one other way a life ends, and the sibling's linked helpers should end with it, as
     chat-room's history ends with its room. The end of a run stops every actor without
-    signals.
+    signals. A request's process ends as an actor does, so what its handler linked to ends with it:
+    with `Stopped` once it has answered.
   - Links, monitors and supervisors act when the crash happens, in the process that
     crashed, not when another process next runs. So a supervised child is never seen
     ended: a message sent to it after its crash waits in its mailbox for its next life.
@@ -4158,6 +4159,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - When the system still refuses a connection for want of descriptors or memory (`EMFILE`,
     `ENFILE`, `ENOBUFS`, `ENOMEM`), the server tries again 10 milliseconds later. Any other refusal
     ends it, as before.
+  - A connection counts until it closes, however its request's process ends. A link can end one in the
+    middle of its handler. Its client then gets 500, as when the handler crashes, and a crash that the
+    link carried is reported as `crash handling GET /path: linked to Worker#2, which crashed: REASON`.
+    That answer is tried once, since the process that ends the request cannot wait for its client.
 - **Consequences:**
   - None of these limits can be set. They suit a server that only its own machine can reach. When
     `listen` takes a host, 16 MiB in 10 seconds may be too much to ask of a client.

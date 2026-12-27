@@ -593,9 +593,11 @@ static void child_ended(mori_proc *sup, mori_proc *child, mv reason);
 /* A link to `from`, made at `site`, ends `q`'s life with `from`'s reason. */
 static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reason) {
   char *why = linked_text(from, reason);
-  if (MORI_BLOCK(reason)->tag == 0 && q->own->behavior != 0) {
+  if (MORI_BLOCK(reason)->tag == 0 && q->kind != P_MAIN) {
     fflush(stdout);
-    fprintf(stderr, "crash in %s#%u: %s", q->name, q->pid, why);
+    if (q->kind == P_JOB) q->own->job->heading(q->own->job_data);
+    else fprintf(stderr, "crash in %s#%u: ", q->name, q->pid);
+    fputs(why, stderr);
     if (site != NULL) fprintf(stderr, "\n  at %s", site);
     fputc('\n', stderr);
     fflush(stderr);
@@ -663,6 +665,7 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   free_envelopes(mail);
   if (state != 0) mori_drop(state);
   free_orphans(p);
+  if (p->kind == P_JOB) p->own->job->ended(p->own->job_data, mori_called_from_c(p));
   mori_owner = was;
   mori_sockets_end(&p->own->sockets);
   mori_drop_stack(p);

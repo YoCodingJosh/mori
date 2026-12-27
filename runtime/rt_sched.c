@@ -990,6 +990,10 @@ _Noreturn void mori_leave_life(void) {
   abandon_stack(here, next_to_run(here->worker));
 }
 
+bool mori_called_from_c(const mori_proc *p) {
+  return p->own->stack != NULL && p->own->stack->here->callback != NULL;
+}
+
 /* A process stopped at a safe point whose life another one ended meanwhile. */
 static void leave_ended(void) { mori_leave_life(); }
 

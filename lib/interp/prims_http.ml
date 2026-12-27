@@ -130,50 +130,80 @@ type server = {
   mutable waiting : (unit -> unit) list;  (** what wakes the processes in `Server.listen` *)
 }
 
-(* The answer to one request, from the handler, or 500 if it crashed. *)
-let handle (rt : Rt.t) handler (r : W.request) =
-  let report message =
-    Life.report rt (Printf.sprintf "crash handling %s %s: %s\n" r.meth r.path message)
-  in
+(* One request a server answers. *)
+type request = {
+  server : server;
+  mutable socket : Proc.socket option;  (** none only until its process has been made *)
+  mutable asked : W.request option;  (** once all of it has arrived *)
+  mutable answering : bool;  (** some of an answer may have gone out *)
+}
+
+let request_heading rq =
+  match rq.asked with
+  | Some r -> Printf.sprintf "crash handling %s %s" r.meth r.path
+  | None -> "crash answering a request"
+
+(* The request is over, whether it was answered, crashed, or was ended by a link (D0163). One that a
+   link ended before it answered gets 500, as a crash does. This cannot wait for the client, so it
+   tries once: the answer is short, and nothing else has been sent, so it fits. *)
+let request_ended s rq () =
+  rq.server.open_ <- rq.server.open_ - 1;
+  Option.iter
+    (fun socket ->
+      if not rq.answering then Sockets.send_now socket (W.response_text (wire_of_plain 500));
+      Sched.close_socket s socket)
+    rq.socket
+
+(* The answer to one request, from the handler, or 500 if it crashed, and how that ends the request's
+   process. *)
+let handle (rt : Rt.t) handler rq (r : W.request) =
+  let report message = Life.report rt (Printf.sprintf "%s: %s\n" (request_heading rq) message) in
   match Rt.catching rt (fun () -> Rt.call rt handler [| request_value r |]) with
   | Error c ->
       report (Trace.report ~position:(Rt.where rt.st) ~bottom:Main c);
-      wire_of_plain 500
+      (wire_of_plain 500, V.Crashed c.message)
   | Ok v -> (
       match wire_of_response v with
-      | Ok w -> w
+      | Ok w -> (w, Stopped)
       | Error why ->
           report why;
-          wire_of_plain 500)
+          (wire_of_plain 500, Stopped))
 
-(* A request's process: reads the request on [socket], answers it, and closes the connection. A
-   client that goes away gets nothing. *)
-let answer (rt : Rt.t) handler socket =
+(* A request's process: reads the request on [socket] and answers it. A client that goes away gets
+   nothing. *)
+let answer (rt : Rt.t) handler rq socket =
   let s = rt.st.sched in
   let complete text ~ended:_ =
     match W.read_request text with
     | Ok r -> Ok (Option.map (fun r -> `Request r) r)
     | Error code -> Ok (Some (`Refuse code))
   in
-  let send w = ignore (Sockets.send ~patience s socket (W.response_text w) ~deadline:None) in
+  let send w =
+    rq.answering <- true;
+    ignore (Sockets.send ~patience s socket (W.response_text w) ~deadline:None)
+  in
   let deadline = Some (Int64.add (Sched.now s) patience) in
-  Fun.protect
-    ~finally:(fun () -> Sched.close_socket s socket)
-    (fun () ->
-      match Sockets.receive s socket ~deadline ~complete with
-      | Error Timed_out -> send (wire_of_plain 408)
-      | Error (Failed _) -> ()
-      | Ok (`Refuse code) -> send (wire_of_plain code)
-      | Ok (`Request r) -> send (handle rt handler r))
+  match Sockets.receive s socket ~deadline ~complete with
+  | Error Timed_out ->
+      send (wire_of_plain 408);
+      V.Stopped
+  | Error (Failed _) ->
+      rq.answering <- true;
+      Stopped
+  | Ok (`Refuse code) ->
+      send (wire_of_plain code);
+      Stopped
+  | Ok (`Request r) ->
+      rq.asked <- Some r;
+      let w, reason = handle rt handler rq r in
+      send w;
+      reason
 
 (* The server's process: accepts each connection and starts a process to answer it, until the
    server stops or the system refuses to accept. With no room for another, it leaves the next one
    waiting until there is. *)
 let serve (rt : Rt.t) (sv : server) handler =
   let s = rt.st.sched in
-  let answer socket =
-    Fun.protect ~finally:(fun () -> sv.open_ <- sv.open_ - 1) (fun () -> answer rt handler socket)
-  in
   let rec loop () =
     let next = if sv.open_ >= max_open then Ok `No_room else Sockets.accept s sv.listener in
     match next with
@@ -182,9 +212,17 @@ let serve (rt : Rt.t) (sv : server) handler =
         Sched.sleep rt no_room_pause;
         if not sv.listener.closed then loop ()
     | Ok (`Connection fd) ->
-        let socket = ref None in
-        let p = Life.start_process rt ~name:"request" (fun () -> Option.iter answer !socket) in
-        socket := Some (Sched.hold s p fd);
+        let rq = { server = sv; socket = None; asked = None; answering = false } in
+        let job : Proc.job =
+          { heading = (fun () -> request_heading rq); over = request_ended s rq }
+        in
+        let p =
+          Life.start_process rt ~name:"request" job (fun () ->
+              match rq.socket with
+              | Some socket -> answer rt handler rq socket
+              | None -> Mori_diag.Ice.fail "Prims_http.serve: a request runs before it has a socket")
+        in
+        rq.socket <- Some (Sched.hold s p fd);
         sv.open_ <- sv.open_ + 1;
         loop ()
     | Error why ->
@@ -209,8 +247,11 @@ let start (rt : Rt.t) ~at net port handler =
   else
     let server = ref None in
     let acceptor =
-      Life.start_process rt ~name:"server" (fun () ->
-          Option.iter (fun sv -> serve rt sv handler) !server)
+      Life.start_process rt ~name:"server"
+        { heading = (fun () -> "crash serving"); over = ignore }
+        (fun () ->
+          Option.iter (fun sv -> serve rt sv handler) !server;
+          Stopped)
     in
     let listening =
       match rt.st.offline with

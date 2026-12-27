@@ -746,6 +746,8 @@ typedef struct {
   mori_socket *socket;
   mv handler; /* in this job's heap */
   char *meth, *path;
+  mori_buffer in, out; /* what has come, until the handler has it, and the answer */
+  bool answering;      /* some of an answer may have gone out */
 } request_job;
 
 /* Reports an answer that cannot go on the wire. */
@@ -755,14 +757,19 @@ static void report_crash(const request_job *rq, const char *why) {
   fflush(stderr);
 }
 
-static void send_plain(mori_socket *s, int64_t code) {
+/* Makes the runtime's own answer with `code` the one to send. */
+static void answer_plainly(request_job *rq, int64_t code) {
   mv r = plain(code);
-  mori_buffer out = {0};
-  char *why = response_text(r, &out);
-  send_all(s, out.data, out.len, -1, PATIENCE, &why);
-  free(why);
-  free(out.data);
+  rq->out.len = 0;
+  free(response_text(r, &rq->out));
   mori_drop(r);
+}
+
+static void send_answer(request_job *rq) {
+  char *why = NULL;
+  rq->answering = true;
+  send_all(rq->socket, rq->out.data, rq->out.len, -1, PATIENCE, &why);
+  free(why);
 }
 
 static int request_complete(mori_buffer *in, bool ended, void *out) {
@@ -771,23 +778,33 @@ static int request_complete(mori_buffer *in, bool ended, void *out) {
   return verdict;
 }
 
-/* The request is over, and its connection has closed. */
-static void free_request(request_job *rq) {
+/* The request is over, whether it was answered, crashed, or was ended by a link (D0163). One that a
+   link ended before it answered gets 500, as a crash does. This cannot wait for the client, so it
+   tries once: the answer is short, and nothing else has been sent, so it fits. */
+static void request_ended(void *data, bool in_c) {
+  request_job *rq = data;
+  if (!rq->answering) {
+    answer_plainly(rq, 500);
+    send(mori_socket_fd(rq->socket), rq->out.data, rq->out.len, MSG_NOSIGNAL);
+  }
+  mori_socket_free(rq->socket);
   __atomic_fetch_sub(&rq->server->open, 1, __ATOMIC_RELAXED);
-  if (rq->handler != 0) mori_drop(rq->handler);
+  if (!in_c) mori_drop(rq->handler);
   free(rq->meth);
   free(rq->path);
+  free(rq->in.data);
+  free(rq->out.data);
   free(rq);
 }
 
-/* A request's job: reads the request, answers it, and closes the connection. A client that
-   goes away gets nothing. */
+/* A request's job: reads the request and answers it. A client that goes away gets nothing. */
 static void answer(void *data) {
   request_job *rq = data;
-  mori_buffer in = {0};
   request r;
   char *why = NULL;
-  int verdict = receive(rq->socket, &in, mori_run_clock() + PATIENCE, &why, request_complete, &r);
+  int verdict =
+      receive(rq->socket, &rq->in, mori_run_clock() + PATIENCE, &why, request_complete, &r);
+  free(why);
   if (verdict == 1) {
     rq->meth = format("%.*s", (int)r.meth_len, r.meth);
     rq->path = format("%.*s", (int)r.path_len, r.path);
@@ -797,23 +814,19 @@ static void answer(void *data) {
     MORI_FIELDS(req)[2] = header_list(&r.h);
     MORI_FIELDS(req)[3] = mori_bytes_new(r.body, r.body_len);
     free(r.h.fields);
+    free(rq->in.data);
+    rq->in = (mori_buffer){0};
     mv answer = mori_apply1(rq->handler, req);
-    mori_buffer out = {0};
-    char *unsendable = response_text(answer, &out);
-    if (unsendable == NULL) send_all(rq->socket, out.data, out.len, -1, PATIENCE, &why);
-    else {
+    char *unsendable = response_text(answer, &rq->out);
+    mori_drop(answer);
+    if (unsendable != NULL) {
       report_crash(rq, unsendable);
       free(unsendable);
-      send_plain(rq->socket, 500);
+      answer_plainly(rq, 500);
     }
-    free(out.data);
-    mori_drop(answer);
-  } else if (verdict >= 400) send_plain(rq->socket, verdict);
-  else if (verdict == GOT_TIMED_OUT) send_plain(rq->socket, 408);
-  free(why);
-  free(in.data);
-  mori_socket_free(rq->socket);
-  free_request(rq);
+  } else if (verdict >= 400) answer_plainly(rq, verdict);
+  else if (verdict == GOT_TIMED_OUT) answer_plainly(rq, 408);
+  send_answer(rq);
 }
 
 static void request_heading(void *data) {
@@ -825,12 +838,11 @@ static void request_heading(void *data) {
 /* The handler crashed, and its report is written: the client gets 500. */
 static void request_crashed(void *data) {
   request_job *rq = data;
-  send_plain(rq->socket, 500);
-  mori_socket_free(rq->socket);
-  free_request(rq);
+  answer_plainly(rq, 500);
+  send_answer(rq);
 }
 
-static const mori_job REQUEST = {answer, request_heading, request_crashed};
+static const mori_job REQUEST = {answer, request_heading, request_crashed, request_ended};
 
 /* How many connections a server holds at once: three quarters of the descriptors the program may
    have, which leaves some for its files and clients (D0163). */
@@ -919,7 +931,10 @@ static void server_heading(void *data) {
 
 static void server_crashed(void *data) { (void)data; }
 
-static const mori_job SERVER = {serve, server_heading, server_crashed};
+/* What the server has stays for whoever has its Server. */
+static void server_ended(void *data, bool in_c) { (void)data, (void)in_c; }
+
+static const mori_job SERVER = {serve, server_heading, server_crashed, server_ended};
 
 /* A socket listening on the loopback address at `port`, held by `holder`, or why not. */
 static mori_socket *listen_on(int64_t port, mori_proc *holder, int64_t *chosen, char **why) {

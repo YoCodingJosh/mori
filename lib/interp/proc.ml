@@ -70,6 +70,7 @@ and process = {
   mutable sites : int array;
   mutable callees : int array;
   mutable depth : int;
+  job : job option;
   plugin : plugin option;
       (** the innermost plugin it belongs to (D0085): one `Mori.eval` started it, or a process that
           belongs to one spawned it *)
@@ -111,6 +112,15 @@ and ending =
       (** what is left once its caller has its ending (Sandbox.await). Its processes' records
           outlive it, in the run's table and in outer plugins' members, and point back at it, so it
           must not keep the value it gave *)
+
+and job = {
+  heading : unit -> string;  (** where an actor's name would go in the report of a crash *)
+  over : unit -> unit;
+      (** runs as its life ends, however it does, before the sockets it holds close. Whatever ended
+          it waits meanwhile, so this must not. *)
+}
+(** What a process the runtime runs, rather than an actor, has of its own: a server accepting
+    connections, or one request it answers (D0092). *)
 
 and link = { other : process; gen : int; site : Mori_diag.Span.t option }
 (** A link to [other]'s life [gen] (D0047), made at [site] by a call to `link`, or by a supervisor.
@@ -251,7 +261,7 @@ let untie ts =
 (** A supervisor's children, in the order it took them. *)
 let children (sv : supervision) = List.rev sv.children.all
 
-let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~depth () =
+let process ~run ~pid ~name ?behavior ?(header = [||]) ?job ?plugin ~sites ~callees ~depth () =
   {
     pid;
     self = { run; pid; actor = name };
@@ -272,6 +282,7 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~
     sites;
     callees;
     depth;
+    job;
     plugin;
     evaluating = None;
     compiling = false;

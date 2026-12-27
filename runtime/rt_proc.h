@@ -179,6 +179,8 @@ _Noreturn void mori_leave_life(void);
    code runs anywhere else until this thread lets go of the lock. With `ending`, the threads
    never go on, since the run ends. */
 void mori_halt_others(bool ending);
+/* Whether C is calling `p`'s code (D0121). The lock is held, and `p` is stopped or running this. */
+bool mori_called_from_c(const mori_proc *p);
 /* Starts a life of `p`, which gets a stack when it first runs, and with the first of them the
    other threads. */
 void mori_start_life(mori_proc *p);

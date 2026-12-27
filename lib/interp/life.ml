@@ -140,9 +140,9 @@ and end_life rt (p : Proc.process) (reason : V.exit_reason) =
 and close rt (p : Proc.process) reason ~keep =
   let links = Proc.untie p.links in
   let links =
-    match (p.behavior, reason) with
-    | None, _ | Some _, V.Finished -> []
-    | Some _, (V.Crashed _ | V.Stopped) -> links
+    match (p.behavior, p.job, reason) with
+    | None, None, _ | _, _, V.Finished -> []
+    | Some _, _, (V.Crashed _ | V.Stopped) | None, Some _, (V.Crashed _ | V.Stopped) -> links
   in
   let watched = Proc.untie p.watched_by and supervision = p.supervision in
   let gen = p.gen in
@@ -176,6 +176,7 @@ and close rt (p : Proc.process) reason ~keep =
     supervision;
   (* Oldest first, the order they were made in. *)
   List.iter (down rt reason) (List.rev watched);
+  Option.iter (fun (j : Proc.job) -> j.over ()) p.job;
   Sched.close_held rt.st.sched p;
   Option.iter (end_plugin p reason) p.plugin
 
@@ -192,11 +193,14 @@ and end_plugin (p : Proc.process) reason (pl : Proc.plugin) =
 (* A link to [from], made at [site], ends [q]'s life with [from]'s reason. *)
 and linked_end rt (q : Proc.process) ~from ~site reason =
   let why = linked_text from reason in
-  (match (reason, q.behavior) with
-  | V.Crashed _, Some _ ->
-      let where = match site with Some at -> "\n  at " ^ Rt.where rt.st at | None -> "" in
-      report rt (Printf.sprintf "crash in %s: %s%s\n" (V.ref_text q.self) why where)
-  | V.Crashed _, None | (V.Stopped | V.Finished), _ -> ());
+  let crash heading =
+    let where = match site with Some at -> "\n  at " ^ Rt.where rt.st at | None -> "" in
+    report rt (Printf.sprintf "%s: %s%s\n" heading why where)
+  in
+  (match (reason, q.behavior, q.job) with
+  | V.Crashed _, _, Some job -> crash (job.heading ())
+  | V.Crashed _, Some _, None -> crash ("crash in " ^ V.ref_text q.self)
+  | V.Crashed _, None, None | (V.Stopped | V.Finished), _, _ -> ());
   q.cause <- Some (why, site);
   end_life rt q reason
 
@@ -316,19 +320,19 @@ let spawn (rt : Rt.t) (b : Proc.behavior) header =
   V.Ref p.self
 
 (** Starts a process that runs [body] and takes no messages, as a server's and each request's do
-    (D0092), and gives it before it runs. It belongs to the running process's plugin, as an actor it
-    spawned would. *)
-let start_process (rt : Rt.t) ~name (body : unit -> unit) =
+    (D0092), and gives it before it runs. Its life ends for the reason [body] gives. It belongs to
+    the running process's plugin, as an actor it spawned would. *)
+let start_process (rt : Rt.t) ~name job (body : unit -> V.exit_reason) =
   let s = rt.st.sched in
   let pid = s.next_pid in
   s.next_pid <- pid + 1;
   let plugin = Option.bind s.running (fun (q : Proc.process) -> q.plugin) in
   let p =
-    Proc.process ~run:s.run ~pid ~name ?plugin ~sites:(Array.make 16 Rt.no_site)
+    Proc.process ~run:s.run ~pid ~name ~job ?plugin ~sites:(Array.make 16 Rt.no_site)
       ~callees:(Array.make 16 0) ~depth:0 ()
   in
   Option.iter (fun pl -> Proc.join pl p) plugin;
-  Sched.start s p body;
+  Sched.start s p (fun () -> end_life rt p (body ()));
   p
 
 (** Ends the running actor's life once its handler returns (D0168). *)
