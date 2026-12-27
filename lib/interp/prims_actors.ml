@@ -61,11 +61,16 @@ let entries : entry list =
     pure "Monitor.debug" (A1 (fun m -> str (V.monitor_text (monitor m))));
     rt_at "supervisor.Supervisor.start(strategy:children:)" (fun rt at ->
         A2 (Life.start_supervisor rt ~at));
+    rt_at "supervisor.Supervisor.add(_:to:)" (fun rt at ->
+        A2
+          (fun child sup ->
+            Life.add_child rt ~at child sup;
+            child));
     (* `spawn Supervisor()` makes a supervisor of nothing. *)
     rt_at "supervisor.Supervisor.init" (fun rt at ->
         A0
           (fun () ->
-            Life.supervise rt ~at (Sched.running rt.st.sched) Proc.One_for_one [];
+            Life.supervise_nothing rt ~at (Sched.running rt.st.sched);
             V.Unit));
     with_rt "supervisor.Supervisor.restarts()" (fun rt -> A1 (fun _ -> Life.restarts rt));
     (* A manual clock starts at its zero, and moves only when `advance` moves it. *)

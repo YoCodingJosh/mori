@@ -242,6 +242,186 @@ watched by each. A caller that has the reply never finds the actor alive.
   alive: 0, left: 5000
   [0]
 
+`Supervisor.add` puts a child last among a running supervisor's, and gives it back. From then on it
+is restarted as the others are, and one that crashed before is restarted at once.
+
+  $ cat > add.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForOne, RestForOne}
+  > 
+  > actor Child(name: String) {
+  >   state handled: Int = 0
+  >   on count() -> Int {
+  >     handled += 1
+  >     handled
+  >   }
+  >   on done() -> String { finish name }
+  >   on fail() { panic("broken") }
+  >   on add_sibling(app: Ref[Supervisor]) -> Ref[Child] {
+  >     Supervisor.add(spawn Child(name: "sibling"), to: app)
+  >   }
+  > }
+  > 
+  > fn counts(children: List[Ref[Child]]) -> String {
+  >   children.map { "#{try it.count()}" }.join(", ")
+  > }
+  > 
+  > let a = spawn Child(name: "a")
+  > let app = Supervisor.start(strategy: RestForOne, children: [a])
+  > let b = Supervisor.add(spawn Child(name: "b"), to: app)
+  > let c = b.add_sibling(app)
+  > print(counts([a, b, c]))
+  > let _ = try b.fail()
+  > print("#{counts([a, b, c])}, #{app.restarts()} restarts")
+  > // Adding one again changes nothing, and one that finished is passed over.
+  > print("#{Supervisor.add(b, to: app) == b}")
+  > let _ = b.done()
+  > let _ = Supervisor.add(b, to: app)
+  > let _ = try a.fail()
+  > print("#{counts([a, b, c])}, #{app.restarts()} restarts")
+  > 
+  > let crashed = spawn Child(name: "crashed")
+  > let _ = try crashed.fail()
+  > print(counts([crashed]))
+  > let _ = Supervisor.add(crashed, to: app)
+  > print("#{counts([crashed])}, #{app.restarts()} restarts")
+  > 
+  > // Just spawned, it may not have run yet.
+  > let empty = spawn Supervisor()
+  > let d = Supervisor.add(spawn Child(name: "d"), to: empty)
+  > let _ = try d.fail()
+  > print("#{counts([d])}, #{empty.restarts()} restarts")
+  > MORI
+  $ both add
+  Ok(1), Ok(1), Ok(1)
+  crash in Child#3 handling fail(): broken
+    at add.mori:10:15 in Child.fail()
+  Ok(2), Ok(1), Ok(1), 1 restarts
+  true
+  crash in Child#1 handling fail(): broken
+    at add.mori:10:15 in Child.fail()
+  Ok(1), Err(finished), Ok(1), 2 restarts
+  crash in Child#5 handling fail(): broken
+    at add.mori:10:15 in Child.fail()
+  Err(stopped)
+  Ok(1), 3 restarts
+  crash in Child#7 handling fail(): broken
+    at add.mori:10:15 in Child.fail()
+  Ok(1), 1 restarts
+  [0]
+
+A supervisor that ends takes the children it was given with it, and one that is restarted takes back only
+those it was started with.
+
+  $ cat > add-restart.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForOne}
+  > 
+  > actor Child {
+  >   on ok() -> Bool { true }
+  >   on fail() { panic("broken") }
+  > }
+  > 
+  > let first = spawn Child()
+  > let inner = Supervisor.start(strategy: OneForOne, children: [first])
+  > let _ = Supervisor.start(strategy: OneForOne, children: [inner])
+  > let later = Supervisor.add(spawn Child(), to: inner)
+  > for _ in 0..<4 { let _ = try first.fail() }
+  > print("#{try first.ok()} #{try later.ok()}")
+  > let _ = Supervisor.add(later, to: inner)
+  > print("#{try first.ok()} #{try later.ok()}")
+  > MORI
+  $ both add-restart
+  crash in Child#1 handling fail(): broken
+    at add-restart.mori:5:15 in Child.fail()
+  crash in Child#1 handling fail(): broken
+    at add-restart.mori:5:15 in Child.fail()
+  crash in Child#1 handling fail(): broken
+    at add-restart.mori:5:15 in Child.fail()
+  crash in Child#1 handling fail(): broken
+    at add-restart.mori:5:15 in Child.fail()
+  crash in Supervisor#2: more than 3 restarts within 5s
+  crash in Child#4: linked to Supervisor#2, which crashed: more than 3 restarts within 5s
+  Ok(true) Err(stopped)
+  Ok(true) Ok(true)
+  [0]
+
+A mistake crashes the caller, and the supervisor goes on.
+
+  $ cat > add-mistakes.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForOne}
+  > 
+  > actor Child {
+  >   on ok() -> Bool { true }
+  >   on fail() { panic("broken") }
+  > }
+  > 
+  > actor Adder {
+  >   on add(child: Ref[Child], app: Ref[Supervisor]) { let _ = Supervisor.add(child, to: app) }
+  >   on nest(child: Ref[Supervisor], app: Ref[Supervisor]) {
+  >     let _ = Supervisor.add(child, to: app)
+  >   }
+  > }
+  > 
+  > let child = spawn Child()
+  > let app = Supervisor.start(strategy: OneForOne, children: [child])
+  > let other = Supervisor.start(strategy: OneForOne, children: [])
+  > print("#{try (spawn Adder()).add(child, app: other)}")
+  > print("#{try (spawn Adder()).nest(app, app: app)}")
+  > let _ = Supervisor.add(other, to: app)
+  > print("#{try (spawn Adder()).nest(app, app: other)}")
+  > for _ in 0..<4 { let _ = try child.fail() }
+  > print("#{try (spawn Adder()).add(spawn Child(), app: app)}")
+  > MORI
+  $ both add-mistakes
+  crash in Adder#4 handling add(_:app:): Child#1 already has a supervisor, Supervisor#2
+    at add-mistakes.mori:9:61 in Adder.add(_:app:)
+  Err(crashed: Child#1 already has a supervisor, Supervisor#2)
+  crash in Adder#5 handling nest(_:app:): Supervisor#2 cannot be in its own care, through Supervisor#2
+    at add-mistakes.mori:11:13 in Adder.nest(_:app:)
+  Err(crashed: Supervisor#2 cannot be in its own care, through Supervisor#2)
+  crash in Adder#6 handling nest(_:app:): Supervisor#2 cannot be in its own care, through Supervisor#3
+    at add-mistakes.mori:11:13 in Adder.nest(_:app:)
+  Err(crashed: Supervisor#2 cannot be in its own care, through Supervisor#3)
+  crash in Child#1 handling fail(): broken
+    at add-mistakes.mori:5:15 in Child.fail()
+  crash in Child#1 handling fail(): broken
+    at add-mistakes.mori:5:15 in Child.fail()
+  crash in Child#1 handling fail(): broken
+    at add-mistakes.mori:5:15 in Child.fail()
+  crash in Child#1 handling fail(): broken
+    at add-mistakes.mori:5:15 in Child.fail()
+  crash in Supervisor#2: more than 3 restarts within 5s
+  crash in Supervisor#3: linked to Supervisor#2, which crashed: more than 3 restarts within 5s
+  crash in Adder#7 handling add(_:app:): cannot add a child to Supervisor#2, which has already ended: crashed: more than 3 restarts within 5s
+    at add-mistakes.mori:9:61 in Adder.add(_:app:)
+  Err(crashed: cannot add a child to Supervisor#2, which has already ended: crashed: more than 3 restarts within 5s)
+  [0]
+
+A pool whose sessions come and go. One that crashes is restarted among those that finished.
+
+  $ cat > pool.mori <<'MORI'
+  > import std/supervisor.{Supervisor, OneForAll}
+  > 
+  > actor Session(id: Int) {
+  >   state data: List[Int] = (0..<50).to_list()
+  >   on done() -> Int { finish id }
+  >   on fail() { panic("broken") }
+  > }
+  > 
+  > let pool = Supervisor.start(strategy: OneForAll, children: [])
+  > var total = 0
+  > for id in 0..<5_000 {
+  >   let session = Supervisor.add(spawn Session(id), to: pool)
+  >   if id == 3_000 { let _ = try session.fail() }
+  >   total += session.done()
+  > }
+  > print("#{total}, #{pool.restarts()} restarts")
+  > MORI
+  $ both pool
+  crash in Session#3002 handling fail(): broken
+    at pool.mori:6:15 in Session.fail()
+  12497500, 1 restarts
+  [0]
+
 Only a handler's own body can `finish`.
 
   $ cat > outside.mori <<'MORI'

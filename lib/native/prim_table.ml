@@ -173,7 +173,8 @@ let entries () =
       prim "Monitor.show" "mori_p_monitor_show";
       prim "Monitor.debug" "mori_p_monitor_show";
       prim ~site:true "supervisor.Supervisor.start(strategy:children:)" "mori_p_supervisor_start";
-      prim ~site:true "supervisor.Supervisor.init" "mori_p_supervisor_init";
+      prim ~site:true "supervisor.Supervisor.add(_:to:)" "mori_p_supervisor_add";
+      prim "supervisor.Supervisor.init" "mori_p_supervisor_init";
       prim "supervisor.Supervisor.restarts()" "mori_p_supervisor_restarts";
       prim "time.ManualClock.init" "mori_p_manual_clock_init";
       prim "time.ManualClock.now()" "mori_p_manual_clock_now";

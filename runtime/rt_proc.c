@@ -459,8 +459,9 @@ enum { ONE_FOR_ONE, ONE_FOR_ALL, REST_FOR_ONE };
 
 typedef struct supervision {
   int strategy;
-  mori_proc **children; /* in the order Supervisor.start listed them, each once */
-  uint32_t count;
+  mori_proc **children; /* in the order Supervisor.start listed them, each once, and
+                           Supervisor.add added them */
+  uint32_t count, child_room;
   uint32_t restarts; /* how many its life has made */
   int64_t *recent;   /* when it made the latest ones, on the run's clock, oldest first */
   uint32_t nrecent, room;
@@ -843,6 +844,32 @@ static void child_ended(mori_proc *sup, mori_proc *child, mv reason) {
   run.restarting = false;
 }
 
+/* Puts `c`, which is among `me`'s children, in its care. Says whether that kept to the limit on
+   restarts. */
+static bool adopt(mori_proc *me, mori_proc *c) {
+  if (c->alive) {
+    c->own->sup = me;
+    c->own->sup_gen = me->gen;
+  } else if (note_restart(me->own->supervision)) restart(me, c);
+  else return false;
+  return true;
+}
+
+/* Puts `c` last among `sv`'s children, after dropping those that have finished if there is no more
+   room. */
+static void add_child(supervision *sv, mori_proc *c) {
+  if (sv->count == sv->child_room) {
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < sv->count; i++)
+      if (!sv->children[i]->finished) sv->children[kept++] = sv->children[i];
+    sv->count = kept;
+    sv->child_room = kept < 4 ? 8 : 2 * kept;
+    sv->children = realloc(sv->children, sv->child_room * sizeof *sv->children);
+    if (sv->children == NULL) mori_crash(NULL, "out of memory");
+  }
+  sv->children[sv->count++] = c;
+}
+
 /* Makes `me` a supervisor of the actors `children` names, by `strategy` (D0047). A child that
    has already crashed or stopped is restarted at once, and one that has finished is passed over
    (D0168). Every child is checked before any is taken, so a
@@ -861,7 +888,8 @@ static char *supervise(mori_proc *me, int strategy, mv children) {
   }
   supervision *sv = record(sizeof *sv);
   sv->strategy = strategy;
-  sv->children = record((n ? n : 1) * sizeof *sv->children);
+  sv->child_room = n ? n : 1;
+  sv->children = record(sv->child_room * sizeof *sv->children);
   for (uint32_t i = 0; i < n; i++) {
     mori_proc *c = PROC(MORI_FIELDS(children)[i]);
     bool seen = c->finished;
@@ -870,14 +898,8 @@ static char *supervise(mori_proc *me, int strategy, mv children) {
   }
   free_supervision(me->own->supervision);
   me->own->supervision = sv;
-  for (uint32_t i = 0; i < sv->count; i++) {
-    mori_proc *c = sv->children[i];
-    if (c->alive) {
-      c->own->sup = me;
-      c->own->sup_gen = me->gen;
-    } else if (note_restart(sv)) restart(me, c);
-    else return strdup(TOO_MANY);
-  }
+  for (uint32_t i = 0; i < sv->count; i++)
+    if (!adopt(me, sv->children[i])) return strdup(TOO_MANY);
   return NULL;
 }
 
@@ -1406,13 +1428,50 @@ mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
   return MORI_VALUE(&p->ref);
 }
 
-/* `spawn Supervisor()` makes a supervisor of nothing. */
-mv mori_p_supervisor_init(const char *site) {
+/* What `spawn Supervisor()` makes, a supervisor of nothing, unless Supervisor.add was called
+   before it ran. */
+static void supervise_nothing(mori_proc *p) {
+  if (p->own->supervision != NULL) return;
   mv none = mori_list_new(0);
-  mori_lock();
-  char *error = supervise(running(), ONE_FOR_ONE, none);
+  free(supervise(p, ONE_FOR_ONE, none));
   mori_drop(none);
-  if (error != NULL) mori_crash_owned(site, error, strlen(error));
+}
+
+/* Puts the actor `child` names last among the children of the supervisor `to` names, from the
+   caller's process (D0168). One that has crashed already is restarted at once, and one that has
+   finished is passed over. */
+mv mori_p_supervisor_add(mv child, mv to, const char *site) {
+  mori_lock();
+  mori_proc *c = PROC(child), *sup = PROC(to);
+  if (!sup->alive) {
+    mori_buffer b = {0};
+    char head[160];
+    int len = snprintf(head, sizeof head, "cannot add a child to %s#%u, which has already ended: ",
+                       sup->name, sup->pid);
+    mori_buffer_add(&b, head, (size_t)len);
+    reason_text(&b, sup->own->reason);
+    mori_crash_owned(site, b.data, b.len);
+  }
+  supervise_nothing(sup);
+  if (supervised(c) && c->own->sup != sup)
+    mori_crash(site, "%s#%u already has a supervisor, %s#%u", c->name, c->pid, c->own->sup->name,
+               c->own->sup->pid);
+  if (!c->finished && !supervised(c)) {
+    for (mori_proc *p = sup; p != NULL; p = supervised(p) ? p->own->sup : NULL)
+      if (p == c)
+        mori_crash(site, "%s#%u cannot be in its own care, through %s#%u", c->name, c->pid,
+                   sup->name, sup->pid);
+    add_child(sup->own->supervision, c);
+    if (!adopt(sup, c)) mori_crash(site, "%s", TOO_MANY);
+  }
+  mori_unlock();
+  return child;
+}
+
+/* `spawn Supervisor()` makes a supervisor of nothing. */
+mv mori_p_supervisor_init(void) {
+  mori_lock();
+  supervise_nothing(running());
   mori_unlock();
   return MORI_UNIT;
 }

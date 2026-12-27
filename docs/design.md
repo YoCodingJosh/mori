@@ -380,6 +380,8 @@ let web = spawn Web(port: 8080, net: env.net)
 let app = Supervisor.start(strategy: OneForOne, children: [store, limiter, web])
 ```
 
+`Supervisor.add(child, to: app)` puts another child in a running supervisor's care, for actors that come and go.
+
 The rule is simple: `Result` for errors a caller should handle, crashes for bugs and broken invariants. No exception system sits between the two.
 
 ## Capabilities

@@ -172,7 +172,7 @@ and close rt (p : Proc.process) reason ~keep =
       List.iter
         (fun c ->
           if alive c && supervised_by p ~gen c then linked_end rt c ~from:p.self ~site:None reason)
-        sv.children)
+        (Proc.children sv))
     supervision;
   (* Oldest first, the order they were made in. *)
   List.iter (down rt reason) (List.rev watched);
@@ -261,13 +261,13 @@ and restart rt (sup : Proc.process) (c : Proc.process) =
 and chosen (sv : Proc.supervision) child =
   match sv.strategy with
   | One_for_one -> [ child ]
-  | One_for_all -> sv.children
+  | One_for_all -> Proc.children sv
   | Rest_for_one ->
       let rec from = function
         | [] -> []
         | c :: rest -> if c == child then c :: rest else from rest
       in
-      from sv.children
+      from (Proc.children sv)
 
 (* Counts a restart, and says whether it is within the limit: no more than 3 in 5 seconds of
    the run's clock. *)
@@ -435,26 +435,34 @@ let strategy_of = function
   | V.Con { name = "RestForOne"; _ } -> Proc.Rest_for_one
   | v -> V.wrong "a supervisor's Strategy" v
 
+(* Whether [c] may still live, now or once restarted. *)
+let may_live (c : Proc.process) =
+  match c.life with Ended Finished -> false | Alive | Ended (Crashed _ | Stopped) -> true
+
+(* The actor [ref_] names, for [me] to supervise, or [None] if it has finished. *)
+let child_of (rt : Rt.t) ~at (me : Proc.process) ref_ =
+  match Sched.target rt.st.sched ~at ref_ with
+  | _, Here c ->
+      (match c.supervisor with
+      | Some l when live l && l.other != me ->
+          V.crash at "%s already has a supervisor, %s" (V.ref_text c.self) (V.ref_text l.other.self)
+      | Some _ | None -> ());
+      Some c
+  | _, Gone Finished -> None
+  | r, Gone (Stopped | Crashed _) -> V.crash at "%s belongs to a run that has ended" (V.ref_text r)
+
+(* Puts [c], which is among [me]'s children, in its care. *)
+let adopt rt ~at (me : Proc.process) sv (c : Proc.process) =
+  match c.life with
+  | Alive -> c.supervisor <- Some { other = me; gen = me.gen; site = None }
+  | Ended _ -> if note_restart rt sv then restart rt me c else V.crash at "%s" too_many
+
 (** Makes [me] a supervisor of the actors [children] name, by [strategy] (D0047). It runs in the
     caller of `Supervisor.start`, at [at], or in [me] when its own supervisor restarts it. A child
     that has already crashed or stopped is restarted at once, and one that has finished is passed
     over (D0168). *)
 let supervise (rt : Rt.t) ~at (me : Proc.process) strategy children =
-  let s = rt.st.sched in
   (* Every child is checked before any is taken, so a mistake leaves the others as they were. *)
-  let check ref_ =
-    match Sched.target s ~at ref_ with
-    | _, Here c ->
-        (match c.supervisor with
-        | Some l when live l && l.other != me ->
-            V.crash at "%s already has a supervisor, %s" (V.ref_text c.self)
-              (V.ref_text l.other.self)
-        | Some _ | None -> ());
-        Some c
-    | _, Gone Finished -> None
-    | r, Gone (Stopped | Crashed _) ->
-        V.crash at "%s belongs to a run that has ended" (V.ref_text r)
-  in
   let children =
     let seen = Hashtbl.create 16 in
     List.filter
@@ -464,16 +472,46 @@ let supervise (rt : Rt.t) ~at (me : Proc.process) strategy children =
           Hashtbl.add seen c.pid ();
           true
         end)
-      (List.filter_map check children)
+      (List.filter_map (child_of rt ~at me) children)
   in
-  let sv : Proc.supervision = { strategy; children; restarts = 0; recent = [] } in
+  let sv : Proc.supervision = { strategy; children = Proc.no_ties (); restarts = 0; recent = [] } in
+  List.iter (Proc.tie sv.children ~live:may_live) children;
   me.supervision <- Some sv;
-  let adopt (c : Proc.process) =
-    match c.life with
-    | Alive -> c.supervisor <- Some { other = me; gen = me.gen; site = None }
-    | Ended _ -> if note_restart rt sv then restart rt me c else V.crash at "%s" too_many
-  in
-  List.iter adopt children
+  List.iter (adopt rt ~at me sv) children
+
+(* The first supervision of [me], which `spawn Supervisor()` made, unless `Supervisor.add` was
+   called before it ran. *)
+let supervise_nothing rt ~at (me : Proc.process) =
+  if Option.is_none me.supervision then supervise rt ~at me Proc.One_for_one []
+
+(* Whether [p] is [c], or in the care of an actor that is, at any depth. *)
+let rec within_care_of (c : Proc.process) (p : Proc.process) =
+  p == c
+  ||
+  match p.supervisor with
+  | Some l when live l -> within_care_of c l.other
+  | Some _ | None -> false
+
+(** Puts the actor [child] names last among the children of the supervisor [ref_] names, from the
+    caller's process, at [at] (D0168). One that has crashed already is restarted at once, and one
+    that has finished is passed over. *)
+let add_child (rt : Rt.t) ~at child ref_ =
+  match Sched.target rt.st.sched ~at ref_ with
+  | r, (Gone reason | Here { life = Ended reason; _ }) ->
+      V.crash at "cannot add a child to %s, which has already ended: %s" (V.ref_text r)
+        (V.exit_reason_text reason)
+  | _, Here sup -> (
+      supervise_nothing rt ~at sup;
+      match (child_of rt ~at sup child, sup.supervision) with
+      | None, _ -> ()
+      | Some _, None -> Ice.fail "Life.add_child: %s supervises nothing" (V.ref_text sup.self)
+      | Some { supervisor = Some l; _ }, Some _ when live l -> ()
+      | Some c, Some sv ->
+          if within_care_of c sup then
+            V.crash at "%s cannot be in its own care, through %s" (V.ref_text c.self)
+              (V.ref_text sup.self);
+          Proc.tie sv.children ~live:may_live c;
+          adopt rt ~at sup sv c)
 
 (** How many restarts the running supervisor's life has made. *)
 let restarts (rt : Rt.t) =

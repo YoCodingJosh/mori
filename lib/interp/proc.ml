@@ -23,8 +23,8 @@ type envelope = {
 type life = Alive | Ended of V.exit_reason
 
 type 'a ties = { mutable all : 'a list; mutable count : int; mutable room : int }
-(** What reaches a life from others, newest first: links, or monitors. Lives at the other ends come
-    and go, so once [count] fills [room], those that are over are dropped. *)
+(** What a life is tied to, newest first: links, monitors, or the children of a supervisor. Lives at
+    the other ends come and go, so once [count] fills [room], those that are over are dropped. *)
 
 (** std/supervisor's [Strategy] (D0047): which children a supervisor restarts when one crashes. *)
 type strategy =
@@ -118,7 +118,9 @@ and link = { other : process; gen : int; site : Mori_diag.Span.t option }
 
 and supervision = {
   strategy : strategy;
-  mutable children : process list;  (** in the order `Supervisor.start` listed them *)
+  children : process ties;
+      (** the last taken first, so they are in the order `Supervisor.start` listed them and
+          `Supervisor.add` added them, reversed *)
   mutable restarts : int;  (** how many its life has made *)
   mutable recent : int64 list;  (** when it made the latest ones, on the run's clock, oldest first *)
 }
@@ -245,6 +247,9 @@ let untie ts =
   ts.all <- [];
   ts.count <- 0;
   all
+
+(** A supervisor's children, in the order it took them. *)
+let children (sv : supervision) = List.rev sv.children.all
 
 let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~depth () =
   {

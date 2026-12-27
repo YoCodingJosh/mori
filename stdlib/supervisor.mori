@@ -12,7 +12,7 @@ pub type Strategy =
   derive(Eq, Show)
 
 /// An actor that restarts its children when they crash. A restarted child keeps its `Ref` and its
-/// waiting messages, and its state starts over. After more than 3 restarts within 5 seconds, the
+/// waiting messages, and its state starts over. A child that finishes is not restarted, and leaves. After more than 3 restarts within 5 seconds, the
 /// supervisor crashes too.
 pub actor Supervisor {
   /// How many restarts this supervisor has made.
@@ -21,3 +21,8 @@ pub actor Supervisor {
 
 /// Starts a supervisor that links to each child and restarts it by `strategy`.
 pub fn Supervisor.start(strategy strategy: Strategy, children: List[Ref[Actor]]) -> Ref[Supervisor]
+
+/// Puts `child` last among a running supervisor's children, and returns it. If the supervisor is
+/// restarted itself, it takes only the children it was started with. Crashes the caller if the
+/// supervisor has ended, or if `child` has another one.
+pub fn Supervisor.add[T](_ child: Ref[T], to supervisor: Ref[Supervisor]) -> Ref[T]
