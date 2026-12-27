@@ -4208,7 +4208,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0165 · A statement that does nothing is a warning
 
 - **Status:** accepted; Josh approved it. Made for finding 7 of the Phase 4 review. It
-  extends D0078
+  extends D0078. D0171 adds to it
 - **Context:** A newline ends a statement (D0001), and `-` can begin one. So `let total = 10` with
   `- 4` on the next line gave 10, and `mori check` said nothing. A next line that starts with `[` or
   `(` has the same trap.
@@ -4225,7 +4225,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:**
   - The operands may still have effects, as `f() + 1` does. The warning is about the sum.
   - `- 1` on the line after a function's last `return n` gives no warning. It is the function's last
-    expression, and so used, though it is never reached.
+    expression, and so used, though it is never reached. D0171 warns about it.
   - A copying method whose result is dropped, such as `xs.appended(4)`, still gives no warning. It
     needs a mark on the method, which D0029 foresaw and which is a change to the language.
 
@@ -4479,3 +4479,24 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - The rest of the library can rely on the rule, and a test feeds bad bytes to each way in.
   - A `Request` or `Response` shown whole now shows its body as bytes, `<<78, 111>>`. Text in a string
     shows as text again with `body_text()`.
+
+## D0171 · A statement that never runs is a warning
+
+- **Status:** accepted; Josh asked for it in finding 17 of the review that followed Phase 4. That it has
+  a code of its own, and covers `panic`, is new here. It amends D0165
+- **Context:** D0165 warns when `- 1` starts a line and its value goes unused. As a function's last
+  line it is used, so two mistakes went by. After `return n`, there was no warning. After `n`, the
+  warning was on `n` and did not mention the `-`.
+- **Decision:**
+  - A statement after `return`, `finish`, `break`, `continue` or `panic` in the same block is warning
+    W0008. Only the first is reported. A jump with a guard may not leave, so it does not count, and nor
+    does a jump that is itself an error.
+  - W0008 is apart from W0007, since a call that is never reached would have done something.
+  - When the unused value is on the line above a body's last expression, W0007's note and fix are the
+    ones it gives for a line that starts with `-`, `[` or `(`.
+- **Consequences:**
+  - A statement that has W0008 does not have W0007 too.
+  - An `if` whose branches all leave does not count as a jump, so what follows it gives no warning.
+  - Putting `return` or `panic` in the middle of a function while working on it now warns. Warnings do
+    not stop a program from running.
+  - No program in `examples/`, `bench/` or `stdlib/` gives either warning.

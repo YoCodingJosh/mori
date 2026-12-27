@@ -219,6 +219,7 @@ let comptime_interrupted =
   { id = "W0006"; title = "compile-time code that takes too long for an editor" }
 
 let unused_value = { id = "W0007"; title = "statement that does nothing" }
+let never_runs = { id = "W0008"; title = "statement that never runs" }
 
 (* Holes are numbered apart from errors and warnings: a hole is a report, not a mistake. *)
 let hole = { id = "H0001"; title = "typed hole" }
@@ -364,5 +365,6 @@ let all =
     unused_result;
     comptime_interrupted;
     unused_value;
+    never_runs;
     hole;
   ]

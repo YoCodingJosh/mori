@@ -519,3 +519,116 @@ that starts with `[` or `(` does not either.
     1
   $ mori run moved.mori 2> /dev/null
   2 -1 [5, 6] 2
+
+When the value above such a line is the one that goes unused, the warning is there, with the same fix
+(D0171).
+
+  $ cat > above.mori <<'MORI'
+  > fn last(n: Int) -> Int {
+  >   n
+  >     - 1
+  > }
+  > fn pair(n: Int) -> List[Int] {
+  >   n
+  >   [1, n]
+  > }
+  > print("#{last(5)} #{pair(5)}")
+  > MORI
+  $ mori run above.mori
+  warning[W0007]: this does nothing, since its value is never used
+   --> above.mori:2:3
+    |
+  2 |   n
+    |   ^ only gives a value
+    = note: a newline ends a statement, so `-` starts a new one after this
+    = help: continue this line, with the `-` at its end
+  
+  warning[W0007]: this does nothing, since its value is never used
+   --> above.mori:6:3
+    |
+  6 |   n
+    |   ^ only gives a value
+    = note: a newline ends a statement, so `[` starts a new one after this
+  
+  -1 [1, 5]
+
+A statement that comes after `return`, `finish`, `break`, `continue` or `panic` in the same block never
+runs, and gets W0008 (D0171). Only the first is reported.
+
+  $ cat > never.mori <<'MORI'
+  > fn returned(n: Int) -> Int {
+  >   return n
+  >     - 1
+  > }
+  > fn first(xs: List[Int]) -> Int {
+  >   for x in xs {
+  >     if x > 1 {
+  >       continue
+  >       print_nothing(x)
+  >     }
+  >     break
+  >     x
+  >     let y = x
+  >   }
+  >   panic("none")
+  >   0
+  > }
+  > actor Counter {
+  >   on stop() -> Int {
+  >     finish 3
+  >     1
+  >   }
+  > }
+  > let block = { n ->
+  >   return n
+  >   n + 1
+  > }
+  > print("#{returned(5)} #{block(1)}")
+  > // Each statement here can be reached.
+  > fn print_nothing(n: Int) {
+  >   return if n > 3
+  >   let Some(x) = [n].first() else { return }
+  >   if x > 2 { return }
+  >   let _ = x - 1
+  > }
+  > MORI
+  $ mori run never.mori
+  warning[W0008]: this never runs, since `return` comes before it
+   --> never.mori:3:5
+    |
+  3 |     - 1
+    |     ^^^ never reached
+    = note: a newline ends a statement, so `-` starts a new one here
+    = help: continue the line before, with the `-` at its end
+  
+  warning[W0008]: this never runs, since `continue` comes before it
+   --> never.mori:9:7
+    |
+  9 |       print_nothing(x)
+    |       ^^^^^^^^^^^^^^^^ never reached
+  
+  warning[W0008]: this never runs, since `break` comes before it
+    --> never.mori:12:5
+     |
+  12 |     x
+     |     ^ never reached
+  
+  warning[W0008]: this never runs, since `panic` comes before it
+    --> never.mori:16:3
+     |
+  16 |   0
+     |   ^ never reached
+  
+  warning[W0008]: this never runs, since `finish` comes before it
+    --> never.mori:21:5
+     |
+  21 |     1
+     |     ^ never reached
+  
+  warning[W0008]: this never runs, since `return` comes before it
+    --> never.mori:26:3
+     |
+  26 |   n + 1
+     |   ^^^^^ never reached
+  
+  5 1

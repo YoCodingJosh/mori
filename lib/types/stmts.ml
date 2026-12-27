@@ -61,6 +61,65 @@ let rec opening (e : expr) =
   | E_unary { op = Not; _ } ->
       None
 
+(* A newline ends a statement, whatever the next line starts with (D0001). When [next] starts with
+   something that could have continued [line], what that is, and for `-` the fix that joins them, which calls [line] what [named] says. *)
+let continued ~(line : expr) ~named (next : expr) =
+  match opening next with
+  | None -> None
+  | Some (`Other first) -> Some (first, [])
+  | Some (`Minus operand) ->
+      let edits =
+        [
+          Diagnostic.replace (Span.point ~file:line.span.file line.span.stop) " -";
+          Diagnostic.replace
+            (Span.make ~file:next.span.file ~start:next.span.start ~stop:operand)
+            "";
+        ]
+      in
+      Some
+        ("-", [ Diagnostic.fix (Printf.sprintf "continue %s, with the `-` at its end" named) edits ])
+
+(* [continued] for the end of the statement [before]. *)
+let continued_from before next =
+  Option.bind (ends_with before) (fun line -> continued ~line ~named:"the line before" next)
+
+let starts_anew first where =
+  Printf.sprintf "a newline ends a statement, so `%s` starts a new one %s" first where
+
+(* The keyword of the jump that [before] always makes, unless the jump is an error where it is. *)
+let always_jumps ctx (before : stmt) =
+  match before.stmt with
+  | S_jump { jump = j; guard = None } -> (
+      match j.jump with
+      | J_return _ -> if Option.is_some ctx.result then Some "return" else None
+      | J_finish _ -> if Option.is_some ctx.result && ctx.in_handler then Some "finish" else None
+      | J_break -> if ctx.in_loop then Some "break" else None
+      | J_continue -> if ctx.in_loop then Some "continue" else None
+      | J_panic _ -> Some "panic")
+  | S_jump { guard = Some _; _ }
+  | S_let _ | S_var _ | S_assign _ | S_for _ | S_assert _ | S_forall _ | S_expr _ | S_error ->
+      None
+
+(* Warns about [s] when the statement [before] it always leaves (D0171). Only the first statement
+   after a jump is reported, since the same mistake explains the rest. *)
+let never_runs ?before ctx (s : stmt) =
+  match Option.bind before (fun b -> Option.map (fun jump -> (b, jump)) (always_jumps ctx b)) with
+  | None -> ()
+  | Some ((before : stmt), keyword) ->
+      let notes, fixes =
+        match s.stmt with
+        | S_expr e -> (
+            match continued_from before e with
+            | Some (first, fixes) -> ([ starts_anew first "here" ], fixes)
+            | None -> ([], []))
+        | S_let _ | S_var _ | S_assign _ | S_for _ | S_jump _ | S_assert _ | S_forall _ | S_error ->
+            ([], [])
+      in
+      Ctx.report ctx
+        (Diagnostic.warning Codes.never_runs s.span
+           (Printf.sprintf "this never runs, since `%s` comes before it" keyword)
+           ~label:"never reached" ~notes ~fixes)
+
 let rec body ctx (b : body) expect = stmts ctx b.stmts ~span:b.span expect
 
 (* [before] is the statement before these. *)
@@ -68,6 +127,10 @@ and stmts ?before ctx (ss : stmt list) ~span expect =
   match ss with
   | [] -> no_value ctx span expect
   | [ last ] -> last_stmt ?before ctx last expect
+  | [ s; ({ stmt = S_expr value; _ } as last) ]
+    when match expect with Check _ | Infer -> true | Discard -> false ->
+      stmt ?before ~value ctx s;
+      last_stmt ~before:s ctx last expect
   | s :: rest ->
       stmt ?before ctx s;
       stmts ~before:s ctx rest ~span expect
@@ -83,6 +146,7 @@ and no_value ctx span expect =
 (* [ends_script] says that [s] is a script's last statement, after which the script ends
    anyway, so a `return` there can simply go. *)
 and last_stmt ?before ?(ends_script = false) ctx (s : stmt) expect =
+  never_runs ?before ctx s;
   match (s.stmt, expect) with
   | S_expr e, Discard ->
       discard ?before ctx e ~statement:true;
@@ -101,9 +165,9 @@ and last_stmt ?before ?(ends_script = false) ctx (s : stmt) expect =
 
 (* An expression whose value nothing uses. An `if` or `match` here may have branches of
    different types, each of whose values goes unused in turn. [statement] says whether [e]
-   is a statement of its own, rather than a `match` arm's expression, and [before] is the one
-   before it. *)
-and discard ?before ?(statement = false) ctx (e : expr) =
+   is a statement of its own, rather than a `match` arm's expression, [before] is the one before it,
+   and [value] is the next, when that is the body's value. *)
+and discard ?before ?value ?(statement = false) ctx (e : expr) =
   match e.expr with
   | E_if i -> Env.record ctx.env e.span e.id (if_ ctx e.span i Discard)
   | E_match { scrutinee; arms } ->
@@ -114,12 +178,12 @@ and discard ?before ?(statement = false) ctx (e : expr) =
   | E_binary _ | E_error ->
       let t = Ctx.infer ctx e in
       let result = ctx.result in
-      Env.later ctx.env (fun () -> unused ?before ctx e t ~result ~statement)
+      Env.later ctx.env (fun () -> unused ?before ?value ctx e t ~result ~statement)
 
 (* A [Result] that nothing uses hides its [Err] (D0078). The fixes propagate the error with
    `?` when the function returns the same kind of error, and drop it on purpose with
    `let _ =`, which only a statement can take. *)
-and unused ?before ctx (e : expr) t ~result ~statement =
+and unused ?before ?value ctx (e : expr) t ~result ~statement =
   let k = Ctx.known ctx in
   let error_of t =
     match Ty.repr t with
@@ -127,7 +191,7 @@ and unused ?before ctx (e : expr) t ~result ~statement =
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> None
   in
   match error_of t with
-  | None -> if only_a_value e then does_nothing ?before ctx e t
+  | None -> if only_a_value e then does_nothing ?before ?value ctx e t
   | Some error ->
       let at offset = Span.make ~file:e.span.file ~start:offset ~stop:offset in
       let propagate =
@@ -162,37 +226,28 @@ and unused ?before ctx (e : expr) t ~result ~statement =
            ~fixes:(propagate @ drop))
 
 (* [e], which can only give a value, is a statement (D0165). It may have been meant to continue the
-   line before, which a newline ended (D0001). *)
-and does_nothing ?before ctx (e : expr) t =
-  let continues =
-    Option.bind (Option.bind before ends_with) (fun v -> Option.map (fun o -> (v, o)) (opening e))
-  in
-  let ended first =
-    Printf.sprintf "a newline ends a statement, so `%s` starts a new one here" first
-  in
+   line before, or to be continued by the next, whose value the body gives (D0171). *)
+and does_nothing ?before ?value ctx (e : expr) t =
+  let after = Option.bind value (continued ~line:e ~named:"this line") in
   let notes, fixes =
-    match continues with
-    | Some ((v : expr), `Minus operand) ->
-        let edits =
-          [
-            Diagnostic.replace (Span.point ~file:v.span.file v.span.stop) " -";
-            Diagnostic.replace (Span.make ~file:e.span.file ~start:e.span.start ~stop:operand) "";
-          ]
-        in
-        ([ ended "-" ], [ Diagnostic.fix "continue the line before, with the `-` at its end" edits ])
-    | Some (_, `Other first) -> ([ ended first ], [])
-    | None -> ([ "use the value or remove it, or drop it on purpose with `let _ = ...`" ], [])
+    match (Option.bind before (fun before -> continued_from before e), after) with
+    | Some (first, fixes), _ -> ([ starts_anew first "here" ], fixes)
+    | None, Some (first, fixes) -> ([ starts_anew first "after this" ], fixes)
+    | None, None -> ([ "use the value or remove it, or drop it on purpose with `let _ = ...`" ], [])
   in
   match Ty.repr t with
   | Error -> ()
   | t when Ty.is_unit t -> ()
+  (* One that is never reached already has a warning. *)
+  | _ when Option.is_some (Option.bind before (always_jumps ctx)) -> ()
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ ->
       Ctx.report ctx
         (Diagnostic.warning Codes.unused_value e.span
            "this does nothing, since its value is never used" ~label:"only gives a value" ~notes
            ~fixes)
 
-and stmt ?before ctx (s : stmt) =
+and stmt ?before ?value ctx (s : stmt) =
+  never_runs ?before ctx s;
   match s.stmt with
   | S_let { pattern; annot; value; else_ } -> let_ ctx pattern annot value else_
   | S_var { pattern; annot; value } ->
@@ -213,7 +268,7 @@ and stmt ?before ctx (s : stmt) =
   | S_forall { bindings; body = b } ->
       List.iter (forall_binding ctx) bindings;
       ignore (body ctx b Discard)
-  | S_expr e -> discard ?before ctx e ~statement:true
+  | S_expr e -> discard ?before ?value ctx e ~statement:true
   | S_error -> ()
 
 and annotated ctx annot value =
