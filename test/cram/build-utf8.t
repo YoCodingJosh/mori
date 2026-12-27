@@ -58,8 +58,9 @@ Standard input, an argument and an environment variable.
   $ cat > entering.mori <<'MORI'
   > print("#{env.args.map { (it, it.length()) }}")
   > print("#{env.vars.get("TREE").map { it.to_utf8().to_hex() }}")
-  > print("#{env.stdio.lines()}")
-  > print(env.stdio.read_all().to_utf8().to_hex())
+  > let all = env.stdio.read_all()
+  > print("#{all.lines()}")
+  > print(all.to_utf8().to_hex())
   > MORI
   $ both entering
   [("a�b", 3)]

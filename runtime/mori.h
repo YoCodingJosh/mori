@@ -165,7 +165,8 @@ enum mori_sized { MS_I8, MS_I16, MS_I32, MS_U8, MS_U16, MS_U32, MS_U64 };
 
 /* The capabilities' `tag`. A Net narrowed by `only` has one field, its hosts; a Server is
    static (rt_http.c). */
-enum mori_handle { MH_FS, MH_NET, MH_CLOCK, MH_RANDOM, MH_STDIO, MH_VARS, MH_MANUAL, MH_SERVER, MH_SEEDED };
+enum mori_handle { MH_FS, MH_NET, MH_CLOCK, MH_RANDOM, MH_STDIO, MH_VARS, MH_MANUAL, MH_SERVER, MH_SEEDED,
+                   MH_COUNTER };
 
 /* A ManualClock's state and the Clock it hands out (MH_MANUAL), which every reader shares:
    the time it has been moved to, in nanoseconds since its zero (rt_proc.c). */

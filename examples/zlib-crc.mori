@@ -26,7 +26,7 @@ fn hex(value: Int) -> String {
   <<value: u32be>>.to_hex()
 }
 
-let lines = stdin.lines()
+let lines = stdin.lines().to_list()
 var running = 0
 for line in lines {
   print("#{hex(crc(of: line.to_utf8(), after: 0))}  #{line}")

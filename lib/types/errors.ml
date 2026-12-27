@@ -30,17 +30,55 @@ let is_literal t =
   | Var { contents = Unbound { literal; _ } } -> literal
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
 
+let is_stream (ctx : Ctx.t) t =
+  match Ty.repr t with
+  | Con (d, _) -> Known.is d (Ctx.known ctx).stream
+  | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
+(** Where a list is needed and the value at [span] is a stream, the fix that makes it one (D0169). A
+    name's is made where the `let` gives it its value: `.to_list()` at each use would leave nothing
+    for the next. After a pipeline it would be the last call's, so there is none. *)
+let to_list_fix (ctx : Ctx.t) (span : Span.t) ~found =
+  let value =
+    match Env.def_at ctx.env span with
+    | Some { kind = Local _; id; name; _ } when Span.length span = String.length name ->
+        Hashtbl.find_opt ctx.env.streams id
+    | Some _ | None -> Some span
+  in
+  let piped (at : Span.t) =
+    String.exists (fun c -> c = '|') (String.sub ctx.m.src.text at.start (Span.length at))
+  in
+  match value with
+  | Some at when is_stream ctx found && not (piped at) ->
+      [
+        Diagnostic.fix "keep all its values with `.to_list()`"
+          [ Diagnostic.replace (Span.point ~file:at.file at.stop) ".to_list()" ];
+      ]
+  | Some _ | None -> []
+
+let stream_note =
+  "a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)"
+
 (** Reports that the value at [span] has type [found] where [expected] is needed. *)
 let mismatch ?(notes = []) ?(labels = []) (ctx : Ctx.t) (span : Span.t) ~expected ~found
     (failure : Unify.failure) =
   let quoted = Ctx.quoted ctx in
+  let wants_list =
+    is_stream ctx found
+    &&
+    match Ty.repr expected with
+    | Con (d, _) -> Known.is d (Ctx.known ctx).list
+    | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+  in
   match failure with
   | Mismatch ->
       Ctx.report ctx
         (Diagnostic.error Codes.mismatched_types span
            (Printf.sprintf "expected %s, found %s" (quoted expected) (quoted found))
            ~label:(Printf.sprintf "expected %s" (quoted expected))
-           ~labels ~notes)
+           ~labels
+           ~notes:(if wants_list then notes @ [ stream_note ] else notes)
+           ~fixes:(if wants_list then to_list_fix ctx span ~found else []))
   | Not_integer when is_literal expected ->
       Ctx.report ctx
         (Diagnostic.error Codes.mismatched_types span

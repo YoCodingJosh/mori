@@ -37,7 +37,7 @@ fn describe(error: EvalError) -> String {
 let grants = [Stdio(env.stdio)]
 let budget = Budget { reductions: 1_000_000, bytes: 16_000_000 }
 
-for plugin in read_plugins(stdin.lines()) {
+for plugin in read_plugins(stdin.lines().to_list()) {
   let source = plugin.lines.join("\n")
   let outcome = match Mori.eval[String](source, caps: grants, budget) {
     Ok(text)   -> text

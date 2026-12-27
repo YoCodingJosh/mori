@@ -197,11 +197,14 @@ counts bytes.
 
 - `print(text: String)` writes a line to standard output. It takes a `String` only; use
   interpolation for other values. (hello)
-- `stdin.lines() -> List[String]` reads all of standard input, split at newlines, without
-  a final empty line. (grep-lite)
-- `stdin.read_all() -> String` reads all of standard input. (json-pretty)
-- In a module, `env.stdio` provides the same three: `env.stdio.print(...)`,
-  `env.stdio.lines()` and `env.stdio.read_all()`. (bank-transfer)
+- `stdin.lines() -> Stream[String]` gives the lines of standard input as they arrive, without a
+  final empty line (D0169). (word-count)
+- `Stream[T]` has `next() -> T?`, `map`, `filter`, `filter_map` and `enumerate`, which give another
+  stream, and `to_list()`, which reads to the end. Each value is given once. (grep-lite)
+- `stdin.read_line() -> String?` reads one line, and gives `None` at the end.
+- `stdin.read_all() -> String` reads the rest of standard input. (json-pretty)
+- In a module, `env.stdio` provides the same: `env.stdio.print(...)`, `env.stdio.lines()` and
+  `env.stdio.read_all()`. (bank-transfer)
 - `env.args: List[String]`, the command-line arguments after the program's path (D0035).
   (todo-cli)
 - `dbg(_ value: T) -> T` for `T: Show` writes `[FILE:LINE] EXPR = VALUE` to standard error,
@@ -242,7 +245,8 @@ counts bytes.
   from left to right. An empty target leaves the text unchanged. (csv-to-json)
 - `chars() -> List[String]`, one string per Unicode scalar value (D0018). (json-pretty)
 - `split(_ separator: String) -> List[String]` keeps empty pieces. `split("")` gives the
-  same result as `chars()`. `lines() -> List[String]` splits like `stdin.lines()`.
+  same result as `chars()`. `lines() -> List[String]` splits at newlines, without a
+  final empty line.
   (markdown-lite, todo-cli)
 - `strip_suffix(_ suffix: String) -> String?`, `None` when the text does not end with it.
   (markdown-lite)

@@ -1542,11 +1542,79 @@ pub fn Clock.sleep(self, for duration: Duration)
 /// Writes `text` and a newline.
 pub fn Stdio.print(self, _ text: String)
 
-/// All of standard input, split at newlines, without a final empty line.
-pub fn Stdio.lines(self) -> List[String]
+/// The lines of standard input, each as it arrives, without a final empty one. Each line is given
+/// once: `read_line`, `read_all` and another `lines` go on from where this one is.
+pub fn Stdio.lines(self) -> Stream[String] {
+  Stream({ self.read_line() })
+}
 
-/// All of standard input.
+/// The next line of standard input, without its newline, or `None` at the end. Only the actor that
+/// asks waits for it.
+pub fn Stdio.read_line(self) -> String?
+
+/// All of standard input that has not been read yet, once it ends.
 pub fn Stdio.read_all(self) -> String
+
+// Streams (D0169).
+
+/// Values that come one at a time, each when something asks for it, as the lines of standard input
+/// do. A `for` takes them until they end. Each value is given once, so two loops over one stream
+/// share its values between them; `to_list` keeps them all.
+// It is the function that gives the next value.
+pub opaque type Stream[T] = () -> T?
+
+/// The next value, or `None` at the end.
+pub fn Stream.next(self) -> T? {
+  let Stream(next) = self
+  next()
+}
+
+/// What `transform` gives for each value, computed when that value is asked for.
+pub fn Stream.map[U](self, _ transform: (T) -> U) -> Stream[U] {
+  Stream({ self.next().map(transform) })
+}
+
+/// The values for which `keep` gives `true`.
+pub fn Stream.filter(self, _ keep: (T) -> Bool) -> Stream[T] {
+  self.filter_map { value -> if keep(value) { Some(value) } else { None } }
+}
+
+/// The values `transform` gives, leaving out each `None`.
+pub fn Stream.filter_map[U](self, _ transform: (T) -> U?) -> Stream[U] {
+  Stream({ next_given(self, transform) })
+}
+
+/// The first value `transform` gives for what is left of `values`.
+fn next_given[T, U](_ values: Stream[T], _ transform: (T) -> U?) -> U? {
+  let Some(value) = values.next() else { return None }
+  match transform(value) {
+    Some(given) -> Some(given)
+    None        -> next_given(values, transform)
+  }
+}
+
+/// Each value with its position, counting from 0.
+pub fn Stream.enumerate(self) -> Stream[(Int, T)] {
+  let positions = counter()
+  self.map { value -> (positions.next(), value) }
+}
+
+/// All the values that are left, once they end.
+pub fn Stream.to_list(self) -> List[T] {
+  var values: List[T] = []
+  for value in self {
+    values.append(value)
+  }
+  values
+}
+
+/// Counts up from 0, for all that share it. A block keeps no `var` of its own from one call to the
+/// next.
+type Counter
+
+fn counter() -> Counter
+
+fn Counter.next(self) -> Int
 
 /// The environment variable `name`, or `None` if it is not set.
 pub fn Vars.get(self, _ name: String) -> String?

@@ -3,7 +3,7 @@
 // the way `grep -n` numbers them, then the time and message of each failure. A script
 // built on regex literals, the `=~` operator, typed named captures and `stdin`.
 
-let lines = stdin.lines()
+let lines = stdin.lines().to_list()
 
 var count = 0
 for (index, line) in lines.enumerate() {

@@ -19,6 +19,7 @@ type t = {
   list : Def.t;
   map : Def.t;
   range : Def.t;
+  stream : Def.t;  (** what `stdin.lines()` gives (D0169) *)
   option : Def.t;
   result : Def.t;
   duration : Def.t;
@@ -85,6 +86,7 @@ let make (prog : P.t) =
     list = find "List";
     map = find "Map";
     range = find "Range";
+    stream = find "Stream";
     option = find "Option";
     result = find "Result";
     duration = find "Duration";

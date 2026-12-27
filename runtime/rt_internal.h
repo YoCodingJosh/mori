@@ -239,6 +239,8 @@ void mori_socket_free(mori_socket *s);
 /* Waits until `s` can be read, or written when `writing`, or until `deadline`, when that is
    not negative. */
 int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline);
+/* Waits until `fd`, which nobody holds, can be read, and says whether the poller can tell. */
+bool mori_input_wait(int fd);
 /* Closes and frees each socket in the list `held`, as its life ends (rt_proc.c). */
 void mori_sockets_end(mori_socket **held);
 mori_socket **mori_proc_sockets(mori_proc *p);

@@ -194,7 +194,7 @@ A script's statements are not a function, so a `return` among them, however deep
 has nothing to leave (D0088). One that ends the script can simply go.
 
   $ cat > early.mori <<'MORI'
-  > let lines = stdin.lines()
+  > let lines = stdin.lines().to_list()
   > if lines.is_empty() {
   >   return
   > }

@@ -478,6 +478,18 @@ let charge_total (rt : Rt.t) xs ~between =
 
 (** {1 The table} *)
 
+(* What [take] finds in standard input, reading more until there is enough. An input that cannot be
+   read, as one that was closed, has ended. *)
+let rec from_input (rt : Rt.t) take =
+  match take rt.st.input with
+  | Input.Taken x -> x
+  | More ->
+      if Sched.input_ready rt then
+        Input.feed rt.st.input (fun data at most ->
+            try In_channel.input stdin data at most with Sys_error _ -> 0)
+      else Sched.wait_input rt;
+      from_input rt take
+
 let entries : entry list =
   let shows =
     List.concat_map
@@ -550,9 +562,18 @@ let entries : entry list =
              print_string (V.to_string s);
              print_char '\n';
              V.Unit));
-      with_rt "Stdio.lines()" (fun rt ->
-          A1 (fun _ -> V.of_list (List.map str (Rt.lines (Rt.input rt)))));
-      with_rt "Stdio.read_all()" (fun rt -> A1 (fun _ -> str (Rt.input rt)));
+      with_rt "Stdio.read_line()" (fun rt ->
+          A1 (fun _ -> V.of_option (Option.map str (from_input rt Input.line))));
+      with_rt "Stdio.read_all()" (fun rt -> A1 (fun _ -> str (from_input rt Input.rest)));
+      (* What numbers a stream's elements, counting from 0. *)
+      pure "counter()" (A0 (fun () -> V.Handle (Counter (ref 0))));
+      pure "Counter.next()"
+        (A1
+           (function
+           | V.Handle (Counter n) ->
+               incr n;
+               V.Int (!n - 1)
+           | v -> V.wrong "a Counter" v));
       pure "script.stdin" (A0 (fun () -> V.Handle Stdio));
       with_rt "script.env" (fun rt ->
           A0

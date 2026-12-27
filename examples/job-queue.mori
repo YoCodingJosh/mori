@@ -40,7 +40,7 @@ fn count_primes(below limit: Int) -> Int {
 let names = ["ash", "birch", "cedar"]
 let workers = names.map { spawn Worker(name: it) }
 
-let jobs = stdin.lines().enumerate().filter_map { (index, line) ->
+let jobs = stdin.lines().to_list().enumerate().filter_map { (index, line) ->
   line.trim().to_int().map { Job { id: index + 1, limit: it } }
 }
 

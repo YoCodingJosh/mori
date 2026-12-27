@@ -63,6 +63,7 @@
   (alias build-release)
   (alias build-sigils)
   (alias build-sorts)
+  (alias build-stream)
   (alias build-stress)
   (alias build-text)
   (alias build-threads)

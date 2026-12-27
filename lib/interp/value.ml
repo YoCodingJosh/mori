@@ -113,6 +113,7 @@ and handle =
   | Manual_clock of manual
   | Random  (** the system's, which nobody can predict *)
   | Seeded_random of Splitmix.t
+  | Counter of int ref  (** the prelude's own, which numbers a stream's elements *)
   | Vars
   | Fs
   | Net of net

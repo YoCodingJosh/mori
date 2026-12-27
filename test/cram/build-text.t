@@ -64,7 +64,7 @@ range, then grow unique and shared hex strings with Unicode text.
   > var copy = s.replace("missing", with: "!")
   > copy = "#{copy}!"
   > print("#{s.split("longer than input")} #{copy.length()}")
-  > print("#{stdin.lines()} #{stdin.read_all().lines()}")
+  > print("#{stdin.lines().to_list()} #{stdin.read_all().lines()}")
   > for n in 0..=65 {
   >   let prefix = "a".repeat(n)
   >   let bytes = prefix.to_utf8()
@@ -105,7 +105,7 @@ range, then grow unique and shared hex strings with Unicode text.
   ["a", "ba", ""] axbax
   ["", "森"] true
   ["a\u{0}b\u{0}\u{0}森\u{0}"] 8
-  ["one", "", "x\u{0}y"] ["one", "", "x\u{0}y"]
+  ["one", "", "x\u{0}y"] []
   true
   ab00é森😀 7 ffab00é森😀 9 ff 2
   512 true

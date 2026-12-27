@@ -92,7 +92,7 @@ only itself (D0063).
   > MORI
   $ mkdir box
   $ cat > stdio.mori <<'MORI'
-  > print("first line of input: #{stdin.lines()[0]}")
+  > print("first line of input: #{stdin.read_line()}")
   > env.stdio.print("printed through env.stdio")
   > "printed"
   > MORI
@@ -117,7 +117,7 @@ only itself (D0063).
   > "#{wrote}, #{read}, #{outside}"
   > MORI
   $ printf 'hello\n' | mori run grants.mori stdio.mori clock.mori random.mori net.mori dir.mori
-  first line of input: hello
+  first line of input: Some("hello")
   printed through env.stdio
   stdio.mori: Ok("printed")
   stdio.mori with nothing: Err(Rejected([Diagnostic { line: 1, message: "`print` was not granted to this plugin" }, Diagnostic { line: 1, message: "`stdin` was not granted to this plugin" }]))

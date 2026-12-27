@@ -49,6 +49,11 @@ let none (ctx : Ctx.t) ~(target : Span.t) t =
       in_parts ctx ~target t ~parts:"to_list" ~each:"each byte as a `UInt8`"
   | Con (d, _) when Known.is d k.option ->
       plain "it may hold no value; take the value out first, with `if let Some(x) = ...` or `?`"
+  | Con (d, _) when Known.is d k.stream ->
+      error ctx target
+        (Printf.sprintf "%s has no index" (Ctx.quoted ctx t))
+        Errors.stream_note
+        ~fixes:(Errors.to_list_fix ctx target ~found:t)
   | Tuple _ -> plain "a pattern takes a tuple apart: `let (first, second) = pair`"
   | Fn _ -> plain "parentheses call a function: `f(x)`"
   | Con _ | Var _ | Param _ -> plain "only a list and a map have one: `xs[0]` and `m[key]`"

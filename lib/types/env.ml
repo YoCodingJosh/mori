@@ -66,6 +66,9 @@ type t = {
       (** each expression's and pattern's type, by file and node id *)
   mutable literals : (Span.t * string * Ty.t) list;
       (** integer literals, checked against their type once the item is done (D0031) *)
+  streams : (int, Span.t) Hashtbl.t;
+      (** the value of each `let` that names a stream, by the name's id, for the fix that makes it a
+          list (D0169) *)
   var_self : (int, unit) Hashtbl.t;  (** the methods that take [var self] (D0029), by id *)
   var_params : (int, bool list) Hashtbl.t;
       (** the C functions that take [var] parameters, by id, with which of their parameters are
@@ -126,6 +129,7 @@ let create prog =
     actor_fn_keywords = Hashtbl.create 16;
     nodes = Hashtbl.create 256;
     literals = [];
+    streams = Hashtbl.create 4;
     var_self = Hashtbl.create 64;
     var_params = Hashtbl.create 8;
     methods = Hashtbl.create 32;

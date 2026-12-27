@@ -27,7 +27,7 @@ type allowance = {
 and ran_out = Steps | Seconds | Bytes
 
 type state = {
-  mutable input : string option;  (** standard input, read the first time it is asked for *)
+  input : Input.t;  (** standard input, read as it is asked for *)
   mutable apply : int -> V.t -> V.t array -> V.t;
       (** calls a function value from a numbered site; set by [Eval] *)
   mutable test_name : string;
@@ -107,7 +107,7 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
     granted = None;
     st =
       {
-        input;
+        input = (match input with Some text -> Input.of_text text | None -> Input.system ());
         apply = (fun _ _ _ -> Ice.fail "Rt.apply: called before the evaluator was ready");
         test_name = "";
         cases = 0;
@@ -409,14 +409,6 @@ let where st (at : Span.t) =
       let p = Source.position src at.start in
       Printf.sprintf "%s:%d:%d" src.path p.line p.column
   | None -> st.position at
-
-let input rt =
-  match rt.st.input with
-  | Some text -> text
-  | None ->
-      let text = Utf8.repaired (In_channel.input_all stdin) in
-      rt.st.input <- Some text;
-      text
 
 (** The lines of [text], without a final empty one (coverage.md). *)
 let lines text =

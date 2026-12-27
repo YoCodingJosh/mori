@@ -59,7 +59,7 @@ A program using something the backend lacks gets E0108 for each missing piece, a
 first use, and no binary. Simulating twice is reported once.
 
   $ cat > lacks.mori <<'MORI'
-  > let lines = stdin.lines()
+  > let lines = stdin.lines().to_list()
   > simulate(runs: 1) { _ -> () }
   > let answers = lines.map { Mori.eval[Int](it, caps: [], budget: Budget { reductions: 1000, bytes: 100000 }) }
   > simulate(runs: 2) { _ -> () }

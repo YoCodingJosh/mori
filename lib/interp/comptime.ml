@@ -136,10 +136,8 @@ let run ~(load : load) ?rt ?seconds (env : Env.t) (prog : P.t) (m : P.module_) =
             match rt with
             | Some rt -> rt
             | None ->
-                let rt = Rt.create ~position:(position prog) ~args:[] () in
                 (* Nothing at compile time holds a capability; a script's `stdin` reads nothing. *)
-                rt.st.input <- Some "";
-                rt
+                Rt.create ~position:(position prog) ~input:"" ~args:[] ()
           in
           let eval = load rt program in
           let keep (site : Env.comptime_site) v =

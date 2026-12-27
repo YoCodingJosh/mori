@@ -496,8 +496,8 @@ for x in 5 {}
       --> /p/main.mori:13:10
        |
     13 | for x in 5 {}
-       |          ^ expected a `List` or a `Range`
-       = note: `for` iterates a list's elements or a range's integers (D0020, D0032)
+       |          ^ expected a `List`, a `Range` or a `Stream`
+       = note: `for` iterates a list's elements, a range's integers or a stream's values (D0020, D0032, D0169)
 
     1:4 walk: (List[String]) -> Int
     1:11 xs: List[String]

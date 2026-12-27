@@ -287,7 +287,9 @@ let entries () =
       prim "script.env" "mori_p_script_env";
       prim "script.stdin" "mori_p_script_stdin";
       prim "Stdio.print(_:)" "mori_p_stdio_print";
-      prim "Stdio.lines()" "mori_p_stdio_lines";
+      prim ~option:true "Stdio.read_line()" "mori_p_stdio_read_line";
+      prim "counter()" "mori_p_counter";
+      prim "Counter.next()" "mori_p_counter_next";
       prim "Stdio.read_all()" "mori_p_stdio_read_all";
       prim "main.failed" "mori_p_main_failed";
       prim ~option:true "Vars.get(_:)" "mori_p_vars_get";

@@ -204,10 +204,20 @@ let other_instantiations (ctx : Ctx.t) receiver name =
       |> List.sort_uniq compare
   | Con (_, []) | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
 
-let unknown (ctx : Ctx.t) receiver (field : Ast.name) (direct, protocol) =
+(* Whether [name] is a method of a list, which a stream's values make (D0169). *)
+let of_list (ctx : Ctx.t) receiver name =
+  Errors.is_stream ctx receiver
+  && List.exists (fun c -> c.name = name) (own_methods ctx.env (Ctx.known ctx).list)
+
+let unknown (ctx : Ctx.t) ~(target : Ast.expr) receiver (field : Ast.name) (direct, protocol) =
   let names = List.sort_uniq compare (List.map (fun c -> c.name) (direct @ protocol)) in
   let suggestion = Mori_resolve.Suggest.closest field.text names in
-  let label, fixes = Mori_resolve.Hints.did_you_mean field.span suggestion in
+  let on_list = of_list ctx receiver field.text in
+  let label, fixes =
+    if on_list then (None, Errors.to_list_fix ctx target.span ~found:receiver)
+    else Mori_resolve.Hints.did_you_mean field.span suggestion
+  in
+  let list_note = if on_list then [ Errors.stream_note ] else [] in
   let field_note =
     match Records.fields_of ctx receiver with
     | Some (_, fields) when List.exists (fun ((d : Def.t), _) -> d.name = field.text) fields ->
@@ -244,7 +254,7 @@ let unknown (ctx : Ctx.t) receiver (field : Ast.name) (direct, protocol) =
     (Diagnostic.error Codes.unknown_method field.span
        (Printf.sprintf "%s has no method `%s`" (type_name ctx receiver) field.text)
        ?label ~fixes
-       ~notes:(field_note @ type_notes @ import_notes @ instantiation_notes))
+       ~notes:(list_note @ field_note @ type_notes @ import_notes @ instantiation_notes))
 
 let no_labels (ctx : Ctx.t) ?(what = "method") ~(span : Span.t) receiver (cs : candidate list)
     supplied =
@@ -372,7 +382,7 @@ let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) ~optional receiv
             Place.changeable ctx target ~by:c.name ~at:field.span ~optional;
           Some (instantiate ctx field receiver c)
       | No_method ->
-          unknown ctx receiver field found;
+          unknown ctx ~target receiver field found;
           None
       | No_labels cs ->
           no_labels ctx ~span:field.span receiver cs supplied;

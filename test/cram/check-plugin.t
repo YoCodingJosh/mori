@@ -36,19 +36,19 @@ plugin's `env` holds. `print` and `stdin` come with `Stdio`.
   
   [1]
   $ mori check --grant Dir --grant Clock --returns String reach.mori
-  $ printf 'print(stdin.lines()[0])\n' > echo.mori
+  $ printf 'print(stdin.read_all())\n' > echo.mori
   $ mori check --plugin echo.mori
   error[E0103]: `print` was not granted to this plugin
    --> echo.mori:1:1
     |
-  1 | print(stdin.lines()[0])
+  1 | print(stdin.read_all())
     | ^^^^^
     = note: a plugin has `print` and `stdin` when it is granted `Stdio`
   
   error[E0103]: `stdin` was not granted to this plugin
    --> echo.mori:1:7
     |
-  1 | print(stdin.lines()[0])
+  1 | print(stdin.read_all())
     |       ^^^^^
     = note: a plugin has `print` and `stdin` when it is granted `Stdio`
   

@@ -4382,6 +4382,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     - Each line is given once. A second `lines()`, `read_line` or `read_all` goes on from where the
       last one stopped, and two actors that read share the lines between them.
     - Only the process that reads waits. The others go on.
+      In a simulated run and in a callback from C (D0121), where a process cannot wait apart from
+      the others, a read holds them all up.
+    - The first end of input is the last, on a terminal too. `forall x in xs` does not draw from a
+      stream.
   - **Writing output.** `Stdio.write(text)` prints with no newline, and `Stdio.print_error(text)`
     writes a line to standard error. A program sends what it has printed before it waits for input,
     a clock or a socket.
@@ -4421,7 +4425,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:**
   - A program that indexes `stdin.lines()`, counts it or reads it twice adds `.to_list()`. In the
     corpus that is the programs that keep the lines in a `let` or pass them on. The type error says
-    so, with a fix.
+    so, with a fix. For a name, the fix goes where the `let` gives it its value, since a second
+    `.to_list()` would find nothing left.
   - `Stream` is the third type that `for` accepts. A program cannot make one of its own yet.
   - A program that builds a `Request` itself must give its `headers`. A shown `Request` includes them,
     so a log of requests can hold tokens.

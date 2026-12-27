@@ -231,7 +231,9 @@ and let_ ctx pattern annot value else_ =
   | P_bind _, None ->
       let t = annotated (Ctx.deeper ctx) annot value in
       let scheme = Env.generalize ctx.env ~level:ctx.level t in
-      Pat.pattern ctx pattern t ~bind:(fun d _ -> Hashtbl.replace ctx.env.values d.id scheme)
+      Pat.pattern ctx pattern t ~bind:(fun d _ ->
+          Hashtbl.replace ctx.env.values d.id scheme;
+          if Errors.is_stream ctx t then Hashtbl.replace ctx.env.streams d.id value.span)
   | (P_bind _ | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error), _
     -> (
       let t = annotated ctx annot value in
@@ -260,10 +262,13 @@ and else_body ctx (b : body) =
               names would be unbound after it";
            ])
 
-(* What a `for` binds each time round: a list's elements, or a range's `Int`s (D0032). *)
-and element ctx span t =
+(* What a `for` binds each time round: a list's elements, a stream's values (D0169), or a range's
+   `Int`s (D0032). [`forall x in xs`] draws from a list or a range, but not from a stream, which
+   gives each value once. *)
+and element ctx ?(drawn = false) span t =
   let k = Ctx.known ctx in
   match Ty.repr t with
+  | Con (d, [ element ]) when Known.is d k.stream && not drawn -> element
   | Con (d, [ element ]) when Known.is d k.list -> element
   | Con (d, []) when Known.is d k.range -> int ctx
   | Var _ when not (Errors.is_literal t) ->
@@ -272,11 +277,20 @@ and element ctx span t =
       element
   | Error -> Ty.Error
   | Con _ | Tuple _ | Fn _ | Param _ | Var _ ->
+      let message, label, note =
+        if drawn then
+          ( Printf.sprintf "`forall` cannot draw from %s" (Ctx.quoted ctx t),
+            "expected a `List` or a `Range`",
+            "`forall x in xs` draws a list's elements or a range's integers (D0039)" )
+        else
+          ( Printf.sprintf "`for` cannot iterate %s" (Ctx.quoted ctx t),
+            "expected a `List`, a `Range` or a `Stream`",
+            "`for` iterates a list's elements, a range's integers or a stream's values (D0020, \
+             D0032, D0169)" )
+      in
+      let fixes = Errors.to_list_fix ctx span ~found:t in
       Ctx.report ctx
-        (Diagnostic.error Codes.mismatched_types span
-           (Printf.sprintf "`for` cannot iterate %s" (Ctx.quoted ctx t))
-           ~label:"expected a `List` or a `Range`"
-           ~notes:[ "`for` iterates a list's elements or a range's integers (D0020, D0032)" ]);
+        (Diagnostic.error Codes.mismatched_types span message ~label ~notes:[ note ] ~fixes);
       Ty.Error
 
 and forall_binding ctx = function
@@ -295,7 +309,7 @@ and forall_binding ctx = function
                ]);
       Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span t
   | Forall_in { name; values } ->
-      let t = element ctx values.span (Ctx.infer ctx values) in
+      let t = element ctx ~drawn:true values.span (Ctx.infer ctx values) in
       Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span t
 
 (* Whether `forall` can generate values of [t] (D0039). *)

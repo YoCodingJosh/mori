@@ -182,6 +182,7 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
           "an `Instant` counts from when its clock started, so it means something only beside \
            another: show the `Duration` between them, such as `clock.now() - start` (D0082)";
         ]
+    | Con (d, _) when Known.is d k.stream -> [ Errors.stream_note ]
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
   in
   let key_note =

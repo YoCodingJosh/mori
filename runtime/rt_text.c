@@ -503,7 +503,7 @@ mv mori_p_list_join(mv xs, mv sep) {
   return s;
 }
 
-/* {1 Standard input and output} */
+/* {1 Standard output} */
 
 /* A line at a time: processes on other threads print theirs before or after it. */
 static void print_line(mv s) {
@@ -522,51 +522,6 @@ mv mori_p_stdio_print(mv stdio, mv s) {
   (void)stdio;
   print_line(s);
   return MORI_UNIT;
-}
-
-/* As Rt.input does, keep standard input for the whole program. Read straight
-   into a String and publish it once with a static count, like a literal. A
-   caller can share it across processes but cannot grow it in place. */
-static mori_string *input;
-static pthread_once_t input_once = PTHREAD_ONCE_INIT;
-
-static void read_all_input(void) {
-  size_t cap = 4096;
-  mori_string *s = mori_grow(NULL, sizeof *s + cap + 1);
-  size_t len = 0, got;
-  while ((got = fread(s->data + len, 1, cap - len, stdin)) > 0) {
-    len += got;
-    if (len == cap) {
-      if (cap > (PTRDIFF_MAX - sizeof *s - 1) / 2) mori_crash(NULL, "out of memory");
-      cap *= 2;
-      s = mori_grow(s, sizeof *s + cap + 1);
-    }
-  }
-  if (!mori_valid_utf8(s->data, len)) {
-    mv repaired = mori_text_from(s->data, len);
-    len = mori_text_len(repaired);
-    s = mori_grow(s, sizeof *s + len + 1);
-    memcpy(s->data, mori_text(repaired), len);
-    mori_drop(repaired);
-  }
-  s->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
-  s->len = len;
-  s->data[len] = '\0';
-  input = s;
-}
-
-static void read_input(void) { pthread_once(&input_once, read_all_input); }
-
-mv mori_p_stdio_lines(mv stdio) {
-  (void)stdio;
-  read_input();
-  return lines_of(input->data, input->len);
-}
-
-mv mori_p_stdio_read_all(mv stdio) {
-  (void)stdio;
-  read_input();
-  return MORI_VALUE(input);
 }
 
 _Noreturn mv mori_p_main_failed(mv message) {
@@ -649,6 +604,21 @@ mv mori_p_random_seeded(mv seed) {
   r->h = (mori_block){-1, MK_HANDLE, 0, MH_SEEDED, 0, 0};
   r->state = (uint64_t)mori_int_value(seed);
   return MORI_VALUE(r);
+}
+
+/* What numbers a stream's elements, counting from 0. The processes that share a stream share this. */
+typedef struct { mori_block h; int64_t next; } counter;
+
+mv mori_p_counter(void) {
+  counter *c = mori_alloc(sizeof *c);
+  c->h = (mori_block){-1, MK_HANDLE, 0, MH_COUNTER, 0, 0};
+  c->next = 0;
+  return MORI_VALUE(c);
+}
+
+mv mori_p_counter_next(mv v) {
+  counter *c = (counter *)(uintptr_t)v;
+  return mori_int(__atomic_fetch_add(&c->next, 1, __ATOMIC_RELAXED));
 }
 
 static uint64_t random_bits(mv random, const char *site) {

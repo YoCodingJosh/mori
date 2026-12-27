@@ -21,7 +21,7 @@ fn parse(line: String) -> Chapter? {
   Some(Chapter { title: m.title.title_case(), pages: m.pages.to_int()? })
 }
 
-let chapters = stdin.lines().filter_map(parse)
+let chapters = stdin.lines().filter_map(parse).to_list()
 for (index, chapter) in chapters.enumerate() {
   let number = (index + 1).ordinal().pad_right(4)
   let title = chapter.title.truncated(to: 28).pad_right(28)

@@ -50,7 +50,7 @@ impl Show for Grid {
   }
 }
 
-var grid = Grid.parse(stdin.lines())
+var grid = Grid.parse(stdin.lines().to_list())
 var shown: List[Grid] = []
 for generation in 0..<20 {
   if let Some(earlier) = shown.index_of(grid) {

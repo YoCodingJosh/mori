@@ -33,6 +33,7 @@ struct mori_socket {
   mori_wait *wait;          /* the operation parked on it, if one is */
   bool writing;
   bool added; /* epoll knows its descriptor */
+  bool copied; /* another descriptor names the same open file */
 };
 
 /* The poller, and the descriptor that ends a wait in it early: an eventfd on Linux, and a
@@ -120,21 +121,27 @@ static void woken(void) {
 
 /* {1 Holding} */
 
-mori_socket *mori_socket_hold(int fd, mori_proc *holder) {
-  bool took = mori_lock_once();
+/* `fd` as it is, held by `holder`'s life. Needs the lock held. */
+static mori_socket *hold(int fd, mori_proc *holder) {
   open_poller();
-  /* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
-     program; ignored, the write fails with EPIPE, which ends only that exchange. */
-  signal(SIGPIPE, SIG_IGN);
-  int flags = fcntl(fd, F_GETFL);
-  if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-  fcntl(fd, F_SETFD, FD_CLOEXEC);
   mori_socket *s = calloc(1, sizeof *s);
   if (s == NULL) mori_crash(NULL, "out of memory");
   s->fd = fd;
   s->held = mori_proc_sockets(holder);
   s->next = *s->held;
   *s->held = s;
+  return s;
+}
+
+mori_socket *mori_socket_hold(int fd, mori_proc *holder) {
+  bool took = mori_lock_once();
+  /* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
+     program; ignored, the write fails with EPIPE, which ends only that exchange. */
+  signal(SIGPIPE, SIG_IGN);
+  int flags = fcntl(fd, F_GETFL);
+  if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  mori_socket *s = hold(fd, holder);
   mori_unlock_if(took);
   return s;
 }
@@ -168,11 +175,20 @@ static void unwait(mori_socket *s, bool settle) {
   if (settle) mori_wait_settle(w, MORI_READY);
 }
 
+/* epoll watches the open file rather than the descriptor, so where another descriptor keeps the file
+   open, closing this one would leave a watch that names a record about to be freed. */
+static void close_fd(mori_socket *s) {
+#ifdef MORI_EPOLL
+  if (s->copied && s->added) epoll_ctl(poller, EPOLL_CTL_DEL, s->fd, NULL);
+#endif
+  s->closed = true;
+  close(s->fd);
+}
+
 static void close_socket(mori_socket *s) {
   if (s->closed) return;
-  s->closed = true;
   leave_holder(s);
-  close(s->fd);
+  close_fd(s);
   unwait(s, true);
 }
 
@@ -204,8 +220,7 @@ void mori_sockets_end(mori_socket **held) {
     *held = s->next;
     s->held = NULL;
     unwait(s, false);
-    s->closed = true;
-    close(s->fd);
+    close_fd(s);
     free_socket(s);
   }
 }
@@ -237,8 +252,24 @@ static void disarm(mori_socket *s, bool writing) {
 #endif
 }
 
-/* An event that comes after its wait has gone settles nothing; one for a later wait on the
-   same socket settles it early, and that operation finds it would block and waits again. */
+/* Parks until the event `s` is armed for, or `deadline`. An event that comes after its wait has
+   gone settles nothing; one for a later wait on the same socket settles it early, and that
+   operation finds it would block and waits again. Needs the lock held. */
+static int park(mori_socket *s, bool writing, int64_t deadline) {
+  mori_wait w;
+  mori_wait_begin(&w);
+  s->wait = &w;
+  s->writing = writing;
+  __atomic_fetch_add(&waiting, 1, __ATOMIC_RELAXED);
+  mori_sched_poke();
+  int outcome = mori_wait_park(&w, deadline);
+  if (s->wait == &w) {
+    unwait(s, false);
+    disarm(s, writing);
+  }
+  return outcome;
+}
+
 int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
   bool took = mori_lock_once();
   int outcome = MORI_READY;
@@ -246,22 +277,25 @@ int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
      follows says what is wrong with it. */
   if (!s->closed) {
     if (s->wait != NULL) mori_crash(NULL, "two processes wait on one socket");
-    if (arm(s, writing)) {
-      mori_wait w;
-      mori_wait_begin(&w);
-      s->wait = &w;
-      s->writing = writing;
-      __atomic_fetch_add(&waiting, 1, __ATOMIC_RELAXED);
-      mori_sched_poke();
-      outcome = mori_wait_park(&w, deadline);
-      if (s->wait == &w) {
-        unwait(s, false);
-        disarm(s, writing);
-      }
-    }
+    if (arm(s, writing)) outcome = park(s, writing, deadline);
   }
   mori_unlock_if(took);
   return outcome;
+}
+
+/* Each wait has a copy of the descriptor, so several processes can wait at once, and the end of one
+   closes only its own. `fd` stays blocking: other programs may share it, as a shell does. */
+bool mori_input_wait(int fd) {
+  int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+  if (copy < 0) return false;
+  bool took = mori_lock_once();
+  mori_socket *s = hold(copy, mori_running());
+  s->copied = true;
+  bool watched = arm(s, false);
+  if (watched) park(s, false, -1);
+  mori_socket_free(s);
+  mori_unlock_if(took);
+  return watched;
 }
 
 /* {1 Polling} */

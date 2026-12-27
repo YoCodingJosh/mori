@@ -272,6 +272,33 @@ let return_ (ctx : L.t) span value =
   | Some self when ctx.var_self -> mk span (Ir.Return (paired ctx self ~name:"returned" value))
   | Some _ | None -> mk span (Ir.Return value)
 
+let is_stream (ctx : L.t) t =
+  match Ty.repr t with
+  | Con (d, _) -> Known.is d (known ctx).stream
+  | Tuple _ | Fn _ | Var _ | Param _ | Error -> false
+
+(* A `for` over a stream (D0169), which is the function that gives its next value: calls it each
+   time round, until it gives `None`. Core's one loop is over a collection, so this one is over more
+   numbers than any program could count, and only a `break` ends it. *)
+let for_stream (ctx : L.t) span ~(var : Ir.var) ~stream ~body =
+  L.share ctx span "stream" Ty.Error stream (fun stream ->
+      let number n = mk span (Ir.Lit (Int n)) in
+      (* The largest of OCaml's own ints, which the interpreter counts fastest. *)
+      let turns = L.prim span "Range.inclusive" [ number 0L; number 0x3FFF_FFFF_FFFF_FFFFL ] in
+      let given = L.fresh ctx "given" Ty.Error in
+      let step =
+        on_option ctx span (L.var span given)
+          ~on_some:(fun value -> L.let_ span var value body)
+          ~on_none:(mk span Ir.Break)
+      in
+      mk span
+        (Ir.For
+           {
+             var = L.fresh ctx "turn" Ty.Error;
+             collection = turns;
+             body = L.let_ span given (L.app span stream []) step;
+           }))
+
 let rec expr (ctx : L.t) (e : expr) : Ir.expr =
   let span = e.span in
   match e.expr with
@@ -1047,15 +1074,19 @@ and stmt ~discard ctx (s : stmt) rest =
   | S_for { comptime = true; _ } -> unsupported span "`comptime for`"
   | S_for { pattern; iterable; body = b; comptime = false } ->
       let collection = expr ctx iterable in
-      let loop =
+      let var, inner =
         match pattern.pat with
         | P_bind _ ->
             let var = L.bind ctx (def_of ctx pattern.span) (L.pattern_type ctx pattern) in
-            mk span (Ir.For { var; collection; body = body ctx b })
+            (var, body ctx b)
         | P_wildcard | P_literal _ | P_constructor _ | P_tuple _ | P_binary _ | P_error ->
             let var = L.fresh ctx "element" (L.pattern_type ctx pattern) in
-            let inner = destructure ctx span (L.var span var) pattern (fun () -> body ctx b) in
-            mk span (Ir.For { var; collection; body = inner })
+            (var, destructure ctx span (L.var span var) pattern (fun () -> body ctx b))
+      in
+      let loop =
+        if is_stream ctx (L.expr_type ctx iterable) then
+          for_stream ctx iterable.span ~var ~stream:collection ~body:inner
+        else mk span (Ir.For { var; collection; body = inner })
       in
       L.seq span loop (continue_ ())
   | S_jump { jump = j; guard = None } ->

@@ -71,7 +71,7 @@ fn section(lines: List[String]) -> String {
   lines.join("\n")
 }
 
-let lines = stdin.lines()
+let lines = stdin.lines().to_list()
 let hits = lines |> parse_all
 print("#{hits.length()} of #{lines.length()} lines are requests")
 print("")

@@ -137,6 +137,26 @@ let wait_socket (s : Proc.t) (socket : Proc.socket) ~writing ~deadline =
   | Some result -> result
   | None -> Ice.fail "Sched.wait_socket: woken before its socket was ready or its time was up"
 
+(** Whether a read of standard input would not wait. It is said to be so where nothing can tell or
+    this process cannot wait apart from the others, and then the read holds them all up: in the
+    playground, in a simulated run, whose clock is not the real one, and in a callback from C
+    (D0121). *)
+let input_ready (rt : Rt.t) =
+  Proc.simulated rt.st.sched || rt.st.callbacks > 0
+  ||
+  match Unix.select [ Unix.stdin ] [] [] 0. with
+  | readable, _, _ -> readable <> []
+  | exception Unix.Unix_error (EINTR, _, _) -> false
+  | exception _ -> true
+
+(** Waits until standard input can be read or has ended, while other processes run. Another process
+    that waited too may read it first. *)
+let wait_input (rt : Rt.t) =
+  let s = rt.st.sched in
+  (* Not among the sockets the process holds, whose end would close it. *)
+  let input : Proc.socket = { fd = Unix.stdin; holder = running s; closed = false } in
+  ignore (wait_socket s input ~writing:false ~deadline:None)
+
 (** Keeps [fd] open for [holder], whose end closes it unless something closes it first. *)
 let hold (s : Proc.t) holder fd =
   let socket : Proc.socket = { fd; holder; closed = false } in

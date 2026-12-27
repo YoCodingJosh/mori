@@ -14,7 +14,7 @@ rights after making a read-only view. File contents may include NULs.
   >   dir.create()?
   >   env.fs.dir("notes/#{env.args[0]}/sub").create()?
   >   let text = out.read_all()
-  >   out.print("#{out.lines()}")
+  >   out.print("#{text.lines()}")
   >   dir.write("today", text: "replace me")?
   >   dir.write("sub//./../today", text: text)?
   >   out.print("#{view.read("today")} #{missing}")
@@ -51,21 +51,21 @@ first buffer boundary with a NUL and a CRLF in the text, then try empty input.
   > }
   > let reader = spawn Reader()
   > let extended = "#{stdin.read_all()}!"
-  > let again = stdin.read_all()
+  > let again = extended.drop_last(1)
   > let sent = reader.append_bang(again)
-  > print("#{again.length()} #{extended == sent} #{stdin.lines() == again.lines()}")
-  > print("#{stdin.read_all() == again} #{again.take(7).lines()}")
+  > print("#{again.length()} #{extended == sent} #{[stdin.read_all()]}")
+  > print("#{stdin.lines().to_list()} #{again.take(7).lines()}")
   > MORI
   $ printf '%4096s' '' >> input
   $ mori build --check-leaks reuse.mori
   $ mori run reuse.mori < input > run.txt
   $ ./reuse < input > built.txt && cat built.txt
-  4104 true true
-  true ["hé\u{0}llo"]
+  4104 true [""]
+  [] ["hé\u{0}llo"]
   $ diff run.txt built.txt
   $ ./reuse < /dev/null
-  0 true true
-  true []
+  0 true [""]
+  [] []
 
 A write that fails says so, and why, however little it wrote (D0161). Linux's /dev/full refuses
 every byte, as a full disk does, but only once the text leaves the program's own buffer. A
