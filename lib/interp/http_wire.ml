@@ -171,6 +171,14 @@ let head_end text =
 let trim_cr line =
   if String.ends_with ~suffix:"\r" line then String.sub line 0 (String.length line - 1) else line
 
+(* A header's value without the spaces and tabs around it, which are not part of it. *)
+let trim_value value =
+  let blank c = c = ' ' || c = '\t' in
+  let rec first i = if i < String.length value && blank value.[i] then first (i + 1) else i in
+  let rec last i = if i > 0 && blank value.[i - 1] then last (i - 1) else i in
+  let from = first 0 in
+  String.sub value from (Int.max from (last (String.length value)) - from)
+
 (** The head at the start of [text], once all of it has arrived: [Ok None] until then. *)
 let read_head text =
   match head_end text with
@@ -189,7 +197,7 @@ let read_head text =
             | Some i when i > 0 ->
                 Some
                   ( String.sub line 0 i,
-                    String.trim (String.sub line (i + 1) (String.length line - i - 1)) )
+                    trim_value (String.sub line (i + 1) (String.length line - i - 1)) )
             | Some _ | None -> None
           in
           let headers = List.map field fields in
@@ -201,12 +209,17 @@ let header headers name =
   let name = String.lowercase_ascii name in
   List.find_map (fun (k, v) -> if String.lowercase_ascii k = name then Some v else None) headers
 
-(** The body's length as [Content-Length] gives it: [Ok None] when the head has none. *)
+(** The body's length as [Content-Length] gives it: [Ok None] when the head has none. One that is
+    repeated counts once, and two that differ are malformed, since what reads the message next could
+    go by the other. *)
 let content_length headers =
-  match header headers "content-length" with
-  | None -> Ok None
-  | Some v when all_digits v && String.length v <= 15 -> Ok (Some (int_of_string v))
-  | Some _ -> Error `Malformed
+  let named (name, _) = String.lowercase_ascii name = "content-length" in
+  match List.filter named headers with
+  | [] -> Ok None
+  | (_, v) :: others
+    when all_digits v && String.length v <= 15 && List.for_all (fun (_, w) -> w = v) others ->
+      Ok (Some (int_of_string v))
+  | _ :: _ -> Error `Malformed
 
 (** {1 Requests} *)
 
@@ -222,7 +235,8 @@ let read_request text =
   | Ok (Some h) -> (
       match String.split_on_char ' ' h.first with
       | [ meth; path; version ]
-        when meth <> "" && path <> "" && Utf8.valid h.first
+        when valid_name meth && path <> "" && valid_url path && Utf8.valid path
+             && List.for_all (fun (k, v) -> valid_name k && valid_value v) h.headers
              && lowercase_prefix ~prefix:"http/1." version -> (
           if Option.is_some (header h.headers "transfer-encoding") then Error 501
           else

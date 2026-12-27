@@ -2012,7 +2012,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Each connection gets a process of its own, in the server's plugin if it has one. It
     reads one request, calls the handler and sends the answer. A request's `path` is the
     target as sent, query included, and its method is matched in capitals. A head over
-    64 KiB is answered 431, a body over 16 MiB 413, and anything malformed 400. A handler
+    64 KiB is answered 431, a body over 16 MiB 413, and anything malformed 400: a method or a
+    header's name that is not an HTTP token, a control character in a path or, but for a tab, in a
+    header's value, a folded header, and `Content-Length` headers that differ. Equal ones count
+    once. A proxy in front of the server could read any of these in another way. A handler
     that crashes ends only its request: the crash is reported as an actor's is, `crash
     handling GET /path: ...`, and the client gets 500. So does a handler whose answer has
     a status outside 100 to 599.

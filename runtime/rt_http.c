@@ -186,8 +186,9 @@ static size_t head_end(const char *t, size_t n) {
   return 0;
 }
 
-static bool blank(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
+static bool blank(char c) { return c == ' ' || c == '\t'; }
 
+/* The spaces and tabs around a value are not part of it. */
 static void add_field(head *h, field f) {
   while (f.value_len > 0 && blank(f.value[0])) f.value++, f.value_len--;
   while (f.value_len > 0 && blank(f.value[f.value_len - 1])) f.value_len--;
@@ -240,12 +241,27 @@ static const field *header(const head *h, const char *name) {
   return NULL;
 }
 
-/* The body's length as Content-Length gives it: -1 without one, -2 when it is malformed. */
+/* The body's length as Content-Length gives it: -1 without one, -2 when it is malformed. One that is
+   repeated counts once, and two that differ are malformed, since what reads the message next could
+   go by the other. */
 static int64_t content_length(const head *h) {
   const field *f = header(h, "content-length");
   if (f == NULL) return -1;
+  for (const field *g = f + 1; g < h->fields + h->n; g++)
+    if (g->name_len == f->name_len && strncasecmp(g->name, f->name, f->name_len) == 0 &&
+        (g->value_len != f->value_len || memcmp(g->value, f->value, f->value_len) != 0))
+      return -2;
   if (!all_digits(f->value, f->value_len) || f->value_len > 15) return -2;
   return digits_value(f->value, f->value_len);
+}
+
+/* Whether each header has a name and a value that HTTP allows. */
+static bool valid_fields(const head *h) {
+  for (size_t i = 0; i < h->n; i++) {
+    const field *f = &h->fields[i];
+    if (!valid_name(f->name, f->name_len) || !valid_value(f->value, f->value_len)) return false;
+  }
+  return true;
 }
 
 typedef struct {
@@ -268,8 +284,12 @@ static int read_request(const char *t, size_t n, request *r) {
   const char *sp2 = sp1 ? memchr(sp1 + 1, ' ', h.first_len - (size_t)(sp1 + 1 - h.first)) : NULL;
   const char *version = sp2 ? sp2 + 1 : NULL;
   size_t version_len = version ? h.first_len - (size_t)(version - h.first) : 0;
-  if (sp2 == NULL || sp1 == h.first || sp2 == sp1 + 1 || memchr(version, ' ', version_len) ||
-      !prefix_ci(version, version_len, "http/1.") || !mori_valid_utf8(h.first, h.first_len))
+  if (sp2 == NULL || sp2 == sp1 + 1 || memchr(version, ' ', version_len) ||
+      !prefix_ci(version, version_len, "http/1."))
+    goto done;
+  size_t meth_len = (size_t)(sp1 - h.first), path_len = (size_t)(sp2 - sp1 - 1);
+  if (!valid_name(h.first, meth_len) || !valid_url(sp1 + 1, path_len) ||
+      !mori_valid_utf8(sp1 + 1, path_len) || !valid_fields(&h))
     goto done;
   if (header(&h, "transfer-encoding") != NULL) {
     verdict = 501;
@@ -286,8 +306,7 @@ static int read_request(const char *t, size_t n, request *r) {
     verdict = 0;
     goto done;
   }
-  *r = (request){h.first,      sp1 + 1, t + h.body_start, (size_t)(sp1 - h.first),
-                 (size_t)(sp2 - sp1 - 1), (size_t)length, h};
+  *r = (request){h.first, sp1 + 1, t + h.body_start, meth_len, path_len, (size_t)length, h};
   return 1;
 done:
   free(h.fields);

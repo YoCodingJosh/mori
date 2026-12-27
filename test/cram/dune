@@ -54,6 +54,7 @@
   (alias build-links)
   (alias build-linked-requests)
   (alias build-loops)
+  (alias build-malformed)
   (alias build-maps)
   (alias build-math)
   (alias build-numbers)
