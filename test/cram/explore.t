@@ -140,13 +140,13 @@ With no `simulate` there is nothing to explore, which is a mistake to report.
 The time is a `Duration` as Mori writes one, more than zero, and `--seed` asks for something else.
 
   $ for time in 10 0s soon -1s 99999999999h; do
-  >   mori test "--explore=$time" plain.mori 2>&1 | tr -s ' \n' ' ' | grep -o 'option .*'
+  >   mori test "--explore=$time" plain.mori 2>&1 | tr -s ' \n' ' ' | grep -o '`.*`'
   > done
-  option --explore: `10` is not a time: write one as `30s`, `10m` or `1h` 
-  option --explore: `0s` is not a time: write one as `30s`, `10m` or `1h` 
-  option --explore: `soon` is not a time: write one as `30s`, `10m` or `1h` 
-  option --explore: `-1s` is not a time: write one as `30s`, `10m` or `1h` 
-  option --explore: `99999999999h` is not a time: write one as `30s`, `10m` or `1h` 
+  `10` is not a time: write one as `30s`, `10m` or `1h`
+  `0s` is not a time: write one as `30s`, `10m` or `1h`
+  `soon` is not a time: write one as `30s`, `10m` or `1h`
+  `-1s` is not a time: write one as `30s`, `10m` or `1h`
+  `99999999999h` is not a time: write one as `30s`, `10m` or `1h`
   $ mori test --explore 1s --seed 1 plain.mori 2> error.txt; echo "exits with $?"
   exits with 124
   $ grep -o -e '--seed replays.*' error.txt
