@@ -4586,7 +4586,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0175 · A `///` after code on its line documents nothing
 
-- **Status:** proposed. Made while fixing `mori fmt`, which moves comments. It amends D0158
+- **Status:** accepted; Josh approved it. Made while fixing `mori fmt`, which moves comments. It amends D0158
 - **Context:** A doc comment attached to the next declaration wherever it stood. In
   `state total: Int = 0 /// what was sold`, the text became the docs of the member on the next line,
   which is not the one it is about. `mori fmt` moves a comment that sits inside a declaration to the end
@@ -4603,7 +4603,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0176 · A program whose output cannot be written fails at its end
 
-- **Status:** proposed. Made while fixing what `mori run` did on a full disk. It completes D0169
+- **Status:** accepted; Josh approved it. Made while fixing what `mori run` did on a full disk. It completes D0169
 - **Context:** `print` gives no result, so a program cannot know that its output was lost. On a full disk
   `mori run` ended in an internal error, and a built program exited with 0 as if all had gone well. A
   script that keeps the output of one would never notice.
