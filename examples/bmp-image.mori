@@ -1,0 +1,94 @@
+// bmp-image: draws a small landscape and writes it as an image. A picture is a function from a
+// place to a color, so shapes combine by being asked in turn. It writes a BMP, which any viewer
+// opens, a byte at a time as the format lays them out, then reads the file back and prints what it
+// finds.
+
+module BmpImage
+
+import std/fs.FsError
+
+type Color = { red: Float, green: Float, blue: Float }
+
+const width = 64
+const height = 32
+
+fn Color.mixed(self, with other: Color, part: Float) -> Color {
+  Color {
+    red: self.red + (other.red - self.red) * part,
+    green: self.green + (other.green - self.green) * part,
+    blue: self.blue + (other.blue - self.blue) * part,
+  }
+}
+
+/// 0.0 to 1.0 as 0 to 255. Anything beyond is cut to the nearest end.
+fn channel(_ part: Float) -> UInt8 {
+  UInt8.from((min(max(part, 0.0), 1.0) * 255.0).round().to_int())
+}
+
+/// The color at `x` and `y`, each from 0 to 1, with `y` upward: a sun, hills, and the sky.
+fn landscape(x: Float, y: Float) -> Color {
+  let sky = Color { red: 0.45, green: 0.7, blue: 0.95 }
+  let pale = Color { red: 1.0, green: 0.85, blue: 0.7 }
+  let hill = 0.25 + 0.12 * (x * 7.0).sin() + 0.05 * (x * 17.0).cos()
+  return Color { red: 0.1, green: 0.35 + y, blue: 0.2 } if y < hill
+  // The picture is twice as wide as it is high.
+  let from_sun = ((x - 0.75) * 2.0) ** 2 + (y - 0.75) ** 2
+  return Color { red: 1.0, green: 0.9, blue: 0.3 } if from_sun.sqrt() < 0.12
+  sky.mixed(with: pale, part: 1.0 - y)
+}
+
+/// A BMP file: its header, then each row from the bottom up, blue first, in rows of a multiple of
+/// four bytes. Its numbers are little-endian.
+fn bmp(picture: (Float, Float) -> Color) -> Bytes {
+  let padding = Bytes.zeroed((4 - width * 3 % 4) % 4)
+  let rows = (0..<height).map { row ->
+    let y = (row.to_float() + 0.5) / height.to_float()
+    let pixels = (0..<width).fold(<<>>) { so_far, column ->
+      let color = picture((column.to_float() + 0.5) / width.to_float(), y)
+      <<so_far: bytes, channel(color.blue), channel(color.green), channel(color.red)>>
+    }
+    <<pixels: bytes, padding: bytes>>
+  }
+  let body = rows.fold(<<>>) { so_far, row -> <<so_far: bytes, row: bytes>> }
+  let size = 54 + body.length()
+  let head = <<0x42, 0x4D, size: u32le, 0: u32le, 54: u32le>>
+  let info = <<40: u32le, width: u32le, height: u32le, 1: u16le, 24: u16le>>
+  <<head: bytes, info: bytes, 0: u32le, body.length(): u32le, 0: u64le, 0: u64le, body: bytes>>
+}
+
+/// What the start of a BMP file says of it.
+fn describe(_ file: Bytes) -> String {
+  match file {
+    <<
+      0x42,
+      0x4D,
+      size: u32le,
+      _: u32le,
+      start: u32le,
+      _: u32le,
+      wide: u32le,
+      high: u32le,
+      _: bytes,
+    >> -> "a BMP of #{wide} by #{high}, #{size} bytes, its pixels from byte #{start}"
+    _                                                                                                 -> "not a BMP"
+  }
+}
+
+/// The picture in letters, one for every two pixels across and four up.
+fn sketch(_ picture: (Float, Float) -> Color) -> List[String] {
+  (0..<8).map { row -> (0..<32).map({ column ->
+      let color = picture((column.to_float() + 0.5) / 32.0, 1.0 - (row.to_float() + 0.5) / 8.0)
+      if color.red > 0.99 { "O" } else if color.red < 0.2 { "#" } else { "." }
+    }).join("") }
+}
+
+pub fn main(env: Env) -> Result[(), FsError] {
+  let out = env.fs.dir("pictures")
+  out.create()?
+  out.write("landscape.bmp", bytes: bmp(landscape))?
+  env.stdio.print(describe(out.read_bytes("landscape.bmp")?))
+  for line in sketch(landscape) {
+    env.stdio.print(line)
+  }
+  Ok(())
+}

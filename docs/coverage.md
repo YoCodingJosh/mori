@@ -9,6 +9,8 @@ json-pretty, shapes, bank-transfer, config-loader, csv-to-json, log-analyzer,
 markdown-lite, frame-parser, game-of-life, todo-cli, inventory, string-ext, list-props,
 rate-limiter, kv-store, job-queue, traffic-light, chat-room, plugin-sandbox, url-shortener,
 http-retry and zlib-crc. M19 added a 27th, firefly-jar, a game drawn with raylib.
+Ten more came with D0169, each for library functions that the others did not need. They have a table
+of [their own](#programs-for-the-library), and the others count only the 27.
 `examples/lib/inflect.mori` is a module that string-ext imports. Rows with nothing under
 "Used by" are listed at the end for the gate.
 
@@ -184,6 +186,24 @@ lint or a crash. Those get negative cram tests in M6 and M7, and are marked "tes
 
 Every row now has a program. `env.os` was cut at the gate (D0051).
 
+## Programs for the library
+
+D0169's ten programs were written before the functions they call, as a program that needed them
+would be. They use no language feature that the 27 do not.
+
+| Program | What it is for |
+| --- | --- |
+| guessing-game | `Stdio.write` and `read_line`, `Random.seeded`, `Random.int`, input that ends early |
+| log-filter | a `Stream` with `filter_map` and `filter`, `Stdio.print_error` |
+| tree-walk | `Dir.list`, `EntryKind`, `read_bytes`, a read-only walk |
+| find-duplicates | `Dir.list`, files compared as `Bytes`, `group_by` twice |
+| journal | `Dir.append`, a file of JSON lines, a write cut short |
+| bmp-image | `write(_:bytes:)`, little-endian segments, `sin`, `cos`, `round` and `to_int` |
+| text-diff | two files or standard input, lists of lists, `reversed` |
+| stats-report | `sorted()`, `pad_left`, `floor`, `ceil` and `sqrt` on `Float`, `Stream.enumerate` |
+| forest-fire | `Random.float` from a seed, a grid made anew each step |
+| notes-service | tokens from `env.random`, `Request.header`, `Client.with_header`, an opaque `Token` |
+
 ## Library surface
 
 These are the library names the corpus calls, so the M7 prelude and `std` modules know what
@@ -201,10 +221,11 @@ counts bytes.
   final empty line (D0169). (word-count)
 - `Stream[T]` has `next() -> T?`, `map`, `filter`, `filter_map` and `enumerate`, which give another
   stream, and `to_list()`, which reads to the end. Each value is given once. (grep-lite)
-- `stdin.read_line() -> String?` reads one line, and gives `None` at the end.
+- `stdin.read_line() -> String?` reads one line, and gives `None` at the end. (guessing-game)
 - `stdin.read_all() -> String` reads the rest of standard input. (json-pretty)
 - `write(_ text: String)` prints with no newline, and `print_error(_ text: String)` writes a line
-  to standard error (D0169). What was printed is sent before the program waits.
+  to standard error (D0169). What was printed is sent before the program waits. (guessing-game,
+  log-filter)
 - In a module, `env.stdio` provides the same: `env.stdio.print(...)`, `env.stdio.lines()` and
   `env.stdio.read_all()`. (bank-transfer)
 - `env.args: List[String]`, the command-line arguments after the program's path (D0035).
@@ -227,6 +248,7 @@ counts bytes.
   Result[List[Entry], FsError]` on both, and on `Dir` only `write(_ name: String, bytes: Bytes)` and
   `append(_ name: String, text: String)` (D0169). An `Entry` has a `name` and a `kind`, an
   `EntryKind`: `File`, `Directory`, `Symlink` or `Other`. Entries are sorted by name.
+  (tree-walk, journal, bmp-image)
 - `FsError` has `NotFound(String)`, `Outside(String, dir: String)` and
   `Failed(String, why: String)` for any other failure (D0161), and shows `Outside` as
   `../secrets.txt is outside todo-data`.

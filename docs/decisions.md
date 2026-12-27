@@ -4372,7 +4372,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     the functions they need: a guessing game, a log filter, a file tree walker, a duplicate finder, a
     journal that appends, an image writer, a text diff, a statistics report, a forest fire simulation
     and a notes service with tokens. What they need beyond this list is added to this record and
-    flagged.
+    flagged. They needed nothing more.
   - **Reading input.** `stdin.lines()` gives a `Stream[String]`, which `for` accepts and which hands
     over each line as it arrives. The design's `for line in stdin.lines().filter({ ... })` stays as it
     is written, and becomes true of a log that grows.

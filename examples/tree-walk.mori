@@ -1,0 +1,91 @@
+// tree-walk: prints a directory as a tree, with the size of each file and the sum of each
+// directory's. It walks the directory its argument names, or a small one that it makes. It enters
+// only real directories, so a symlink never sends it round for ever, and it is handed a read-only
+// handle, so it cannot change what it walks.
+
+module TreeWalk
+
+import std/fs.{Dir, Directory, Entry, File, FsError, Other, Read, Symlink}
+
+type Node = { name: String, size: Int, inside: List[Node], note: String }
+
+/// What is at `path` and under it. An entry that cannot be read is noted and counts for nothing.
+fn walk(dir: Dir[Read], path: String, entry: Entry) -> Node {
+  let leaf = Node { name: entry.name, size: 0, inside: [], note: "" }
+  match entry.kind {
+    File -> match dir.read_bytes(path) {
+      Ok(bytes)  -> ({ ..leaf, size: bytes.length() })
+      Err(error) -> ({ ..leaf, note: " (#{error})" })
+    }
+    Directory -> match dir.list(path) {
+      Ok(entries) -> {
+        let inside = entries.map { walk(dir, path: "#{path}/#{it.name}", entry: it) }
+        { ..leaf, name: "#{entry.name}/", size: inside.map({ it.size }).sum(), inside }
+      }
+      Err(error) -> ({ ..leaf, note: " (#{error})" })
+    }
+    Symlink -> ({ ..leaf, note: " (a link)" })
+    Other   -> ({ ..leaf, note: " (not a file)" })
+  }
+}
+
+/// `1536` as `1.5 KB`.
+fn readable(size: Int) -> String {
+  return "#{size} B" if size < 1024
+  let kilobytes = size.to_float() / 1024.0
+  if kilobytes < 1024.0 {
+    "#{kilobytes.to_fixed(1)} KB"
+  } else {
+    "#{(kilobytes / 1024.0).to_fixed(1)} MB"
+  }
+}
+
+/// One line for the node and one for each under it. `stem` is what the lines under it start with.
+fn Node.lines(self, branch: String, stem: String) -> List[String] {
+  var lines = ["#{branch}#{self.name} #{readable(self.size)}#{self.note}"]
+  for (index, node) in self.inside.enumerate() {
+    let last = index == self.inside.length() - 1
+    lines.append(
+      all: node.lines(
+        "#{stem}#{if last { "└── " } else { "├── " }}",
+        stem: "#{stem}#{if last { "    " } else { "│   " }}",
+      ),
+    )
+  }
+  lines
+}
+
+/// How many files there are, at any depth.
+fn Node.files(self) -> Int {
+  return 1 if self.inside.is_empty() && !self.name.ends_with("/")
+  self.inside.map({ it.files() }).sum()
+}
+
+fn plant(dir: Dir) -> Result[(), FsError] {
+  dir.create()?
+  dir.write("readme.txt", text: "A small wood.\n")?
+  dir.write("seeds.bin", bytes: Bytes.zeroed(1536))?
+  Ok(())
+}
+
+pub fn main(env: Env) -> Result[(), FsError] {
+  let top = match env.args.first() {
+    Some(path) -> path
+    None       -> {
+      plant(env.fs.dir("wood"))?
+      plant(env.fs.dir("wood/oak"))?
+      env.fs.dir("wood/oak").write("acorn.txt", text: "森".repeat(3))?
+      env.fs.dir("wood/oak/hollow").create()?
+      "wood"
+    }
+  }
+  let tree = walk(env.fs.dir(top).read_only(), path: ".", entry: Entry {
+    name: top,
+    kind: Directory,
+  })
+  for line in tree.lines("", stem: "") {
+    env.stdio.print(line)
+  }
+  env.stdio.print("#{tree.files()} files, #{readable(tree.size)}")
+  Ok(())
+}

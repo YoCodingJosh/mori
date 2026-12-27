@@ -1,10 +1,11 @@
 # The Mori corpus
 
-The bootstrap compiler checks all 27 programs: the 26 in the [plan](../PLAN.md), and
-firefly-jar, a game M19 added. The [corpus tests](../test/cram/run-corpus.t) run the 26,
+The bootstrap compiler checks all 37 programs: the 26 in the [plan](../PLAN.md),
+firefly-jar, a game M19 added, and ten that D0169 added for the standard library. The
+[corpus tests](../test/cram/run-corpus.t) run all but firefly-jar,
 zlib-crc through a library `mori run` compiles for its C calls (D0122), and the
 [game test](../test/cram/game.t) plays firefly-jar. The
-[native corpus tests](../test/cram/build-corpus.t) build and run the 16 single-process
+[native corpus tests](../test/cram/build-corpus.t) build and run the 25 single-process
 executables and compare both tiers with the expected output. The
 [coverage guide](../docs/coverage.md) maps each language feature to the programs that use
 it.

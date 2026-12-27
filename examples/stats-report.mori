@@ -1,0 +1,85 @@
+// stats-report: describes a column of numbers: the mean, the spread, percentiles, a histogram and
+// the line that fits them best. Each line of standard input is a day and what was measured then. A
+// line that is not two numbers is reported on standard error and left out.
+
+type Point = { day: Float, value: Float }
+
+fn parse(_ line: String) -> Point? {
+  let cells = line.split(",").map { it.trim().to_float() }
+  return None if cells.length() != 2
+  Some(Point { day: cells[0]?, value: cells[1]? })
+}
+
+fn mean(_ xs: List[Float]) -> Float {
+  xs.sum() / xs.length().to_float()
+}
+
+/// The standard deviation of the sample.
+fn deviation(_ xs: List[Float]) -> Float {
+  let middle = mean(xs)
+  (xs.map({ (it - middle) ** 2 }).sum() / (xs.length() - 1).to_float()).sqrt()
+}
+
+/// The value that `part` of them, from 0 to 1, are at or below, between the two nearest when it falls
+/// between them. `sorted` is in order and not empty.
+fn percentile(sorted: List[Float], part: Float) -> Float {
+  let place = part * (sorted.length() - 1).to_float()
+  let below = place.floor()
+  let above = sorted[place.ceil().to_int()]
+  let from = sorted[below.to_int()]
+  from + (above - from) * (place - below)
+}
+
+/// The slope and the start of the line with the least squared error.
+fn fit(_ points: List[Point]) -> (Float, Float) {
+  let (day, value) = (mean(points.map { it.day }), mean(points.map { it.value }))
+  let together = points.map({ (it.day - day) * (it.value - value) }).sum()
+  let slope = together / points.map({ (it.day - day) ** 2 }).sum()
+  (slope, value - slope * day)
+}
+
+/// How many fall in each of `count` steps from the smallest to the largest, as bars.
+fn histogram(sorted: List[Float], count: Int) -> List[String] {
+  let (low, high) = (sorted[0], sorted[sorted.length() - 1])
+  let step = (high - low) / count.to_float()
+  let bins = sorted.group_by({ min(((it - low) / step).to_int(), count - 1) })
+  (0..<count).map { bin ->
+    let size = bins.get(bin, default: []).length()
+    let from = low + bin.to_float() * step
+    "#{from.to_fixed(1).pad_left(6)} #{"#".repeat(size)} #{size}"
+  }
+}
+
+var points = []
+for (index, line) in stdin.lines().enumerate() {
+  match parse(line) {
+    Some(point) -> points.append(point)
+    None        -> env.stdio.print_error("line #{index + 1} is not two numbers: #{line}")
+  }
+}
+if points.length() < 2 { panic("two points or more are needed") }
+
+let sorted = points.map({ it.value }).sorted()
+fn row(_ name: String, _ value: Float) -> String {
+  "#{name.pad_right(10)}#{value.to_fixed(2).pad_left(9)}"
+}
+print("#{points.length()} points")
+print(row("mean", mean(sorted)))
+print(row("deviation", deviation(sorted)))
+for (name, part) in [
+  ("least", 0.0),
+  ("quarter", 0.25),
+  ("median", 0.5),
+  ("95%", 0.95),
+  ("most", 1.0),
+] {
+  print(row(name, percentile(sorted, part)))
+}
+let (slope, start) = fit(points)
+print("")
+for bar in histogram(sorted, count: 5) {
+  print(bar)
+}
+print("")
+let sign = if slope < 0.0 { "-" } else { "+" }
+print("value = #{start.to_fixed(2)} #{sign} #{slope.abs().to_fixed(3)} * day")

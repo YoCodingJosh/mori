@@ -33,7 +33,7 @@ let%expect_test "every corpus file resolves cleanly" =
       print_string (render r))
     files;
   Printf.printf "%d files\n" (List.length files);
-  [%expect {| 28 files |}]
+  [%expect {| 38 files |}]
 
 let%expect_test "every std module resolves cleanly" =
   let modules =

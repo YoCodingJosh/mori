@@ -1,0 +1,19 @@
+round 1: I am thinking of a number from 1 to 100
+guess 1 of 7:   higher
+guess 2 of 7:   `seventy` is not a number
+guess 2 of 7:   higher
+guess 3 of 7:   101 is not from 1 to 100
+guess 3 of 7:   yes, in 3!
+again? round 2: I am thinking of a number from 1 to 100
+guess 1 of 7:   lower
+guess 2 of 7:   higher
+guess 3 of 7:   lower
+guess 4 of 7:   lower
+guess 5 of 7:   higher
+guess 6 of 7:   lower
+guess 7 of 7:   lower
+  out of tries: it was 29
+again? round 3: I am thinking of a number from 1 to 100
+guess 1 of 7:   lower
+guess 2 of 7: 
+won 1, the best in 3

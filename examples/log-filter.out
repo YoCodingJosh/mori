@@ -1,0 +1,4 @@
+WARN  2026-12-26T09:01:12Z disk is 91% full
+ERROR 2026-12-26T09:03:02Z could not write to disk: no space left on device
+WARN  2026-12-26T09:03:05Z retrying in 5s
+ERROR 2026-12-26T09:03:10Z gave up after 1 retry

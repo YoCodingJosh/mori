@@ -1,0 +1,101 @@
+// text-diff: what changed between two texts, as `diff` shows it: the lines that went, the lines that
+// came, and a few around them. It compares the two files its arguments name, or the two halves of
+// standard input, which a line of `===` parts. The longest common run of lines, kept in order, is
+// what did not change, and a table finds it.
+
+type Change =
+  | Same(String)
+  | Gone(String)
+  | New(String)
+
+fn Change.text(self) -> String {
+  match self {
+    Same(line) -> "  #{line}"
+    Gone(line) -> "- #{line}"
+    New(line)  -> "+ #{line}"
+  }
+}
+
+/// `table[i][j]` is how many lines `old` from `i` and `new` from `j` have in common, in order. It is
+/// filled from the ends back, since each cell needs the ones after it.
+fn common(old: List[String], new: List[String]) -> List[List[Int]] {
+  var table = [(0..=new.length()).map({ _ -> 0 })]
+  for i in (0..<old.length()).to_list().reversed() {
+    let below = table[table.length() - 1]
+    var row = [0]
+    for j in (0..<new.length()).to_list().reversed() {
+      let after = row[row.length() - 1]
+      // Rows are built from the end, so position `n - j` holds column `j`.
+      let same = below[new.length() - j - 1] + 1
+      row.append(if old[i] == new[j] { same } else { max(below[new.length() - j], after) })
+    }
+    table.append(row)
+  }
+  table.reversed().map { it.reversed() }
+}
+
+fn changes(old: List[String], new: List[String]) -> List[Change] {
+  let table = common(old, new)
+  var found: List[Change] = []
+  var (i, j) = (0, 0)
+  for _ in 0..<(old.length() + new.length()) {
+    if i < old.length() && j < new.length() && old[i] == new[j] {
+      found.append(Same(old[i]))
+      i += 1
+      j += 1
+    } else if i < old.length() && (j == new.length() || table[i + 1][j] >= table[i][j + 1]) {
+      found.append(Gone(old[i]))
+      i += 1
+    } else if j < new.length() {
+      found.append(New(new[j]))
+      j += 1
+    }
+  }
+  found
+}
+
+/// The changes with up to two unchanged lines around each, and `...` for what is left out.
+fn hunks(_ all: List[Change]) -> List[String] {
+  let changed = all.enumerate().filter_map({ (index, change) ->
+    match change {
+      Same(_) -> None
+      Gone(_) -> Some(index)
+      New(_)  -> Some(index)
+    }
+  })
+  var (lines, skipped) = ([], false)
+  for (index, change) in all.enumerate() {
+    if changed.any({ (it - index).abs() <= 2 }) {
+      if skipped { lines.append("...") }
+      lines.append(change.text())
+      skipped = false
+    } else {
+      skipped = true
+    }
+  }
+  lines
+}
+
+fn read(env: Env, _ name: String) -> List[String] {
+  match env.fs.dir(".").read(name) {
+    Ok(text)   -> text.lines()
+    Err(error) -> panic("#{error}")
+  }
+}
+
+let (old, new) = match (env.args.get(0), env.args.get(1)) {
+  (Some(first), Some(second)) -> (read(env, first), read(env, second))
+  _                           -> {
+    let lines = stdin.lines().to_list()
+    let middle = lines.index_of("===") ?? lines.length()
+    (lines.take(middle), lines.drop(middle + 1))
+  }
+}
+let all = changes(old, new)
+if old == new { print("no change") }
+for line in hunks(all) {
+  print(line)
+}
+let gone = all.count({ it.text().starts_with("-") })
+let came = all.count({ it.text().starts_with("+") })
+print("#{gone} gone, #{came} new, #{all.length() - gone - came} the same")

@@ -1,0 +1,21 @@
+> count
+0 entries
+> note Planted the "森" seeds
+wrote entry 1
+> note Rain, all day
+wrote entry 2
+> note rain again: C:\garden\log
+wrote entry 3
+> find rain
+2. Rain, all day
+3. rain again: C:\garden\log
+> find snow
+no entry has `snow`
+> undo
+a journal is never rewritten; add a note that corrects it
+> water
+`water` is not a command
+> count
+3 entries
+after a torn write, entry 4 is `still here`
+4 entries

@@ -1,0 +1,31 @@
+// log-filter: prints the lines of a log that are at least as serious as its first argument, each as
+// it arrives, so it works on a log that is still growing: `tail -f app.log | log-filter warn`. A
+// second argument keeps only the lines that contain it. What it did goes to standard error, so the
+// lines can be piped on.
+
+const levels = ["debug", "info", "warn", "error"]
+
+type Entry = { time: String, level: Int, message: String }
+
+/// Reads `2026-12-26T09:00:00Z WARN disk is nearly full`. A line of any other shape is not an entry.
+fn parse(_ line: String) -> Entry? {
+  let Some(m) = /^(?<time>\S+Z) +(?<level>[A-Z]+) +(?<message>.*)$/.find(line) else { return None }
+  let level = levels.index_of(m.level.lower())?
+  Some(Entry { time: m.time, level, message: m.message })
+}
+
+let wanted = env.args.get(0) ?? "info"
+let part = env.args.get(1) ?? ""
+let Some(least) = levels.index_of(wanted) else { panic("the level is one of #{levels.join(", ")}") }
+
+var kept = 0
+var worst: Entry? = None
+for entry in stdin.lines().filter_map(parse).filter({
+  it.level >= least && it.message.contains(part)
+}) {
+  print("#{levels[entry.level].upper().pad_right(5)} #{entry.time} #{entry.message}")
+  kept += 1
+  if entry.level > (worst?.level ?? -1) { worst = Some(entry) }
+}
+env.stdio.print_error("#{kept} lines at #{wanted} or above")
+if let Some(entry) = worst { env.stdio.print_error("the first of the worst was at #{entry.time}") }

@@ -1,0 +1,76 @@
+// journal: a diary that only grows. Each line of standard input is a command: `note TEXT` adds an
+// entry to the end of `journal.log`, `find WORD` prints the entries that contain it, `count` counts
+// them, and `undo` cannot be done, since the file is only ever added to. An entry is one line of
+// JSON, so text with quotes or line breaks survives. A line that a crash cut short is skipped, and
+// the next entry starts a line of its own.
+
+module Journal
+
+import std/fs.{Dir, FsError, NotFound}
+import std/json
+
+type Entry = { number: Int, text: String } derive(Json)
+
+const file = "journal.log"
+
+/// What the file holds: its entries, and whether its last line is complete.
+type Journal = { entries: List[Entry], complete: Bool }
+
+fn load(dir: Dir) -> Result[Journal, FsError] {
+  let text = match dir.read(file) {
+    Ok(text)         -> text
+    Err(NotFound(_)) -> ""
+    Err(error)       -> return Err(error)
+  }
+  let entries = text.lines().filter_map({ line ->
+    match json.decode[Entry](line) {
+      Ok(entry) -> Some(entry)
+      Err(_)    -> None
+    }
+  })
+  Ok(Journal { entries, complete: text.is_empty() || text.ends_with("\n") })
+}
+
+fn add(dir: Dir, text: String) -> Result[Entry, FsError] {
+  let journal = load(dir)?
+  let entry = Entry { number: (journal.entries.last()?.number ?? 0) + 1, text }
+  let start = if journal.complete { "" } else { "\n" }
+  dir.append(file, text: "#{start}#{json.encode(entry)}\n")?
+  Ok(entry)
+}
+
+fn run(dir: Dir, line: String) -> Result[String, FsError] {
+  let Some(m) = /^(?<verb>\w+) ?(?<rest>.*)$/.find(line) else { return Ok("expected a command") }
+  let rest = m.rest
+  let journal = load(dir)?
+  match m.verb {
+    "note" -> {
+      let entry = add(dir, text: rest)?
+      Ok("wrote entry #{entry.number}")
+    }
+    "find" -> {
+      let matching = journal.entries.filter({ it.text.lower().contains(rest.lower()) })
+      return Ok("no entry has `#{rest}`") if matching.is_empty()
+      Ok(matching.map({ "#{it.number}. #{it.text}" }).join("\n"))
+    }
+    "count" -> Ok("#{journal.entries.length()} entries")
+    "undo"  -> Ok("a journal is never rewritten; add a note that corrects it")
+    verb    -> Ok("`#{verb}` is not a command")
+  }
+}
+
+pub fn main(env: Env) -> Result[(), FsError] {
+  let dir = env.fs.dir("diary")
+  dir.create()?
+  for line in env.stdio.lines() {
+    env.stdio.print("> #{line}")
+    env.stdio.print(run(dir, line)?)
+  }
+  // As a crash in the middle of a write would leave it.
+  dir.append(file, text: "{\"number\": 9, \"te")?
+  let entry = add(dir, text: "still here")?
+  env.stdio.print("after a torn write, entry #{entry.number} is `#{entry.text}`")
+  let journal = load(dir)?
+  env.stdio.print("#{journal.entries.length()} entries")
+  Ok(())
+}

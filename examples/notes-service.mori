@@ -1,0 +1,138 @@
+// notes-service: keeps each person's notes behind a token. Signing up gives a token that nobody can
+// guess, drawn from the system's secure source, and every other request sends it in a header. The
+// service never says whose token failed or why. Given the argument `demo`, `main` serves on a port
+// the system picks and plays two people against its own server, so the run ends, and its output
+// stays the same though the tokens are random.
+
+module NotesService
+
+import std/http
+import std/http.{Client, Get, Post, Request, Response, Server}
+import std/json
+import std/random.{Random, UrlSafe}
+
+/// What a person proves who they are with. Only this module can make one, and showing one gives
+/// nothing away, so it cannot reach a log by mistake.
+opaque type Token = String derive(Eq, ToJson)
+
+impl Show for Token {
+  fn show(self) -> String {
+    "a token"
+  }
+}
+
+/// 24 characters of 6 random bits each: 144 bits.
+fn Token.new(rng: Random) -> Token {
+  Token(rng.string(length: 24, from: UrlSafe))
+}
+
+type Person = { name: String, notes: List[String] }
+
+/// Holds everyone's notes. Two requests at once cannot see half of a change.
+actor Notebook {
+  state people: Map[Token, Person] = %{}
+
+  on join(name: String, token: Token) {
+    people[token] = Person { name, notes: [] }
+  }
+
+  on read(token: Token) -> Person? {
+    people.get(token)
+  }
+
+  /// How many notes the person has now, or `None` when nobody has the token.
+  on add(token: Token, note: String) -> Int? {
+    let person = people.get(token)?
+    let notes = person.notes.appended(note)
+    people[token] = { ..person, notes }
+    Some(notes.length())
+  }
+}
+
+type SignUp = { name: String } derive(Json)
+type SignedUp = { token: Token } derive(ToJson)
+
+fn refused() -> Response {
+  Response.text("sign up first", status: 401)
+}
+
+/// The token of `Authorization: Bearer TOKEN`.
+fn token(of req: Request) -> Token? {
+  req.header("Authorization")?.strip_prefix("Bearer ").map(Token)
+}
+
+fn sign_up(req: Request, notebook: Ref[Notebook], rng: Random) -> Response {
+  let Ok(body) = json.decode[SignUp](req.body_text()) else {
+    return Response.text("send a name", status: 400)
+  }
+  let token = Token.new(rng)
+  notebook.join(body.name, token)
+  Response.created(json: SignedUp { token })
+}
+
+fn route(req: Request, notebook: Ref[Notebook], rng: Random) -> Response {
+  return sign_up(req, notebook, rng) if req.method == Post && req.path == "/people"
+  let Some(token) = token(of: req) else { return refused() }
+  match (req.method, req.path) {
+    (Get, "/notes") -> {
+      let Some(person) = notebook.read(token) else { return refused() }
+      Response.text("#{person.name}: #{person.notes.join("; ")}")
+    }
+    (Post, "/notes") -> {
+      let Some(count) = notebook.add(token, note: req.body_text()) else { return refused() }
+      Response.text("#{count} notes", status: 201)
+    }
+    _ -> Response.not_found()
+  }
+}
+
+type AppError =
+  | Http(http.Error)
+  | Unexpected(String)
+  derive(Show)
+
+type Received = { token: String } derive(Json)
+
+/// Signs `name` up and gives a client that sends their token with every request.
+fn person(_ client: Client, base: String, name: String) -> Result[Client, AppError] {
+  let response = client.post("#{base}/people", json: %{ "name" => name }).map_err(Http)?
+  let received = json.decode[Received](response.body_text()).map_err({ Unexpected("#{it}") })?
+  Ok(client.with_header("Authorization", "Bearer #{received.token}"))
+}
+
+fn demo(env: Env, handler: (Request) -> Response) -> Result[(), AppError] {
+  let server = Server.start(env.net, port: 0, handler).map_err(Http)?
+  let base = "http://localhost:#{server.port()}"
+  let stranger = Client.new(env.net)
+  let ada = person(stranger, base, name: "Ada")?
+  let lin = person(stranger, base, name: "Lin")?
+  let guesser = stranger.with_header("Authorization", "Bearer #{"A".repeat(24)}")
+
+  let asked = [
+    ("Ada writes", ada.post("#{base}/notes", body: "water the 森")),
+    ("Lin writes", lin.post("#{base}/notes", body: "buy a lamp")),
+    ("Ada writes", ada.post("#{base}/notes", body: "prune the oak")),
+    ("Ada reads", ada.get("#{base}/notes")),
+    ("Lin reads", lin.get("#{base}/notes")),
+    ("a stranger reads", stranger.get("#{base}/notes")),
+    ("a guesser reads", guesser.get("#{base}/notes")),
+    ("a guesser writes", guesser.post("#{base}/notes", body: "hello")),
+    ("no name", stranger.post("#{base}/people", body: "Ada")),
+    ("nowhere", ada.get("#{base}/secrets")),
+  ]
+  for (what, answer) in asked {
+    let response = answer.map_err(Http)?
+    env.stdio.print("#{what}: #{response.status}, #{response.body_text()}")
+  }
+  server.stop()
+  Ok(())
+}
+
+pub fn main(env: Env) -> Result[(), AppError] {
+  let notebook = spawn Notebook()
+  let handler = { req -> route(req, notebook, rng: env.random) }
+  match env.args.first() {
+    Some("demo") -> demo(env, handler)
+    _            -> Server.listen(env.net, port: 8080, handler).map_err(Http)
+  }
+}

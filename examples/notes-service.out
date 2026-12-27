@@ -1,0 +1,10 @@
+Ada writes: 201 Created, 1 notes
+Lin writes: 201 Created, 1 notes
+Ada writes: 201 Created, 2 notes
+Ada reads: 200 OK, Ada: water the 森; prune the oak
+Lin reads: 200 OK, Lin: buy a lamp
+a stranger reads: 401 Unauthorized, sign up first
+a guesser reads: 401 Unauthorized, sign up first
+a guesser writes: 401 Unauthorized, sign up first
+no name: 400 Bad Request, send a name
+nowhere: 404 Not Found, Not Found

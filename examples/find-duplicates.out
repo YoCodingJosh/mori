@@ -1,0 +1,12 @@
+3 files of 8 bytes:
+  a.txt
+  old/a.txt
+  old/older/a.txt
+2 files of 8 bytes:
+  b.txt
+  old/older/b.txt
+3 files of 4 bytes:
+  old/older/photo
+  old/photo
+  photo
+9 files, 3 with copies, 32 bytes to save

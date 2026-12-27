@@ -1,0 +1,91 @@
+// forest-fire: a forest where trees grow, lightning strikes and fire spreads from each burning tree
+// to its neighbors. Each step makes a new forest from the old one. The seed makes a run repeat, on
+// any machine, and chances are drawn from it: `Random.seeded` is for a simulation, never a secret.
+
+import std/random.Random
+
+type Cell =
+  | Empty
+  | Tree
+  | Fire
+  derive(Eq)
+
+type Forest = { rows: List[List[Cell]] }
+
+const width = 60
+const height = 16
+
+/// Whether something with this chance, from 0 to 1, happens.
+fn happens(rng: Random, chance: Float) -> Bool {
+  rng.float() < chance
+}
+
+fn Forest.planted(rng: Random) -> Forest {
+  Forest {
+    rows: (0..<height).map { _ ->
+      (0..<width).map { _ -> if happens(rng, chance: 0.6) { Tree } else { Empty } }
+    },
+  }
+}
+
+/// What is at the place, or nothing beyond the edge.
+fn Forest.at(self, row: Int, column: Int) -> Cell {
+  self.rows.get(row)?.get(column) ?? Empty
+}
+
+fn Forest.beside_fire(self, row: Int, column: Int) -> Bool {
+  [(-1, 0), (1, 0), (0, -1), (0, 1)].any({ (down, across) ->
+    self.at(row + down, column: column + across) == Fire
+  })
+}
+
+fn Forest.next(self, rng: Random) -> Forest {
+  Forest {
+    rows: self.rows.enumerate().map { (row, cells) ->
+      cells.enumerate().map { (column, cell) ->
+        match cell {
+          Fire  -> Empty
+          Tree  -> if self.beside_fire(row, column) || happens(rng, chance: 0.0004) {
+            Fire
+          } else {
+            Tree
+          }
+          Empty -> if happens(rng, chance: 0.02) { Tree } else { Empty }
+        }
+      }
+    },
+  }
+}
+
+fn Forest.count(self, _ kind: Cell) -> Int {
+  self.rows.map({ row -> row.count({ it == kind }) }).sum()
+}
+
+fn Cell.letter(self) -> String {
+  match self {
+    Empty -> " "
+    Tree  -> "^"
+    Fire  -> "*"
+  }
+}
+
+fn Forest.picture(self) -> String {
+  self.rows.map({ row -> row.map({ it.letter() }).join("").trim_end() }).join("\n")
+}
+
+let seed = env.args.first()?.to_int() ?? 7
+let rng = Random.seeded(seed)
+var forest = Forest.planted(rng)
+var (burnt, worst, worst_step) = (0, 0, 0)
+for step in 1..=200 {
+  forest = forest.next(rng)
+  let fires = forest.count(Fire)
+  burnt += fires
+  if fires > worst {
+    worst = fires
+    worst_step = step
+  }
+  if step % 50 == 0 { print("step #{step}: #{forest.count(Tree)} trees, #{fires} on fire") }
+}
+print(forest.picture())
+print("#{burnt} trees burnt, at most #{worst} at once, at step #{worst_step}")

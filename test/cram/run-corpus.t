@@ -76,6 +76,19 @@ The M19 gate: zlib-crc calls zlib's `crc32`, through a library `mori run` compil
   $ (cd "$(mktemp -d)" && env -i PATH="$PATH" "$mori" run "$ex/zlib-crc.mori") < "$ex/zlib-crc.in" > zlib-crc.txt
   $ diff "$ex/zlib-crc.out" zlib-crc.txt
 
+The programs D0169 added for the standard library. notes-service serves over local sockets.
+
+  $ run guessing-game
+  $ run log-filter
+  $ run tree-walk
+  $ run find-duplicates
+  $ run journal
+  $ run bmp-image
+  $ run text-diff
+  $ run stats-report
+  $ run forest-fire
+  $ run notes-service
+
 bank-transfer defaults the count of payments only when the request has none. A count too
 large for an `Int` stops the run with an error rather than sending one payment.
 

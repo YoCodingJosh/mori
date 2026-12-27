@@ -1,0 +1,63 @@
+// find-duplicates: finds the files under a directory that hold the same bytes, and what deleting all
+// but one of each would save. It walks the directory its argument names, or a small one that it
+// makes. Files are grouped by size first, so only those that could be equal are compared.
+
+module FindDuplicates
+
+import std/fs.{Dir, Directory, File, FsError, Read}
+
+type Found = { path: String, bytes: Bytes }
+
+/// Every file under `at`, in the order of their paths, skipping empty ones.
+fn files(dir: Dir[Read], at: String) -> Result[List[Found], FsError] {
+  var found = []
+  for entry in dir.list(at)? {
+    let path = if at == "." { entry.name } else { "#{at}/#{entry.name}" }
+    if entry.kind == Directory { found.append(all: files(dir, at: path)?) }
+    if entry.kind == File {
+      let bytes = dir.read_bytes(path)?
+      if !bytes.is_empty() { found.append(Found { path, bytes }) }
+    }
+  }
+  Ok(found)
+}
+
+/// The groups of two files or more that hold the same bytes, those that waste the most first.
+fn duplicates(found: List[Found]) -> List[List[Found]] {
+  found.group_by({ it.bytes.length() }).values().filter({ it.length() > 1 }).map({ same_size ->
+    same_size.group_by({ it.bytes }).values()
+  }).flatten().filter({ it.length() > 1 }).sorted_by({ (-wasted(it), it[0].path) })
+}
+
+fn wasted(_ group: List[Found]) -> Int {
+  group.drop(1).map({ it.bytes.length() }).sum()
+}
+
+fn fill(dir: Dir) -> Result[(), FsError] {
+  for (name, text) in [("a.txt", "森 oak\n"), ("b.txt", "森 elm\n"), ("empty", "")] {
+    dir.write(name, text: text)?
+  }
+  dir.write("photo", bytes: <<0xFF, 0xD8, 0xFF, 0x00>>)
+}
+
+pub fn main(env: Env) -> Result[(), FsError] {
+  let top = env.args.first() ?? "pile"
+  if env.args.is_empty() {
+    for path in ["pile", "pile/old", "pile/old/older"] {
+      env.fs.dir(path).create()?
+      fill(env.fs.dir(path))?
+    }
+    env.fs.dir("pile/old").write("b.txt", text: "森 ash\n")?
+  }
+  let found = files(env.fs.dir(top).read_only(), at: ".")?
+  let groups = duplicates(found)
+  for group in groups {
+    env.stdio.print("#{group.length()} files of #{group[0].bytes.length()} bytes:")
+    for file in group {
+      env.stdio.print("  #{file.path}")
+    }
+  }
+  let saved = groups.map(wasted).sum()
+  env.stdio.print("#{found.length()} files, #{groups.length()} with copies, #{saved} bytes to save")
+  Ok(())
+}

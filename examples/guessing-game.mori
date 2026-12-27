@@ -1,0 +1,77 @@
+// guessing-game: guess the number it thinks of, from 1 to 100, in seven tries. A prompt shows before
+// its answer is read, and a game can end in the middle of a round, at the end of input. The first
+// argument is a seed, which makes the numbers repeat, for a test or a rematch. Without one they come
+// from the system.
+
+module GuessingGame
+
+import std/random.Random
+
+const highest = 100
+const tries = 7
+
+/// How a game ended.
+type Outcome =
+  | Won(Int)
+  | Lost
+  | Left
+
+/// Asks until it reads a number in range, or the input ends.
+fn ask(io: Stdio, prompt: String) -> Int? {
+  io.write(prompt)
+  let line = io.read_line()?
+  match line.trim().to_int() {
+    Some(guess) -> {
+      return Some(guess) if (1..=highest).contains(guess)
+      io.print("  #{guess} is not from 1 to #{highest}")
+    }
+    None -> io.print("  `#{line.trim()}` is not a number")
+  }
+  ask(io, prompt)
+}
+
+fn play(io: Stdio, secret: Int) -> Outcome {
+  for turn in 1..=tries {
+    let Some(guess) = ask(io, prompt: "guess #{turn} of #{tries}: ") else { return Left }
+    return Won(turn) if guess == secret
+    io.print(if guess < secret { "  higher" } else { "  lower" })
+  }
+  Lost
+}
+
+/// Plays rounds until the player has had enough, and gives how many tries each won round took.
+fn rounds(io: Stdio, rng: Random) -> List[Int] {
+  var won = []
+  for round in 1..=1000 {
+    let secret = rng.int(in: 1..=highest)
+    io.print("round #{round}: I am thinking of a number from 1 to #{highest}")
+    match play(io, secret) {
+      Won(turns) -> {
+        won.append(turns)
+        io.print("  yes, in #{turns}!")
+      }
+      Lost -> io.print("  out of tries: it was #{secret}")
+      Left -> {
+        io.print("")
+        break
+      }
+    }
+    io.write("again? ")
+    let answer = io.read_line() ?? "no"
+    break if !answer.lower().starts_with("y")
+  }
+  won
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let rng = match env.args.first() {
+    Some(text) -> Random.seeded(text.to_int().ok_or("the seed `#{text}` is not a number")?)
+    None       -> env.random
+  }
+  let won = rounds(env.stdio, rng)
+  match won.min() {
+    Some(best) -> env.stdio.print("won #{won.length()}, the best in #{best}")
+    None       -> env.stdio.print("won none")
+  }
+  Ok(())
+}

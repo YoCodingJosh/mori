@@ -72,7 +72,7 @@ let%expect_test "every corpus file checks cleanly" =
        = in scope: light: Light
        = candidates: light.next(), Red, Green, Yellow, FlashingRed
 
-    28 files
+    38 files
     |}]
 
 let%expect_test "every std module checks cleanly" =

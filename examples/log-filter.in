@@ -1,0 +1,9 @@
+2026-12-26T09:00:00Z INFO  started on port 8080
+2026-12-26T09:00:04Z DEBUG cache is warm
+2026-12-26T09:01:12Z WARN  disk is 91% full
+    at the end of a stack trace that is not an entry
+2026-12-26T09:02:30Z INFO  GET /links 200
+2026-12-26T09:03:02Z ERROR could not write to disk: no space left on device
+2026-12-26T09:03:02Z TRACE a level it does not know
+2026-12-26T09:03:05Z WARN  retrying in 5s
+2026-12-26T09:03:10Z ERROR gave up after 1 retry

@@ -309,7 +309,7 @@ mv mori_string_alloc(size_t len) {
 
 mv mori_string_new(const char *data, size_t len) {
   mv v = mori_string_alloc(len);
-  memcpy(MORI_STRING(v)->data, data, len);
+  if (len > 0) memcpy(MORI_STRING(v)->data, data, len); // empty data may be NULL
   return v;
 }
 

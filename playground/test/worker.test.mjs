@@ -58,6 +58,7 @@ test("the corpus prints what it should", async (t) => {
   const libraries = ["list-props", "chat-room"];
   const needs = {
     "url-shortener": "a network",
+    "notes-service": "a network",
     "http-retry": "a network",
     "zlib-crc": "C",
     "firefly-jar": "C",

@@ -80,3 +80,11 @@ it (D0104). `mori build` links `-lz`, and the binary prints exactly its `.out`.
   $ "$mori" build --check-leaks "$ex/zlib-crc.mori" -o zlib-crc.bin
   $ (cd zlib-crc.built && env -i ../zlib-crc.bin) < "$ex/zlib-crc.in" > built.txt
   $ diff "$ex/zlib-crc.out" built.txt
+
+The programs D0169 added for the standard library. The files they make are the same too, and
+notes-service serves on one thread and on all of them.
+
+  $ for name in guessing-game log-filter tree-walk find-duplicates journal bmp-image text-diff stats-report forest-fire; do
+  >   check $name && diff -r $name.run $name.built
+  > done
+  $ threads notes-service
