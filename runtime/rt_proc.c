@@ -81,7 +81,7 @@ static struct {
 _Noreturn void mori_broken(const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  fflush(stdout);
+  mori_output_flush();
   fputs("mori: internal error in the runtime: ", stderr);
   vfprintf(stderr, fmt, args);
   fputc('\n', stderr);
@@ -594,7 +594,7 @@ static void child_ended(mori_proc *sup, mori_proc *child, mv reason);
 static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reason) {
   char *why = linked_text(from, reason);
   if (MORI_BLOCK(reason)->tag == 0 && q->kind != P_MAIN) {
-    fflush(stdout);
+    mori_output_flush();
     if (q->kind == P_JOB) q->own->job->heading(q->own->job_data);
     else fprintf(stderr, "crash in %s#%u: ", q->name, q->pid);
     fputs(why, stderr);
@@ -735,7 +735,7 @@ static char *supervise(mori_proc *me, int strategy, mv children);
 /* Says, as a crash report, that `c` crashed as it started. */
 static void crashed_starting(mori_proc *c, char *text) {
   mori_halt_others(false);
-  fflush(stdout);
+  mori_output_flush();
   fprintf(stderr, "crash in %s#%u starting: %s\n", c->name, c->pid, text);
   if (c->own->start_site != NULL) fprintf(stderr, "  at %s\n", c->own->start_site);
   fflush(stderr);
@@ -813,7 +813,7 @@ static void restart_for(exit_note *e) {
       free(again);
     } else {
       give_up(child, e->reason);
-      fflush(stdout);
+      mori_output_flush();
       fprintf(stderr, "crash in %s#%u: %s\n", sup->name, sup->pid, TOO_MANY);
       fflush(stderr);
       mv why = crashed(text_value(TOO_MANY));
@@ -1095,12 +1095,12 @@ bool mori_main_ended(void) { return __atomic_load_n(&run.main_ended, __ATOMIC_AC
 /* A link ended the main process's life, and so the run: it crashes where the link was made. */
 _Noreturn void mori_main_linked(void) {
   mori_proc *main = numbered(0);
-  fflush(stdout);
+  mori_output_flush();
   const char *cause = main->own->cause;
   fprintf(stderr, "crash: %s\n", cause != NULL ? cause : "linked to an actor");
   if (main->own->cause_site != NULL) fprintf(stderr, "  at %s\n", main->own->cause_site);
   fflush(stderr);
-  _exit(101);
+  _exit(mori_output_finish(101));
 }
 
 /* {1 Spawning and sending} */

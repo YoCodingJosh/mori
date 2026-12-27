@@ -75,6 +75,7 @@ type state = {
   files : Files.t;  (** what its `Fs` capability reaches *)
   offline : string option;
       (** why the program cannot reach the network, where it cannot: the playground's (D0142) *)
+  output : Output.t;  (** what it writes, and whether some of that failed *)
   mutable callbacks : int;
       (** how many callbacks from C the running process is inside, which do not yield (D0121) *)
 }
@@ -101,6 +102,7 @@ let any_rerun seed = Printf.sprintf "mori test --seed %016Lx" seed
 let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun = any_rerun) ?c
     ?(files = Files.none) ?(entropy = Entropy.system ()) ?offline ?input ~args () =
   let started = Unix.gettimeofday () in
+  let output = Output.make () in
   let spans = Dynarray.create () in
   Dynarray.add_last spans { Span.file = -1; start = 0; stop = 0 };
   {
@@ -126,11 +128,12 @@ let create ?(position = unknown_position) ?(call_timeout = 5.0) ?replay ?(rerun 
         natives = Hashtbl.create 16;
         entropy;
         started;
-        sched = Proc.create ~run:0 (Plain { started });
+        sched = Proc.create ~run:0 ~output (Plain { started });
         budget = Proc.slice;
         given = Proc.slice;
         metered = false;
         work = 0;
+        output;
         allowance = None;
         position;
         call_timeout;

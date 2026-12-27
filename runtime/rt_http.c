@@ -771,7 +771,7 @@ typedef struct {
 
 /* Reports an answer that cannot go on the wire. */
 static void report_crash(const request_job *rq, const char *why) {
-  fflush(stdout);
+  mori_output_flush();
   fprintf(stderr, "crash handling %s %s: the handler's answer has %s\n", rq->meth, rq->path, why);
   fflush(stderr);
 }

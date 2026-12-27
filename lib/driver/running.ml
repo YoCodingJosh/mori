@@ -85,19 +85,20 @@ let run ?replay ?c ~files ?entropy ?offline ?input ~path ~args (program : Mori_c
       ~rerun:(rerun "run" (path :: args))
       ?c ~files ?entropy ?offline ?input ~args ()
   in
-  match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
-  | Ok () ->
-      flush stdout;
-      Option.iter (say_idle path) (idle main);
-      0
-  | exception Mori_interp.Value.Ended code ->
-      flush stdout;
-      code
-  | Error c ->
-      flush stdout;
-      let bottom : Mori_interp.Trace.bottom = if program.runs_main then Main else Script in
-      Printf.eprintf "crash: %s\n%!" (Mori_interp.Trace.report ~position ~bottom c);
-      exit_crash
+  let code =
+    match Mori_interp.Rt.catching rt (fun () -> Mori_interp.Eval.run rt program) with
+    | Ok () ->
+        Mori_interp.Output.send rt.st.output;
+        Option.iter (say_idle path) (idle main);
+        0
+    | exception Mori_interp.Value.Ended code -> code
+    | Error c ->
+        let bottom : Mori_interp.Trace.bottom = if program.runs_main then Main else Script in
+        Mori_interp.Output.warn rt.st.output
+          (Printf.sprintf "crash: %s\n" (Mori_interp.Trace.report ~position ~bottom c));
+        exit_crash
+  in
+  Mori_interp.Output.finish rt.st.output ~prefix:"error" code
 
 (** [program]'s tests, ready to run as [run] runs a program. *)
 let tests ?replay ?c ~files ?entropy ?offline ?input ~path program

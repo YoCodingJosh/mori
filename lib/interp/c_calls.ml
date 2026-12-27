@@ -354,10 +354,9 @@ type calls = { st : Rt.state; mutable frames : frame list  (** innermost first *
 
 (* No process waits for a callback that comes after its call, so the program stops. *)
 let stray () =
-  flush stdout;
-  prerr_endline
+  Output.warn (Output.make ())
     "crash: C called a Mori function after the call that passed it returned, or from a thread of \
-     its own";
+     its own\n";
   exit 101
 
 (* A wait in a callback, which performed what only a scheduler beyond C's frames handles: a
@@ -404,7 +403,7 @@ let dispatch calls lib (externs : Ir.extern_fn array) n i input =
          with
         | Effect.Unhandled (Proc.Suspend _) -> frame.crash <- Some (waited st, st.depth)
         | e -> frame.crash <- Some (e, st.depth));
-        flush stdout;
+        Output.send st.output;
         st.callbacks <- st.callbacks - 1;
         st.depth <- d;
         (* A crash keeps its calls for its trace, the callback's in the C function's place. *)
@@ -469,7 +468,7 @@ let caller calls (lib : C_library.t) n (params : Ir.c_param list) result args =
   let output = Bytes.make (8 * Int.max 1 outputs) '\000' in
   (* C writes to standard output through its own buffer, so what the program printed goes first,
      as a built program's does through the one buffer it shares with C. *)
-  flush stdout;
+  Output.send calls.st.output;
   framed calls n params args (fun () -> lib.call n input output);
   let value, after = read result output 0 in
   if not (List.exists (fun (p : Ir.c_param) -> p.var) params) then value

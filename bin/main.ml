@@ -538,4 +538,44 @@ let main_cmd =
   in
   Cmd.group info ~default terms
 
-let () = exit (Cmd.eval' main_cmd)
+(* A closed standard stream leaves its descriptor to the next file opened, which would then get what
+   is printed. So one that is closed is held, open the wrong way round, and using it still fails.
+   Gives the streams that were closed. *)
+let hold_closed_streams () =
+  List.filter
+    (fun (stream, mode) ->
+      match Unix.fstat stream with
+      | _ -> false
+      | exception Unix.Unix_error (EBADF, _, _) ->
+          (try ignore (Unix.openfile "/dev/null" [ mode ] 0) with Unix.Unix_error _ -> ());
+          true)
+    [ (Unix.stdin, Unix.O_WRONLY); (Unix.stdout, O_RDONLY); (Unix.stderr, O_RDONLY) ]
+  |> List.map fst
+
+(* A command writes as it goes, so any of its writes may be the one that fails. That is no bug in
+   Mori, which is what Cmdliner would call it (D0176). *)
+let run_command output ~closed =
+  (* A failed flush keeps its text and so fails again, except where the stream was closed. *)
+  let broken channel =
+    List.mem (Unix.descr_of_out_channel channel) closed
+    || match flush channel with () -> false | exception Sys_error _ -> true
+  in
+  match Cmd.eval' ~catch:false main_cmd with
+  | code -> code
+  | exception Sys_error why when broken stdout ->
+      if Option.is_none output.Mori_interp.Output.failure then output.failure <- Some why;
+      1
+  | exception Sys_error _ when broken stderr -> 1
+  | exception e ->
+      let trace = Printexc.get_backtrace () in
+      Printf.eprintf "mori: internal error, uncaught exception:\n      %s\n%s%!"
+        (Printexc.to_string e) trace;
+      Cmd.Exit.internal_error
+
+let () =
+  let closed = hold_closed_streams () in
+  let output = Mori_interp.Output.make () in
+  let code = Mori_interp.Output.finish output ~prefix:"mori" (run_command output ~closed) in
+  (* What standard error could not take would fail once more as the process exits. *)
+  (try flush stderr with Sys_error _ -> close_out_noerr stderr);
+  exit code

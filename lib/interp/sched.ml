@@ -89,15 +89,14 @@ let rec stop_fibers (s : Proc.t) =
 let now = Proc.now
 
 (** Sends what the program has printed, as it does before a process waits for input, a clock or a
-    socket, and before every process waits (D0169). Output that cannot be sent does not end the
-    wait: it stays in the buffer, and the end of the program reports it, as without a wait. *)
-let send_output () = try flush stdout with Sys_error _ -> ()
+    socket, and before every process waits (D0169). *)
+let send_output (s : Proc.t) = Output.send s.output
 
 (* Lets the run's clock reach [at]: real time passes, or simulated time jumps there. *)
 let wait_until (s : Proc.t) at =
   match s.mode with
   | Plain _ ->
-      send_output ();
+      send_output s;
       let wait = Int64.sub at (now s) in
       if Int64.compare wait 0L > 0 then Unix.sleepf (Int64.to_float wait /. 1e9)
   | Simulated sim -> if Int64.compare at sim.now > 0 then sim.now <- at
@@ -138,7 +137,7 @@ type readiness = Ready | Timed_out
     the run's clock reaches [deadline]. A socket closed while its process waits wakes it as ready,
     so the next read or write says it is closed. *)
 let wait_socket (s : Proc.t) (socket : Proc.socket) ~writing ~deadline =
-  send_output ();
+  send_output s;
   let p = running s in
   let outcome = ref None and waker = ref ignore in
   let settle result () =
@@ -240,7 +239,7 @@ let rec drive (st : Rt.state) (s : Proc.t) ~finished =
               | t :: _ -> Float.max 0. (Int64.to_float (Int64.sub t.at (now s)) /. 1e9)
               | [] -> -1.
             in
-            send_output ();
+            send_output s;
             Proc.poll s timeout;
             drive st s ~finished
         | t :: _, _, _ ->
@@ -290,7 +289,7 @@ let run_main (rt : Rt.t) mode (f : unit -> V.t) =
   Rt.end_slice st;
   let outer = st.sched and budget = st.budget in
   st.last_run <- st.last_run + 1;
-  let s = Proc.create ~run:st.last_run ~outer mode in
+  let s = Proc.create ~run:st.last_run ~outer ~output:st.output mode in
   (* A run a plugin's code starts belongs to the plugin (D0085). *)
   let plugin = Option.bind outer.running (fun (p : Proc.process) -> p.plugin) in
   let p =
@@ -486,7 +485,7 @@ let failure (reply : V.reply) (e : V.call_error) =
 let sleep (rt : Rt.t) ns =
   if Int64.compare ns 0L > 0 then begin
     let s = rt.st.sched in
-    if not (Proc.simulated s) then send_output ();
+    if not (Proc.simulated s) then send_output s;
     let at = Int64.add (now s) ns in
     Effect.perform (Proc.Suspend (fun wake -> ignore (add_timer s at wake)))
   end

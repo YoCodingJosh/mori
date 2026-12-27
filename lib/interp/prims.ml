@@ -495,7 +495,7 @@ let rec from_input (rt : Rt.t) take =
   | More ->
       if Sched.input_ready rt then begin
         (* The read waits where nothing could say whether it would. *)
-        Sched.send_output ();
+        Output.send rt.st.output;
         Input.feed rt.st.input (fun data at most ->
             try In_channel.input stdin data at most with Sys_error _ -> 0)
       end
@@ -562,32 +562,29 @@ let entries : entry list =
       with_rt "Tuple.show" (fun rt -> An (fun args -> str (show_tuple rt args)));
       with_rt "Tuple.debug" (fun rt -> An (fun args -> str (show_tuple rt args)));
       (* Script scope and capabilities. *)
-      pure "script.print(_:)"
-        (A1
-           (fun s ->
-             print_string (V.to_string s);
-             print_char '\n';
-             V.Unit));
-      pure "Stdio.print(_:)"
-        (A2
-           (fun _ s ->
-             print_string (V.to_string s);
-             print_char '\n';
-             V.Unit));
-      pure "Stdio.write(_:)"
-        (A2
-           (fun _ s ->
-             print_string (V.to_string s);
-             V.Unit));
+      with_rt "script.print(_:)" (fun rt ->
+          A1
+            (fun s ->
+              Output.print rt.st.output (V.to_string s);
+              Output.print rt.st.output "\n";
+              V.Unit));
+      with_rt "Stdio.print(_:)" (fun rt ->
+          A2
+            (fun _ s ->
+              Output.print rt.st.output (V.to_string s);
+              Output.print rt.st.output "\n";
+              V.Unit));
+      with_rt "Stdio.write(_:)" (fun rt ->
+          A2
+            (fun _ s ->
+              Output.print rt.st.output (V.to_string s);
+              V.Unit));
       (* What was printed before goes first, so the two are in order where both go to one place. *)
-      pure "Stdio.print_error(_:)"
-        (A2
-           (fun _ s ->
-             Sched.send_output ();
-             prerr_string (V.to_string s);
-             prerr_char '\n';
-             flush stderr;
-             V.Unit));
+      with_rt "Stdio.print_error(_:)" (fun rt ->
+          A2
+            (fun _ s ->
+              Output.warn rt.st.output (V.to_string s ^ "\n");
+              V.Unit));
       with_rt "Stdio.read_line()" (fun rt ->
           A1 (fun _ -> V.of_option (Option.map str (from_input rt Input.line))));
       with_rt "Stdio.read_all()" (fun rt -> A1 (fun _ -> str (from_input rt Input.rest)));
@@ -623,12 +620,11 @@ let entries : entry list =
                         |];
                       floats = [];
                     }));
-      pure "main.failed"
-        (A1
-           (fun message ->
-             flush stdout;
-             prerr_endline ("error: " ^ V.to_string message);
-             raise (V.Ended 1)));
+      with_rt "main.failed" (fun rt ->
+          A1
+            (fun message ->
+              Output.warn rt.st.output ("error: " ^ V.to_string message ^ "\n");
+              raise (V.Ended 1)));
       (* Strings. *)
       pure "String.length()" (A1 (fun s -> int (scalar_count (V.to_string s))));
       pure "String.lower()" (A1 (fun s -> str (String.lowercase_ascii (V.to_string s))));
@@ -708,8 +704,8 @@ let entries : entry list =
       with_rt "dbg(_:)" (fun rt ->
           A3
             (fun dict value where ->
-              flush stdout;
-              prerr_endline (V.to_string where ^ " = " ^ debug_with rt dict value);
+              Output.send rt.st.output;
+              Output.warn rt.st.output (V.to_string where ^ " = " ^ debug_with rt dict value ^ "\n");
               value));
       with_rt "min(_:_:)" (fun rt -> A3 (fun _ a b -> if Cost.compare rt.st b a < 0 then b else a));
       with_rt "max(_:_:)" (fun rt -> A3 (fun _ a b -> if Cost.compare rt.st b a > 0 then b else a));

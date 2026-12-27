@@ -106,6 +106,11 @@ char *mori_system_reason(int e);
    (rt_text.c). */
 bool mori_output_unsent(void);
 void mori_output_send(void);
+/* Sends all of it at once, as before a report on standard error. */
+void mori_output_flush(void);
+/* Ends a run that would exit with `code`: gives the code to exit with, and reports output that
+   could not be written (D0176). */
+int mori_output_finish(int code);
 
 /* Time (rt_time.c): a Duration or an Instant made from nanoseconds, the nanoseconds either
    holds, a Duration's text, and the run's clock, in nanoseconds since mori_clock_start. */

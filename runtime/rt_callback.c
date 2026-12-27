@@ -40,7 +40,7 @@ _Noreturn static void stray(void) {
   static const char message[] =
       "crash: C called a Mori function after the call that passed it returned, or from a thread "
       "of its own\n";
-  fflush(stdout);
+  mori_output_flush();
   if (write(2, message, sizeof message - 1) < 0) _exit(101);
   _exit(101);
 }

@@ -6,6 +6,7 @@
 #include "rt_internal.h"
 #include "rt_simd.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -510,22 +511,48 @@ static bool unsent;
 
 bool mori_output_unsent(void) { return __atomic_load_n(&unsent, __ATOMIC_RELAXED); }
 
+/* Why the first write that failed did, as an `errno`, or 0: atomic. The program goes on, as it does
+   not know, and its end reports it. */
+static int failure;
+
+static void note_failure(void) {
+  int none = 0;
+  __atomic_compare_exchange_n(&failure, &none, errno, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+
+void mori_output_flush(void) {
+  if (fflush(stdout) != 0) note_failure();
+}
+
 void mori_output_send(void) {
-  if (__atomic_exchange_n(&unsent, false, __ATOMIC_RELAXED)) fflush(stdout);
+  if (__atomic_exchange_n(&unsent, false, __ATOMIC_RELAXED)) mori_output_flush();
+}
+
+/* C the program calls may have printed too, and then only the stream knows that it failed. */
+int mori_output_finish(int code) {
+  mori_output_flush();
+  int why = __atomic_load_n(&failure, __ATOMIC_RELAXED);
+  if (why == 0 && !ferror(stdout)) return code;
+  fprintf(stderr, "error: cannot write to standard output%s%s\n", why ? ": " : "",
+          why ? strerror(why) : "");
+  fflush(stderr);
+  return code ? code : 1;
 }
 
 /* `s`, and then a newline if it is a line, at a time: processes on other threads print theirs
-   before or after it. */
-static void print_to(FILE *file, mv s, bool line) {
+   before or after it. Whether it was written, or is in the buffer. */
+static bool print_to(FILE *file, mv s, bool line) {
+  size_t len = mori_text_len(s);
   flockfile(file);
-  fwrite(mori_text(s), 1, mori_text_len(s), file);
-  if (line) putc('\n', file);
+  bool written = fwrite(mori_text(s), 1, len, file) == len;
+  if (line && putc('\n', file) == EOF) written = false;
   funlockfile(file);
+  return written;
 }
 
 /* The mark is set after the text is in the buffer, so whoever clears it sends the text. */
 static void print_out(mv s, bool line) {
-  print_to(stdout, s, line);
+  if (!print_to(stdout, s, line)) note_failure();
   if (!mori_output_unsent()) __atomic_store_n(&unsent, true, __ATOMIC_RELAXED);
 }
 
@@ -556,9 +583,9 @@ mv mori_p_stdio_print_error(mv stdio, mv s) {
 }
 
 _Noreturn mv mori_p_main_failed(mv message) {
-  fflush(stdout);
+  mori_output_flush();
   fprintf(stderr, "error: %s\n", mori_text(message));
-  exit(1);
+  exit(mori_output_finish(1));
 }
 
 /* {1 Capabilities}
@@ -708,7 +735,7 @@ static mv debug_text(mv dict, mv x) {
 
 /* `dbg(value)` writes `[FILE:LINE] EXPR = VALUE` to standard error and gives the value back. */
 mv mori_p_dbg(mv dict, mv value, mv where) {
-  fflush(stdout);
+  mori_output_flush();
   mv text = debug_text(dict, value);
   fprintf(stderr, "%s = %s\n", mori_text(where), mori_text(text));
   fflush(stderr);

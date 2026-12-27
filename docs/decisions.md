@@ -4600,3 +4600,25 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Attaching it to the declaration it follows is what its author most likely meant, but it makes a
     second way to write docs, and which declaration it ends is unclear when several share the line.
   - An error or a warning would tell the author. It can come later.
+
+## D0176 · A program whose output cannot be written fails at its end
+
+- **Status:** proposed. Made while fixing what `mori run` did on a full disk. It completes D0169
+- **Context:** `print` gives no result, so a program cannot know that its output was lost. On a full disk
+  `mori run` ended in an internal error, and a built program exited with 0 as if all had gone well. A
+  script that keeps the output of one would never notice.
+- **Decision:**
+  - The program goes on when a write to standard output fails. When it ends, standard error gets one
+    line, `error: cannot write to standard output: No space left on device`.
+  - Its exit code is then 1, unless it already had one that is not 0. A crash keeps 101.
+  - The other `mori` commands say the same after `mori:`.
+  - A program started with a standard stream closed cannot open a file in that stream's place, where its
+    output would have gone into the file.
+- **Consequences:**
+  - Both tiers do the same.
+  - A pipe whose reader has gone still ends the program at once, as `| head` does with any command.
+  - A program that never ends is never told, and goes on printing to a full disk.
+  - What cannot be written to standard error is lost without a word, since nothing is left to say it on.
+- **Alternatives:**
+  - Crashing at the write would stop work that may matter more than the output, such as a server's.
+  - A `Result` from `print` would make every caller handle what nearly none can do anything about.

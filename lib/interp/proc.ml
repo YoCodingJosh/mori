@@ -197,6 +197,7 @@ type t = {
   run : int;  (** the run's number, which its refs carry, so another run's are told apart *)
   mode : mode;
   outer : t option;  (** the run this one was started inside, whose processes wait for it *)
+  output : Output.t;  (** the program's, which every run in it shares *)
   mutable next_pid : int;
   procs : (int, process) Hashtbl.t;
   ready : task Queue.t;  (** the processes ready to run, in the order they became ready *)
@@ -220,11 +221,12 @@ type t = {
   mutable sockets : socket list;  (** the sockets its processes hold open, newest first *)
 }
 
-let create ~run ?outer mode =
+let create ~run ?outer ~output mode =
   {
     run;
     mode;
     outer;
+    output;
     next_pid = 1;
     procs = Hashtbl.create 16;
     ready = Queue.create ();

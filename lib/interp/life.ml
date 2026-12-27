@@ -24,12 +24,7 @@ module V = Value
    fails (D0083). *)
 let report (rt : Rt.t) text =
   let s = rt.st.sched in
-  if Proc.simulated s then s.held <- text :: s.held
-  else begin
-    flush stdout;
-    prerr_string text;
-    flush stderr
-  end
+  if Proc.simulated s then s.held <- text :: s.held else Output.warn s.output text
 
 (* Why a link ends the other end's life, as the crash it causes says. *)
 let linked_text (from : V.proc_ref) = function

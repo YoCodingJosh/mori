@@ -27,9 +27,7 @@ let run_once (rt : Rt.t) body seed =
   match Sched.run_main rt mode (fun () -> Rt.call rt body [| sim |]) with
   | Ok _, _ -> None
   | Error (V.Crash { message; at; inner }, _), s ->
-      flush stdout;
-      List.iter prerr_string (List.rev s.held);
-      flush stderr;
+      Output.warn s.output (String.concat "" (List.rev s.held));
       Some (message, at, inner)
   | Error (e, trace), _ -> Printexc.raise_with_backtrace e trace
 

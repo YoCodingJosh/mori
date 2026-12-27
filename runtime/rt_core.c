@@ -12,6 +12,7 @@
 #include "mori.h"
 #include "rt_internal.h"
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -101,7 +102,7 @@ void mori_not_mine(const mori_block *b) {
   char counter[96], owner[96];
   mori_proc_label(mori_owner, counter, sizeof counter);
   mori_proc_label(*owner_of((mori_block *)b), owner, sizeof owner);
-  fflush(stdout);
+  mori_output_flush();
   fprintf(stderr, "mori: %s counted a block in %s's heap\n", counter, owner);
   exit(102);
 }
@@ -519,7 +520,7 @@ static void print_trace(const char *site) {
 _Noreturn void mori_crash_owned(const char *site, char *text, size_t len) {
   mori_c_catch(site, text, len);
   mori_crash_begin();
-  fflush(stdout);
+  mori_output_flush();
   if (!mori_crash_heading()) fputs("crash: ", stderr);
   for (size_t i = 0; i < len; i++) {
     fputc(text[i], stderr);
@@ -529,7 +530,7 @@ _Noreturn void mori_crash_owned(const char *site, char *text, size_t len) {
   print_trace(site);
   fflush(stderr);
   mori_crashed(text, len);
-  _exit(101);
+  _exit(mori_output_finish(101));
 }
 
 _Noreturn void mori_crash(const char *site, const char *fmt, ...) {
@@ -634,7 +635,7 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
   uintptr_t at = (uintptr_t)info->si_addr, region = fault_sp(context) & ~(MORI_REGION - 1);
   if (at >= region && at - region < (uintptr_t)sysconf(_SC_PAGESIZE)) {
     static const char message[] = "crash: the stack overflowed\n";
-    fflush(stdout);
+    mori_output_flush();
     if (write(2, message, sizeof message - 1) < 0) _exit(101);
     _exit(101);
   }
@@ -662,13 +663,14 @@ static void catch_overflow(void) {
   sigaction(SIGBUS, &sa, NULL);
 }
 
-/* Ends the run once the main process returns, with the other threads stopped. When an
+/* Ends the run once the main process returns, and gives the code to exit with, with the other threads stopped. When an
    actor's frames were abandoned, by a crash or because the run ended in the middle of a
    handler, what only their later code would have used need not have been kept, so
    AddressSanitizer's leak check, which runs at exit, is skipped. */
-static void finish(void) {
-  fflush(stdout);
+static int finish(void) {
+  mori_output_flush();
   bool abandoned = mori_procs_finish();
+  int code = mori_output_finish(0);
 #ifdef MORI_CHECK_LEAKS
   program_release();
   int64_t never_freed = leaked(abandoned);
@@ -682,17 +684,24 @@ static void finish(void) {
 #ifdef MORI_ASAN
   if (abandoned) {
     fflush(NULL);
-    _exit(0);
+    _exit(code);
   }
 #else
   (void)abandoned;
 #endif
+  return code;
 }
 
 _Noreturn void mori_main_process(void) {
   mori_drop(program_main());
-  finish();
-  exit(0);
+  exit(finish());
+}
+
+/* A closed standard stream leaves its descriptor to the next file opened, which would then get what
+   is printed. So one that is closed is held, open the wrong way round, and using it still fails. */
+static void hold_closed_streams(void) {
+  for (int fd = 0; fd < 3; fd++)
+    if (fcntl(fd, F_GETFD) == -1 && open("/dev/null", fd == 0 ? O_WRONLY : O_RDONLY) == -1) return;
 }
 
 void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)(void)) {
@@ -700,6 +709,7 @@ void mori_start(int argc, char **argv, mv (*main)(void), void (*release_globals)
   saved_argv = argv;
   program_main = main;
   program_release = release_globals;
+  hold_closed_streams();
   make_nullary();
   mori_text_start();
   mori_map_start();
