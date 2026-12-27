@@ -89,8 +89,8 @@ and regex = Mori_core.Regex_prog.program
 
 and map = { entries : (t * t) option Pvec.t; index : (t, int) Ptree.t; size : int }
 (** A map keeps its entries in insertion order, each at a position in [entries], and finds a key's
-    position through [index], ordered by Compare.key (Vmap). A removed entry leaves [None] behind
-    until the map is compacted. *)
+    position through [index], ordered by Compare.compare (Vmap). A removed entry leaves [None]
+    behind until the map is compacted. *)
 
 and closure = {
   arity : int;

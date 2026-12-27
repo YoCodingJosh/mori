@@ -341,10 +341,10 @@ Precision must fit before conversion to the host's integer type.
     at precision.mori:1:7
   $ diff run.txt built.txt
 
-Floats a program computes with are C's doubles (Rep, D0123): `==` is IEEE 754's and the
-orderings its total order, a NaN's sign included; a multiplication and an addition round
-separately; and a list's, a record's and a closure's Floats change only where they should.
-The first rows order NaNs, whose sign the processor picks, so they are only compared.
+Floats a program computes with are C's doubles (Rep, D0123): comparisons are IEEE
+754's (D0173, build-float-order.t); a multiplication and an addition round separately; and a
+list's, a record's and a closure's Floats change only where they should. The first rows, of
+comparisons, are only compared between the tiers.
 
   $ cat > floats.mori <<'MORI'
   > type P = { x: Float, y: Float, n: Int } derive(Show)
@@ -414,7 +414,7 @@ The first rows order NaNs, whose sign the processor picks, so they are only comp
 Each point in a row can escape on a different iteration. The first two points
 below would escape at 2 and 3, respectively, if the multiply and add in the
 update of y were fused. At exactly radius 2 the search must continue.
-The second search uses Float's total order, including both zeros and NaNs.
+The second search compares both zeros, which are equal, and NaNs, which are never greater.
 In the third a hit becomes a miss on the next step. It must stay finished,
 even in a range whose final index is the largest Int.
 The last sum reads its own previous result, so only its first call adds 7.
@@ -474,10 +474,9 @@ Its iterations must stay sequential.
   >   print("#{steps(-2.0, ci: 0.0, limit: limit)} #{steps(2.0, ci: 0.0, limit: limit)}")
   > }
   > let nan = 0.0 / 0.0
-  > let high = if nan > 0.0 { nan } else { -nan }
   > for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31] {
   >   let zeros = "#{crossings(-0.0, width)} #{crossings(0.0, width)}"
-  >   let nans = "#{crossings(-high, width)} #{crossings(high, width)}"
+  >   let nans = "#{crossings(-nan, width)} #{crossings(nan, width)}"
   >   print("#{row(-1.5, width)} #{crossings(-0.5, width)} #{zeros} #{nans}")
   > }
   > print("#{flips(-4, 12)} #{flips(9223372036854775791, 9223372036854775807)} #{dependent(17)}")
@@ -505,8 +504,8 @@ the scalar loop give the same (mori.h, D0139).
   3 2
   7 2
   $ tail -2 built.txt
-  83 90 79 0 217 0
-  13 17 7
+  83 93 85 85 217 217
+  17 17 7
 
 The first three points each take three steps. The first two additions fit,
 then the third must overflow at the addition in the row and keep its caller.
@@ -643,7 +642,7 @@ code and an opaque type over Float included, finds the Floats that `mori run` do
   $ head -3 built.txt
   [3.5, -1.0, 2.25, 0.0, -0.0, 2.25] 2.25 [9.5, -1.0, 2.25, 0.0, -0.0, 2.25] [3.5, -1.0, 2.25, 0.0, -0.0, 2.25]
   [2.25, -0.0, 0.0, 2.25, -1.0, 3.5] [3, 2, 1] ["b", "a"] 0
-  [-1.0, -0.0, 0.0, 2.25, 2.25, 3.5] [3.5, 2.25, 2.25, 0.0, -0.0, -1.0] Some(-1.0) Some(3.5) 7.0
+  [-1.0, 0.0, -0.0, 2.25, 2.25, 3.5] [3.5, 2.25, 2.25, 0.0, -0.0, -1.0] Some(-1.0) Some(3.5) 7.0
 
 A loop over such lists reads and writes the doubles themselves, with one check before it.
 

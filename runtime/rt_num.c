@@ -221,17 +221,13 @@ mv mori_pow(mv a, mv b, const char *site) {
 
 /* {1 Equality and order} */
 
-/* IEEE 754's total order: the bits as a sign-magnitude integer, as Compare.total_float. */
-static int total_float(double x, double y) {
-  int64_t a, b;
-  memcpy(&a, &x, sizeof a);
-  memcpy(&b, &y, sizeof b);
-  if (a < 0) a ^= INT64_MAX;
-  if (b < 0) b ^= INT64_MAX;
-  return (a > b) - (a < b);
+/* The order of two Floats, as Compare.order_float (D0173): by number, with -0.0 and 0.0 equal, then
+   every NaN, all of them equal, whatever their signs. */
+static int compare_floats(double p, double q) {
+  if (p < q) return -1;
+  if (p > q) return 1;
+  return (p != p) - (q != q);
 }
-
-bool mori_float_before_slow(double a, double b) { return total_float(a, b) < 0; }
 
 static int compare_ints(int64_t a, int64_t b) { return (a > b) - (a < b); }
 
@@ -242,13 +238,6 @@ static int compare_text(mv a, mv b) {
   return compare_ints((int64_t)n, (int64_t)m);
 }
 
-static int compare(mv a, mv b, bool keys);
-
-/* Two Floats: with [keys], two equal by `==` are the same. */
-static int compare_floats(double p, double q, bool keys) {
-  return keys && p == q ? 0 : total_float(p, q);
-}
-
 /* Two integers of the sized type [which]. */
 static int compare_sized(uint8_t which, int64_t p, int64_t q) {
   if (which == MS_U64) return ((uint64_t)p > (uint64_t)q) - ((uint64_t)p < (uint64_t)q);
@@ -256,12 +245,12 @@ static int compare_sized(uint8_t which, int64_t p, int64_t q) {
 }
 
 /* Lexicographic over two lists of one kind of number, at least one of which is raw. */
-static int compare_raw(mv a, mv b, bool keys) {
+static int compare_raw(mv a, mv b) {
   uint32_t n = MORI_BLOCK(a)->n, m = MORI_BLOCK(b)->n;
   uint8_t aux = MORI_BLOCK(mori_raw(a) ? a : b)->aux;
   for (uint32_t i = 0; i < n && i < m; i++) {
     int c = aux == MORI_DOUBLES
-                ? compare_floats(mori_float_at(a, i), mori_float_at(b, i), keys)
+                ? compare_floats(mori_float_at(a, i), mori_float_at(b, i))
                 : compare_sized(mori_raw_sized(aux), mori_sized_at(a, i), mori_sized_at(b, i));
     if (c != 0) return c;
   }
@@ -269,23 +258,22 @@ static int compare_raw(mv a, mv b, bool keys) {
 }
 
 /* Lexicographic over the values after a block's header, a shorter prefix first. */
-static int compare_fields(mv a, mv b, bool keys) {
+static int compare_fields(mv a, mv b) {
   uint32_t n = mori_seen_fields(MORI_BLOCK(a)), m = mori_seen_fields(MORI_BLOCK(b));
   /* Two records of one type hold doubles in the same fields. */
   uint32_t doubles = mori_double_fields(MORI_BLOCK(a));
   for (uint32_t i = 0; i < n && i < m; i++) {
     mv x = MORI_FIELDS(a)[i], y = MORI_FIELDS(b)[i];
     int c = mori_holds_double(doubles, i)
-                ? compare_floats(mori_bits_double(x), mori_bits_double(y), keys)
-                : compare(x, y, keys);
+                ? compare_floats(mori_bits_double(x), mori_bits_double(y))
+                : mori_compare(x, y);
     if (c != 0) return c;
   }
   return compare_ints(n, m);
 }
 
-/* As Compare.order: with [keys], two Floats equal by `==` are the same, so a map's index
-   agrees with equality on 0.0 and -0.0. */
-static int compare(mv a, mv b, bool keys) {
+/* As Compare.order. */
+int mori_compare(mv a, mv b) {
   /* Two small Ints order as their tagged words do. */
   if (a & b & 1) return compare_ints((int64_t)a, (int64_t)b);
   if (is_int(a) && is_int(b)) return compare_ints(mori_int_value(a), mori_int_value(b));
@@ -297,18 +285,18 @@ static int compare(mv a, mv b, bool keys) {
   switch ((enum mori_kind)x->kind) {
   case MK_CON:
     if (x->tag != y->tag) return compare_ints(x->tag, y->tag);
-    return compare_fields(a, b, keys);
+    return compare_fields(a, b);
   case MK_LIST:
-    if (mori_raw(a) || mori_raw(b)) return compare_raw(a, b, keys);
-    return compare_fields(a, b, keys);
+    if (mori_raw(a) || mori_raw(b)) return compare_raw(a, b);
+    return compare_fields(a, b);
   case MK_RECORD:
   case MK_TUPLE:
-    return compare_fields(a, b, keys);
+    return compare_fields(a, b);
   case MK_STRING:
   case MK_BYTES:
     return compare_text(a, b);
   case MK_FLOAT:
-    return compare_floats(mori_float_value(a), mori_float_value(b), keys);
+    return compare_floats(mori_float_value(a), mori_float_value(b));
   case MK_SIZED:
     return compare_sized(x->aux, mori_unbox_sized(a), mori_unbox_sized(b));
   case MK_RANGE: {
@@ -320,7 +308,7 @@ static int compare(mv a, mv b, bool keys) {
     return compare_ints(l1, l2);
   }
   case MK_MAP:
-    return mori_map_compare(a, b, keys);
+    return mori_map_compare(a, b);
   case MK_BIG:
   case MK_DECIMAL:
     return mori_number_compare(a, b);
@@ -343,9 +331,6 @@ static int compare(mv a, mv b, bool keys) {
   }
   mori_wrong("values that compare", a);
 }
-
-int mori_compare(mv a, mv b) { return compare(a, b, false); }
-int mori_compare_keys(mv a, mv b) { return compare(a, b, true); }
 
 bool mori_equal(mv a, mv b) {
   if (mori_is_small(a) || mori_is_small(b)) return a == b;

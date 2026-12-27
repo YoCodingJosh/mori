@@ -126,7 +126,7 @@ key is checked here against `<`, equal keys keep their order, and the interprete
   65 true
   300 true
   $ tail -n +14 run.txt
-  [NaN, -Infinity, -1.5, -0.0, 0.0, 1e-300, 2.5, Infinity, NaN] [NaN, Infinity, 2.5, 1e-300, 0.0, -0.0, -1.5, -Infinity, NaN]
+  [-Infinity, -1.5, 0.0, -0.0, 1e-300, 2.5, Infinity, NaN, NaN] [Infinity, 2.5, 1e-300, 0.0, -0.0, -1.5, -Infinity, NaN, NaN]
   ["al1", "al3", "bob0", "bobby2"] [3, 2, 1, 0]
   [2ms, 3s, 1m]
   [(1, "z"), (2, "a"), (2, "b")] [false, true, true]

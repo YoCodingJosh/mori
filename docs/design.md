@@ -226,7 +226,7 @@ impl Show for Shape {
 fn largest[T: Ord](xs: List[T]) -> T? { xs.max() }
 ```
 
-- Arithmetic operators come from protocols: a type that implements `Add` gets `+`, and one that implements `Multiply[Int]` gets `* 3`, as `Money` does in the corpus. `==` and `<` come from `Eq` and `Ord`.
+- Arithmetic operators come from protocols: a type that implements `Add` gets `+`, and one that implements `Multiply[Int]` gets `* 3`, as `Money` does in the corpus. `==` and `<` come from `Eq` and `Ord`. On two `Float`s they are IEEE 754's, and sorting puts every NaN last (D0173).
 - A protocol's function may leave out `self` when it makes a value instead of taking one. It is called on the type, `Email.from_json(value)`, or on a type parameter with the bound, `T.from_json(value)` (D0153).
 - Generics use square brackets, so there is no `<>` ambiguity and no turbofish.
 - A protocol can be implemented only in the package that owns the protocol or the type.

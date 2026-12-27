@@ -25,8 +25,9 @@ import std/random
 /// 1024
 pub type Int
 
-/// A 64-bit floating-point number. `Float`s are ordered, `NaN` included, so sorting by one never
-/// fails.
+/// A 64-bit floating-point number. `==`, `<` and the other comparisons are IEEE 754's, so each but
+/// `!=` is false when either side is `NaN`. Sorting, `min` and `max` put `NaN` after every number, so
+/// sorting by a `Float` never fails.
 ///
 /// > 0.5 + 0.25
 /// 0.75
@@ -1360,7 +1361,8 @@ pub protocol Eq {}
 
 /// Values in an order, which `<`, `<=`, `>` and `>=` compare, and which can be sorted by.
 /// `derive(Ord)` compares the first field that differs, and puts a variant type's constructors in
-/// the order they are listed. Tuples compare the same way.
+/// the order they are listed. Tuples compare the same way. A `NaN` inside one comes after every
+/// number, though `<` on two `Float`s is false for it.
 ///
 /// > (1, 9) < (2, 0)
 /// true

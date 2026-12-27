@@ -46,6 +46,7 @@
   (alias build-ffi)
   (alias build-fields)
   (alias build-files)
+  (alias build-float-order)
   (alias build-finish)
   (alias build-flood)
   (alias build-headers)

@@ -332,10 +332,19 @@ let rem rt at a b =
   | V.Int x, V.Int y when y <> 0 && y <> -1 -> V.Int (x mod y)
   | a, b -> arith rt at `Rem a b
 
-let less st a b = match (a, b) with V.Int x, V.Int y -> x < y | a, b -> Cost.compare st a b < 0
+(* `<` and `<=`. On two Floats they are IEEE 754's, and false when either is a NaN, where everything
+   else that orders gives a NaN a place (D0173). So `a > b` is [less b a], and never [not]. *)
+let less st a b =
+  match (a, b) with
+  | V.Int x, V.Int y -> x < y
+  | V.Float x, V.Float y -> x < y
+  | a, b -> Cost.compare st a b < 0
 
 let less_equal st a b =
-  match (a, b) with V.Int x, V.Int y -> x <= y | a, b -> Cost.compare st a b <= 0
+  match (a, b) with
+  | V.Int x, V.Int y -> x <= y
+  | V.Float x, V.Float y -> x <= y
+  | a, b -> Cost.compare st a b <= 0
 
 let neg at (v : V.t) : V.t =
   match v with
@@ -532,10 +541,10 @@ let entries : entry list =
       pure "not" (A1 (fun v -> bool (not (V.to_bool v))));
       with_rt "==" (fun rt -> A2 (fun a b -> bool (Cost.equal rt.st a b)));
       with_rt "!=" (fun rt -> A2 (fun a b -> bool (not (Cost.equal rt.st a b))));
-      with_rt "<" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b < 0)));
-      with_rt "<=" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b <= 0)));
-      with_rt ">" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b > 0)));
-      with_rt ">=" (fun rt -> A2 (fun a b -> bool (Cost.compare rt.st a b >= 0)));
+      with_rt "<" (fun rt -> A2 (fun a b -> bool (less rt.st a b)));
+      with_rt "<=" (fun rt -> A2 (fun a b -> bool (less_equal rt.st a b)));
+      with_rt ">" (fun rt -> A2 (fun a b -> bool (less rt.st b a)));
+      with_rt ">=" (fun rt -> A2 (fun a b -> bool (less_equal rt.st b a)));
       pure "Range.exclusive"
         (A2 (fun a b -> V.Range { start = V.to_int a; stop = V.to_int b; inclusive = false }));
       pure "Range.inclusive"
@@ -1009,14 +1018,14 @@ let operator (rt : Rt.t) at name (args : (V.frame -> V.t) list) : (V.frame -> V.
           ignore (dict fr);
           let x = a fr in
           let y = b fr in
-          if less st y x then y else x)
+          if Cost.compare st y x < 0 then y else x)
   | "max(_:_:)", [ dict; a; b ] ->
       Some
         (fun fr ->
           ignore (dict fr);
           let x = a fr in
           let y = b fr in
-          if less st x y then y else x)
+          if Cost.compare st y x > 0 then y else x)
   | "List.index", [ xs; i ] ->
       Some
         (fun fr ->

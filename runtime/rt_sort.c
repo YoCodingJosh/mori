@@ -20,9 +20,14 @@
 /* A signed number as an unsigned one that orders the same, and back. */
 #define SIGN ((uint64_t)1 << 63)
 
-/* A double's bits as a number that orders by IEEE 754's total order: a sign and a magnitude
-   made two's complement. Doing it twice gives the bits back. */
-static uint64_t double_number(uint64_t bits) { return bits & SIGN ? ~bits : bits ^ SIGN; }
+/* A double's bits as a number that orders as mori_compare does (D0173): a sign and a magnitude made
+   two's complement, with -0.0 as 0.0 and every NaN as the highest number. Going back gives the bits,
+   except a zero's sign and which NaN it was. */
+static uint64_t double_number(uint64_t bits) {
+  if ((bits & ~SIGN) > 0x7FF0000000000000) return UINT64_MAX;
+  if (bits == SIGN) bits = 0;
+  return bits & SIGN ? ~bits : bits ^ SIGN;
+}
 static uint64_t number_double(uint64_t number) { return number & SIGN ? number ^ SIGN : ~number; }
 
 /* What a raw or flat list with this [aux] holds at a place, as a number, and back. A flat list's
@@ -228,15 +233,29 @@ static void sort_ties(keyed *xs, keyed *tmp, uint32_t n, mv keys) {
 /* What short lists are sorted in, so they take no memory. */
 #define ROOM 32
 
+/* Gives the zeros among [n] sorted doubles their signs back, in the order [xs] has them. Their
+   numbers are the same, so they lie together. */
+static void restore_zeros(uint64_t *sorted, const mv *xs, uint32_t n) {
+  uint32_t to = 0;
+  while (to < n && sorted[to] << 1 != 0) to++;
+  for (uint32_t i = 0; i < n; i++)
+    if (xs[i] << 1 == 0) sorted[to++] = xs[i];
+}
+
 /* [xs], whose keys are its own elements, each a word: only the words need to move. */
 static mv sorted_words(mv xs, uint32_t n) {
   uint8_t aux = MORI_BLOCK(xs)->aux;
   mv out = mori_list_alloc(n);
   uint64_t *numbers = (uint64_t *)MORI_FIELDS(out), room[ROOM];
   uint64_t *tmp = n <= ROOM ? room : mori_grow(NULL, n * sizeof *tmp);
-  for (uint32_t i = 0; i < n; i++) numbers[i] = word_number(aux, MORI_FIELDS(xs)[i]);
+  bool signed_zero = false;
+  for (uint32_t i = 0; i < n; i++) {
+    numbers[i] = word_number(aux, MORI_FIELDS(xs)[i]);
+    signed_zero |= MORI_FIELDS(xs)[i] == SIGN;
+  }
   sort_numbers(numbers, tmp, n, NUMBERS);
   for (uint32_t i = 0; i < n; i++) numbers[i] = number_word(aux, numbers[i]);
+  if (aux == MORI_DOUBLES && signed_zero) restore_zeros(numbers, MORI_FIELDS(xs), n);
   if (tmp != room) free(tmp);
   MORI_BLOCK(out)->aux = aux;
   return out;

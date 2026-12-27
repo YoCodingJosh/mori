@@ -224,7 +224,7 @@ outside the list crashes where `mori run` crashes.
   $ diff run.txt built.txt
 
 The smallest and largest tagged Ints order by their signed words, even through generic
-code. Writing a wider Int invalidates that shortcut. Floats keep their total order and
+code. Writing a wider Int invalidates that shortcut. Floats keep their own order and
 equal Decimals keep the first spelling.
 
   $ cat > limits.mori <<'MORI'
@@ -246,7 +246,7 @@ equal Decimals keep the first spelling.
   (None, None) (Some(42), Some(42)) (Some(-3), Some(2))
   (Some(-4611686018427387904), Some(4611686018427387903))
   (Some(-9223372036854775808), Some(9223372036854775807)) (Some(-4611686018427387904), Some(4611686018427387903))
-  (Some(-0.0), Some(0.0)) (Some(3), Some(3)) (Some(false), Some(true))
+  (Some(0.0), Some(0.0)) (Some(3), Some(3)) (Some(false), Some(true))
   $ diff run.txt built.txt
 
 Joining to a string that nothing else holds grows it in place (D0124). A copy taken before

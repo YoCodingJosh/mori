@@ -23,6 +23,7 @@
 #include "mori.h"
 #include "rt_internal.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,10 +56,11 @@ static inline uint64_t hash_word(uint64_t x) {
 
 uint64_t mori_hash_word(uint64_t x) { return hash_word(x); }
 
-/* 0.0 and -0.0 are one key. */
+/* 0.0 and -0.0 are one key, and so are all NaNs (D0173). */
 static uint64_t hash_double(double d) {
   uint64_t bits;
   if (d == 0.0) d = 0.0;
+  if (d != d) d = NAN;
   memcpy(&bits, &d, sizeof bits);
   return hash_word(bits);
 }
@@ -225,7 +227,7 @@ static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
     if (!live(m, i)) {
       if (gap == UINT32_MAX) gap = s;
     } else if (m->pairs[2 * i] == k ||
-               (m->hashes[i] == h && mori_compare_keys(m->pairs[2 * i], k) == 0)) return i;
+               (m->hashes[i] == h && mori_compare(m->pairs[2 * i], k) == 0)) return i;
   }
 }
 
@@ -554,7 +556,7 @@ bool mori_map_equal(mv a, mv b) {
    so equal entries never need a stable tie-breaker. */
 static int compare_entries(const void *a, const void *b) {
   const mv *x = *(const mv *const *)a, *y = *(const mv *const *)b;
-  return mori_compare_keys(x[0], y[0]);
+  return mori_compare(x[0], y[0]);
 }
 
 static const mv **by_key(const mori_map *m) {
@@ -568,15 +570,14 @@ static const mv **by_key(const mori_map *m) {
 }
 
 /* By entries in key order, each a key then its value, a shorter list first, as Compare. */
-int mori_map_compare(mv a, mv b, bool keys) {
+int mori_map_compare(mv a, mv b) {
   mori_map *x = MAP(a), *y = MAP(b);
   const mv **p = by_key(x), **q = by_key(y);
   uint32_t n = x->h.n < y->h.n ? x->h.n : y->h.n;
   int c = 0;
   for (uint32_t i = 0; i < n && c == 0; i++) {
-    c = keys ? mori_compare_keys(p[i][0], q[i][0]) : mori_compare(p[i][0], q[i][0]);
-    if (c == 0)
-      c = keys ? mori_compare_keys(p[i][1], q[i][1]) : mori_compare(p[i][1], q[i][1]);
+    c = mori_compare(p[i][0], q[i][0]);
+    if (c == 0) c = mori_compare(p[i][1], q[i][1]);
   }
   free(p);
   free(q);

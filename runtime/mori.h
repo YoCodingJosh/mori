@@ -601,14 +601,11 @@ static inline mv mori_mul(mv a, mv b, const char *site) {
 /* {1 Equality and order}
 
    Structural, as the interpreter's Compare: constructors by their tag, then their fields;
-   records, tuples and lists field by field. Floats equal by IEEE 754's `==` and order by
-   its total order. */
+   records, tuples and lists field by field. Floats equal by IEEE 754's `==`, and order by
+   number, with -0.0 and 0.0 equal and every NaN last (D0173). */
 
 bool mori_equal(mv a, mv b);
 int mori_compare(mv a, mv b);
-/* The order of a map's keys, as the interpreter's Compare.key: `mori_compare`, except that
-   two Floats equal by `==` are one key. */
-int mori_compare_keys(mv a, mv b);
 
 /* Two strings, as `==` compares them: the same block, or the same bytes. A character of
    ASCII is one static block (rt_text.c), so two of them are equal only as the same block. */
@@ -634,20 +631,34 @@ static inline mv mori_ne(mv a, mv b) {
   if (mori_both_strings(a, b)) return MORI_BOOL(!mori_strings_equal(a, b));
   return MORI_BOOL(!mori_equal(a, b));
 }
+/* The operators on two Floats are IEEE 754's, and false when either is a NaN, so none is the opposite
+   of another (D0173). */
+static inline bool mori_both_floats(mv a, mv b) {
+  return mori_is_ptr(a) && mori_is_ptr(b) && MORI_BLOCK(a)->kind == MK_FLOAT &&
+         MORI_BLOCK(b)->kind == MK_FLOAT;
+}
 static inline mv mori_lt(mv a, mv b) {
   if (a & b & 1) return MORI_BOOL((int64_t)a < (int64_t)b);
+  if (mori_both_floats(a, b))
+    return MORI_BOOL(((const mori_float *)MORI_BLOCK(a))->d < ((const mori_float *)MORI_BLOCK(b))->d);
   return MORI_BOOL(mori_compare(a, b) < 0);
 }
 static inline mv mori_le(mv a, mv b) {
   if (a & b & 1) return MORI_BOOL((int64_t)a <= (int64_t)b);
+  if (mori_both_floats(a, b))
+    return MORI_BOOL(((const mori_float *)MORI_BLOCK(a))->d <= ((const mori_float *)MORI_BLOCK(b))->d);
   return MORI_BOOL(mori_compare(a, b) <= 0);
 }
 static inline mv mori_gt(mv a, mv b) {
   if (a & b & 1) return MORI_BOOL((int64_t)a > (int64_t)b);
+  if (mori_both_floats(a, b))
+    return MORI_BOOL(((const mori_float *)MORI_BLOCK(a))->d > ((const mori_float *)MORI_BLOCK(b))->d);
   return MORI_BOOL(mori_compare(a, b) > 0);
 }
 static inline mv mori_ge(mv a, mv b) {
   if (a & b & 1) return MORI_BOOL((int64_t)a >= (int64_t)b);
+  if (mori_both_floats(a, b))
+    return MORI_BOOL(((const mori_float *)MORI_BLOCK(a))->d >= ((const mori_float *)MORI_BLOCK(b))->d);
   return MORI_BOOL(mori_compare(a, b) >= 0);
 }
 static inline mv mori_not(mv a) { return a == MORI_TRUE ? MORI_FALSE : MORI_TRUE; }
@@ -878,13 +889,9 @@ static inline double mori_unbox_float_owned(mv v) {
   mori_drop(v);
   return d;
 }
-/* Whether [a] comes before [b] in IEEE 754's total order, which `<` is. Two that C finds
-   neither less nor greater are equal, or differ only in a zero's sign, or one is a NaN. */
-bool mori_float_before_slow(double a, double b);
-static inline bool mori_float_before(double a, double b) {
-  if (MORI_LIKELY(a < b || a > b)) return a < b;
-  return mori_float_before_slow(a, b);
-}
+/* Whether [a] comes before [b] in the order that `min`, `max` and sorting use, as mori_compare has it
+   (D0173). `<` is C's own. */
+static inline bool mori_float_before(double a, double b) { return a < b || (b != b && a == a); }
 static inline double mori_fmin(double a, double b) { return mori_float_before(b, a) ? b : a; }
 static inline double mori_fmax(double a, double b) { return mori_float_before(a, b) ? b : a; }
 mv mori_show_float_value(double d);

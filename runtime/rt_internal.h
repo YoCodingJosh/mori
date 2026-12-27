@@ -298,7 +298,7 @@ void mori_buffer_add(mori_buffer *b, const char *data, size_t len);
 static inline void mori_buffer_text(mori_buffer *b, mv s) { mori_buffer_add(b, mori_text(s), mori_text_len(s)); }
 mv mori_buffer_string(mori_buffer *b);
 
-/* Maps (rt_map.c): a hash that agrees with mori_compare_keys, a map's entries in order,
+/* Maps (rt_map.c): a hash that agrees with mori_compare, a map's entries in order,
    and what equality, order and freeing need. */
 uint64_t mori_hash(mv v);
 
@@ -319,7 +319,7 @@ uint32_t mori_map_length(mv m);
 const mv *mori_map_next(mv m, uint32_t *cursor);
 mv mori_map_find(mv m, mv k);
 bool mori_map_equal(mv a, mv b);
-int mori_map_compare(mv a, mv b, bool keys);
+int mori_map_compare(mv a, mv b);
 void mori_map_release(mori_block *b, void (*drop)(mv));
 
 /* r = a * b, for magnitudes of [an] and [bn] 32-bit limbs, least significant first (rt_limbs.c).

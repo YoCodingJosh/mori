@@ -85,6 +85,6 @@ A number with no Int crashes, as overflow does.
   > MORI
   $ both smallest
   crash: integer overflow
-    at stdlib/prelude.mori:114:17 in Int.abs()
+    at stdlib/prelude.mori:115:17 in Int.abs()
     at smallest.mori:1:10
   [101]

@@ -12,12 +12,12 @@ let mem m k = Option.is_some (find m k)
 
 (** [m] with [k] mapped to [v]: in [k]'s place if it has one, otherwise at the end. *)
 let set (m : V.map) k v : V.map =
-  match Ptree.find Compare.key k m.index with
+  match Ptree.find Compare.compare k m.index with
   | Some pos -> { m with entries = Pvec.set m.entries pos (Some (k, v)) }
   | None ->
       {
         entries = Pvec.push m.entries (Some (k, v));
-        index = Ptree.add Compare.key k (Pvec.length m.entries) m.index;
+        index = Ptree.add Compare.compare k (Pvec.length m.entries) m.index;
         size = m.size + 1;
       }
 
@@ -31,13 +31,13 @@ let of_list pairs = List.fold_left (fun m (k, v) -> set m k v) empty pairs
 let sparse (m : V.map) = Pvec.length m.entries > (2 * (m.size - 1)) + 32
 
 let remove (m : V.map) k : V.map =
-  match Ptree.find Compare.key k m.index with
+  match Ptree.find Compare.compare k m.index with
   | None -> m
   | Some pos ->
       let m : V.map =
         {
           entries = Pvec.set m.entries pos None;
-          index = Ptree.remove Compare.key k m.index;
+          index = Ptree.remove Compare.compare k m.index;
           size = m.size - 1;
         }
       in

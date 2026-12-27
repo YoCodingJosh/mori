@@ -355,8 +355,8 @@ counts bytes.
   the places of repeated multiplication. Only Float permits negative powers.
   See [Numbers and collections](design.md#numbers-and-collections) for bounds.
 - `Float`: `sqrt()`, `to_fixed(_ places: Int) -> String` (rounding the exact binary value
-  to nearest, ties to even), and the constant `pi` (D0059). `Float` implements `Ord` by
-  IEEE 754 total order, so sorting by a Float never fails. (shapes)
+  to nearest, ties to even), and the constant `pi` (D0059). Comparisons are IEEE
+  754's, and sorting puts every NaN last, so it never fails (D0173). (shapes)
 - `Decimal`: exact `+` and `-`, comparison, `places() -> Int` (digits after the point, as
   written), and `to_fixed(_ places: Int) -> String`. (bank-transfer)
 - `Decimal` also has exact `*` and `sum()`, and shows with its places as written:

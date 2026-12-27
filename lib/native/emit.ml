@@ -448,8 +448,8 @@ let fn_value ctx index =
    which take their type first. *)
 let int_arithmetic = [ ("+", "add"); ("-", "sub"); ("*", "mul"); ("/", "div"); ("%", "rem") ]
 
-(* Each as C writes it on two doubles: `==` is IEEE 754's, and the orderings are its total
-   order, as the interpreter's Compare has them. *)
+(* Each as C writes it on two doubles, whose comparisons are IEEE 754's, as the interpreter's Prims
+   has them (D0173). *)
 let float_arithmetic a b = function
   | "+" -> Some (Printf.sprintf "%s + %s" a b)
   | "-" -> Some (Printf.sprintf "%s - %s" a b)
@@ -459,12 +459,7 @@ let float_arithmetic a b = function
   | _ -> None
 
 let float_comparison a b = function
-  | "==" -> Printf.sprintf "%s == %s" a b
-  | "!=" -> Printf.sprintf "%s != %s" a b
-  | "<" -> Printf.sprintf "mori_float_before(%s, %s)" a b
-  | ">" -> Printf.sprintf "mori_float_before(%s, %s)" b a
-  | "<=" -> Printf.sprintf "!mori_float_before(%s, %s)" b a
-  | ">=" -> Printf.sprintf "!mori_float_before(%s, %s)" a b
+  | ("==" | "!=" | "<" | ">" | "<=" | ">=") as op -> Printf.sprintf "%s %s %s" a op b
   | op -> Ice.fail "Emit.float_comparison: `%s` is not a comparison" op
 
 (* Whether the list [xs] may hold plain numbers in place of values (D0126, D0131). *)
@@ -1226,19 +1221,7 @@ let search_kernel b (q : Float_search.search) ~limit ~name ~target ~width =
       code
   in
   let mask (op, a, b) k =
-    let a = var a k and b = var b k in
-    match op with
-    | "==" | "!=" -> write "    vi hit_%d = (vi)(%s %s %s);\n" k a op b
-    | _ ->
-        (* IEEE total order, as in rt_num.c: reverse signed bit order
-           exactly when both doubles have their sign bit set. *)
-        let x, y = if op = "<" || op = ">=" then (a, b) else (b, a) in
-        write "    vi a_%d = (vi)%s, b_%d = (vi)%s;\n" k x k y;
-        write "    vi reverse_%d = (a_%d & b_%d) < 0;\n" k k k;
-        write "    vi hit_%d = %s((reverse_%d & (a_%d > b_%d)) | (~reverse_%d & (a_%d < b_%d)));\n"
-          k
-          (if op = ">=" || op = "<=" then "~" else "")
-          k k k k k k
+    write "    vi hit_%d = (vi)(%s);\n" k (float_comparison (var a k) (var b k) op)
   in
   write "%sstatic void %s(const double (*in)[%d], int64_t *counts) {\n" target name search_lanes;
   write "  typedef double vf __attribute__((vector_size(%d)));\n" (8 * width);

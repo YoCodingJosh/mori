@@ -1378,7 +1378,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0071 · What a protocol dictionary holds
 
-- **Status:** accepted; D0153 gives `Json`'s two methods a dictionary each
+- **Status:** accepted; D0153 gives `Json`'s two methods a dictionary each, and D0173 changes how
+  `Float`s order
 - **Context:** M7 lowers protocols to dictionaries (PLAN.md). The prelude's `Eq`, `Ord`,
   `Json` and `IntoResponse` declare no methods, so a dictionary of their declared methods
   would be empty, yet `==`, `<`, `json.encode` and a derived `Show` all need to do
@@ -3155,7 +3156,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0123 · Floats a program computes with are plain doubles in the C
 
-- **Status:** accepted; Josh approved it after the performance pass that followed M19
+- **Status:** accepted; Josh approved it after the performance pass that followed M19;
+  D0173 makes `<` IEEE 754's
 - **Context:** D0095 made `Int`s plain integers in the C, and left a `Float` a block of its
   own. Each `+` or `*` on two of them called the runtime, which asked both kinds, allocated
   a block for the result and later freed it. A loop that only computes with `Float`s ran
@@ -4500,3 +4502,36 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Putting `return` or `panic` in the middle of a function while working on it now warns. Warnings do
     not stop a program from running.
   - No program in `examples/`, `bench/` or `stdlib/` gives either warning.
+
+## D0173 · `<` on two `Float`s is IEEE 754's
+
+- **Status:** accepted; Josh approved it. Made for finding 12 of the Phase 4 review. It amends D0071 and D0123
+- **Context:** `==` on `Float`s is IEEE 754's, and `<` is its total order. So `-0.0 == 0.0` and
+  `-0.0 < 0.0` are both true. Total order also puts a NaN first or last by its sign, which the processor
+  chooses: on x86-64, `0.0 / 0.0 < 1.0` is true, and `[1.0, 0.0 / 0.0].sorted()` starts with the NaN.
+  On a processor that gives that NaN the other sign, both would differ.
+- **Decision:**
+  - `<`, `<=`, `>` and `>=` on two `Float`s are IEEE 754's, as `==` is. `-0.0 < 0.0` is false, and each
+    of the four is false when either side is a NaN.
+  - That holds in a generic function too. `a < b` for a `T: Ord` means the same when `T` is `Float`, as
+    `a == b` already does for a `T: Eq`.
+  - Everything else that orders values uses one order for `Float`s: by number, with `-0.0` and `0.0`
+    equal, and every NaN equal to the others and after all numbers. That is `sorted`, `sorted_by`, `min`
+    and `max`, a map's keys, and `<` on a record, tuple, list or variant that holds `Float`s.
+- **Consequences:**
+  - For numbers, `<`, `==` and sorting now always agree. They differ only on a NaN.
+  - No order depends on a NaN's sign, so both tiers and every processor give the same one.
+  - `sorted()` leaves `-0.0` and `0.0` in the order they came, since it is stable. `min` and `max` give
+    their first argument for those two. They now sort as equal, where total order put `-0.0` first.
+  - `max(1.0, nan)` and `[1.0, nan].max()` are the NaN, and `min` gives the number.
+  - All NaNs are one key in a map. Two whose signs differ were two keys.
+  - `!(a < b)` is not `a >= b` when a NaN may be there, so neither tier may swap one for the other.
+  - A sort written by hand with `<` can go wrong on a list with a NaN. `sorted()` cannot.
+  - `(nan, 1) < (nan, 2)` is true, though `nan == nan` is false. The alternative makes a tuple with a NaN
+    impossible to sort by.
+  - A comparison in a built program is C's own. `mandelbrot` and a sort of a million `Float`s take about
+    16% less time than before, and `nbody`, `matmul` and `extrema` take the same.
+- **Alternatives:**
+  - Keeping total order everywhere needs no change, but keeps an answer that depends on the processor.
+  - Total order inside `sorted` and `max` alone would still put `-0.0` before `0.0`, where `<` and `==`
+    say that they are equal.
