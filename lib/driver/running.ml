@@ -99,12 +99,18 @@ let run ?replay ?c ~files ?entropy ?offline ?input ~path ~args (program : Mori_c
       Printf.eprintf "crash: %s\n%!" (Mori_interp.Trace.report ~position ~bottom c);
       exit_crash
 
-(** Runs [program]'s tests, as [run] runs a program, and says whether all passed. *)
-let test ?replay ?c ~files ?entropy ?offline ?input ~path program
+(** [program]'s tests, ready to run as [run] runs a program. *)
+let tests ?replay ?c ~files ?entropy ?offline ?input ~path program
     ({ sources; _ } : Mori_resolve.Resolver.result) =
   let position = position sources in
   let rt =
     Mori_interp.Rt.create ~position ?replay ~rerun:(rerun "test" [ path ]) ?c ~files ?entropy
       ?offline ?input ~args:[] ()
   in
-  Mori_interp.Test_runner.run rt program ~position
+  Mori_interp.Test_runner.load rt program ~position
+
+(** [text] as a time to explore for, in nanoseconds: a `Duration` as Mori writes one (D0172). *)
+let time_of_string text =
+  match Mori_interp.Prims_caps.read_duration ~charge:ignore text with
+  | Some time when Int64.compare time 0L > 0 -> Some time
+  | Some _ | None -> None

@@ -356,6 +356,23 @@ let dump_cmd name =
   in
   Cmd.group (Cmd.info name ~doc) [ core_cmd; native_cmd ]
 
+(* A time as Mori writes a `Duration` (D0172). *)
+let explore =
+  let parse text =
+    match Mori_driver.Running.time_of_string text with
+    | Some time -> Ok time
+    | None ->
+        Error (`Msg (Printf.sprintf "`%s` is not a time: write one as `30s`, `10m` or `1h`" text))
+  in
+  let time = Arg.conv (parse, fun ppf time -> Format.fprintf ppf "%Ldns" time) in
+  Arg.(
+    value
+    & opt (some time) None
+    & info [ "explore" ] ~docv:"TIME"
+        ~doc:
+          "Once every test has passed, run those that call $(b,simulate) again with new seeds, for \
+           $(docv), such as $(b,10m), or until one fails.")
+
 let test_cmd name =
   let doc = "Run test blocks, property tests and doc examples." in
   let test_exits =
@@ -364,9 +381,14 @@ let test_cmd name =
   Cmd.v
     (Cmd.info name ~doc ~exits:test_exits)
     Term.(
-      const (fun replay paths -> Run_command.test ?replay paths)
-      $ seed
-      $ files ~doc:"The Mori source files to test: by default, the project's.")
+      ret
+        (const (fun replay explore paths ->
+             match (replay, explore) with
+             | Some _, Some _ ->
+                 `Error (true, "--seed replays one run and --explore looks for new ones: give one")
+             | _, _ -> `Ok (Run_command.test ?replay ?explore paths))
+        $ seed $ explore
+        $ files ~doc:"The Mori source files to test: by default, the project's."))
 
 let explain_cmd name =
   let doc = "Explain an error code, such as E0005, in long form." in

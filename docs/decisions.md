@@ -1668,7 +1668,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0083 · How a simulated run chooses, keeps time and settles
 
-- **Status:** accepted; Josh approved it at the M9 gate
+- **Status:** accepted; Josh approved it at the M9 gate; D0172 adds `--explore`
 - **Context:** M9 builds D0048's simulation tests on the M8 scheduler (D0081). D0048 says
   a seed picks "the order of deliveries", that `sim.clock` moves only when every actor
   waits, and that `--seed S` replays a run, but leaves open what the seed chooses, what
@@ -4502,6 +4502,36 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Putting `return` or `panic` in the middle of a function while working on it now warns. Warnings do
     not stop a program from running.
   - No program in `examples/`, `bench/` or `stdlib/` gives either warning.
+
+## D0172 · `mori test --explore` tries new schedules for a given time
+
+- **Status:** accepted; Josh approved it. Made for finding 10 of the Phase 4 review. It amends D0083
+- **Context:** A `simulate` takes its seeds from its test's name (D0083), so each `mori test` makes the
+  same runs. That keeps a suite stable, but a race that those runs miss is never found, however often
+  CI repeats them.
+- **Decision:**
+  - `mori test --explore 10m` runs every test as usual first. If one fails, it stops there. Otherwise it
+    explores until the time is up. The time is a `Duration` as Mori writes one, and counts only the
+    exploring. Without the flag nothing changes.
+  - Exploring repeats the tests that called `simulate`, in all the files given, one after another. Each
+    time, a test runs whole with one new seed from the system, and each `simulate` in it makes one run
+    with that seed. That is just what `mori test --seed S` does, so a seed it finds replays the failure.
+  - It stops at the first failure, reports it as `mori test` does, with the seed and the command that
+    replays it, and exits with 1.
+  - With no failure it ends with a line such as `explored 48210 new runs of 3 tests in 10m` and exits
+    with 0. When no test calls `simulate`, it says so and exits with 1, since a nightly job that explores
+    nothing is a mistake.
+  - `--explore` and `--seed` together are an error.
+- **Consequences:**
+  - A nightly job can look for new races while the suite for each commit stays the same.
+  - The time is looked at between tests, so the last one may end a little late. A run that never ends
+    still hangs, as it does now.
+  - Turns are equal in number and not in time, so a slow test takes most of the time.
+  - The rest of a test's body runs again with each seed. Its `forall`s draw the cases they always do.
+  - How many runs fit in the time differs from one machine to another, so the last line is not for a
+    golden file.
+- **Left for later:** new cases for `forall`, whose seed `--seed` cannot replay yet, exploring on several
+  cores, the same mode in the playground, and a nightly job for this repo.
 
 ## D0173 · `<` on two `Float`s is IEEE 754's
 

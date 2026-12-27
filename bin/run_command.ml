@@ -56,19 +56,30 @@ let run_file ?replay path args =
 
 (** Runs each file's tests, and exits with 1 if any fail or a file has errors. With [replay], each
     `simulate` makes only the run with that seed (D0083). In a [project], each file's path comes
-    before its tests, and a file without any is only checked. *)
-let test_files ?replay ?(project = false) paths =
-  let ok path =
+    before its tests, and a file without any is only checked. With [explore], tests that all pass
+    are then run with new seeds for that many nanoseconds (D0172). *)
+let test_files ?replay ?explore ?(project = false) paths =
+  (* The file's tests once they have passed, or [None] if anything failed. *)
+  let passing path =
     match checked ~tests:true ~command:"test" path with
-    | Error _ -> false
-    | Ok ({ tests = []; _ }, _) when project -> true
+    | Error _ -> None
+    | Ok ({ tests = []; _ }, _) when project -> Some []
     | Ok (program, found) -> (
         if project then Printf.printf "%s\n%!" path;
         match c_library ~command:"test" ~sources:found.sources program with
-        | None -> false
-        | Some c -> Running.test ?replay ?c ~files ~path program found)
+        | None -> None
+        | Some c ->
+            let loaded = Running.tests ?replay ?c ~files ~path program found in
+            if Mori_interp.Test_runner.run loaded then Some [ loaded ] else None)
   in
-  if List.for_all Fun.id (List.map ok paths) then 0 else 1
+  let results = List.map passing paths in
+  let passed = List.for_all Option.is_some results in
+  let explored =
+    match explore with
+    | Some time when passed -> Exploring.run ~time (List.concat (List.filter_map Fun.id results))
+    | Some _ | None -> true
+  in
+  if passed && explored then 0 else 1
 
 let ( let* ) = Result.bind
 
@@ -88,15 +99,15 @@ let run ?replay words =
       | Ok path -> run_file ?replay path args)
 
 (** [test_files], or with no files the tests of each in the project here. *)
-let test ?replay = function
-  | _ :: _ as paths -> test_files ?replay paths
+let test ?replay ?explore = function
+  | _ :: _ as paths -> test_files ?replay ?explore paths
   | [] -> (
       match
         let* project = Project_command.here ~command:"test" ~wanted:"give one or more files" in
         Project_command.files ~command:"test" project
       with
       | Error code -> code
-      | Ok files -> test_files ?replay ~project:true files)
+      | Ok files -> test_files ?replay ?explore ~project:true files)
 
 let dump_core path =
   match checked ~command:"dump core" path with

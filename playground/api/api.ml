@@ -144,11 +144,11 @@ let run ?entropy r =
 
 let test ?entropy r =
   running ~tests:true r (fun program found ->
-      if
-        Running.test ?replay:r.seed ~files:(Mori_interp.Files.in_memory ()) ?entropy ~offline
+      let tests =
+        Running.tests ?replay:r.seed ~files:(Mori_interp.Files.in_memory ()) ?entropy ~offline
           ~input:r.input ~path:r.file program found
-      then 0
-      else 1)
+      in
+      if Mori_interp.Test_runner.run tests then 0 else 1)
 
 (** {1 Questions about the text}
 

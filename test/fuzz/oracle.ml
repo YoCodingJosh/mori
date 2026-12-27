@@ -57,7 +57,7 @@ let run (c : Pipeline.checked) =
     (fun program ->
       if Mori_interp.No_c.calls ~who:"the fuzzer" program = [] then
         let position = Running.position c.resolved.sources in
-        sandboxed (fun rt -> ignore (Mori_interp.Test_runner.run rt program ~position)))
+        sandboxed (fun rt -> ignore Mori_interp.Test_runner.(run (load rt program ~position))))
     (Pipeline.lower ~tests:true c)
 
 let compile (c : Pipeline.checked) =

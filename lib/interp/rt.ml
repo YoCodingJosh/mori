@@ -34,7 +34,9 @@ type state = {
       (** the test running, whose name seeds its `forall`s and `simulate`s (D0039, D0048) *)
   mutable cases : int;  (** how many cases the running test's `forall`s have run *)
   mutable runs : int;  (** how many runs the running test's `simulate`s have made (D0048) *)
-  replay : int64 option;  (** the seed `--seed` gives, which every `simulate` runs once *)
+  mutable replay : int64 option;
+      (** the seed every `simulate` runs once: what `--seed` gives, or one that `--explore` draws
+          (D0172) *)
   rerun : int64 -> string;
       (** the command that runs the program again with a seed, as a failing run suggests it *)
   mutable last_run : int;  (** the number of the latest run made; the program's own is 0 *)

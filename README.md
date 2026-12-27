@@ -139,6 +139,13 @@ replays that schedule, such as:
 dune exec mori -- test --seed 1234567890abcdef examples/chat-room.mori
 ```
 
+`mori test` makes the same runs each time. To look for a race that they miss, give it some
+time to try new schedules once the tests have passed. It stops at the first failure:
+
+```sh
+dune exec mori -- test --explore 10m examples/chat-room.mori
+```
+
 In a test, `sim.settle()` waits for the other processes to become idle. A crashed
 worker is idle too, so settling alone does not fail the test. Use `link(spawn Worker())`
 when a worker crash should also fail the test, and a monitor or `try` when the crash is

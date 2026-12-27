@@ -423,7 +423,7 @@ for line in stdin.lines().filter({ it =~ /ERROR|FATAL/ }) {
 
 ### Deterministic tests
 
-A simulation seed controls which ready process runs next and how many steps it gets. Simulated time advances to the next timer when no process is ready. A failing run prints a seed that `mori test --seed` can replay. The seed controls scheduling, so a test that needs the same inputs should supply them explicitly (D0083).
+A simulation seed controls which ready process runs next and how many steps it gets. Simulated time advances to the next timer when no process is ready. A failing run prints a seed that `mori test --seed` can replay. `mori test` makes the same runs each time, and `mori test --explore 10m` then tries new seeds for that long (D0172). The seed controls scheduling, so a test that needs the same inputs should supply them explicitly (D0083).
 
 This test uses the `RateLimiter` declared above.
 
