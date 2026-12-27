@@ -896,7 +896,7 @@ let block = { parse("2")? }
        |
     14 |   let n = find(key)?
        |           ^^^^^^^^^^
-       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: `?` returns a `None` or an `Err` from the function as it is
        = note: turn the option into a result first, with `match` or `let ... else`
 
     error[E0070]: `?` on a `Result` in a function that returns `Int`
@@ -904,7 +904,7 @@ let block = { parse("2")? }
        |
     18 |   let n = parse(key)?
        |           ^^^^^^^^^^^
-       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: `?` returns a `None` or an `Err` from the function as it is
        = note: a function that uses `?` returns an `Option` or a `Result`
 
     error[E0069]: `?` needs an `Option` or a `Result`, found `Int`
@@ -912,7 +912,7 @@ let block = { parse("2")? }
        |
     22 |   Some(n?)
        |        ^^
-       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: `?` returns a `None` or an `Err` from the function as it is
        = help: remove the `?`
 
     error[E0057]: expected `String`, found `Problem`
@@ -927,7 +927,7 @@ let block = { parse("2")? }
        |
     28 | let top = parse("1")?
        |           ^^^^^^^^^^^
-       = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+       = note: `?` returns a `None` or an `Err` from the function as it is
        = note: a function that uses `?` returns an `Option` or a `Result`
 
     error[E0057]: expected `Result[_, Problem]`, found `Int`
@@ -1068,7 +1068,7 @@ fn fine(_ r: Result[Shape, String]) -> Int {
       |
     6 |   match s {
       |         ^ not every value has an arm
-      = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+      = note: `match` has an arm for every value; `todo` marks one still to write
       = help: add an arm for each
 
     error[E0073]: `match` does not cover `(true, false)`
@@ -1076,7 +1076,7 @@ fn fine(_ r: Result[Shape, String]) -> Int {
        |
     12 |   match (a, b) {
        |         ^^^^^^ not every value has an arm
-       = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+       = note: `match` has an arm for every value; `todo` marks one still to write
        = help: add an arm for each
 
     error[E0073]: `match` does not cover `Some(Rect(_, _))` and `Some(Dot)`
@@ -1084,7 +1084,7 @@ fn fine(_ r: Result[Shape, String]) -> Int {
        |
     18 |   match s {
        |         ^ not every value has an arm
-       = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+       = note: `match` has an arm for every value; `todo` marks one still to write
        = help: add an arm for each
 
     error[E0073]: `match` does not cover `_`
@@ -1092,7 +1092,7 @@ fn fine(_ r: Result[Shape, String]) -> Int {
        |
     24 |   match n {
        |         ^ not every value has an arm
-       = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+       = note: `match` has an arm for every value; `todo` marks one still to write
        = help: add an arm for each
     |}]
 
@@ -1507,7 +1507,7 @@ fn name(m: Method) -> String {
       |
     3 |   match m {
       |         ^ not every value has an arm
-      = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+      = note: `match` has an arm for every value; `todo` marks one still to write
       = help: add an arm for each
     |}]
 

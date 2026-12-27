@@ -25,7 +25,7 @@ and its fix adds an arm for each, holding a `todo`.
     |
   6 |   match s {
     |         ^ not every value has an arm
-    = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+    = note: `match` has an arm for every value; `todo` marks one still to write
     = help: add an arm for each
   
   error[E0073]: `match` does not cover `(true, false)`
@@ -33,7 +33,7 @@ and its fix adds an arm for each, holding a `todo`.
      |
   12 |   match (a, b) {
      |         ^^^^^^ not every value has an arm
-     = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+     = note: `match` has an arm for every value; `todo` marks one still to write
      = help: add an arm for each
   
   [1]
@@ -120,7 +120,7 @@ A written `Regex` or `Match` does not track its captures, but that is no error, 
     |
   3 |   match (r, strict) {
     |         ^^^^^^^^^^^ not every value has an arm
-    = note: `match` has an arm for every value (design: Data); `todo` marks one still to write
+    = note: `match` has an arm for every value; `todo` marks one still to write
     = help: add an arm for each
   
   [1]

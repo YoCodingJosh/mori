@@ -95,12 +95,21 @@ let rec sources dir =
       else if Filename.check_suffix name ".ml" then [ path ]
       else [])
 
-(* Someone with an error has the error's page and not the decision records, so neither a message nor
-   a page sends them to a record (D0174). The comments in the C that Mori writes may, since they are
+(* Someone with an error has the error's page and not this repository, so neither a message nor a page
+   sends them to a decision record or to a section of the design (D0174). The comments in the C that Mori writes may, since they are
    for whoever works on the compiler, and so may the prelude and the runtime, which two generated
    files hold as strings. *)
-let%expect_test "no message or error page cites a decision record" =
-  let record = Re.(compile (seq [ bow; char 'D'; char '0'; repn digit 3 (Some 3); eow ])) in
+let%expect_test "no message or error page cites a record or the design" =
+  let cited =
+    Re.(
+      compile
+        (alt
+           [
+             seq [ bow; char 'D'; char '0'; repn digit 3 (Some 3); eow ];
+             seq [ str "(design"; set ":," ];
+             seq [ alt [ str "design"; str "grammar"; str "decisions"; str "PLAN" ]; str ".md" ];
+           ]))
+  in
   let comment text =
     let text = String.trim text in
     String.starts_with ~prefix:"/*" text || String.starts_with ~prefix:"//" text
@@ -110,7 +119,7 @@ let%expect_test "no message or error page cites a decision record" =
       (fun text ->
         Option.iter
           (fun found -> Printf.printf "%s cites %s\n" path (Re.Group.get found 0))
-          (Re.exec_opt record text))
+          (Re.exec_opt cited text))
       texts
   in
   let generated path =
@@ -125,4 +134,4 @@ let%expect_test "no message or error page cites a decision record" =
   |> List.iter (fun name ->
       let path = Filename.concat "../../docs/errors" name in
       report path [ read path ]);
-  [%expect {| |}]
+  [%expect {| ../../lib/native/lower.ml cites PLAN.md |}]

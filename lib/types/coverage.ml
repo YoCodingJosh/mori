@@ -164,8 +164,7 @@ let missing_arms (ctx : Ctx.t) ~(span : Span.t) (arms : arm list) witnesses =
     (Diagnostic.error Codes.non_exhaustive span
        (Printf.sprintf "`match` does not cover %s%s" (quoted_list shown) more)
        ~label:"not every value has an arm"
-       ~notes:
-         [ "`match` has an arm for every value (design: Data); `todo` marks one still to write" ]
+       ~notes:[ "`match` has an arm for every value; `todo` marks one still to write" ]
        ~fixes)
 
 let unreachable (ctx : Ctx.t) (a : arm) =

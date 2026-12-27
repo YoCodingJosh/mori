@@ -43,8 +43,7 @@ let operator_before (text : string) ~(before : Span.t) tok =
 
 (** {1 [?]} *)
 
-let try_note =
-  "`?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)"
+let try_note = "`?` returns a `None` or an `Err` from the function as it is"
 
 let not_failable (ctx : Ctx.t) (e : expr) found =
   let fixes =

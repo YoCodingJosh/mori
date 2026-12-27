@@ -4573,8 +4573,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Context:** Over a hundred notes ended with a record's number, such as "(D0043)", and so did most
   error pages. Whoever reads an error has Mori and not its records, so the number told them nothing.
 - **Decision:**
-  - No diagnostic and no page in `docs/errors/` names a record. A test reads the compiler's strings and
-    the pages, and fails when one does. Comments in the code still name them.
+  - No diagnostic and no page in `docs/errors/` names a record, or points to the design, the grammar or
+    the plan. A test reads the compiler's strings and the pages, and fails when one does. Comments in
+    the code still name them.
   - In a terminal the code in `error[E0041]` is a link to its page on the web, and a last line gives the
     `mori explain` command that prints the pages of the codes shown.
   - Output that is not a terminal keeps its form, without the links and the last line. The JSON form

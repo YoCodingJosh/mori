@@ -110,7 +110,7 @@ is, so the function must return the same kind, with the same error type.
     |
   5 |   parse(a)?
     |   ^^^^^^^^^
-    = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+    = note: `?` returns a `None` or an `Err` from the function as it is
     = note: a function that uses `?` returns an `Option` or a `Result`
   
   error[E0070]: `?` on an `Option` in a function that returns `Result[Int, Problem]`
@@ -118,7 +118,7 @@ is, so the function must return the same kind, with the same error type.
     |
   8 |   let n = find(key)?
     |           ^^^^^^^^^^
-    = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+    = note: `?` returns a `None` or an `Err` from the function as it is
     = note: turn the option into a result first, with `match` or `let ... else`
   
   error[E0069]: `?` needs an `Option` or a `Result`, found `Int`
@@ -126,7 +126,7 @@ is, so the function must return the same kind, with the same error type.
      |
   12 |   Some(n? * 2)
      |        ^^
-     = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+     = note: `?` returns a `None` or an `Err` from the function as it is
      = help: remove the `?`
   
   error[E0057]: expected `String`, found `Problem`

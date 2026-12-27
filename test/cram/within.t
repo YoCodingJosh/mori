@@ -166,7 +166,7 @@ What nothing waits for takes no limit, and a limit is a `Duration`.
      |
   12 | let a = try store.get(1) within 1s?
      |                                 ^^^
-     = note: `?` returns a `None` or an `Err` from the function as it is (design: No null, no exceptions)
+     = note: `?` returns a `None` or an `Err` from the function as it is
      = help: remove the `?`
   
   error[E0083]: `Store` has no handler `missing`
