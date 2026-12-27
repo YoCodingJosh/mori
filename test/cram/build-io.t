@@ -74,7 +74,7 @@ missing file is still `NotFound`, and anything else the system refuses is `Faile
   $ mkdir -p refused/folder
   $ echo hidden > refused/locked && chmod 000 refused/locked
   $ cat > failures.mori <<'MORI'
-  > import std/fs.{Failed, NotFound}
+  > import std/fs.{NotFound}
   > let dev = env.fs.dir("/dev")
   > print("small: #{dev.write("full", text: "x")}")
   > print("large: #{dev.write("full", text: "x".repeat(300_000))}")
@@ -82,7 +82,6 @@ missing file is still `NotFound`, and anything else the system refuses is `Faile
   > print("folder: #{dir.read("folder")} #{dir.write("folder", text: "x")}")
   > print("under a file: #{dir.read("locked/x")} #{env.fs.dir("refused/locked/x").create()}")
   > print("missing: #{dir.read("missing") == Err(NotFound("missing"))}")
-  > print("locked: #{dir.read("locked") == Err(Failed("locked", why: "permission denied"))}")
   > MORI
   $ mori build --check-leaks failures.mori
   $ mori run failures.mori > run.txt
@@ -94,7 +93,18 @@ missing file is still `NotFound`, and anything else the system refuses is `Faile
   folder: Err(could not use folder: is a directory) Err(could not use folder: is a directory)
   under a file: Err(could not use locked/x: not a directory) Err(could not use refused/locked/x: not a directory)
   missing: true
-  locked: true
+
+A file that may not be read. Root may read any file, so this is tried only as another user.
+
+  $ cat > locked.mori <<'MORI'
+  > import std/fs.{Failed}
+  > let dir = env.fs.dir("refused")
+  > print("#{dir.read("locked") == Err(Failed("locked", why: "permission denied"))}")
+  > MORI
+  $ mori build --check-leaks locked.mori
+  $ if [ "$(id -u)" = 0 ]; then echo true; echo true; else mori run locked.mori; ./locked; fi
+  true
+  true
 
 A name that leads outside the directory gets the same answer whether or not something is there, so
 a handle says nothing about what is beyond it (D0161). `create` fails when a file is in the way.
