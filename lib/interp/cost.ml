@@ -61,8 +61,8 @@ let rule = function
   | "=~" | "Regex.find(_:)" | "Regex.find_all(_:)" | "Regex.match_pattern" | "String.scan(_:)"
   | "String.replace(matches:with:)" | "assert.failed" ->
       Inside
-  | "String.take(_:)" | "String.drop_last(_:)" | "List.take(_:)" | "List.drop(_:)"
-  | "List.drop_last(_:)" | "Bytes.take(_:)" | "String.concat" ->
+  | "String.take(_:)" | "String.drop(_:)" | "String.drop_last(_:)" | "List.take(_:)"
+  | "List.drop(_:)" | "List.drop_last(_:)" | "Bytes.take(_:)" | "String.concat" ->
       Made
   | _ -> Whole
 

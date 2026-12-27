@@ -674,6 +674,12 @@ pub fn String.trim(self) -> String
 /// "  fern"
 pub fn String.trim_end(self) -> String
 
+/// The text without spaces, tabs or line breaks at its start.
+///
+/// > "  oak ".trim_start()
+/// "oak "
+pub fn String.trim_start(self) -> String
+
 /// The text with its first character in uppercase, if that is a letter from `a` to `z`.
 ///
 /// > "red oak".capitalized()
@@ -694,6 +700,18 @@ pub fn String.take(self, _ count: Int) -> String
 /// "lich"
 pub fn String.drop_last(self, _ count: Int) -> String
 
+/// The text without its first `count` scalar values.
+///
+/// > "lichen".drop(2)
+/// "chen"
+pub fn String.drop(self, _ count: Int) -> String
+
+/// Whether `part` is anywhere in the text, which an empty one always is. `=~` looks for a pattern.
+///
+/// > "lichen".contains("che")
+/// true
+pub fn String.contains(self, _ part: String) -> Bool
+
 /// Whether the text starts with `prefix`.
 ///
 /// > "lichen".starts_with("li")
@@ -705,6 +723,17 @@ pub fn String.starts_with(self, _ prefix: String) -> Bool
 /// > "lichen".ends_with("en")
 /// true
 pub fn String.ends_with(self, _ suffix: String) -> Bool
+
+/// The text without `prefix`, or `None` if it does not start with it.
+///
+/// > "v1.2".strip_prefix("v")
+/// Some("1.2")
+/// > "1.2".strip_prefix("v")
+/// None
+pub fn String.strip_prefix(self, _ prefix: String) -> String? {
+  return None if !self.starts_with(prefix)
+  Some(self.drop(prefix.length()))
+}
 
 /// The text without `suffix`, or `None` if it does not end with it.
 ///
@@ -731,6 +760,16 @@ pub fn String.pad_right(self, _ width: Int) -> String {
   let length = self.length()
   return self if width <= length
   "#{self}#{" ".repeat(width - length)}"
+}
+
+/// The text with spaces added before it, up to `width` scalar values. A longer text stays as it is.
+///
+/// > "7".pad_left(3)
+/// "  7"
+pub fn String.pad_left(self, _ width: Int) -> String {
+  let length = self.length()
+  return self if width <= length
+  "#{" ".repeat(width - length)}#{self}"
 }
 
 /// The text with every occurrence of `target` replaced. An empty `target` replaces nothing.
@@ -919,6 +958,14 @@ pub fn List.is_empty(self) -> Bool {
 /// None
 pub fn List.get(self, _ index: Int) -> T?
 
+/// The first element, or `None` when the list is empty.
+///
+/// > [4, 5, 6].first()
+/// Some(4)
+pub fn List.first(self) -> T? {
+  self.get(0)
+}
+
 /// The last element, or `None` when the list is empty.
 ///
 /// > [4, 5, 6].last()
@@ -952,11 +999,30 @@ pub fn List.reversed(self) -> List[T]
 /// Adds `item` at the end of the list in a `var`. `List.appended` gives a longer copy instead.
 pub fn List.append(var self, _ item: T)
 
+/// Adds each of `items` at the end of the list in a `var`, in order.
+pub fn List.append(var self, all items: List[T]) {
+  for item in items {
+    self.append(item)
+  }
+}
+
 /// A copy with `item` at the end.
 ///
 /// > [4, 5].appended(6)
 /// [4, 5, 6]
 pub fn List.appended(self, _ item: T) -> List[T]
+
+/// A copy with each of `items` at the end, which joins two lists.
+///
+/// > [4, 5].appended(all: [6, 7])
+/// [4, 5, 6, 7]
+pub fn List.appended(self, all items: List[T]) -> List[T] {
+  var joined = self
+  for item in items {
+    joined.append(item)
+  }
+  joined
+}
 
 /// Takes the element at `index` out of the list in a `var`, and returns it. Crashes when `index` is
 /// out of range.
@@ -1022,6 +1088,14 @@ pub fn List.enumerate(self) -> List[(Int, T)]
 /// > [1, 2, 3].zip(["oak", "fern"])
 /// [(1, "oak"), (2, "fern")]
 pub fn List.zip[U](self, _ other: List[U]) -> List[(T, U)]
+
+/// A copy from the smallest element to the largest, keeping the order of equal ones.
+///
+/// > [6, 4, 5].sorted()
+/// [4, 5, 6]
+pub fn List.sorted[T: Ord](self) -> List[T] {
+  self.sorted_by { it }
+}
 
 /// A copy in the order of `key`, keeping the order of elements with equal keys.
 ///

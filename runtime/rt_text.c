@@ -195,6 +195,7 @@ static mv substring(mv s, size_t from, size_t to) {
 
 /* OCaml's String.trim, which the interpreter calls, takes a form feed as space too. */
 static bool trim_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
+/* What `trim_end` and `trim_start` drop. */
 static bool end_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 mv mori_p_string_trim(mv s) {
@@ -210,6 +211,13 @@ mv mori_p_string_trim_end(mv s) {
   size_t to = mori_text_len(s);
   while (to > 0 && end_space(t[to - 1])) to--;
   return substring(s, 0, to);
+}
+
+mv mori_p_string_trim_start(mv s) {
+  const char *t = mori_text(s);
+  size_t from = 0, len = mori_text_len(s);
+  while (from < len && end_space(t[from])) from++;
+  return substring(s, from, len);
 }
 
 /* ASCII letters only, as the interpreter's String.lowercase_ascii and its kin. */
@@ -241,6 +249,13 @@ mv mori_p_string_take(mv s, mv count) {
   if (k <= 0) return mori_string_new("", 0);
   if ((uint64_t)k >= mori_text_len(s)) return mori_shared(s);
   return substring(s, 0, scalar_offset(s, k));
+}
+
+mv mori_p_string_drop(mv s, mv count) {
+  int64_t k = mori_int_value(count);
+  if (k <= 0) return mori_shared(s);
+  size_t len = mori_text_len(s);
+  return substring(s, (uint64_t)k >= len ? len : scalar_offset(s, k), len);
 }
 
 mv mori_p_string_drop_last(mv s, mv count) {
@@ -298,6 +313,10 @@ static size_t next_separator(mv s, mv sep, size_t from) {
     from = at + 1;
   }
   return len;
+}
+
+mv mori_p_string_contains(mv s, mv part) {
+  return MORI_BOOL(mori_text_len(part) == 0 || next_separator(s, part, 0) < mori_text_len(s));
 }
 
 mv mori_p_string_split(mv s, mv sep) {

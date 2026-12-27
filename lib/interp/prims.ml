@@ -37,6 +37,16 @@ let take_scalars s count =
   let n = clamp len count in
   if n = len then s else take 0 n
 
+let drop_scalars s count =
+  let len = String.length s in
+  let rec drop i left =
+    if i = len then ""
+    else if left = 0 then String.sub s i (len - i)
+    else drop (boundary s (i + 1)) (left - 1)
+  in
+  let n = clamp len count in
+  if n = 0 then s else if n = len then "" else drop 0 n
+
 let drop_last_scalars s count =
   let len = String.length s in
   let rec drop i left =
@@ -99,6 +109,14 @@ let trim_end s =
     decr n
   done;
   String.sub s 0 !n
+
+let trim_start s =
+  let len = String.length s in
+  let n = ref 0 in
+  while !n < len && is_space s.[!n] do
+    incr n
+  done;
+  String.sub s !n (len - !n)
 
 let split s sep =
   match String.length sep with
@@ -572,6 +590,13 @@ let entries : entry list =
       pure "String.trim_end()" (A1 (fun s -> str (trim_end (V.to_string s))));
       pure "String.capitalized()" (A1 (fun s -> str (String.capitalize_ascii (V.to_string s))));
       pure "String.take(_:)" (A2 (fun s n -> str (take_scalars (V.to_string s) (V.to_int n))));
+      pure "String.trim_start()" (A1 (fun s -> str (trim_start (V.to_string s))));
+      pure "String.drop(_:)" (A2 (fun s n -> str (drop_scalars (V.to_string s) (V.to_int n))));
+      pure "String.contains(_:)"
+        (A2
+           (fun s part ->
+             let s = V.to_string s and sub = V.to_string part in
+             bool (sub = "" || Option.is_some (String.find_first ~sub ~start:0 s))));
       pure "String.drop_last(_:)"
         (A2 (fun s n -> str (drop_last_scalars (V.to_string s) (V.to_int n))));
       with_rt "String.starts_with(_:)" (fun rt ->

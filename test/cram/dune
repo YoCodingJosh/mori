@@ -65,6 +65,7 @@
   (alias build-threads)
   (alias build-time)
   (alias build-trace)
+  (alias build-text-helpers)
   (alias build-walks)
   (alias build-within)
   (alias fuzz-found)

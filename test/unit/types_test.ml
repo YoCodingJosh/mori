@@ -2157,7 +2157,7 @@ let size: Int = todo
     6 |   todo
       |   ^^^^ expected String?
       = in scope: names: List[String]
-      = candidates: names.last(), names.max(), names.min(), None
+      = candidates: names.first(), names.last(), names.max(), names.min(), None
 
     hole[H0001]: `todo` needs a value of type `Int`
       --> /p/main.mori:11:3

@@ -249,6 +249,9 @@ let entries () =
       prim "List[String].join(_:)" "mori_p_list_join";
       prim "String.trim()" "mori_p_string_trim";
       prim "String.trim_end()" "mori_p_string_trim_end";
+      prim "String.trim_start()" "mori_p_string_trim_start";
+      prim "String.drop(_:)" "mori_p_string_drop";
+      prim "String.contains(_:)" "mori_p_string_contains";
       prim "String.lower()" "mori_p_string_lower";
       prim "String.upper()" "mori_p_string_upper";
       prim "String.capitalized()" "mori_p_string_capitalized";

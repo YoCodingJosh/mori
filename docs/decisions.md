@@ -4394,9 +4394,10 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
       The Mersenne Twister (mt19937) keeps 2.5 KB, would need a lock, and can be predicted as well.
       Copies of a seeded source are one source, so what each actor draws from a shared one depends on
       which asks first. An actor that must repeat needs a source of its own.
-  - **Text and lists.** `String` gains `contains`, `strip_prefix`, `trim_start` and `pad_left`. `List`
-    gains `first`, `sorted()`, and `append(all: ys)` with its copying form `appended(all: ys)`. `+`
-    still does not join lists (D0045), and its error suggests `appended(all:)`.
+  - **Text and lists.** `String` gains `contains`, `drop`, `strip_prefix`, `trim_start` and
+    `pad_left`. `List` gains `first`, `sorted()`, and `append(all: ys)` with its copying form
+    `appended(all: ys)`. `+` still does not join lists (D0045), and its error suggests
+    `appended(all:)`.
   - **Files.** `Dir` gains `read_bytes(name)` and `list(name) -> Result[List[Entry], FsError]`. A
     `Dir` that can write gains `write(name, bytes:)` and `append(name, text:)`.
     - An `Entry` has a `name` and a `kind`: `File`, `Directory`, `Symlink` or `Other`. Entries are

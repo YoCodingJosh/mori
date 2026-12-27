@@ -1,5 +1,6 @@
 (* `+` between strings or lists, which most languages join that way. Mori's `+` is arithmetic
-   (D0045): strings are joined by interpolating them in one and lists by `flatten`. A sum of
+   (D0045): strings are joined by interpolating them in one and lists by `append(all:)` or
+   `appended(all:)`, or `flatten` for several (D0169). A sum of
    several is reported once, with a fix that rewrites all of it. *)
 
 open Mori_diag
@@ -47,32 +48,49 @@ let within ctx (e : expr) =
       if String.length text < 2 then "" else String.sub text 1 (String.length text - 2)
   | None -> Printf.sprintf "#{%s}" (source ctx e.span)
 
+(* Whether a method can be called on [e] as it is written, without parentheses around it. *)
+let takes_method (e : expr) =
+  match e.expr with
+  | E_name _ | E_self | E_paren _ | E_list _ | E_call _ | E_index _ | E_field _ -> true
+  | E_literal _ | E_string _ | E_constructor _ | E_todo | E_unit | E_tuple _ | E_map _ | E_record _
+  | E_block _ | E_if _ | E_match _ | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_try _
+  | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
+      false
+
+(* The lists [operands], written [texts], as one: with `+=`, a statement that changes [into]. *)
+let joined_lists ?into operands texts =
+  let flattened texts = "[" ^ String.concat ", " texts ^ "].flatten()" in
+  match (into, operands, texts) with
+  | Some place, _ :: _, [ _; more ] -> Printf.sprintf "%s.append(all: %s)" place more
+  | Some place, _ :: _, _ :: more -> Printf.sprintf "%s.append(all: %s)" place (flattened more)
+  | None, [ first; _ ], [ a; b ] when takes_method first ->
+      Printf.sprintf "%s.appended(all: %s)" a b
+  | _ -> flattened texts
+
 (** Reports the sum of [operands], which [whole] spans. [left] is the first one's type and [span]
     the `+`; [into] is the place that `+=` changes. *)
 let report (ctx : Ctx.t) ~(span : Span.t) ~whole ~left ?into (operands : expr list) =
   let strings = is_string ctx left || List.exists is_text operands in
   let texts = List.map (fun (e : expr) -> source ctx e.span) operands in
-  let joined =
-    if strings then "\"" ^ String.concat "" (List.map (within ctx) operands) ^ "\""
-    else "[" ^ String.concat ", " texts ^ "].flatten()"
+  let into = Option.map (source ctx) into in
+  let written =
+    if strings then
+      let assigned = match into with Some place -> place ^ " = " | None -> "" in
+      assigned ^ "\"" ^ String.concat "" (List.map (within ctx) operands) ^ "\""
+    else joined_lists ?into operands texts
   in
-  let assigned = match into with Some place -> source ctx place ^ " = " | None -> "" in
   (* A string over several lines, or one in triple quotes, would need its line breaks written
      another way. *)
   let one_line = not (List.exists (fun t -> String.contains t '\n') texts) in
   let triple = List.exists (String.starts_with ~prefix:"\"\"\"") texts in
   let fixes =
     if one_line && not (strings && triple) then
-      [
-        Diagnostic.fix
-          (Printf.sprintf "write `%s%s`" assigned joined)
-          [ Diagnostic.replace whole (assigned ^ joined) ];
-      ]
+      [ Diagnostic.fix (Printf.sprintf "write `%s`" written) [ Diagnostic.replace whole written ] ]
     else []
   in
   let what, note =
     if strings then ("strings", "strings are joined by interpolating them in one: `\"#{a}#{b}\"`")
-    else ("lists", "lists are joined by flattening a list of them: `[a, b].flatten()`")
+    else ("lists", "`a.appended(all: b)` joins two lists, and `[a, b, c].flatten()` joins more")
   in
   Ctx.report ctx
     (Diagnostic.error Codes.missing_impl span

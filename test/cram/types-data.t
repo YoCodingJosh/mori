@@ -228,7 +228,7 @@ all of it as Mori writes it.
     |
   4 |   let more = ages + [1, 2] + ages
     |                            ^ `+` calls `Add` (D0045)
-    = note: lists are joined by flattening a list of them: `[a, b].flatten()`
+    = note: `a.appended(all: b)` joins two lists, and `[a, b, c].flatten()` joins more
     = help: write `[ages, [1, 2], ages].flatten()`
   
   error[E0075]: `+` adds numbers and does not join strings
@@ -244,8 +244,8 @@ all of it as Mori writes it.
     |
   8 |   kept += more
     |   ^^^^ `+` calls `Add` (D0045)
-    = note: lists are joined by flattening a list of them: `[a, b].flatten()`
-    = help: write `kept = [kept, more].flatten()`
+    = note: `a.appended(all: b)` joins two lists, and `[a, b, c].flatten()` joins more
+    = help: write `kept.append(all: more)`
   
   error[E0075]: `+` adds numbers and does not join strings
     --> joins.mori:12:9
@@ -255,3 +255,15 @@ all of it as Mori writes it.
      = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
   
   [1]
+
+Two lists are joined by a method of the first, in parentheses where it needs them.
+
+  $ cat > two.mori <<'MORI'
+  > let a = [1]
+  > let b = a + [2]
+  > var c = a
+  > c += a + b
+  > MORI
+  $ mori check two.mori 2>&1 | grep help
+    = help: write `a.appended(all: [2])`
+    = help: write `c.append(all: [a, b].flatten())`

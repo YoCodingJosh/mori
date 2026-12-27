@@ -416,9 +416,10 @@ let result_static statics (p : Prim_table.entry) (args : Nir.var list) : Nir.sta
       | "Map.values()" | "Map.entries()" ),
       _ ) ->
       S_list S_other
-  | ( ( "String.concat" | "String.trim()" | "String.trim_end()" | "String.lower()"
-      | "String.upper()" | "String.capitalized()" | "String.take(_:)" | "String.drop_last(_:)"
-      | "String.repeat(_:)" | "String.replace(_:with:)" | "List[String].join(_:)" ),
+  | ( ( "String.concat" | "String.trim()" | "String.trim_end()" | "String.trim_start()"
+      | "String.drop(_:)" | "String.lower()" | "String.upper()" | "String.capitalized()"
+      | "String.take(_:)" | "String.drop_last(_:)" | "String.repeat(_:)" | "String.replace(_:with:)"
+      | "List[String].join(_:)" ),
       _ ) ->
       S_string
   | _ -> S_other

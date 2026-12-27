@@ -12,7 +12,7 @@ let%expect_test "primitives that do not pay for all they are given" =
   List.iter print_endline (with_rule Inside);
   [%expect
     {|
-    only what they make: Bytes.take(_:), List.drop(_:), List.drop_last(_:), List.take(_:), String.concat, String.drop_last(_:), String.take(_:)
+    only what they make: Bytes.take(_:), List.drop(_:), List.drop_last(_:), List.take(_:), String.concat, String.drop(_:), String.drop_last(_:), String.take(_:)
     !=
     %
     *
