@@ -209,7 +209,37 @@ let of_list (ctx : Ctx.t) receiver name =
   Errors.is_stream ctx receiver
   && List.exists (fun c -> c.name = name) (own_methods ctx.env (Ctx.known ctx).list)
 
-let unknown (ctx : Ctx.t) ~(target : Ast.expr) receiver (field : Ast.name) (direct, protocol) =
+(* What to do instead when the method [field] names is a field: read it, or put parentheses around it
+   to call the function it holds. With `?.` the function may be missing, so nothing calls it. *)
+let field_instead ctx ~(target : Ast.expr) ~optional receiver (field : Ast.name) =
+  let named ((d : Def.t), _) = d.name = field.text in
+  let found =
+    Option.bind (Records.fields_of ctx receiver) (fun (_, fields) -> List.find_opt named fields)
+  in
+  match Option.map (fun (_, t) -> Ty.repr t) found with
+  | None -> ([], [])
+  | Some (Fn _) when not optional ->
+      let parentheses =
+        [
+          Diagnostic.replace (Span.point ~file:target.span.file target.span.start) "(";
+          Diagnostic.replace (Span.point ~file:field.span.file field.span.stop) ")";
+        ]
+      in
+      ( [ Printf.sprintf "`%s` is a field that holds a function, not a method" field.text ],
+        [ Diagnostic.fix "call it with parentheses around the field" parentheses ] )
+  | Some (Fn _) ->
+      ( [
+          Printf.sprintf
+            "`%s` is a field that holds a function, not a method; match on the value to call it"
+            field.text;
+        ],
+        [] )
+  | Some (Con _ | Tuple _ | Var _ | Param _ | Error) ->
+      ( [ Printf.sprintf "`%s` is a field, not a method; read it without parentheses" field.text ],
+        [] )
+
+let unknown (ctx : Ctx.t) ~(target : Ast.expr) ~optional receiver (field : Ast.name)
+    (direct, protocol) =
   let names = List.sort_uniq compare (List.map (fun c -> c.name) (direct @ protocol)) in
   let suggestion = Mori_resolve.Suggest.closest field.text names in
   let on_list = of_list ctx receiver field.text in
@@ -218,12 +248,7 @@ let unknown (ctx : Ctx.t) ~(target : Ast.expr) receiver (field : Ast.name) (dire
     else Mori_resolve.Hints.did_you_mean field.span suggestion
   in
   let list_note = if on_list then [ Errors.stream_note ] else [] in
-  let field_note =
-    match Records.fields_of ctx receiver with
-    | Some (_, fields) when List.exists (fun ((d : Def.t), _) -> d.name = field.text) fields ->
-        [ Printf.sprintf "`%s` is a field, not a method; read it without parentheses" field.text ]
-    | Some _ | None -> []
-  in
+  let field_note, field_fixes = field_instead ctx ~target ~optional receiver field in
   let type_notes =
     if List.exists (fun c -> c.name = field.text) (on_type ctx.env receiver) then
       let on =
@@ -253,7 +278,7 @@ let unknown (ctx : Ctx.t) ~(target : Ast.expr) receiver (field : Ast.name) (dire
   Ctx.report ctx
     (Diagnostic.error Codes.unknown_method field.span
        (Printf.sprintf "%s has no method `%s`" (type_name ctx receiver) field.text)
-       ?label ~fixes
+       ?label ~fixes:(field_fixes @ fixes)
        ~notes:(list_note @ field_note @ type_notes @ import_notes @ instantiation_notes))
 
 let no_labels (ctx : Ctx.t) ?(what = "method") ~(span : Span.t) receiver (cs : candidate list)
@@ -382,7 +407,7 @@ let find (ctx : Ctx.t) ~(target : Ast.expr) ~(field : Ast.name) ~optional receiv
             Place.changeable ctx target ~by:c.name ~at:field.span ~optional;
           Some (instantiate ctx field receiver c)
       | No_method ->
-          unknown ctx ~target receiver field found;
+          unknown ctx ~target ~optional receiver field found;
           None
       | No_labels cs ->
           no_labels ctx ~span:field.span receiver cs supplied;

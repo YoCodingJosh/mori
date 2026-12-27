@@ -163,3 +163,45 @@ A protocol's function that takes no `self` is not a method, so no value has it.
     = note: `make` takes no `self`, so it is called on the type: `Int.make(...)`
   
   [1]
+
+A field that holds a function is called with parentheses around it, and the fix adds them.
+
+  $ cat > field.mori <<'MORI'
+  > type Rule = { apply: (Int) -> Int, name: String }
+  > let rule = Rule { apply: { it + 1 }, name: "next" }
+  > let maybe = Some(rule)
+  > print("#{rule.apply(2)}")
+  > print(rule.name())
+  > print("#{maybe?.apply(2)}")
+  > MORI
+  $ mori check field.mori
+  error[E0083]: `Rule` has no method `apply`
+   --> field.mori:4:15
+    |
+  4 | print("#{rule.apply(2)}")
+    |               ^^^^^
+    = note: `apply` is a field that holds a function, not a method
+    = help: call it with parentheses around the field
+  
+  error[E0083]: `Rule` has no method `name`
+   --> field.mori:5:12
+    |
+  5 | print(rule.name())
+    |            ^^^^
+    = note: `name` is a field, not a method; read it without parentheses
+  
+  error[E0083]: `Rule` has no method `apply`
+   --> field.mori:6:17
+    |
+  6 | print("#{maybe?.apply(2)}")
+    |                 ^^^^^
+    = note: `apply` is a field that holds a function, not a method; match on the value to call it
+  
+  [1]
+  $ cat > called.mori <<'MORI'
+  > type Rule = { apply: (Int) -> Int }
+  > let rule = Rule { apply: { it + 1 } }
+  > print("#{(rule.apply)(2)}")
+  > MORI
+  $ mori run called.mori
+  3
