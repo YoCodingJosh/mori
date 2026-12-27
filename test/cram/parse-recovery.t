@@ -341,28 +341,28 @@ mistake.
     |
   1 | type Event = { type: String, on: Bool }
     |                ^^^^
-    = note: choose another name; only a label may be a keyword (D0056)
+    = note: choose another name; only a label may be a keyword
   
   error[E0017]: `on` is a keyword, so it cannot be a field name
    --> keywords.mori:1:30
     |
   1 | type Event = { type: String, on: Bool }
     |                              ^^
-    = note: choose another name; only a label may be a keyword (D0056)
+    = note: choose another name; only a label may be a keyword
   
   error[E0020]: `state` is a keyword, so it cannot be a value's name
    --> keywords.mori:2:5
     |
   2 | var state = 1
     |     ^^^^^
-    = note: choose another name; only a label may be a keyword (D0056)
+    = note: choose another name; only a label may be a keyword
   
   error[E0020]: `test` is a keyword, so it cannot be a value's name
    --> keywords.mori:5:5
     |
   5 | for test in [1, 2] { print("#{state + test}") }
     |     ^^^^
-    = note: choose another name; only a label may be a keyword (D0056)
+    = note: choose another name; only a label may be a keyword
   
   [1]
 

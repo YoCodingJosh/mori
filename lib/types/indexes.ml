@@ -44,7 +44,7 @@ let none (ctx : Ctx.t) ~(target : Span.t) t =
   | Error -> ()
   | Var _ when not (Errors.is_literal t) -> Errors.unknown_receiver ctx ~span:target ~what:"`[...]`"
   | Con (d, _) when Known.is d k.string ->
-      in_parts ctx ~target t ~parts:"chars" ~each:"one string per character (D0018)"
+      in_parts ctx ~target t ~parts:"chars" ~each:"one string per character"
   | Con (d, _) when Known.is d k.bytes ->
       in_parts ctx ~target t ~parts:"to_list" ~each:"each byte as a `UInt8`"
   | Con (d, _) when Known.is d k.option ->

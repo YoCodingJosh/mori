@@ -81,8 +81,8 @@ and var_arguments (ctx : Ctx.t) (callee : expr) supplied =
                             ~label:"piped into a `var` parameter"
                             ~notes:
                               [
-                                "the argument's place takes what C wrote (D0120); pass the place \
-                                 inside the parentheses";
+                                "the argument's place takes what C wrote; pass the place inside \
+                                 the parentheses";
                               ]);
                        [])
                  vars supplied)

@@ -221,8 +221,7 @@ and unused ?before ?value ctx (e : expr) t ~result ~statement =
            (Printf.sprintf "this %s is never used, so an `Err` would go unnoticed"
               (Ctx.quoted ctx t))
            ~label:"its value is dropped"
-           ~notes:
-             [ "handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)" ]
+           ~notes:[ "handle it with `?`, `match` or `if let`, or drop it with `let _ = ...`" ]
            ~fixes:(propagate @ drop))
 
 (* [e], which can only give a value, is a statement (D0165). It may have been meant to continue the
@@ -336,12 +335,11 @@ and element ctx ?(drawn = false) span t =
         if drawn then
           ( Printf.sprintf "`forall` cannot draw from %s" (Ctx.quoted ctx t),
             "expected a `List` or a `Range`",
-            "`forall x in xs` draws a list's elements or a range's integers (D0039)" )
+            "`forall x in xs` draws a list's elements or a range's integers" )
         else
           ( Printf.sprintf "`for` cannot iterate %s" (Ctx.quoted ctx t),
             "expected a `List`, a `Range` or a `Stream`",
-            "`for` iterates a list's elements, a range's integers or a stream's values (D0020, \
-             D0032, D0169)" )
+            "`for` iterates a list's elements, a range's integers or a stream's values" )
       in
       let fixes = Errors.to_list_fix ctx span ~found:t in
       Ctx.report ctx
@@ -359,7 +357,7 @@ and forall_binding ctx = function
              ~notes:
                [
                  "`forall` draws `Int`, `Float`, `String` and `Bool`, and lists, options and \
-                  tuples of them (D0039)";
+                  tuples of them";
                  "to test other values, draw from a list of them: `x in [a, b, c]`";
                ]);
       Pat.bind_name ctx ~bind:(Pat.mono ctx) name.span t
@@ -400,7 +398,7 @@ and jump ?(ends_script = false) ctx (j : jump) =
                ~notes:
                  [
                    "`finish` replies to the message being handled and ends the actor, so only the \
-                    handler can do it, and not a block or a private function (D0168)";
+                    handler can do it, and not a block or a private function";
                  ]))
   | J_break | J_continue ->
       if not ctx.in_loop then
@@ -416,7 +414,7 @@ and jump ?(ends_script = false) ctx (j : jump) =
              ~notes:
                [
                  "`break` and `continue` belong to the nearest `for` in the same function or \
-                  block, and cannot leave a block (D0036)";
+                  block, and cannot leave a block";
                ])
   | J_panic e -> Ctx.check ctx e (string ctx)
 
@@ -447,7 +445,7 @@ and return_outside ctx (j : jump) value ~ends_script =
        ~notes:
          [
            "`return` leaves the nearest function or block, and a script's statements and a test's \
-            are in neither (D0088)";
+            are in neither";
            (if plugin then "a plugin's value is its last expression"
             else "a script and a test each end after their last statement");
          ]

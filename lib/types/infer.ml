@@ -90,7 +90,7 @@ and infer_kind ctx (e : expr) : Ty.t =
           | Text _ -> ()
           | Interpolation e ->
               Solve.require ctx ~span:e.span k.show (infer ctx e)
-                ~because:"`#{...}` shows its value with `Show` (D0017)")
+                ~because:"`#{...}` shows its value with `Show`")
         parts;
       Ctx.string ctx
   | E_name _ ->
@@ -156,7 +156,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       (match Ty.repr t with
       | Con (d, []) when Known.is_number k d || Known.is d k.duration -> ()
       | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error ->
-          Solve.require ctx ~span:e.span k.negate t ~because:"`-` negates with `Negate` (D0045)");
+          Solve.require ctx ~span:e.span k.negate t ~because:"`-` negates with `Negate`");
       t
   | E_unary { op = Not; operand } ->
       let bool = Known.con k.bool in
@@ -213,8 +213,8 @@ and const (env : Env.t) (d : Def.t) ~(span : Span.t) : Ty.scheme =
            (Printf.sprintf "`%s` needs its own value to find its type" d.name)
            ~notes:
              [
-               "constants that refer to each other in a cycle have no value (D0052); give one of \
-                them a type, or break the cycle";
+               "constants that refer to each other in a cycle have no value; give one of them a \
+                type, or break the cycle";
              ]);
       Ty.mono Ty.Error
   | Some (Unchecked item) ->
@@ -258,7 +258,7 @@ and const_item (env : Env.t) (d : Def.t) (item : Env.const_item) =
     Ctx.report ctx
       (Diagnostic.error Codes.pub_const_type item.const_name.span
          (Printf.sprintf "public constant `%s` has no type" item.const_name.text)
-         ~notes:[ "a `pub const` gives its type, as a public function does (D0052)" ]
+         ~notes:[ "a `pub const` gives its type, as a public function does" ]
          ~fixes)
 
 (** Runs [check] on one item's code, then settles the integer literals it made (D0031) and the

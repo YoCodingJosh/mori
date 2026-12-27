@@ -43,15 +43,14 @@ let unknown_kind (ctx : Ctx.t) (n : name) =
        (Printf.sprintf "`%s` is not a segment kind" n.text)
        ?label ~fixes
        ~notes:
-         (byte_order
-         @ [ "the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes` (D0030)" ]))
+         (byte_order @ [ "the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes`" ]))
 
 let sized_only (ctx : Ctx.t) (n : name) (span : Span.t) =
   let at = Span.make ~file:span.file ~start:n.span.stop ~stop:span.stop in
   Ctx.report ctx
     (Diagnostic.error Codes.segment_kind span
        (Printf.sprintf "`%s` takes no size" n.text)
-       ~notes:[ "only `bytes(n)` has a size; an integer kind's size is in its name (D0030)" ]
+       ~notes:[ "only `bytes(n)` has a size; an integer kind's size is in its name" ]
        ~fixes:[ Diagnostic.fix "remove the size" [ Diagnostic.replace at "" ] ])
 
 (** What the kind [k] written at [span] means; [None] is [u8]. *)
@@ -85,13 +84,13 @@ let not_integer (ctx : Ctx.t) (span : Span.t) t ~what =
   Ctx.report ctx
     (Diagnostic.error Codes.mismatched_types span
        (Printf.sprintf "%s takes an integer, found %s" what (Ctx.quoted ctx t))
-       ~notes:[ "an integer of any type will do; it must fit the segment (D0030)" ])
+       ~notes:[ "an integer of any type will do; it must fit the segment" ])
 
 let rest_not_last (ctx : Ctx.t) (s : segment_pattern) =
   Ctx.report ctx
     (Diagnostic.error Codes.rest_not_last s.span
        "`bytes` takes every byte left, so only the last segment can have it"
-       ~notes:[ "give it a size, `bytes(n)`, or move it to the end (D0030)" ])
+       ~notes:[ "give it a size, `bytes(n)`, or move it to the end" ])
 
 (** {1 Patterns} *)
 
@@ -122,7 +121,7 @@ let pattern (ctx : Ctx.t) ~(bind : Span.t -> Ty.t -> unit) (segments : segment_p
               Ctx.report ctx
                 (Diagnostic.error Codes.mismatched_types s.span
                    "a `bytes` segment matches bytes, not a number"
-                   ~notes:[ "a number matches one integer segment, such as `0xCA: u8` (D0030)" ])
+                   ~notes:[ "a number matches one integer segment, such as `0xCA: u8`" ])
           | Unknown -> ())
       | Seg_wildcard -> ())
     segments

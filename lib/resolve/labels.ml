@@ -64,7 +64,7 @@ let deciding_puns ~(chosen : Def.label list) ~(others : ('a * Def.label list) li
             ~notes:
               [
                 Printf.sprintf
-                  "`%s` takes as many arguments, so renaming `%s` would call it instead (D0080)"
+                  "`%s` takes as many arguments, so renaming `%s` would call it instead"
                   (signature other) label;
               ]
             ~fixes:

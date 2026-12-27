@@ -4565,3 +4565,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Keeping total order everywhere needs no change, but keeps an answer that depends on the processor.
   - Total order inside `sorted` and `max` alone would still put `-0.0` before `0.0`, where `<` and `==`
     say that they are equal.
+
+## D0174 · Errors send their readers to the error's page, not to a decision record
+
+- **Status:** accepted; Josh asked for it. Made for the smaller findings of the Phase 4 review. It extends
+  D0159 from the standard library's docs to diagnostics
+- **Context:** Over a hundred notes ended with a record's number, such as "(D0043)", and so did most
+  error pages. Whoever reads an error has Mori and not its records, so the number told them nothing.
+- **Decision:**
+  - No diagnostic and no page in `docs/errors/` names a record. A test reads the compiler's strings and
+    the pages, and fails when one does. Comments in the code still name them.
+  - In a terminal the code in `error[E0041]` is a link to its page on the web, and a last line gives the
+    `mori explain` command that prints the pages of the codes shown.
+  - Output that is not a terminal keeps its form, without the links and the last line. The JSON form
+    gains a `page` field with the address. An editor already links the code.
+- **Consequences:**
+  - A page now has to say by itself what its reader needs.
+  - The addresses are the repository's, until the site has pages for the errors.

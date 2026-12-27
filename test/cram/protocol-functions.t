@@ -132,7 +132,7 @@ have the function, and neither does a value.
      |
   11 | let d = send N.from_text("a", base: 1)
      |              ^^^^^^^^^^^^^^^^^^^^^^^^^ not a message
-     = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)` (D0041)
+     = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)`
      = help: remove `send`
   
   [1]

@@ -28,7 +28,7 @@ message of the protocols it declares, and `down` when it monitors (D0047).
     |
   4 | actor Member: Listener {
     |               ^^^^^^^^ declared here
-    = note: an actor handles every message of each protocol it declares (D0041)
+    = note: an actor handles every message of each protocol it declares
     = help: add the handlers
   
   error[E0092]: `Room` monitors an actor, but has no `down` handler
@@ -36,7 +36,7 @@ message of the protocols it declares, and `down` when it monitors (D0047).
      |
   13 |   on join(_ member: Ref[Actor]) { monitor(member) }
      |                                   ^^^^^^^ monitored here
-     = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it (D0047)
+     = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it
      = help: add the handler
   
   error[E0090]: `try` needs a message to an actor
@@ -44,7 +44,7 @@ message of the protocols it declares, and `down` when it monitors (D0047).
      |
   18 | let size = try "forest".length()
      |                ^^^^^^^^^^^^^^^^^ not a message
-     = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)` (D0041)
+     = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)`
      = help: remove `try`
   
   [1]
@@ -70,7 +70,7 @@ and labels it `reason`.
     |
   3 |   on down(m: Monitor, why: ExitReason) {}
     |      ^^^^ this is `on down(m: Monitor, why: ExitReason)`
-    = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)` (D0047)
+    = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)`
     = help: label it as the runtime sends it
   
   error[E0092]: `down` takes the monitor and the reason its actor ended
@@ -78,7 +78,7 @@ and labels it `reason`.
     |
   8 |   on down(watch: Int, reason: String) { total += watch }
     |      ^^^^ this is `on down(watch: Int, reason: String)`
-    = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)` (D0047)
+    = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)`
   
   [1]
 
@@ -117,7 +117,7 @@ it there would reach the actor's state from outside.
      |
   10 |     add
      |     ^^^ used as a value
-     = note: a function value can leave the actor, and calling it there would change `Counter`'s state from outside (D0077)
+     = note: a function value can leave the actor, and calling it there would change `Counter`'s state from outside
      = note: code outside the actor sends it a message instead, whose handler calls `add`
   
   error[E0101]: a block cannot call `add`, which runs inside `Counter`
@@ -125,7 +125,7 @@ it there would reach the actor's state from outside.
      |
   14 |     xs.map { add(it) }
      |              ^^^ called inside a block
-     = note: a block can leave the actor, as a value or in a message, so it cannot reach `Counter`'s state (D0043, D0077)
+     = note: a block can leave the actor, as a value or in a message, so it cannot reach `Counter`'s state
      = note: use a `for` loop, or call `add` outside the block
   
   [1]
@@ -192,7 +192,7 @@ A message to an actor's own function gets the fix that makes it a handler.
     |
   7 | send counter.add(1)
     |              ^^^
-    = note: `fn add` is the actor's own, which only its code can call (D0041)
+    = note: `fn add` is the actor's own, which only its code can call
     = help: make `add` a handler, `on add(...)`
   
   [1]

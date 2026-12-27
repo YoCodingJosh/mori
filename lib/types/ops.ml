@@ -40,7 +40,7 @@ let instant (ctx : Ctx.t) ~span (op : Ast.binary_op) (right : right) =
       instant
   | Mul | Div | Rem | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches | And | Or | Coalesce
   | Range_excl | Range_incl | Pipe ->
-      unsupported_time ctx ~span op instant right ~label:"an `Instant` supports `+` and `-` (D0042)"
+      unsupported_time ctx ~span op instant right ~label:"an `Instant` supports `+` and `-`"
 
 (* Durations add and subtract, scale by an `Int`, and divide into an `Int` (D0042). *)
 let duration (ctx : Ctx.t) ~span (op : Ast.binary_op) (right : right) =
@@ -63,7 +63,7 @@ let duration (ctx : Ctx.t) ~span (op : Ast.binary_op) (right : right) =
   | Rem | Pow | Eq | Not_eq | Lt | Le | Gt | Ge | Matches | And | Or | Coalesce | Range_excl
   | Range_incl | Pipe ->
       unsupported_time ctx ~span op duration right
-        ~label:"a `Duration` supports `+`, `-`, `*` and `/` (D0042)"
+        ~label:"a `Duration` supports `+`, `-`, `*` and `/`"
 
 (* The protocol an arithmetic operator calls, and whether it takes the right side's type
    as an argument, as `Multiply[By]` does (D0045). *)
@@ -85,7 +85,7 @@ let arithmetic (ctx : Ctx.t) (op : Ast.binary_op) ~(span : Span.t) ~left (right 
     match protocol_of k op with
     | None -> Mori_diag.Ice.fail "Ops.arithmetic: %s has no protocol" (Ast_dump.binary_op op)
     | Some (protocol, symbol, takes_arg) ->
-        let because = Printf.sprintf "`%s` calls `%s` (D0045)" symbol protocol.name in
+        let because = Printf.sprintf "`%s` calls `%s`" symbol protocol.name in
         if takes_arg && not same then begin
           let by = Ctx.fresh ctx in
           Solve.require ctx ~span ~args:[ by ] ~because protocol left;
@@ -130,7 +130,7 @@ let power (ctx : Ctx.t) (left : expr) (right : right) =
         Ctx.report ctx
           (Diagnostic.error Codes.mismatched_types left.span
              (Printf.sprintf "expected a number, found %s" (Ctx.quoted ctx base))
-             ~label:"the base of `**` must be a number (D0045)");
+             ~label:"the base of `**` must be a number");
         Ty.Error
   in
   match Ty.repr base with
@@ -171,7 +171,7 @@ let compare ctx ~span op left right =
         Mori_diag.Ice.fail "Ops.compare: %s is not a comparison" (Ast_dump.binary_op op)
   in
   Solve.require ctx ~span protocol t
-    ~because:(Printf.sprintf "`%s` compares with `%s` (D0045)" symbol protocol.name);
+    ~because:(Printf.sprintf "`%s` compares with `%s`" symbol protocol.name);
   Ctx.bool ctx
 
 (* What a sum is: of a type, or strings or lists put together. That is an error, reported once

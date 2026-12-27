@@ -37,8 +37,8 @@ let var_param (ctx : Ctx.t) (keyword : Span.t) ~(next : Span.t) =
        ~label:"a `var` parameter"
        ~notes:
          [
-           "a Mori function changes only `self`, as a `var self` method (D0029); C writes a `var` \
-            parameter of a function an `extern` block declares (D0120)";
+           "a Mori function changes only `self`, as a `var self` method; C writes a `var` \
+            parameter of a function an `extern` block declares";
            "return the new value instead, and let the caller store it";
          ]
        ~fixes:
@@ -91,8 +91,7 @@ let built_in (ctx : Ctx.t) (span : Span.t) message ~fix =
   if not ctx.m.std then
     Ctx.report ctx
       (Diagnostic.error Codes.built_in_outside_std span message
-         ~notes:
-           [ "only the standard library declares built-ins, which the runtime provides (D0057)" ]
+         ~notes:[ "only the standard library declares built-ins, which the runtime provides" ]
          ~fixes:
            (Option.to_list
               (Option.map
@@ -141,7 +140,7 @@ let fn_in_type (ctx : Ctx.t) (i : item) (f : fn_def) ~(owner : name) ~(name : na
                  [
                    Printf.sprintf
                      "`fn %s.name` is only for the module's own types; add methods to another \
-                      module's type with `extend %s { ... }` (D0013)"
+                      module's type with `extend %s { ... }`"
                      owner.text owner.text;
                  ]
                ~fixes:(into_extension i f ~owner ~name))
@@ -164,7 +163,7 @@ let const_owner_check (ctx : Ctx.t) (owner : name) =
                  [
                    Printf.sprintf
                      "`const %s.name` is only for the module's own types; another module's \
-                      constant goes in a plain `const` (D0070)"
+                      constant goes in a plain `const`"
                      owner.text;
                  ])
       | None -> Hints.unknown_type ctx owner.text owner.span)
@@ -247,7 +246,7 @@ let extension (ctx : Ctx.t) (i : item) (extended : type_expr) (members : member 
              [
                Printf.sprintf
                  "`extend` is for another module's type; write this module's methods as `fn \
-                  %s.name(self, ...)` (D0013)"
+                  %s.name(self, ...)`"
                  t.name;
              ]
            ~fixes:(out_of_extension ctx i t members))
@@ -269,7 +268,7 @@ let extension (ctx : Ctx.t) (i : item) (extended : type_expr) (members : member 
                   Ctx.report ctx
                     (Diagnostic.error Codes.duplicate_definition span
                        (Printf.sprintf "`%s` already has `%s`" t.name (Def.signature first))
-                       ~notes:[ "an extension adds methods a type does not have (D0038)" ])
+                       ~notes:[ "an extension adds methods a type does not have" ])
               | Some _, None | None, (Some _ | None) -> ())
           | Fn _ | Module _ | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Const
           | Sigil | Local _ | Field ->

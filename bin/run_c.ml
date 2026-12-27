@@ -13,7 +13,7 @@ let failed ~command span why =
       [
         why;
         "it compiles a thunk for each C function with `$CC` and `$CFLAGS`, and loads them with the \
-         libraries they come from, which must be shared, as `libz.so` is (D0122)";
+         libraries they come from, which must be shared, as `libz.so` is";
       ]
 
 (* Compiles the thunks into a library in [dir] and loads it. *)

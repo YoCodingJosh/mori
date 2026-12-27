@@ -19,21 +19,21 @@ error, with a fix that derives it.
    --> needs.mori:2:41
     |
   2 | fn describe(p: Point) -> String { "at #{p}" }
-    |                                         ^ `#{...}` shows its value with `Show` (D0017)
+    |                                         ^ `#{...}` shows its value with `Show`
     = help: derive `Show`
   
   error[E0075]: `Point` does not implement `Eq`
    --> needs.mori:3:41
     |
   3 | fn same(a: Point, b: Point) -> Bool { a == b }
-    |                                         ^^ `==` compares with `Eq` (D0045)
+    |                                         ^^ `==` compares with `Eq`
     = help: derive `Eq`
   
   error[E0075]: `T` does not implement `Eq`
    --> needs.mori:5:41
     |
   5 | fn unbounded[T](a: T, b: T) -> Bool { a == b }
-    |                                         ^^ `==` compares with `Eq` (D0045)
+    |                                         ^^ `==` compares with `Eq`
     = note: a type parameter has only the protocols its bounds name: `[T: Eq]`
   
   error[E0075]: `Point` does not implement `Eq`
@@ -47,7 +47,7 @@ error, with a fix that derives it.
    --> needs.mori:8:24
     |
   8 |   let eq = { a, b -> a == b }
-    |                        ^^ `==` compares with `Eq` (D0045)
+    |                        ^^ `==` compares with `Eq`
     = note: nothing here fixes the type; give a binding or a parameter its type
   
   [1]
@@ -102,7 +102,7 @@ a protocol once.
     |
   9 |   fn aera(self) -> Float { 1.0 }
     |      ^^^^ did you mean `area`?
-    = note: an `impl` holds its protocol's methods; put other methods in an `extend` block (D0038)
+    = note: an `impl` holds its protocol's methods; put other methods in an `extend` block
     = help: use `area`
   
   error[E0079]: `scaled` does not match its declaration in `Measured`
@@ -119,7 +119,7 @@ a protocol once.
      |                                      ---- first implemented here
   16 | impl Show for Circle {
      |               ^^^^^^
-     = note: a type implements a protocol once for each argument (D0044)
+     = note: a type implements a protocol once for each argument
   
   error[E0080]: this package owns neither `Show` nor `Int`
     --> impls.mori:19:15
@@ -170,7 +170,7 @@ copies the declaration, `var self` included.
   7 |   fn value(var self) -> Int {
     |            ^^^^^^^^ `var self` changes the receiver
     = note: `Counter` declares `fn value(self) -> Int`
-    = note: a call through `Counter` does not store a changed receiver back (D0029), so `value` cannot change it
+    = note: a call through `Counter` does not store a changed receiver back, so `value` cannot change it
     = help: take `self`
   
   error[E0079]: `bump` does not match its declaration in `Counter`
@@ -179,7 +179,7 @@ copies the declaration, `var self` included.
   10 |   fn bump(self, by step: Int) {}
      |           ^^^^ `self` cannot change the receiver
      = note: `Counter` declares `fn bump(var self, by step: Int)`
-     = note: a call through `Counter` stores the receiver `bump` gives back (D0029), so it takes `var self` even if it leaves the receiver unchanged
+     = note: a call through `Counter` stores the receiver `bump` gives back, so it takes `var self` even if it leaves the receiver unchanged
      = help: take `var self`
   
   error[E0077]: this `impl` of `Counter` is missing `value`, `bump`
@@ -219,7 +219,7 @@ the protocol then report nothing more.
     |
   5 | impl Json for Point {}
     |      ^^^^ a name for `ToJson` and `FromJson`
-    = note: write an `impl` of each: `to_json` in `ToJson`'s and `from_json` in `FromJson`'s (D0153)
+    = note: write an `impl` of each: `to_json` in `ToJson`'s and `from_json` in `FromJson`'s
     = help: derive `Json` instead
   
   error[E0100]: `IntoResponse` is not implemented by hand
@@ -227,7 +227,7 @@ the protocol then report nothing more.
     |
   9 | impl IntoResponse for Plain {}
     |      ^^^^^^^^^^^^ the compiler writes `IntoResponse`'s methods
-    = note: `derive(IntoResponse)` on a type's declaration writes them from its fields or cases (D0057)
+    = note: `derive(IntoResponse)` on a type's declaration writes them from its fields or cases
     = help: derive `IntoResponse` instead
   
   [1]
@@ -262,14 +262,14 @@ A map is `Json` only when its keys are `JsonKey`, which `String` and the integer
     |
   5 | impl JsonKey for Spot {}
     |      ^^^^^^^ the compiler writes `JsonKey`'s methods
-    = note: only `String` and the integer types implement `JsonKey` (D0076)
+    = note: only `String` and the integer types implement `JsonKey`
   
   error[E0097]: nothing derives `JsonKey`
    --> keys.mori:7:32
     |
   7 | type Other = { y: Int } derive(JsonKey)
     |                                ^^^^^^^ asks for a derive that does not exist
-    = note: only `String` and the integer types implement `JsonKey` (D0076)
+    = note: only `String` and the integer types implement `JsonKey`
   
   error[E0075]: `K` does not implement `JsonKey`
     --> keys.mori:10:8
@@ -277,7 +277,7 @@ A map is `Json` only when its keys are `JsonKey`, which `String` and the integer
   10 |   json.encode(m)
      |        ^^^^^^ `encode` needs `T: ToJson`
      = note: `Map[K, V]` implements `ToJson` only when `K` implements `JsonKey`
-     = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type (D0076)
+     = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type
      = note: a type parameter has only the protocols its bounds name: `[K: JsonKey]`
   
   error[E0075]: `Float` does not implement `JsonKey`
@@ -286,6 +286,6 @@ A map is `Json` only when its keys are `JsonKey`, which `String` and the integer
   14 | print(json.encode(weights))
      |            ^^^^^^ `encode` needs `T: ToJson`
      = note: `Map[Float, Int]` implements `ToJson` only when `Float` implements `JsonKey`
-     = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type (D0076)
+     = note: a JSON object's members are named by strings, so a map's keys must be `String` or an integer type
   
   [1]

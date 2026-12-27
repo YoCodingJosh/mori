@@ -32,4 +32,11 @@ let%expect_test "color wraps the parts in ANSI styles" =
   let d = Diagnostic.warning code (span 0 3) "a warning" in
   print_string (String.escaped (Render.text ~color:true ~source:(fun _ -> src) d));
   [%expect
-    {| \027[1;33mwarning[E9999]\027[0m\027[1m: a warning\027[0m\n \027[1;34m-->\027[0m r.mori:1:1\n  \027[1;34m|\027[0m\n\027[1;34m1 \027[0m\027[1;34m|\027[0m let \230\163\174 = f(1,\n  \027[1;34m|\027[0m \027[1;31m^^^\027[0m\n\n |}]
+    {| \027[1;33mwarning[\027]8;;https://github.com/YoCodingJosh/mori/blob/main/docs/errors/E9999.md\027\\E9999\027]8;;\027\\]\027[0m\027[1m: a warning\027[0m\n \027[1;34m-->\027[0m r.mori:1:1\n  \027[1;34m|\027[0m\n\027[1;34m1 \027[0m\027[1;34m|\027[0m let \230\163\174 = f(1,\n  \027[1;34m|\027[0m \027[1;31m^^^\027[0m\n\n |}]
+
+let%expect_test "a terminal is told how to read each code's page, once" =
+  let other = { Codes.id = "E0001"; title = "test" } in
+  let error code = Diagnostic.error code (span 0 3) "an error" in
+  print_string (Render.explain [ error code; error other; error code ]);
+  print_string (Render.explain []);
+  [%expect {| `mori explain E0001 E9999` says more. |}]

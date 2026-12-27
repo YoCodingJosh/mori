@@ -21,6 +21,7 @@ With --json the diagnostics are one JSON array on standard output, as for `mori 
     {
       "code": "E0041",
       "title": "unknown name",
+      "page": "https://github.com/YoCodingJosh/mori/blob/main/docs/errors/E0041.md",
       "severity": "error",
       "message": "unknown name `cuont`",
       "file": "typo.mori",

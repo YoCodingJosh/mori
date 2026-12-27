@@ -15,7 +15,7 @@ decoder for one.
     |
   1 | opaque type A = String derive(Eq, Json)
     |                                   ^^^^ would make a value without its module's check
-    = note: decode it with an `impl FromJson for A` whose `from_json` checks the value (D0153)
+    = note: decode it with an `impl FromJson for A` whose `from_json` checks the value
     = help: derive only `ToJson`
   
   error[E0127]: `B` is opaque, so it does not derive `FromJson`
@@ -23,7 +23,7 @@ decoder for one.
     |
   2 | opaque type B = String derive(ToJson, FromJson)
     |                                       ^^^^^^^^ would make a value without its module's check
-    = note: decode it with an `impl FromJson for B` whose `from_json` checks the value (D0153)
+    = note: decode it with an `impl FromJson for B` whose `from_json` checks the value
     = help: derive only `ToJson`
   
   error[E0127]: `C` is opaque, so it does not derive `FromJson`
@@ -31,7 +31,7 @@ decoder for one.
     |
   3 | opaque type C = String derive(FromJson, ToJson)
     |                               ^^^^^^^^ would make a value without its module's check
-    = note: decode it with an `impl FromJson for C` whose `from_json` checks the value (D0153)
+    = note: decode it with an `impl FromJson for C` whose `from_json` checks the value
     = help: derive only `ToJson`
   
   error[E0075]: `D` does not implement `FromJson`
@@ -39,7 +39,7 @@ decoder for one.
     |
   5 | type E = { d: D } derive(Json)
     |               ^ `derive(Json)` encodes and decodes each field with `Json`
-    = note: `D` is opaque, so its module decodes it with an `impl FromJson for D` that checks the value (D0153)
+    = note: `D` is opaque, so its module decodes it with an `impl FromJson for D` that checks the value
   
   [1]
   $ mori check --json derived.mori | grep -o '"replacement": "[^"]*"'

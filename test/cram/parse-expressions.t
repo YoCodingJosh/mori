@@ -29,7 +29,7 @@ Expression errors. Most come with a fix; `mori parse --json` shows the edits.
     |
   3 | let high = mask >> 4
     |                 ^^
-    = note: `<<` and `>>` delimit binary literals; shifts are methods (D0006)
+    = note: `<<` and `>>` delimit binary literals; shifts are methods
     = help: call `.shr(...)`
   
   error[E0026]: Mori has no `<<` operator
@@ -37,7 +37,7 @@ Expression errors. Most come with a fix; `mori parse --json` shows the edits.
     |
   4 | let low = bits << 2 + 1
     |                ^^
-    = note: `<<` and `>>` delimit binary literals; shifts are methods (D0006)
+    = note: `<<` and `>>` delimit binary literals; shifts are methods
     = help: call `.shl(...)`
   
   [1]
@@ -61,7 +61,7 @@ operator applied to (D0129).
     |
   1 | let low = word & 0xFF
     |                ^
-    = note: an integer's bits are methods (D0129)
+    = note: an integer's bits are methods
     = note: `&&` joins two `Bool`s
     = help: call `.bit_and(...)`
   
@@ -70,7 +70,7 @@ operator applied to (D0129).
     |
   2 | let both = a + 1 | b ^ c
     |                  ^
-    = note: an integer's bits are methods (D0129)
+    = note: an integer's bits are methods
     = note: `||` joins two `Bool`s
     = help: call `.bit_or(...)`
   
@@ -79,7 +79,7 @@ operator applied to (D0129).
     |
   2 | let both = a + 1 | b ^ c
     |                      ^
-    = note: an integer's bits are methods (D0129)
+    = note: an integer's bits are methods
     = note: `**` raises to a power
     = help: call `.bit_xor(...)`
   
@@ -88,7 +88,7 @@ operator applied to (D0129).
     |
   3 | let none = ~(low)
     |            ^
-    = note: an integer's bits are methods (D0129)
+    = note: an integer's bits are methods
     = help: call `.bit_not()`
   
   error[E0019]: expected an expression, found `&`

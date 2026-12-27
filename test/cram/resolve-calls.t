@@ -92,7 +92,7 @@ A bare name that fits two functions is ambiguous; the fix writes its label.
     |
   4 | put("k", value)
     | ^^^
-    = note: an argument named like a label may stand for it (D0046), so the call fits both
+    = note: an argument named like a label may stand for it, so the call fits both
     = help: call `put(_:value:)`
   
   [1]
@@ -147,7 +147,7 @@ would call the other one (D0080). The same holds for methods.
     |
   6 | print("#{insert(0, at)} #{insert(0, at: at)} #{only(2, at)}")
     |                    ^^ the name `at` stands for the label `at:`
-    = note: `insert(_:after:)` takes as many arguments, so renaming `at` would call it instead (D0080)
+    = note: `insert(_:after:)` takes as many arguments, so renaming `at` would call it instead
     = help: write `at:`
   
   [1]
@@ -169,7 +169,7 @@ would call the other one (D0080). The same holds for methods.
     |
   7 | print("#{Row { cells: [] }.put(0, at).cells}")
     |                                   ^^ the name `at` stands for the label `at:`
-    = note: `put(_:after:)` takes as many arguments, so renaming `at` would call it instead (D0080)
+    = note: `put(_:after:)` takes as many arguments, so renaming `at` would call it instead
     = help: write `at:`
   
   [1]

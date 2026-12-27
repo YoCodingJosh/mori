@@ -61,7 +61,7 @@ let keyword_as_name p ~code ~what keyword =
     P.report p
       (Diagnostic.error code t.span
          (Printf.sprintf "`%s` is a keyword, so it cannot be %s" text what)
-         ~notes:[ "choose another name; only a label may be a keyword (D0056)" ])
+         ~notes:[ "choose another name; only a label may be a keyword" ])
   end;
   text
 

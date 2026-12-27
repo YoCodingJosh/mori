@@ -129,7 +129,7 @@ let rec value env ~param (t : P.ctype) =
         | Function _ when param ->
             Error
               "a function pointer, which C may keep; declare it with a function type by hand if C \
-               calls it only during the call (D0121)"
+               calls it only during the call"
         | Function _ -> Error "a function pointer, which Mori cannot call"
         | Tagged { keyword = "struct"; _ } -> (
             match value env ~param:false target with
@@ -143,8 +143,7 @@ let rec value env ~param (t : P.ctype) =
       | Error _ as e -> e
       | Ok _ when param && not target'.const ->
           Error
-            "a pointer C may write through; declare it `var` by hand if C writes one value there \
-             (D0120)"
+            "a pointer C may write through; declare it `var` by hand if C writes one value there"
       | Ok (e, uses) -> Ok (Printf.sprintf "Ptr[%s]" e, uses))
 
 (* The struct [tag] or [via] names, which Mori takes by value as a record (D0118). *)

@@ -215,7 +215,7 @@ let catch_all (ctx : Ctx.t) ty (arms : arm list) rows =
                  [
                    Printf.sprintf
                      "when `%s` gains a variant, a `match` that names each one stops compiling \
-                      until it handles the new one; a catch-all takes it silently (D0019)"
+                      until it handles the new one; a catch-all takes it silently"
                      d.name;
                  ]
                ~fixes)
@@ -280,6 +280,6 @@ let refutable (ctx : Ctx.t) site (p : pattern) ty =
                    [
                      "`let`, `var`, `for` and block parameters bind names, tuples and the one \
                       constructor of a type; a pattern that can fail belongs in `match`, `if let` \
-                      or `let ... else` (D0016)";
+                      or `let ... else`";
                    ]
                  ~fixes))

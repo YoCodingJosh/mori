@@ -17,7 +17,7 @@ The ABI must be C. The error is the parser's, and the fix names C.
     |
   1 | extern "Rust" from "checksums" {
     |        ^^^^^^ not `"C"`
-    = note: a library with another ABI usually also offers a C interface (D0054)
+    = note: a library with another ABI usually also offers a C interface
     = help: use the C ABI
   
   [1]
@@ -39,7 +39,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   2 |   fn strlen(s: String) -> Int
     |                ^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
     = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
   
   error[E0112]: a C function cannot take a result of type `Int`
@@ -47,7 +47,7 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   2 |   fn strlen(s: String) -> Int
     |                           ^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
     = note: an `Int` becomes a C integer with `CLong.from(n)` or a sibling such as `CUInt.from(n)`
   
   error[E0112]: a C function cannot take a parameter of type `Bytes`
@@ -55,22 +55,22 @@ gives those or nothing. An `Int` or `Bytes` gets a note on what to pass instead.
     |
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                     ^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
-    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives, and writes them through a `var` parameter (D0120)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
+    = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives, and writes them through a `var` parameter
   
   error[E0112]: a C function cannot take a result of type `List[Int]`
    --> types.mori:4:31
     |
   4 |   fn rows(of table: Bytes) -> List[Int]
     |                               ^^^^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
   
   error[E0112]: a C function takes no `self`
    --> types.mori:5:11
     |
   5 |   fn swap(self, by: CInt) -> CSize
     |           ^^^^ not a C value
-    = note: an `extern` block declares plain functions (D0054)
+    = note: an `extern` block declares plain functions
   
   [1]
 
@@ -92,7 +92,7 @@ function as a value is one even inside `unsafe`, and so is passing it to another
     |
   4 | let n = abs(CInt.from(-3)).to_int()
     |         ^^^ called outside `unsafe`
-    = note: C code can break any rule Mori keeps, so each call of it is marked (D0054)
+    = note: C code can break any rule Mori keeps, so each call of it is marked
     = note: the usual shape is a small safe function around the `unsafe` block, which keeps the C function's rules so its callers need not
     = help: call it inside `unsafe`
   
@@ -101,7 +101,7 @@ function as a value is one even inside `unsafe`, and so is passing it to another
     |
   5 | let absolute = unsafe { abs }
     |                         ^^^ used as a value
-    = note: a function value could carry it out of `unsafe` and be called anywhere (D0054)
+    = note: a function value could carry it out of `unsafe` and be called anywhere
     = note: pass a Mori function that calls `abs` instead
   
   error[E0111]: `abs` is a C function, so it can only be called
@@ -109,7 +109,7 @@ function as a value is one even inside `unsafe`, and so is passing it to another
     |
   6 | let m = unsafe { [CInt.from(-1)].map(abs) }
     |                                      ^^^ used as a value
-    = note: a function value could carry it out of `unsafe` and be called anywhere (D0054)
+    = note: a function value could carry it out of `unsafe` and be called anywhere
     = note: pass a Mori function that calls `abs` instead
   
   [1]
@@ -150,7 +150,7 @@ error whose note points to the block's.
     |
   2 | let n = cmath.abs(CInt.from(-3)).to_int()
     |               ^^^ called outside `unsafe`
-    = note: C code can break any rule Mori keeps, so each call of it is marked (D0054)
+    = note: C code can break any rule Mori keeps, so each call of it is marked
     = note: the usual shape is a small safe function around the `unsafe` block, which keeps the C function's rules so its callers need not
     = help: call it inside `unsafe`
   
@@ -159,7 +159,7 @@ error whose note points to the block's.
     |
   3 | let f = unsafe { cmath.abs }
     |                        ^^^ used as a value
-    = note: a function value could carry it out of `unsafe` and be called anywhere (D0054)
+    = note: a function value could carry it out of `unsafe` and be called anywhere
     = note: pass a Mori function that calls `abs` instead
   
   [1]
@@ -181,7 +181,7 @@ error whose note points to the block's.
   2 |   pub fn abs(n: CInt) -> CInt
     |   ^^^
     = note: `pub` marks items, and methods in an `extend` block
-    = note: `pub extern "C" { ... }` makes each of a block's functions public (D0109)
+    = note: `pub extern "C" { ... }` makes each of a block's functions public
     = help: remove `pub`
   
   [1]
@@ -219,7 +219,7 @@ elsewhere, as `from` does, and `mori fmt` keeps it.
     |
   1 | blocking fn fetch() -> Int {
     | ^^^^^^^^ Mori runs this function itself
-    = note: `blocking fn` marks a C function that may block, so a built program runs it on a thread of its own (D0114)
+    = note: `blocking fn` marks a C function that may block, so a built program runs it on a thread of its own
     = help: remove `blocking`
   
   error[E0114]: only a function in an `extern` block can be `blocking`
@@ -227,7 +227,7 @@ elsewhere, as `from` does, and `mori fmt` keeps it.
     |
   6 |   blocking fn poll() {}
     |   ^^^^^^^^ Mori runs this function itself
-    = note: `blocking fn` marks a C function that may block, so a built program runs it on a thread of its own (D0114)
+    = note: `blocking fn` marks a C function that may block, so a built program runs it on a thread of its own
     = help: remove `blocking`
   
   [1]
@@ -266,7 +266,7 @@ symbol, and a string that is not a C identifier is E0115.
     |
   2 |   fn draw() = "Draw Text"
     |               ^^^^^^^^^^^ not a C identifier
-    = note: a C symbol is a letter or `_`, then letters, digits and `_`, as `"InitWindow"` is (D0119)
+    = note: a C symbol is a letter or `_`, then letters, digits and `_`, as `"InitWindow"` is
   
   error[E0033]: a C symbol cannot interpolate
    --> bad-symbol.mori:3:16
@@ -320,21 +320,21 @@ type, and other structs.
     |
   2 |   type Pair[T] = { a: T, b: T }
     |             ^ a type parameter
-    = note: C lays a struct out once, so its fields' types are fixed (D0118)
+    = note: C lays a struct out once, so its fields' types are fixed
   
   error[E0112]: a C struct is a record of C fields
    --> bad-structs.mori:3:8
     |
   3 |   type Shape =
     |        ^^^^^ not a record
-    = note: an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` (D0118)
+    = note: an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }`
   
   error[E0112]: a C struct cannot hold a field of type `String`
    --> bad-structs.mori:5:24
     |
   5 |   type Named = { name: String, size: CSize }
     |                        ^^^^^^ not a C type
-    = note: a field takes what a C function does: the sized integers, `Float`, `Bool`, the C integer types, `CFloat`, `Ptr[T]` and other C structs (D0118)
+    = note: a field takes what a C function does: the sized integers, `Float`, `Bool`, the C integer types, `CFloat`, `Ptr[T]` and other C structs
   
   error[E0112]: the C struct `Ring` holds itself
    --> bad-structs.mori:6:8
@@ -358,7 +358,7 @@ type, and other structs.
     |
   2 |   opaque type Handle = CInt
     |               ^^^^^^ not a record
-    = note: an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` (D0118)
+    = note: an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }`
   
   [1]
 
@@ -389,14 +389,14 @@ parameter is not. `Ptr.read` cannot be a value (E0111), which could carry it out
     |
   7 |   unsafe { p.read() }
     |              ^^^^ what the pointer points to
-    = note: C lays out the types a C function takes and the structs an `extern` block declares, so `read()` reads only those (D0118)
+    = note: C lays out the types a C function takes and the structs an `extern` block declares, so `read()` reads only those
   
   error[E0117]: reading through a pointer needs `unsafe`
     --> read.mori:11:14
      |
   11 | let pair = p.read()
      |              ^^^^ read outside `unsafe`
-     = note: C may have freed what a pointer points to, or put something else there, so each read is marked (D0118)
+     = note: C may have freed what a pointer points to, or put something else there, so each read is marked
      = help: call it inside `unsafe`
   
   error[E0111]: `Ptr.read` reads C memory, so it can only be called
@@ -404,7 +404,7 @@ parameter is not. `Ptr.read` cannot be a value (E0111), which could carry it out
      |
   12 | let reader = Ptr.read
      |                  ^^^^ used as a value
-     = note: a function value could carry it out of `unsafe` and be called anywhere (D0118)
+     = note: a function value could carry it out of `unsafe` and be called anywhere
   
   [1]
   $ mori check --json read.mori | grep -B3 '"replacement"' | grep -E 'start|replacement'
@@ -426,7 +426,7 @@ a `ptr` method of its own, wherever it writes it.
     |
   1 | fn Color.ptr(self) -> Int {
     |          ^^^
-    = note: a C struct has a `ptr()` method of its own, which copies it for C (D0118); give this one another name
+    = note: a C struct has a `ptr()` method of its own, which copies it for C; give this one another name
   
   [1]
 
@@ -462,9 +462,9 @@ function takes a `var` parameter (E0119), whose fix removes the keyword.
     |
   5 |   fn name(var s: String)
     |                  ^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
     = note: C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives
-    = note: a `var` parameter may also be `Bytes`, whose bytes C writes (D0120)
+    = note: a `var` parameter may also be `Bytes`, whose bytes C writes
   
   error[E0061]: `fixed` is not a `var`, so `fill` cannot write it
     --> var.mori:13:8
@@ -480,7 +480,7 @@ function takes a `var` parameter (E0119), whose fix removes the keyword.
      |
   14 |   fill(Bytes.zeroed(2), n: CSize.from(2))
      |        ^^^^^^^^^^^^^^^ a temporary value
-     = note: C writes a `var` parameter, and the argument's place takes what it wrote: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes (D0120); bind the value with `var` first
+     = note: C writes a `var` parameter, and the argument's place takes what it wrote: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes; bind the value with `var` first
   
   error[E0118]: `n` overlaps `n`, which `swap` also writes
     --> var.mori:15:14
@@ -488,7 +488,7 @@ function takes a `var` parameter (E0119), whose fix removes the keyword.
   15 |   swap(n, b: n)
      |              ^ the second `var` argument
      |        - the first
-     = note: C writes both, and the places take what it wrote one after the other, so one write would be lost (D0120); two indexes may be the same, so they count as one place
+     = note: C writes both, and the places take what it wrote one after the other, so one write would be lost; two indexes may be the same, so they count as one place
   
   error[E0118]: `pt.x` overlaps `pt`, which `nudge` also writes
     --> var.mori:17:16
@@ -496,7 +496,7 @@ function takes a `var` parameter (E0119), whose fix removes the keyword.
   17 |   nudge(pt, x: pt.x)
      |                ^^^^ the second `var` argument
      |         -- the first
-     = note: C writes both, and the places take what it wrote one after the other, so one write would be lost (D0120); two indexes may be the same, so they count as one place
+     = note: C writes both, and the places take what it wrote one after the other, so one write would be lost; two indexes may be the same, so they count as one place
   
   [1]
   $ mori fmt var.mori && sed -n 3p var.mori
@@ -508,7 +508,7 @@ function takes a `var` parameter (E0119), whose fix removes the keyword.
     |
   1 | fn grow(var by n: Int) -> Int {
     |         ^^^ a `var` parameter
-    = note: a Mori function changes only `self`, as a `var self` method (D0029); C writes a `var` parameter of a function an `extern` block declares (D0120)
+    = note: a Mori function changes only `self`, as a `var self` method; C writes a `var` parameter of a function an `extern` block declares
     = note: return the new value instead, and let the caller store it
     = help: remove `var`
   
@@ -532,16 +532,16 @@ pool, where no process can run Mori code, so it cannot take a function (E0120).
     |
   2 |   fn sort_with(cmp: (String) -> CInt)
     |                     ^^^^^^^^^^^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
-    = note: a function C calls back takes C values and gives one, or nothing (D0121)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
+    = note: a function C calls back takes C values and gives one, or nothing
   
   error[E0112]: a C function cannot take a function of type `(CInt) -> String`
    --> callback.mori:3:14
     |
   3 |   fn each(f: (CInt) -> String)
     |              ^^^^^^^^^^^^^^^^ not a C type
-    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, D0119)
-    = note: a function C calls back takes C values and gives one, or nothing (D0121)
+    = note: C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares
+    = note: a function C calls back takes C values and gives one, or nothing
   
   error[E0120]: a `blocking fn` cannot take a function
    --> callback.mori:4:41
@@ -549,7 +549,7 @@ pool, where no process can run Mori code, so it cannot take a function (E0120).
   4 |   blocking fn slow_visit(n: CInt, each: (CInt) -> CInt) -> CInt
     |                                         ^^^^^^^^^^^^^^ a function C would call
     |   -------- it runs on the blocking pool
-    = note: C calls a function back on the thread the call runs on, and a `blocking fn` runs on a thread of the blocking pool, where no process can run Mori code (D0114, D0121)
+    = note: C calls a function back on the thread the call runs on, and a `blocking fn` runs on a thread of the blocking pool, where no process can run Mori code
   
   [1]
 
@@ -596,7 +596,7 @@ would call is E0113, at its declaration, so a plugin cannot reach C whatever it 
     |
   2 |   fn abs(n: CInt) -> CInt
     |      ^^^ a C function
-    = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)
+    = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted
   
   [1]
   $ cat > comptime-read.mori <<'MORI'
@@ -611,7 +611,7 @@ would call is E0113, at its declaration, so a plugin cannot reach C whatever it 
     |
   2 |   unsafe { s.to_utf8().ptr().read() }.to_int()
     |            ^^^^^^^^^^^^^^^^^^^^^^^^ a read
-    = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)
+    = note: only `mori run`, `mori test` and a built program call C: code that runs while compiling, or under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted
   
   [1]
   $ cat > host.mori <<'MORI'

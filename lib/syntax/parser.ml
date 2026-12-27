@@ -58,7 +58,7 @@ let statement_in_module p (s : stmt) =
   P.report p
     (Diagnostic.error Codes.statement_in_module s.span
        "a module holds only items; this statement belongs in a function"
-       ~notes:[ "a file without a `module` header is a script, which may hold statements (D0012)" ])
+       ~notes:[ "a file without a `module` header is a script, which may hold statements" ])
 
 let stray_closer p =
   let t = P.advance p in

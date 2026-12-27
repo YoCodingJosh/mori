@@ -24,6 +24,7 @@ let print format ~(sources : Source.t list) diagnostics =
   | Human ->
       let color = color_wanted () in
       List.iter (fun d -> prerr_string (Render.text ~color ~source d)) diagnostics;
+      if color then prerr_string (Render.explain diagnostics);
       flush stderr
 
 (* A file that cannot be read has no source to point into, so it is reported as a

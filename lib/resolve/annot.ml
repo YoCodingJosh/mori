@@ -40,7 +40,7 @@ let type_params (ctx : Ctx.t) frame (params : type_param list) =
 let not_a_type (ctx : Ctx.t) (span : Mori_diag.Span.t) =
   Ctx.report ctx
     (Mori_diag.Diagnostic.error Mori_diag.Codes.unknown_type span "expected a type here"
-       ~notes:[ "the brackets after a generic function or type hold types (D0005)" ])
+       ~notes:[ "the brackets after a generic function or type hold types" ])
 
 (** A type written where an expression goes, as in [json.decode[List[Book]]]. *)
 let rec of_expr (ctx : Ctx.t) (e : expr) =

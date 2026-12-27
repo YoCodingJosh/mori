@@ -1743,7 +1743,7 @@ let c_function b (x : Mori_core.Ir.extern_fn) =
   let params = List.mapi (fun i p -> { a = Printf.sprintf "a%d" i; p }) x.c_params in
   Printf.bprintf b "/* `%s`, from %s (D0054%s). */\n%s\n" x.c_name
     (match x.library with Some l -> Printf.sprintf "the library `%s`" l | None -> "the C library")
-    (if x.blocking then ", run on the blocking pool, D0114" else "")
+    (if x.blocking then ", run on the blocking pool" else "")
     (Mori_core.C_abi.declaration ~name:symbol x);
   let fns = functions params in
   if fns <> [] then begin

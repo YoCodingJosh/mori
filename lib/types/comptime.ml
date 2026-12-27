@@ -84,7 +84,7 @@ let call (ctx : Ctx.t) (e : expr) callee (args : arg list) trailing =
              ~notes:
                [
                  "a `comptime` call takes literals, sigils, named constants, and constructors and \
-                  list, map, tuple and record literals made of them (D0033)";
+                  list, map, tuple and record literals made of them";
                ])
       in
       let bad = List.filter (fun (a : arg) -> not (constant ctx a.value)) args in

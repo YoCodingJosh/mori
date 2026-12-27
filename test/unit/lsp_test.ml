@@ -170,7 +170,7 @@ let%expect_test "an import is read from the editor, then from the disk" =
       0:7 E0043 there is no module `lib/greet` | note: looked for /p/lib/greet.mori
       2:6 E0041 unknown name `greeting`
     file:///p/lib/greet.mori
-      2:30 E0057 expected `String`, found an integer | an integer literal | note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d` (D0031)
+      2:30 E0057 expected `String`, found an integer | an integer literal | note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d`
     file:///p/main.mori
       nothing
     file:///p/lib/greet.mori
@@ -213,7 +213,7 @@ let%expect_test "a constant that takes too long has a warning" =
   [%expect
     {|
     file:///p/main.mori
-      2:16 W0006 constant `forever` takes too long to run in an editor | stopped after 0.5 seconds | note: `mori check` gives it longer, and says if it never finishes (D0155) | note: it was still in spin(_:)
+      2:16 W0006 constant `forever` takes too long to run in an editor | stopped after 0.5 seconds | note: `mori check` gives it longer, and says if it never finishes | note: it was still in spin(_:)
     file:///p/main.mori
       4:13 E0057 expected `Int`, found `String` | expected `Int`
     |}]

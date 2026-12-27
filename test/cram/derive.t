@@ -41,7 +41,7 @@ Each copy is checked with the field's real type, and an error in one is reported
      |
   16 | type Point = { x: Int, pen: Pen } derive(Row)
      |                                          ^^^ the derive for `Point` fails
-     = note: at pen.mori:9:36, in the derive's copy for field `pen` (D0034)
+     = note: at pen.mori:9:36, in the derive's copy for field `pen`
      = help: derive `Show`
   
   [1]
@@ -56,7 +56,7 @@ Only a record has fields to loop over.
      |
   15 | type Light = | Red | Green derive(Row)
      |                                   ^^^ asks for a derive that needs fields
-     = note: `comptime for field in T.fields` works only for record types (D0034)
+     = note: `comptime for field in T.fields` works only for record types
   
   [1]
 
@@ -70,7 +70,7 @@ A protocol that is not built in derives only through a `derive` item.
     |
   5 | type Point = { x: Int } derive(Row)
     |                                ^^^ asks for a derive that does not exist
-    = note: only `Eq`, `Ord`, `Show`, `ToJson`, `FromJson`, `Json` and `IntoResponse` derive without help; another protocol needs a `derive P for T` item in its package (D0034), or an `impl`
+    = note: only `Eq`, `Ord`, `Show`, `ToJson`, `FromJson`, `Json` and `IntoResponse` derive without help; another protocol needs a `derive P for T` item in its package, or an `impl`
   
   [1]
 
@@ -93,7 +93,7 @@ A protocol that is not built in derives only through a `derive` item.
     |
   3 |   comptime for x in [1, 2, 3] {
     |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a derive's loop over its type's fields
-    = note: `comptime for field in T.fields { ... }` copies its body once per field of the type that asks for a `derive P for T` (D0034)
+    = note: `comptime for field in T.fields { ... }` copies its body once per field of the type that asks for a `derive P for T`
     = help: make it a loop that runs: remove `comptime`
   
   [1]

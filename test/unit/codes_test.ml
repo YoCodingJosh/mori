@@ -74,3 +74,55 @@ let%expect_test "codes are unique and numbered in order" =
         print_endline (id ^ " has no page that says it is retired"))
     Codes.retired;
   [%expect {| |}]
+
+(* The text of each string in an OCaml file, by OCaml's own lexer, which skips comments. *)
+let strings path =
+  let lexbuf = Lexing.from_string (read path) in
+  let rec go found =
+    match Lexer.token lexbuf with
+    | Parser.EOF -> List.rev found
+    | STRING (text, _, _) -> go (text :: found)
+    | _ -> go found
+  in
+  Lexer.init ();
+  go []
+
+let rec sources dir =
+  Sys.readdir dir |> Array.to_list |> List.sort String.compare
+  |> List.concat_map (fun name ->
+      let path = Filename.concat dir name in
+      if Sys.is_directory path then if name.[0] = '.' then [] else sources path
+      else if Filename.check_suffix name ".ml" then [ path ]
+      else [])
+
+(* Someone with an error has the error's page and not the decision records, so neither a message nor
+   a page sends them to a record (D0174). The comments in the C that Mori writes may, since they are
+   for whoever works on the compiler, and so may the prelude and the runtime, which two generated
+   files hold as strings. *)
+let%expect_test "no message or error page cites a decision record" =
+  let record = Re.(compile (seq [ bow; char 'D'; char '0'; repn digit 3 (Some 3); eow ])) in
+  let comment text =
+    let text = String.trim text in
+    String.starts_with ~prefix:"/*" text || String.starts_with ~prefix:"//" text
+  in
+  let report path texts =
+    List.iter
+      (fun text ->
+        Option.iter
+          (fun found -> Printf.printf "%s cites %s\n" path (Re.Group.get found 0))
+          (Re.exec_opt record text))
+      texts
+  in
+  let generated path =
+    List.mem (Filename.basename path) [ "checked_prelude.ml"; "runtime_files.ml" ]
+  in
+  let files =
+    List.filter (fun path -> not (generated path)) (sources "../../lib" @ sources "../../bin")
+  in
+  if List.length files < 100 then print_endline "the compiler's sources are missing";
+  List.iter (fun path -> report path (List.filter (fun s -> not (comment s)) (strings path))) files;
+  Sys.readdir "../../docs/errors" |> Array.to_list |> List.sort String.compare
+  |> List.iter (fun name ->
+      let path = Filename.concat "../../docs/errors" name in
+      report path [ read path ]);
+  [%expect {| |}]

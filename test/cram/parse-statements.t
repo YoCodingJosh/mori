@@ -18,7 +18,7 @@ Statement errors. A newline ends a statement, so two on one line are an error, a
     |
   2 | while ready { step() }
     |       ^^^^^
-    = note: Mori has no `while`; `for` is the only loop (D0020)
+    = note: Mori has no `while`; `for` is the only loop
   
   [1]
 
@@ -38,7 +38,7 @@ Statement errors. A newline ends a statement, so two on one line are an error, a
     |
   4 | else {
     | ^^^^
-    = note: a newline after `}` ends the `if` (D0001)
+    = note: a newline after `}` ends the `if`
     = help: move `else` up after the `}`
   
   error[E0034]: `else` must follow the `}` on the same line
@@ -46,7 +46,7 @@ Statement errors. A newline ends a statement, so two on one line are an error, a
     |
   8 | else if b { 2 }
     | ^^^^
-    = note: a newline after `}` ends the `if` (D0001)
+    = note: a newline after `}` ends the `if`
     = help: move `else` up after the `}`
   
   [1]
@@ -119,14 +119,14 @@ A module holds items only.
     |
   3 | let rate = 0.2
     | ^^^^^^^^^^^^^^
-    = note: a file without a `module` header is a script, which may hold statements (D0012)
+    = note: a file without a `module` header is a script, which may hold statements
   
   error[E0023]: a module holds only items; this statement belongs in a function
    --> module.mori:4:1
     |
   4 | rate * 2
     | ^^^^^^^^
-    = note: a file without a `module` header is a script, which may hold statements (D0012)
+    = note: a file without a `module` header is a script, which may hold statements
   
   [1]
 
@@ -200,7 +200,7 @@ and one whose block spans lines, or that has no brace after it, is left to the u
     |
   1 | if values.any { it == 1 } {
     |               ^ this `{` would open the body
-    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses
     = help: put the call in parentheses
   
   error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
@@ -208,7 +208,7 @@ and one whose block spans lines, or that has no brace after it, is left to the u
     |
   4 | for v in values.filter { it > 1 } {
     |                        ^ this `{` would open the body
-    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses
     = help: put the call in parentheses
   
   error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
@@ -216,7 +216,7 @@ and one whose block spans lines, or that has no brace after it, is left to the u
     |
   7 | match ready && values.find { it == 2 } {
     |                            ^ this `{` would open the body
-    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+    = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses
     = help: put the call in parentheses
   
   error[E0107]: a trailing block in the head of an `if`, `for` or `match` needs parentheses
@@ -224,7 +224,7 @@ and one whose block spans lines, or that has no brace after it, is left to the u
      |
   10 | if xs.fold(0) { a, b -> a + b } {
      |               ^ this `{` would open the body
-     = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses (D0003)
+     = note: the first `{` at the top level of a head opens the body, so a block there must be inside parentheses
      = help: put the call in parentheses
   
   [1]

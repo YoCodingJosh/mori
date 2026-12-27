@@ -25,11 +25,11 @@ let duplicate prog (first : Def.t) (again : Def.t) =
              [
                (match (first.site, again.kind) with
                | None, _ ->
-                   "a C struct has a `ptr()` method of its own, which copies it for C (D0118); \
-                    give this one another name"
+                   "a C struct has a `ptr()` method of its own, which copies it for C; give this \
+                    one another name"
                | Some _, Constructor _ ->
-                   "two types in one module cannot share a constructor name (D0014); give one of \
-                    them another name"
+                   "two types in one module cannot share a constructor name; give one of them \
+                    another name"
                | ( Some _,
                    ( Module _ | Type _ | Protocol | Actor _ | Type_param | Fn _ | Const | Sigil
                    | Local _ | Field ) ) ->

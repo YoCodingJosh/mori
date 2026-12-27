@@ -406,14 +406,14 @@ that does. Undeclared, it is refused.
     |
   3 | extern "C" {
     | ^^^^^^
-    = note: under `[package]`, `uses = ["ffi"]` says so, and `mori add` asks before it installs such a package (D0149)
+    = note: under `[package]`, `uses = ["ffi"]` says so, and `mori add` asks before it installs such a package
   
   error[E0126]: `mori.toml` does not say that this package has `unsafe` code
    --> clock/src/clock.mori:6:32
     |
   6 | pub fn size(_ n: Int) -> Int { unsafe { abs(CInt.from(n)).to_int() } }
     |                                ^^^^^^
-    = note: under `[package]`, `uses = ["unsafe"]` says so, and `mori add` asks before it installs such a package (D0149)
+    = note: under `[package]`, `uses = ["unsafe"]` says so, and `mori add` asks before it installs such a package
   
   [1]
   $ cd forest

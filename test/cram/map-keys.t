@@ -14,14 +14,14 @@ What can be a map's key (D0154): a type with `Eq`, wherever a key goes into a ma
    --> without.mori:2:14
     |
   2 | let lit = %{ P { x: 1 } => 1, P { x: 2 } => 2 }
-    |              ^^^^^^^^^^ a map's key needs `Eq` (D0154)
+    |              ^^^^^^^^^^ a map's key needs `Eq`
     = help: derive `Eq`
   
   error[E0075]: `P` does not implement `Eq`
    --> without.mori:4:3
     |
   4 | m[P { x: 1 }] = 2
-    |   ^^^^^^^^^^ a map's key needs `Eq` (D0154)
+    |   ^^^^^^^^^^ a map's key needs `Eq`
     = help: derive `Eq`
   
   error[E0075]: `P` does not implement `Eq`
@@ -35,13 +35,13 @@ What can be a map's key (D0154): a type with `Eq`, wherever a key goes into a ma
    --> without.mori:6:12
     |
   6 | let f = %{ { 1 } => 1 }
-    |            ^^^^^ a map's key needs `Eq` (D0154)
+    |            ^^^^^ a map's key needs `Eq`
   
   error[E0075]: `T` does not implement `Eq`
    --> without.mori:7:33
     |
   7 | fn count[T](_ x: T) -> Int { %{ x => 1 }.length() }
-    |                                 ^ a map's key needs `Eq` (D0154)
+    |                                 ^ a map's key needs `Eq`
     = note: a type parameter has only the protocols its bounds name: `[T: Eq]`
   
   [1]

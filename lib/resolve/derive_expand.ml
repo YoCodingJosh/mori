@@ -132,7 +132,7 @@ let not_a_record (prog : P.t) (d : derive_item) ~asked_by ~for_type =
        (Printf.sprintf "`derive(%s)` reads the fields of `%s`, but `%s` is not a record"
           d.derived.text for_type for_type)
        ~label:"asks for a derive that needs fields"
-       ~notes:[ "`comptime for field in T.fields` works only for record types (D0034)" ])
+       ~notes:[ "`comptime for field in T.fields` works only for record types" ])
 
 (* The impl that [d] derives for type [target], whose fields are [fields] if it is a record. *)
 let impl_for (prog : P.t) (d : derive_item) ~(protocol : Def.t) ~(target : Def.t) ~fields ~asked_by
@@ -225,7 +225,7 @@ let misplaced_loop (prog : P.t) (m : P.module_) (s : stmt) =
        ~notes:
          [
            "`comptime for field in T.fields { ... }` copies its body once per field of the type \
-            that asks for a `derive P for T` (D0034)";
+            that asks for a `derive P for T`";
          ]
        ~fixes)
 
@@ -326,8 +326,7 @@ let relocate (prog : P.t) (d : Diagnostic.t) =
       let p = Source.position c.origin d.span.start in
       let field = match c.field with Some f -> Printf.sprintf " for field `%s`" f | None -> "" in
       let where =
-        Printf.sprintf "at %s:%d:%d, in the derive's copy%s (D0034)" c.origin.path p.line p.column
-          field
+        Printf.sprintf "at %s:%d:%d, in the derive's copy%s" c.origin.path p.line p.column field
       in
       let back (span : Span.t) =
         if Hashtbl.mem prog.copies span.file then { span with file = c.origin.id } else span

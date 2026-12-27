@@ -20,6 +20,9 @@ let severity_style : Diagnostic.severity -> string = function
   | Warning -> yellow
   | Hole -> cyan
 
+(* [s] as a link to [url] in a terminal, by OSC 8. One that knows no links shows [s] alone. *)
+let link ~color url s = if color then Printf.sprintf "\027]8;;%s\027\\%s\027]8;;\027\\" url s else s
+
 type mark = { span : Span.t; primary : bool; text : string option }
 
 (* The marks to draw, grouped by the line each starts on, in line order. *)
@@ -77,7 +80,8 @@ let text ?(color = false) ~(source : int -> Source.t) (d : Diagnostic.t) =
   let add fmt = Printf.bprintf buf fmt in
   add "%s%s\n"
     (paint ~color (severity_style d.severity)
-       (Printf.sprintf "%s[%s]" (severity_name d.severity) d.code.id))
+       (Printf.sprintf "%s[%s]" (severity_name d.severity)
+          (link ~color (Codes.page d.code) d.code.id)))
     (paint ~color bold (": " ^ d.message));
   add "%s%s %s:%d:%d\n" (String.make gutter ' ') (paint ~color blue "-->") src.path line column;
   add "%s%s\n" pad bar;
@@ -97,3 +101,9 @@ let text ?(color = false) ~(source : int -> Source.t) (d : Diagnostic.t) =
   (* A blank line separates one diagnostic from the next. *)
   Buffer.add_char buf '\n';
   Buffer.contents buf
+
+(** What a terminal shows below [ds]: the command that prints the pages of their codes. *)
+let explain (ds : Diagnostic.t list) =
+  match List.sort_uniq String.compare (List.map (fun (d : Diagnostic.t) -> d.code.id) ds) with
+  | [] -> ""
+  | codes -> Printf.sprintf "`mori explain %s` says more.\n" (String.concat " " codes)

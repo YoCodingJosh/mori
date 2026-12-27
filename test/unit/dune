@@ -11,6 +11,8 @@
    (glob_files %{project_root}/examples/lib/*.mori)
    (glob_files %{project_root}/stdlib/*.mori)
    (glob_files %{project_root}/docs/errors/*.md)
+   (glob_files_rec %{project_root}/lib/*.ml)
+   (glob_files %{project_root}/bin/*.ml)
    (glob_files %{project_root}/test/cram/*.t)
    (glob_files %{project_root}/runtime/*.h)))
  (preprocess
@@ -31,6 +33,7 @@
   mori_doc
   mori_playground
   mori_fuzz
+  compiler-libs.common
   unix
   re
   yojson

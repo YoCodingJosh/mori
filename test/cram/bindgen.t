@@ -63,9 +63,9 @@ that is not Mori's snake case becomes one, with its symbol, and `float` is `CFlo
   }
   
   // Not written, and why:
-  // - `demo_fill`: its parameter `out` is a pointer C may write through; declare it `var` by hand if C writes one value there (D0120)
+  // - `demo_fill`: its parameter `out` is a pointer C may write through; declare it `var` by hand if C writes one value there
   // - `demo_open`: it returns a pointer to the struct `demo_state`, which the header does not define
-  // - `demo_each`: its parameter `each` is a function pointer, which C may keep; declare it with a function type by hand if C calls it only during the call (D0121)
+  // - `demo_each`: its parameter `each` is a function pointer, which C may keep; declare it with a function type by hand if C calls it only during the call
   // - `demo_log`: it takes a variable number of arguments
   // - `demo_twice`: the header defines it, so no library has it
 

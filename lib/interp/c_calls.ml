@@ -103,7 +103,7 @@ let prelude =
    #include <stdlib.h>\n\
    #include <string.h>\n\n" ^ C_abi.symbol_macros
   ^ "#define MORI_THUNK __attribute__((visibility(\"default\"))) void\n\n\
-     /* What a callback from C calls, which the interpreter gives (D0121). */\n\
+     /* What a callback from C calls, which the interpreter gives. */\n\
      typedef void (*mori_dispatcher)(int, int, const int64_t *, int, int64_t *, int);\n\
      static mori_dispatcher mori_dispatch;\n\
      MORI_THUNK mori_connect(mori_dispatcher d) { mori_dispatch = d; }\n\n\

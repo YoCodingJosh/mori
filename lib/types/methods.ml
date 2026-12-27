@@ -266,8 +266,7 @@ let unknown (ctx : Ctx.t) ~(target : Ast.expr) ~optional receiver (field : Ast.n
   let import_notes =
     List.map
       (fun path ->
-        Printf.sprintf "`%s` adds `%s` in an `extend` block; import it to use it (D0038)" path
-          field.text)
+        Printf.sprintf "`%s` adds `%s` in an `extend` block; import it to use it" path field.text)
       (unimported ctx receiver field.text)
   in
   let instantiation_notes =
@@ -321,7 +320,7 @@ let ambiguous (ctx : Ctx.t) ?(what = "methods") ~(span : Span.t) receiver (cs : 
   let notes =
     if List.length modules > 1 then
       [
-        Printf.sprintf "%s each add it, and this module sees them all (D0038)"
+        Printf.sprintf "%s each add it, and this module sees them all"
           (String.concat " and " (List.map (fun m -> "`" ^ m ^ "`") modules));
       ]
     else [ "nothing here tells them apart; give the receiver a more specific type" ]

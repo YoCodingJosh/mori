@@ -81,8 +81,8 @@ let ambiguous (ctx : Ctx.t) ~(span : Span.t) (defs : Def.t list) supplied =
        ~notes:
          [
            (if fixes <> [] then
-              "an argument named like a label may stand for it (D0046), so the call fits both"
-            else "the piped value and a trailing block fit any label (D0025), so the call fits both");
+              "an argument named like a label may stand for it, so the call fits both"
+            else "the piped value and a trailing block fit any label, so the call fits both");
          ]
        ~fixes)
 

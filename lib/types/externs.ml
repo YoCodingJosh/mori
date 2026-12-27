@@ -37,10 +37,7 @@ let as_value (ctx : Ctx.t) span =
           Ctx.report ctx
             (Diagnostic.error Codes.extern_value span
                "`Ptr.read` reads C memory, so it can only be called" ~label:"used as a value"
-               ~notes:
-                 [
-                   "a function value could carry it out of `unsafe` and be called anywhere (D0118)";
-                 ])
+               ~notes:[ "a function value could carry it out of `unsafe` and be called anywhere" ])
       | Some _ | None -> ())
   | Some f ->
       Ctx.report ctx
@@ -49,7 +46,7 @@ let as_value (ctx : Ctx.t) span =
            ~label:"used as a value"
            ~notes:
              [
-               "a function value could carry it out of `unsafe` and be called anywhere (D0054)";
+               "a function value could carry it out of `unsafe` and be called anywhere";
                Printf.sprintf "pass a Mori function that calls `%s` instead" f.name;
              ])
 
@@ -78,7 +75,7 @@ let called (ctx : Ctx.t) span ~(whole : Span.t option) =
            ~label:"called outside `unsafe`"
            ~notes:
              [
-               "C code can break any rule Mori keeps, so each call of it is marked (D0054)";
+               "C code can break any rule Mori keeps, so each call of it is marked";
                "the usual shape is a small safe function around the `unsafe` block, which keeps \
                 the C function's rules so its callers need not";
              ]
@@ -114,7 +111,7 @@ let not_c (env : Env.t) (m : P.module_) ?(also = []) span t ~what =
     | Con (d, []) when Known.is d k.bytes ->
         [
           "C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives, and writes them \
-           through a `var` parameter (D0120)";
+           through a `var` parameter";
         ]
     | Con (d, []) when Known.is d k.string ->
         [ "C reads bytes through a `Ptr[UInt8]`, which `bytes.ptr()` gives" ]
@@ -126,8 +123,8 @@ let not_c (env : Env.t) (m : P.module_) ?(also = []) span t ~what =
        ~label:"not a C type"
        ~notes:
          ("C takes the sized integers, `Float`, `Bool`, `CInt`, `CUInt`, `CLong`, `CULong`, \
-           `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares (D0054, D0118, \
-           D0119)" :: (instead @ also)))
+           `CSize`, `CFloat`, `Ptr[T]` and the structs an `extern` block declares"
+        :: (instead @ also)))
 
 (* Whether [t] is a function C can call back during the call (D0121): one whose parameters
    C can give and whose result it can take, or Unit. *)
@@ -151,8 +148,7 @@ let blocking_callback (env : Env.t) (f : fn_def) (annot : type_expr) =
            ~notes:
              [
                "C calls a function back on the thread the call runs on, and a `blocking fn` runs \
-                on a thread of the blocking pool, where no process can run Mori code (D0114, \
-                D0121)";
+                on a thread of the blocking pool, where no process can run Mori code";
              ]))
     f.blocking
 
@@ -179,12 +175,11 @@ let signature (env : Env.t) (m : P.module_) (f : fn_def) =
               Env.report env
                 (Diagnostic.error Codes.c_type p.span "a C function takes no `self`"
                    ~label:"not a C value"
-                   ~notes:[ "an `extern` block declares plain functions (D0054)" ])
+                   ~notes:[ "an `extern` block declares plain functions" ])
           | Param { var_ = None; annot; _ } when is_fn t ->
               if not (callback k t) then
                 not_c env m annot.span t ~what:"a function of type"
-                  ~also:
-                    [ "a function C calls back takes C values and gives one, or nothing (D0121)" ]
+                  ~also:[ "a function C calls back takes C values and gives one, or nothing" ]
               else blocking_callback env f annot
           | Param { var_ = None; annot; _ } ->
               if not (c_value k t) then not_c env m annot.span t ~what:"a parameter of type"
@@ -192,7 +187,7 @@ let signature (env : Env.t) (m : P.module_) (f : fn_def) =
           | Param { var_ = Some _; annot; _ } ->
               if not (c_value k t || is_bytes k t) then
                 not_c env m annot.span t ~what:"a `var` parameter of type"
-                  ~also:[ "a `var` parameter may also be `Bytes`, whose bytes C writes (D0120)" ])
+                  ~also:[ "a `var` parameter may also be `Bytes`, whose bytes C writes" ])
         f.params param_types;
       let vars =
         List.map
@@ -267,7 +262,7 @@ let c_struct (env : Env.t) (m : P.module_) (t : type_def) (d : Def.t) =
   match (t.type_params, t.type_body, Hashtbl.find_opt env.decls d.id) with
   | first :: _, Record _, _ ->
       struct_error env first.span "a C struct takes no type parameters" ~label:"a type parameter"
-        ~notes:[ "C lays a struct out once, so its fields' types are fixed (D0118)" ]
+        ~notes:[ "C lays a struct out once, so its fields' types are fixed" ]
   | [], Record fields, Some { body = Record typed; _ } when List.length fields = List.length typed
     ->
       List.iter2
@@ -281,7 +276,7 @@ let c_struct (env : Env.t) (m : P.module_) (t : type_def) (d : Def.t) =
                  ~notes:
                    [
                      "a field takes what a C function does: the sized integers, `Float`, `Bool`, \
-                      the C integer types, `CFloat`, `Ptr[T]` and other C structs (D0118)";
+                      the C integer types, `CFloat`, `Ptr[T]` and other C structs";
                    ]))
         fields typed;
       if holds_itself env d then
@@ -295,7 +290,7 @@ let c_struct (env : Env.t) (m : P.module_) (t : type_def) (d : Def.t) =
         ~notes:
           [
             "an `extern` block declares a struct as `type Color = { r: UInt8, g: UInt8, b: UInt8, \
-             a: UInt8 }` (D0118)";
+             a: UInt8 }`";
           ]
 
 (** Gives the C struct [d]'s [ptr] method, which the resolver made, its type: [(S) -> Ptr[S]]. *)
@@ -341,7 +336,7 @@ let read (ctx : Ctx.t) ~(field : Ast.name) ~whole t =
          ~notes:
            [
              "C may have freed what a pointer points to, or put something else there, so each read \
-              is marked (D0118)";
+              is marked";
            ]
          ~fixes:(wrap_in_unsafe whole));
   Env.later ctx.env (fun () ->
@@ -353,5 +348,5 @@ let read (ctx : Ctx.t) ~(field : Ast.name) ~whole t =
              ~notes:
                [
                  "C lays out the types a C function takes and the structs an `extern` block \
-                  declares, so `read()` reads only those (D0118)";
+                  declares, so `read()` reads only those";
                ]))

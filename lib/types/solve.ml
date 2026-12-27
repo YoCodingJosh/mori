@@ -143,7 +143,7 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
         [
           Printf.sprintf
             "`%s` is opaque, so its module decodes it with an `impl FromJson for %s` that checks \
-             the value (D0153)"
+             the value"
             d.name d.name;
         ]
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
@@ -180,7 +180,7 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
     | Con (d, []) when Known.is d k.instant && Known.is protocol k.show ->
         [
           "an `Instant` counts from when its clock started, so it means something only beside \
-           another: show the `Duration` between them, such as `clock.now() - start` (D0082)";
+           another: show the `Duration` between them, such as `clock.now() - start`";
         ]
     | Con (d, _) when Known.is d k.stream -> [ Errors.stream_note ]
     | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> []
@@ -189,7 +189,7 @@ let missing (ctx : Ctx.t) (w : Proto.wanted) lacking (protocol : Def.t) =
     if Known.is protocol k.json_key then
       [
         "a JSON object's members are named by strings, so a map's keys must be `String` or an \
-         integer type (D0076)";
+         integer type";
       ]
     else []
   in
@@ -236,7 +236,7 @@ let require (ctx : Ctx.t) ?(args = []) ?(need = Proto.Plain) ?(both = false) ~(s
 
 (** Needs [Eq] of [key], the type of the key at [span] that goes into a map (D0154). *)
 let map_key (ctx : Ctx.t) ~span key =
-  require ctx ~span (Ctx.known ctx).eq key ~because:"a map's key needs `Eq` (D0154)"
+  require ctx ~span (Ctx.known ctx).eq key ~because:"a map's key needs `Eq`"
 
 (** Settles the needs that waited, once the item is done; one met may fix a type that another waits
     on, so this repeats while it makes progress. *)

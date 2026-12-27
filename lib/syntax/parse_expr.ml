@@ -159,9 +159,9 @@ let bare_range p (op_token : Token.t) =
 
 (* Why an operator for an integer's bits is not one, and what else its reader may have meant. *)
 let bits_notes = function
-  | "shl" | "shr" -> [ "`<<` and `>>` delimit binary literals; shifts are methods (D0006)" ]
+  | "shl" | "shr" -> [ "`<<` and `>>` delimit binary literals; shifts are methods" ]
   | name ->
-      "an integer's bits are methods (D0129)"
+      "an integer's bits are methods"
       ::
       (match name with
       | "bit_and" -> [ "`&&` joins two `Bool`s" ]
@@ -254,13 +254,13 @@ let not_a_send p (keyword : Token.t) (operand : expr) =
 let statement_end_error p ~(first : Token.t) =
   let notes =
     match (first.kind, Option.map (fun (t : Token.t) -> t.kind) (P.previous p)) with
-    | Lower "while", _ -> [ "Mori has no `while`; `for` is the only loop (D0020)" ]
+    | Lower "while", _ -> [ "Mori has no `while`; `for` is the only loop" ]
     | _ when P.kind p = Lower "within" ->
         [
           "`within` comes right after a message to an actor, before any `?`, as `(try \
-           store.get(key) within 1s)?` (D0152)";
+           store.get(key) within 1s)?`";
         ]
-    | Lower "within", _ -> [ "`within` goes on the line where its call ends (D0152)" ]
+    | Lower "within", _ -> [ "`within` goes on the line where its call ends" ]
     | _, Some (Punct Question) ->
         [ "`?` passes an error up; a conditional is written `if c { a } else { b }`" ]
     | _ -> [ "a newline ends a statement; there are no `;` separators" ]
@@ -409,7 +409,7 @@ and head_block p call_start =
        ~notes:
          [
            "the first `{` at the top level of a head opens the body, so a block there must be \
-            inside parentheses (D0003)";
+            inside parentheses";
          ]
        ~fixes:
          [
@@ -962,7 +962,7 @@ and else_on_new_line p start =
   in
   P.report p
     (Diagnostic.error Codes.else_newline t.span "`else` must follow the `}` on the same line"
-       ~notes:[ "a newline after `}` ends the `if` (D0001)" ]
+       ~notes:[ "a newline after `}` ends the `if`" ]
        ~fixes);
   if P.at_keyword p If then ignore (if_expr p (P.start_of p)) else ignore (body p);
   make_stmt p S_error start

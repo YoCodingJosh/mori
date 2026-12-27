@@ -58,6 +58,6 @@ interpreter's or the runtime's literal constructor.
     |
   1 | print("#{~v"9223372036854775808.0.0"}")
     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `~v` rejects this text
-    = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
+    = note: a sigil checks its literal while compiling, so a bad one fails the build
   
   [1]

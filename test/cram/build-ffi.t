@@ -155,7 +155,7 @@ function it calls.
   4 |   fn is_even(n: Int64) -> Bool
     |      ^^^^^^^ the first of them
     = note: `cc` failed with status 1
-    = note: it compiles a thunk for each C function with `$CC` and `$CFLAGS`, and loads them with the libraries they come from, which must be shared, as `libz.so` is (D0122)
+    = note: it compiles a thunk for each C function with `$CC` and `$CFLAGS`, and loads them with the libraries they come from, which must be shared, as `libz.so` is
   
 
 A C function declared with `= "symbol"` binds that symbol under its Mori name (D0119), so

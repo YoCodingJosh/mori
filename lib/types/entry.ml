@@ -80,7 +80,7 @@ let report (env : Env.t) span ~label edits =
        ~notes:
          [
            "the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends \
-            the program with status 1 (D0027)";
+            the program with status 1";
          ]
        ~fixes:
          (if edits = [] then []

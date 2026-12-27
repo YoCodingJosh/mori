@@ -222,14 +222,14 @@ let b = now { it }
       |
     3 | let a = fold { it }
       |              ^^^^^^ expected `(Int, Int) -> Int`
-      = note: a block for a function of two or more parameters names them: `{ a, b -> ... }` (D0026)
+      = note: a block for a function of two or more parameters names them: `{ a, b -> ... }`
 
     error[E0057]: expected `() -> Int`, found `(Int) -> Int`
      --> /p/main.mori:4:13
       |
     4 | let b = now { it }
       |             ^^^^^^ expected `() -> Int`
-      = note: `it` makes a block take one argument, and a block here takes none (D0026)
+      = note: `it` makes a block take one argument, and a block here takes none
 
     1:4 fold: ((Int, Int) -> Int) -> Int
     1:11 step: (Int, Int) -> Int
@@ -263,7 +263,7 @@ let h: Int = 9223372036854775808
       |
     4 | let d: Float = 2
       |                ^ an integer literal
-      = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d` (D0031)
+      = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d`
       = help: write `2.0`
 
     error[E0057]: expected `Decimal`, found an integer
@@ -271,7 +271,7 @@ let h: Int = 9223372036854775808
       |
     5 | let e: Decimal = 10
       |                  ^^ an integer literal
-      = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d` (D0031)
+      = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d`
       = help: write `10d`
 
     error[E0060]: `9223372036854775808` does not fit in `Int`
@@ -435,7 +435,7 @@ let%expect_test "only a `var` is assigned, and never from inside a block (D0043)
       |       ---- bound outside it
     6 |   let bump = { seen = seen + 1 }
       |                ^^^^ assigned inside a block
-      = note: a block captures the values of the bindings it uses (D0043); use a `for` loop, or return the new value from the block
+      = note: a block captures the values of the bindings it uses; use a `for` loop, or return the new value from the block
 
     error[E0061]: `xs` is not a `var`, so it cannot be assigned
      --> /p/main.mori:7:3
@@ -476,14 +476,14 @@ for x in 5 {}
       |
     7 |     let f = { break }
       |               ^^^^^
-      = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block (D0036)
+      = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block
 
     error[E0063]: `break` is not inside a `for`
      --> /p/main.mori:9:3
       |
     9 |   break
       |   ^^^^^
-      = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block (D0036)
+      = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block
 
     error[E0066]: the `else` of `let ... else` must leave the block
       --> /p/main.mori:10:54
@@ -497,7 +497,7 @@ for x in 5 {}
        |
     13 | for x in 5 {}
        |          ^ expected a `List`, a `Range` or a `Stream`
-       = note: `for` iterates a list's elements, a range's integers or a stream's values (D0020, D0032, D0169)
+       = note: `for` iterates a list's elements, a range's integers or a stream's values
 
     1:4 walk: (List[String]) -> Int
     1:11 xs: List[String]
@@ -648,7 +648,7 @@ fn margin() -> Int { width - half }
       |
     4 | const again = loop
       |               ^^^^
-      = note: constants that refer to each other in a cycle have no value (D0052); give one of them a type, or break the cycle
+      = note: constants that refer to each other in a cycle have no value; give one of them a type, or break the cycle
 
     1:7 width: Int
     2:7 half: Int
@@ -831,7 +831,7 @@ let g = Point { x: "one", y: 2 }
       |
     7 | let e = { x: 1, y: 2 }
       |         ^^^^^^^^^^^^^^
-      = note: `{ field: value }` builds the record type its place expects (D0004); elsewhere, name the type: `Point { x: 1 }`
+      = note: `{ field: value }` builds the record type its place expects; elsewhere, name the type: `Point { x: 1 }`
       = help: write `Point {`
 
     error[E0057]: expected a record, found an integer
@@ -1169,7 +1169,7 @@ fn text(_ s: String) -> Int {
       |
     9 |     _ -> "other"
       |     ^ this covers `Minus`, `Star` and `Number(_)`
-      = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently (D0019)
+      = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently
       = help: write an arm for each
 
     warning[W0003]: a catch-all arm over `Token` would hide a new variant
@@ -1177,7 +1177,7 @@ fn text(_ s: String) -> Int {
        |
     15 |     other -> "op"
        |     ^^^^^ this covers `Plus`, `Minus` and `Star`
-       = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently (D0019)
+       = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently
     |}]
 
 let%expect_test "`let`, `var`, `for` and block parameters take patterns that cannot fail (D0016)" =
@@ -1201,7 +1201,7 @@ fn f(_ m: Money, _ s: Shape, _ xs: List[Int?], _ o: Int?) -> Int {
       |
     6 |   let Circle(r) = s
       |       ^^^^^^^^^ this does not match `Dot`
-      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else`
       = help: write `let ... else`
 
     error[E0074]: `var` needs a pattern that cannot fail
@@ -1209,21 +1209,21 @@ fn f(_ m: Money, _ s: Shape, _ xs: List[Int?], _ o: Int?) -> Int {
       |
     7 |   var Some(n) = o
       |       ^^^^^^^ this does not match `None`
-      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else`
 
     error[E0074]: `for` needs a pattern that cannot fail
      --> /p/main.mori:8:7
       |
     8 |   for Some(x) in xs {}
       |       ^^^^^^^ this does not match `None`
-      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else`
 
     error[E0074]: a block parameter needs a pattern that cannot fail
      --> /p/main.mori:9:13
       |
     9 |   let g = { Circle(r) -> r }
       |             ^^^^^^^^^ this does not match `Dot`
-      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+      = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else`
     |}]
 
 (** {1 Step 4: protocols} *)
@@ -1318,34 +1318,34 @@ let fns = [{ 1 }] == [{ 2 }]
      --> /p/main.mori:3:39
       |
     3 | fn show_it(_ p: Point) -> String { "#{p}" }
-      |                                       ^ `#{...}` shows its value with `Show` (D0017)
+      |                                       ^ `#{...}` shows its value with `Show`
       = help: derive `Show`
 
     error[E0075]: `Point` does not implement `Eq`
      --> /p/main.mori:4:48
       |
     4 | fn compare(_ a: Point, _ b: Point) -> Bool { a == b }
-      |                                                ^^ `==` compares with `Eq` (D0045)
+      |                                                ^^ `==` compares with `Eq`
       = help: derive `Eq`
 
     error[E0075]: `Point` does not implement `Add`
      --> /p/main.mori:5:45
       |
     5 | fn add(_ a: Point, _ b: Point) -> Point { a + b }
-      |                                             ^ `+` calls `Add` (D0045)
+      |                                             ^ `+` calls `Add`
 
     error[E0075]: `Shape` does not implement `Ord`
      --> /p/main.mori:6:46
       |
     6 | fn order(_ a: Shape, _ b: Shape) -> Bool { a < b }
-      |                                              ^ `<` compares with `Ord` (D0045)
+      |                                              ^ `<` compares with `Ord`
       = help: derive `Ord`
 
     error[E0075]: `T` does not implement `Eq`
      --> /p/main.mori:8:45
       |
     8 | fn unbounded[T](_ a: T, _ b: T) -> Bool { a == b }
-      |                                             ^^ `==` compares with `Eq` (D0045)
+      |                                             ^^ `==` compares with `Eq`
       = note: a type parameter has only the protocols its bounds name: `[T: Eq]`
 
     error[E0075]: `Point` does not implement `Eq`
@@ -1359,7 +1359,7 @@ let fns = [{ 1 }] == [{ 2 }]
       --> /p/main.mori:10:19
        |
     10 | let fns = [{ 1 }] == [{ 2 }]
-       |                   ^^ `==` compares with `Eq` (D0045)
+       |                   ^^ `==` compares with `Eq`
        = note: `List[() -> _]` implements `Eq` only when `() -> _` does
     |}]
 
@@ -1412,7 +1412,7 @@ fn f[T: Square](_ t: T) -> T { t }
       |
     9 |   fn aera(self) -> Float { 1.0 }
       |      ^^^^ did you mean `area`?
-      = note: an `impl` holds its protocol's methods; put other methods in an `extend` block (D0038)
+      = note: an `impl` holds its protocol's methods; put other methods in an `extend` block
       = help: use `area`
 
     error[E0079]: `scaled` does not match its declaration in `Measured`
@@ -1436,7 +1436,7 @@ fn f[T: Square](_ t: T) -> T { t }
        |                   ------ first implemented here
     19 | impl Measured for Circle {
        |                   ^^^^^^
-       = note: a type implements a protocol once for each argument (D0044)
+       = note: a type implements a protocol once for each argument
 
     error[E0082]: `Square` is a type, not a protocol
       --> /p/main.mori:23:6
@@ -1470,7 +1470,7 @@ fn g() -> Bool {
      --> /p/main.mori:6:24
       |
     6 |   let eq = { a, b -> a == b }
-      |                        ^^ `==` compares with `Eq` (D0045)
+      |                        ^^ `==` compares with `Eq`
       = note: nothing here fixes the type; give a binding or a parameter its type
 
     1:4 f: () -> Bool
@@ -1670,7 +1670,7 @@ fn f(p: P) -> Int {
        |
     10 |   P { x: 1, f: { it } }.bump()
        |   ^^^^^^^^^^^^^^^^^^^^^ a temporary value
-       = note: a `var self` method changes a place: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes (D0029); bind the value with `var` first
+       = note: a `var self` method changes a place: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes; bind the value with `var` first
 
     error[E0084]: cannot tell the type of the value `.size()` is used on
       --> /p/main.mori:11:18
@@ -1726,7 +1726,7 @@ fn f() -> String { "a".shout() }
       |
     2 | fn f() -> String { "a".shout() }
       |                        ^^^^^
-      = note: `lib/shout` adds `shout` in an `extend` block; import it to use it (D0038)
+      = note: `lib/shout` adds `shout` in an `extend` block; import it to use it
     |}]
 
 let%expect_test "regex captures are typed fields, optional where a match may skip them (D0067)" =
@@ -1762,7 +1762,7 @@ fn h(_ m: Match) -> String { m.n }
        |
     15 | fn h(_ m: Match) -> String { m.n }
        |                                ^
-       = note: this `Match` comes from whichever regex the caller passes, so its captures are not known here; read them where the regex literal is in view (D0067)
+       = note: this `Match` comes from whichever regex the caller passes, so its captures are not known here; read them where the regex literal is in view
 
     1:4 f: (String) -> String?
     1:6 line: String
@@ -1808,21 +1808,21 @@ fn g(n: Int, tail: Bytes) -> Bytes { <<1, n: u16be, tail: bytes, "x": u8>> }
       |
     6 |     <<300, x: u24, _: bytes, y>> -> 0
       |               ^^^
-      = note: the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes` (D0030)
+      = note: the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes`
 
     error[E0087]: `bytes` takes every byte left, so only the last segment can have it
      --> /p/main.mori:6:20
       |
     6 |     <<300, x: u24, _: bytes, y>> -> 0
       |                    ^^^^^^^^
-      = note: give it a size, `bytes(n)`, or move it to the end (D0030)
+      = note: give it a size, `bytes(n)`, or move it to the end
 
     error[E0057]: a `u8` segment takes an integer, found `String`
       --> /p/main.mori:10:66
        |
     10 | fn g(n: Int, tail: Bytes) -> Bytes { <<1, n: u16be, tail: bytes, "x": u8>> }
        |                                                                  ^^^
-       = note: an integer of any type will do; it must fit the segment (D0030)
+       = note: an integer of any type will do; it must fit the segment
 
     1:4 f: (Bytes) -> Int
     1:6 packet: Bytes
@@ -1940,7 +1940,7 @@ fn f(a: Box[Int], b: Tree) -> Bool { a < a && b == b && "#{a}" != "" }
      --> /p/main.mori:7:22
       |
     7 | type Problem = | Bad(Inner) derive(IntoResponse)
-      |                      ^^^^^ `derive(IntoResponse)` shows each field with `Show` in its answer (D0050)
+      |                      ^^^^^ `derive(IntoResponse)` shows each field with `Show` in its answer
       = help: derive `Show`
     |}]
 
@@ -2040,7 +2040,7 @@ let g = f.get("k")
        |
     11 | let d = send "k".length()
        |              ^^^^^^^^^^^^ not a message
-       = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)` (D0041)
+       = note: `send`, `try` and `async` work on a message to an actor's handler, as `try store.get(key)`
        = help: remove `send`
 
     error[E0083]: `Store` has no handler `upgrade`
@@ -2048,14 +2048,14 @@ let g = f.get("k")
        |
     12 | let e = s.upgrade(from: 1)
        |           ^^^^^^^
-       = note: only the runtime sends `upgrade`, during hot reload (D0053)
+       = note: only the runtime sends `upgrade`, during hot reload
 
     error[E0083]: `Actor` has no handler `get`
       --> /p/main.mori:14:11
        |
     14 | let g = f.get("k")
        |           ^^^
-       = note: a `Ref[Actor]` takes no messages; it can be linked, monitored and supervised (D0047)
+       = note: a `Ref[Actor]` takes no messages; it can be linked, monitored and supervised
     |}]
 
 let%expect_test "actors handle their protocols' messages, and `down` when they monitor (D0047)" =
@@ -2091,7 +2091,7 @@ let m: Ref[Listener] = spawn Watcher()
       |
     7 | actor Deaf: Listener {
       |             ^^^^^^^^ declared here
-      = note: an actor handles every message of each protocol it declares (D0041)
+      = note: an actor handles every message of each protocol it declares
       = help: add the handlers
 
     error[E0092]: `Watcher` monitors an actor, but has no `down` handler
@@ -2099,7 +2099,7 @@ let m: Ref[Listener] = spawn Watcher()
        |
     10 |   on watch(_ r: Ref[Actor]) { monitor(r) }
        |                               ^^^^^^^ monitored here
-       = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it (D0047)
+       = note: the runtime sends `down` when a monitored actor ends, and an actor that monitors handles it
        = help: add the handler
 
     error[E0092]: `down` takes the monitor and the reason its actor ended
@@ -2107,14 +2107,14 @@ let m: Ref[Listener] = spawn Watcher()
        |
     14 |   on down(watch: Monitor, reason: String) {}
        |      ^^^^ this is `on down(watch: Monitor, reason: String)`
-       = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)` (D0047)
+       = note: the runtime sends `on down(watch: Monitor, reason: ExitReason)`
 
     error[E0057]: expected `Ref[Listener]`, found `Ref[Watcher]`
       --> /p/main.mori:16:24
        |
     16 | let m: Ref[Listener] = spawn Watcher()
        |                        ^^^^^^^^^^^^^^^ expected `Ref[Listener]`
-       = note: `Watcher` does not declare `Listener`; an actor converts to the protocols it lists after `:` (D0041)
+       = note: `Watcher` does not declare `Listener`; an actor converts to the protocols it lists after `:`
     |}]
 
 (** {1 Step 8: holes} *)

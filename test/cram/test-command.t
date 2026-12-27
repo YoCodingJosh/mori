@@ -178,7 +178,7 @@ expected.
     |
   3 |   forall p: Point {
     |             ^^^^^ no generator for this type
-    = note: `forall` draws `Int`, `Float`, `String` and `Bool`, and lists, options and tuples of them (D0039)
+    = note: `forall` draws `Int`, `Float`, `String` and `Bool`, and lists, options and tuples of them
     = note: to test other values, draw from a list of them: `x in [a, b, c]`
   
   [1]

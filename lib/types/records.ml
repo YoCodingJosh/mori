@@ -113,8 +113,8 @@ let unknown_type (ctx : Ctx.t) (span : Span.t) (given : field_init list) =
     (Diagnostic.error Codes.record_type_unknown span "cannot tell which record type this builds"
        ~notes:
          [
-           "`{ field: value }` builds the record type its place expects (D0004); elsewhere, name \
-            the type: `Point { x: 1 }`";
+           "`{ field: value }` builds the record type its place expects; elsewhere, name the type: \
+            `Point { x: 1 }`";
          ]
        ~fixes)
 
@@ -210,7 +210,7 @@ let read (ctx : Ctx.t) t (field : name) =
                 ~notes:
                   [
                     "this `Match` comes from whichever regex the caller passes, so its captures \
-                     are not known here; read them where the regex literal is in view (D0067)";
+                     are not known here; read them where the regex literal is in view";
                   ];
               Ty.Error
           | Var _ ->
@@ -218,7 +218,7 @@ let read (ctx : Ctx.t) t (field : name) =
                 ~notes:
                   [
                     "which regex this `Match` comes from is not known here, so neither are its \
-                     captures; read them where the regex literal is in view (D0067)";
+                     captures; read them where the regex literal is in view";
                   ];
               Ty.Error
           | Con _ | Tuple _ | Fn _ | Error -> Ty.Error)

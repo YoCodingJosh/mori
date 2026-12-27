@@ -14,7 +14,7 @@ never becomes a Float or a Decimal (D0031).
     |
   2 | let a = area(2, h: 3.5)
     |              ^ an integer literal
-    = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d` (D0031)
+    = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d`
     = help: write `2.0`
   
   error[E0057]: expected `Int`, found `String`
@@ -128,7 +128,7 @@ fixes bind with `var`, or take `var self` (D0029).
     |                ---- bound here
   3 |   self = Point { x: 0 }
     |   ^^^^ assigned here
-    = note: a method that changes its receiver takes `var self` (D0029)
+    = note: a method that changes its receiver takes `var self`
     = help: take `var self`
   
   error[E0061]: `total` is not a `var`, so it cannot be assigned
@@ -147,7 +147,7 @@ fixes bind with `var`, or take `var self` (D0029).
      |       ---- bound outside it
   11 |   let bump = { seen = seen + 1 }
      |                ^^^^ assigned inside a block
-     = note: a block captures the values of the bindings it uses (D0043); use a `for` loop, or return the new value from the block
+     = note: a block captures the values of the bindings it uses; use a `for` loop, or return the new value from the block
   
   [1]
 
@@ -172,14 +172,14 @@ fixes bind with `var`, or take `var self` (D0029).
     |
   3 |     let skip = { continue }
     |                  ^^^^^^^^
-    = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block (D0036)
+    = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block
   
   error[E0063]: `break` is not inside a `for`
    --> jumps.mori:5:3
     |
   5 |   break
     |   ^^^^^
-    = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block (D0036)
+    = note: `break` and `continue` belong to the nearest `for` in the same function or block, and cannot leave a block
   
   error[E0066]: the `else` of `let ... else` must leave the block
    --> jumps.mori:8:3
@@ -209,7 +209,7 @@ has nothing to leave (D0088). One that ends the script can simply go.
     |
   3 |   return
     |   ^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither
     = note: a script and a test each end after their last statement
   
   error[E0106]: `return` is not inside a function or block
@@ -217,7 +217,7 @@ has nothing to leave (D0088). One that ends the script can simply go.
     |
   6 |   return line.length() if line == "stop"
     |   ^^^^^^^^^^^^^^^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither
     = note: a script and a test each end after their last statement
   
   error[E0106]: `return` is not inside a function or block
@@ -225,7 +225,7 @@ has nothing to leave (D0088). One that ends the script can simply go.
     |
   8 | return lines.length()
     | ^^^^^^^^^^^^^^^^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither
     = note: a script and a test each end after their last statement
     = help: remove `return`, so the value ends the script
   
@@ -244,7 +244,7 @@ A `pub const` writes its type, and constants cannot need each other's values (D0
     |
   1 | pub const limit = 100
     |           ^^^^^
-    = note: a `pub const` gives its type, as a public function does (D0052)
+    = note: a `pub const` gives its type, as a public function does
     = help: write its type, `Int`
   
   error[E0065]: `width` needs its own value to find its type
@@ -252,7 +252,7 @@ A `pub const` writes its type, and constants cannot need each other's values (D0
     |
   3 | const height = width / 2
     |                ^^^^^
-    = note: constants that refer to each other in a cycle have no value (D0052); give one of them a type, or break the cycle
+    = note: constants that refer to each other in a cycle have no value; give one of them a type, or break the cycle
   
   [1]
 
@@ -280,7 +280,7 @@ own types, and shares the namespace with the type's functions.
     |
   4 | const Int.answer = 42
     |       ^^^
-    = note: `const Int.name` is only for the module's own types; another module's constant goes in a plain `const` (D0070)
+    = note: `const Int.name` is only for the module's own types; another module's constant goes in a plain `const`
   
   [1]
   $ cat > owned-types.mori <<'MORI'
@@ -297,7 +297,7 @@ own types, and shares the namespace with the type's functions.
     |
   3 | pub const Money.cent = Money { cents: 1 }
     |                 ^^^^
-    = note: a `pub const` gives its type, as a public function does (D0052)
+    = note: a `pub const` gives its type, as a public function does
     = help: write its type, `Money`
   
   error[E0057]: expected `Int`, found `Money`
@@ -366,7 +366,7 @@ drop the value on purpose with `let _ =`, where it is a statement. The program s
     |
   6 |   save(1)
     |   ^^^^^^^ its value is dropped
-    = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)
+    = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...`
     = help: propagate the error with `?`
     = help: drop it on purpose
   
@@ -375,14 +375,14 @@ drop the value on purpose with `let _ =`, where it is a statement. The program s
      |
   15 |       0 -> save(n)
      |            ^^^^^^^ its value is dropped
-     = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)
+     = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...`
   
   warning[W0004]: this `Result[(), String]` is never used, so an `Err` would go unnoticed
     --> unused.mori:22:1
      |
   22 | save(-1)
      | ^^^^^^^^ its value is dropped
-     = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...` (D0078)
+     = note: handle it with `?`, `match` or `if let`, or drop it with `let _ = ...`
      = help: drop it on purpose
   
   saved

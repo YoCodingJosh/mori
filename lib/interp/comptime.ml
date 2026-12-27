@@ -41,11 +41,9 @@ let what (kind : Env.comptime_kind) =
 
 let why (kind : Env.comptime_kind) =
   match kind with
-  | Comptime_call _ ->
-      "a `comptime` call runs in the compiler, so its failure fails the build (D0033)"
-  | Comptime_sigil _ -> "a sigil runs in the compiler, so its failure fails the build (D0024)"
-  | Comptime_const _ ->
-      "a constant is computed while compiling, so its failure fails the build (D0052)"
+  | Comptime_call _ -> "a `comptime` call runs in the compiler, so its failure fails the build"
+  | Comptime_sigil _ -> "a sigil runs in the compiler, so its failure fails the build"
+  | Comptime_const _ -> "a constant is computed while compiling, so its failure fails the build"
 
 (* The crash's trace, as notes, when it failed inside a function the site calls rather
    than in the site itself. *)
@@ -95,20 +93,19 @@ let unfinished prog (site : Env.comptime_site) (ran_out : Rt.ran_out) (calls : V
     ~label:"this runs while compiling"
     ~notes:
       ("code that runs while compiling has a limit, so that code that never ends cannot hang the \
-        compiler (D0155)" :: doing prog calls)
+        compiler" :: doing prog calls)
 
 (* The warning for code that an editor could not wait for. *)
 let interrupted prog (site : Env.comptime_site) seconds calls =
   Diagnostic.warning Codes.comptime_interrupted site.site.span
     (Printf.sprintf "%s takes too long to run in an editor" (what site.kind))
     ~label:(Printf.sprintf "stopped after %g seconds" seconds)
-    ~notes:
-      ("`mori check` gives it longer, and says if it never finishes (D0155)" :: doing prog calls)
+    ~notes:("`mori check` gives it longer, and says if it never finishes" :: doing prog calls)
 
 let rejected (site : Env.comptime_site) (d : Mori_resolve.Def.t) message =
   Diagnostic.error Codes.sigil_rejected site.site.span message
     ~label:(Printf.sprintf "`~%s` rejects this text" d.name)
-    ~notes:[ "a sigil checks its literal while compiling, so a bad one fails the build (D0024)" ]
+    ~notes:[ "a sigil checks its literal while compiling, so a bad one fails the build" ]
 
 type load = Rt.t -> Mori_core.Ir.program -> Mori_core.Ir.expr -> V.t
 (** What runs a Core program's code: [load rt program] compiles [program] in [rt] and gives what

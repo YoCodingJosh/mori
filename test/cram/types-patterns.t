@@ -70,7 +70,7 @@ variant type would hide a new variant (D0019). Both are warnings.
      |
   12 |     _ -> "other"
      |     ^ this covers `Minus` and `Star`
-     = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently (D0019)
+     = note: when `Token` gains a variant, a `match` that names each one stops compiling until it handles the new one; a catch-all takes it silently
      = help: write an arm for each
   
 
@@ -91,7 +91,7 @@ variant type would hide a new variant (D0019). Both are warnings.
     |
   4 |   let Some(n) = o
     |       ^^^^^^^ this does not match `None`
-    = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+    = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else`
     = help: write `let ... else`
   
   error[E0074]: `for` needs a pattern that cannot fail
@@ -99,7 +99,7 @@ variant type would hide a new variant (D0019). Both are warnings.
     |
   5 |   for Some(x) in xs {}
     |       ^^^^^^^ this does not match `None`
-    = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else` (D0016)
+    = note: `let`, `var`, `for` and block parameters bind names, tuples and the one constructor of a type; a pattern that can fail belongs in `match`, `if let` or `let ... else`
   
   [1]
 

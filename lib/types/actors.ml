@@ -75,7 +75,7 @@ let protocols (env : Env.t) (m : P.module_) (actor : item) (a : Def.t) (q : qual
                    (List.map (fun (h : Proto.handler) -> "`" ^ Messages.signature h ^ "`") missing))
                 p.name)
              ~label:"declared here"
-             ~notes:[ "an actor handles every message of each protocol it declares (D0041)" ]
+             ~notes:[ "an actor handles every message of each protocol it declares" ]
              ~fixes:
                [
                  Diagnostic.fix "add the handlers"
@@ -191,7 +191,7 @@ let down (env : Env.t) (m : P.module_) (actor : item) (a : Def.t) =
       let here = m.path in
       let own = Option.value (Hashtbl.find_opt env.handlers a.id) ~default:[] in
       let downs = List.filter (fun (h : Proto.handler) -> h.name = "down") own in
-      let sends = Printf.sprintf "the runtime sends `%s` (D0047)" (written ~here expected) in
+      let sends = Printf.sprintf "the runtime sends `%s`" (written ~here expected) in
       match
         (downs, List.find_opt (fun (h : Proto.handler) -> h.labels = expected.labels) downs)
       with
@@ -203,7 +203,7 @@ let down (env : Env.t) (m : P.module_) (actor : item) (a : Def.t) =
                ~notes:
                  [
                    "the runtime sends `down` when a monitored actor ends, and an actor that \
-                    monitors handles it (D0047)";
+                    monitors handles it";
                  ]
                ~fixes:
                  [ Diagnostic.fix "add the handler" [ stubs m actor [ written ~here expected ] ] ])

@@ -451,21 +451,21 @@ Only a handler's own body can `finish`.
     |
   3 |     1 -> finish
     |          ^^^^^^
-    = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function (D0168)
+    = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function
   
   error[E0130]: `finish` is not in a handler's own body
    --> outside.mori:7:16
     |
   7 |   fn leave() { finish }
     |                ^^^^^^
-    = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function (D0168)
+    = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function
   
   error[E0130]: `finish` is not in a handler's own body
     --> outside.mori:10:22
      |
   10 |     let _ = xs.map { finish if it == 0 }
      |                      ^^^^^^
-     = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function (D0168)
+     = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function
   
   error[E0057]: expected `Int`, found `String`
     --> outside.mori:14:30
@@ -484,13 +484,13 @@ Only a handler's own body can `finish`.
      |
   18 | fn helper() { finish }
      |               ^^^^^^
-     = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function (D0168)
+     = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function
   
   error[E0130]: `finish` is not in a handler's own body
     --> outside.mori:19:1
      |
   19 | finish 3
      | ^^^^^^^^
-     = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function (D0168)
+     = note: `finish` replies to the message being handled and ends the actor, so only the handler can do it, and not a block or a private function
   
   [1]

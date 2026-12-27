@@ -5,6 +5,10 @@
 
 type t = { id : string; title : string }
 
+(** Where the code's page is on the web. *)
+let page code =
+  Printf.sprintf "https://github.com/YoCodingJosh/mori/blob/main/docs/errors/%s.md" code.id
+
 (* Lexical errors (M2). *)
 
 let unexpected_character = { id = "E0001"; title = "unexpected character" }

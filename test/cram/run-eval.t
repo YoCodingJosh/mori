@@ -689,14 +689,14 @@ caller defines may hold one, since no plugin can build it, and so may a type par
     |
   4 | let double: Result[(Int) -> Int, EvalError] = Mori.eval("{ n -> n * 2 }", caps: [], budget)
     |                                                    ^^^^
-    = note: a function a plugin gave would run in this process, outside the plugin's budget and with the capabilities granted to it (D0086)
+    = note: a function a plugin gave would run in this process, outside the plugin's budget and with the capabilities granted to it
   
   error[E0105]: `Mori.eval` cannot give `List[(String, (Int) -> Bool)]`, which holds a function
    --> asks.mori:5:68
     |
   5 | let steps: Result[List[(String, (Int) -> Bool)], EvalError] = Mori.eval("[]", caps: [], budget)
     |                                                                    ^^^^
-    = note: a function a plugin gave would run in this process, outside the plugin's budget and with the capabilities granted to it (D0086)
+    = note: a function a plugin gave would run in this process, outside the plugin's budget and with the capabilities granted to it
   
   [1]
 

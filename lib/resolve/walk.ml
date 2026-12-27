@@ -262,7 +262,7 @@ and spawn (ctx : Ctx.t) (actor : qualified) (args : arg list) =
       Ctx.report ctx
         (Diagnostic.error Codes.unknown_type actor.name.span
            (Printf.sprintf "`%s` is a %s, not an actor" d.name (Def.describe d))
-           ~notes:[ "`spawn` starts an actor (D0041)" ])
+           ~notes:[ "`spawn` starts an actor" ])
   | None -> ()
 
 (* A record literal's fields are checked against its type when the literal names it. *)

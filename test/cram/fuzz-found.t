@@ -20,35 +20,35 @@ A name that several functions share is no value: only a call's labels choose bet
     |
   4 | let a = put
     |         ^^^
-    = note: a call's labels choose between them (D0007); to use one as a value, call it in a block, as `{ x -> put(x) }`
+    = note: a call's labels choose between them; to use one as a value, call it in a block, as `{ x -> put(x) }`
   
   error[E0049]: `put` could mean `put(_:)` or `put(_:value:)`
    --> overloaded.mori:5:10
     |
   5 | let b = [put]
     |          ^^^
-    = note: a call's labels choose between them (D0007); to use one as a value, call it in a block, as `{ x -> put(x) }`
+    = note: a call's labels choose between them; to use one as a value, call it in a block, as `{ x -> put(x) }`
   
   error[E0049]: `put` could mean `put(_:)` or `put(_:value:)`
    --> overloaded.mori:6:9
     |
   6 | let c = put.show()
     |         ^^^
-    = note: a call's labels choose between them (D0007); to use one as a value, call it in a block, as `{ x -> put(x) }`
+    = note: a call's labels choose between them; to use one as a value, call it in a block, as `{ x -> put(x) }`
   
   error[E0049]: `put` could mean `put(_:)` or `put(_:value:)`
    --> overloaded.mori:7:9
     |
   7 | let d = put[0]()
     |         ^^^
-    = note: a call's labels choose between them (D0007); to use one as a value, call it in a block, as `{ x -> put(x) }`
+    = note: a call's labels choose between them; to use one as a value, call it in a block, as `{ x -> put(x) }`
   
   error[E0049]: `Response.text` could mean `Response.text(_:)` or `Response.text(_:status:)`
    --> overloaded.mori:8:18
     |
   8 | let e = Response.text
     |                  ^^^^
-    = note: a call's labels choose between them (D0007); to use one as a value, call it in a block, as `{ x -> Response.text(x) }`
+    = note: a call's labels choose between them; to use one as a value, call it in a block, as `{ x -> Response.text(x) }`
   
   [1]
 
@@ -113,21 +113,21 @@ A `Ref` to what is no actor has no messages, and a match of an unknown regex no 
     |
   2 |   a.go()
     |     ^^
-    = note: a `Ref` sends messages to an actor, or to a protocol of them (D0041)
+    = note: a `Ref` sends messages to an actor, or to a protocol of them
   
   error[E0083]: `(Int, Int)` has no handler `go`
    --> refs.mori:3:9
     |
   3 |   try b.go()
     |         ^^
-    = note: a `Ref` sends messages to an actor, or to a protocol of them (D0041)
+    = note: a `Ref` sends messages to an actor, or to a protocol of them
   
   error[E0083]: `T` has no handler `go`
    --> refs.mori:4:10
     |
   4 |   send c.go()
     |          ^^
-    = note: a `Ref` sends messages to an actor, or to a protocol of them (D0041)
+    = note: a `Ref` sends messages to an actor, or to a protocol of them
   
   hole[H0001]: `todo` needs a value of type `Regex`
    --> refs.mori:6:33
@@ -140,7 +140,7 @@ A `Ref` to what is no actor has no messages, and a match of an unknown regex no 
     |
   6 | let text = "a".replace(matches: todo) { "#{it.inner}" }
     |                                               ^^^^^
-    = note: which regex this `Match` comes from is not known here, so neither are its captures; read them where the regex literal is in view (D0067)
+    = note: which regex this `Match` comes from is not known here, so neither are its captures; read them where the regex literal is in view
   
   [1]
 
@@ -158,7 +158,7 @@ A test is no function or block, so it has nothing to return from (D0088).
     |
   2 |   if 1 < 2 { return }
     |              ^^^^^^
-    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither (D0088)
+    = note: `return` leaves the nearest function or block, and a script's statements and a test's are in neither
     = note: a script and a test each end after their last statement
   
   [1]

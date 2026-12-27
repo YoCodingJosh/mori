@@ -74,7 +74,7 @@ Arguments to a comptime call must be constants (E0094).
     |
   6 |   checked(input) * 2
     |           ^^^^^ not known until the program runs
-    = note: a `comptime` call takes literals, sigils, named constants, and constructors and list, map, tuple and record literals made of them (D0033)
+    = note: a `comptime` call takes literals, sigils, named constants, and constructors and list, map, tuple and record literals made of them
   
   [1]
 
@@ -95,14 +95,14 @@ that overflows.
     |
   5 | const huge = 9223372036854775807 + 1
     |              ^^^^^^^^^^^^^^^^^^^^^^^ this runs while compiling
-    = note: a constant is computed while compiling, so its failure fails the build (D0052)
+    = note: a constant is computed while compiling, so its failure fails the build
   
   error[E0095]: `catalog` failed while compiling: no products
    --> catalog.mori:6:10
     |
   6 | print("#{catalog([])} #{huge}")
     |          ^^^^^^^^^^^ this runs while compiling
-    = note: a `comptime` call runs in the compiler, so its failure fails the build (D0033)
+    = note: a `comptime` call runs in the compiler, so its failure fails the build
     = note: it failed at catalog.mori:2:3 in catalog(_:)
   
   [1]
@@ -129,7 +129,7 @@ and its `Err` fails the build at the literal (E0088).
     |
   7 | print("#{~port"99999"}")
     |          ^^^^^^^^^^^^ `~port` rejects this text
-    = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
+    = note: a sigil checks its literal while compiling, so a bad one fails the build
   
   [1]
 
@@ -147,7 +147,7 @@ crashes, which fails the build like any crash while compiling.
     |
   1 | const width = measure()
     |               ^^^^^^^^^ this runs while compiling
-    = note: a constant is computed while compiling, so its failure fails the build (D0052)
+    = note: a constant is computed while compiling, so its failure fails the build
     = note: it failed at circular.mori:2:23 in measure()
     = note: called at circular.mori:1:15 in measure()
   
@@ -173,7 +173,7 @@ does not, so `twice`, which needs the same value, says nothing.
     |
   7 | const speed = start([1, 2]) + 1
     |               ^^^^^^^^^^^^^^^^^ this runs while compiling
-    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler
     = note: it was still in spin(_:)
     = note: called at endless.mori:5:12 in a block
     = note: called at endless.mori:5:3 in start(_:)
@@ -196,7 +196,7 @@ A long loop is stopped as recursion is.
     |
   6 | print("#{total()}")
     |          ^^^^^^^ this runs while compiling
-    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler
     = note: it was still in total()
   
   [1]
@@ -218,7 +218,7 @@ So is one that makes few steps, each of them slow (D0167).
     |
   1 | const slow = slow_steps()
     |              ^^^^^^^^^^^^ this runs while compiling
-    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler
     = note: it was still in slow_steps()
   
   [1]
@@ -237,7 +237,7 @@ so of one that grows.
     |
   2 | const trees = double("tree")
     |               ^^^^^^^^^^^^^^ this runs while compiling
-    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler
     = note: it was still in double(_:)
   
   [1]
@@ -251,6 +251,6 @@ so of one that grows.
     |
   1 | const row = "ab".repeat(1_000_000_000_000)
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this runs while compiling
-    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler (D0155)
+    = note: code that runs while compiling has a limit, so that code that never ends cannot hang the compiler
   
   [1]

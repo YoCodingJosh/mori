@@ -37,7 +37,7 @@ one the type has. `{ field: value }` takes its type from its place (D0004).
     |
   6 | let d = { x: 1, y: 2 }
     |         ^^^^^^^^^^^^^^
-    = note: `{ field: value }` builds the record type its place expects (D0004); elsewhere, name the type: `Point { x: 1 }`
+    = note: `{ field: value }` builds the record type its place expects; elsewhere, name the type: `Point { x: 1 }`
     = help: write `Point {`
   
   [1]
@@ -211,7 +211,7 @@ all of it as Mori writes it.
    --> joins.mori:2:35
     |
   2 |   let greeting = "Hello, " + name + "!"
-    |                                   ^ `+` calls `Add` (D0045)
+    |                                   ^ `+` calls `Add`
     = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
     = help: write `"Hello, #{name}!"`
   
@@ -219,7 +219,7 @@ all of it as Mori writes it.
    --> joins.mori:3:40
     |
   3 |   let counted = ages.length() + " of " + (name + "s")
-    |                                        ^ `+` calls `Add` (D0045)
+    |                                        ^ `+` calls `Add`
     = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
     = help: write `"#{ages.length()} of #{name}s"`
   
@@ -227,7 +227,7 @@ all of it as Mori writes it.
    --> joins.mori:4:28
     |
   4 |   let more = ages + [1, 2] + ages
-    |                            ^ `+` calls `Add` (D0045)
+    |                            ^ `+` calls `Add`
     = note: `a.appended(all: b)` joins two lists, and `[a, b, c].flatten()` joins more
     = help: write `[ages, [1, 2], ages].flatten()`
   
@@ -235,7 +235,7 @@ all of it as Mori writes it.
    --> joins.mori:6:3
     |
   6 |   text += name + ": " + ages[0]
-    |   ^^^^ `+` calls `Add` (D0045)
+    |   ^^^^ `+` calls `Add`
     = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
     = help: write `text = "#{text}#{name}: #{ages[0]}"`
   
@@ -243,7 +243,7 @@ all of it as Mori writes it.
    --> joins.mori:8:3
     |
   8 |   kept += more
-    |   ^^^^ `+` calls `Add` (D0045)
+    |   ^^^^ `+` calls `Add`
     = note: `a.appended(all: b)` joins two lists, and `[a, b, c].flatten()` joins more
     = help: write `kept.append(all: more)`
   
@@ -251,7 +251,7 @@ all of it as Mori writes it.
     --> joins.mori:12:9
      |
   12 |     """ + name
-     |         ^ `+` calls `Add` (D0045)
+     |         ^ `+` calls `Add`
      = note: strings are joined by interpolating them in one: `"#{a}#{b}"`
   
   [1]

@@ -8,7 +8,7 @@ open Mori_diag
 
 let why =
   "only `mori run`, `mori test` and a built program call C: code that runs while compiling, or \
-   under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted (D0122)"
+   under `Mori.eval`, cannot, so a plugin cannot reach C whatever it was granted"
 
 (** An error for each C function and pointer function [program] calls, saying that [who] cannot call
     it. *)

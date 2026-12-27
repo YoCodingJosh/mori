@@ -7,6 +7,7 @@ schema of docs/diagnostics.md.
     {
       "code": "E0016",
       "title": "invalid regex flag",
+      "page": "https://github.com/YoCodingJosh/mori/blob/main/docs/errors/E0016.md",
       "severity": "error",
       "message": "`g` is not a regex flag",
       "file": "bad.mori",

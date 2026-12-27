@@ -34,11 +34,8 @@ let check_text (ctx : Ctx.t) (span : Span.t) (d : Def.t) ~sigil ~text =
           Ctx.report ctx
             (Diagnostic.error Codes.sigil_rejected span message
                ~label:(Printf.sprintf "`~%s` rejects this text" sigil)
-               ~notes:
-                 [
-                   "a sigil checks its literal while compiling, so a bad one fails the build \
-                    (D0024)";
-                 ]))
+               ~notes:[ "a sigil checks its literal while compiling, so a bad one fails the build" ])
+      )
   | Some _ | None -> ()
 
 (** A sigil literal's type is the [T] in its function's [Result[T, String]] (D0024). The prelude's

@@ -50,7 +50,7 @@ let report (ctx : Ctx.t) ~(span : Span.t) asked =
            ~notes:
              [
                "a function a plugin gave would run in this process, outside the plugin's budget \
-                and with the capabilities granted to it (D0086)";
+                and with the capabilities granted to it";
              ]))
     (cannot_give ~here:(Ctx.here ctx) asked)
 

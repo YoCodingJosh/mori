@@ -42,14 +42,14 @@ statements see `env`, `print` and `stdin` (D0060). Each note says why.
     |
   4 |   print(title)
     |   ^^^^^
-    = note: `env`, `print` and `stdin` belong to a script's top-level statements (D0060); pass a function the capability it needs, such as `env.stdio`
+    = note: `env`, `print` and `stdin` belong to a script's top-level statements; pass a function the capability it needs, such as `env.stdio`
   
   error[E0041]: unknown name `width`
    --> script.mori:5:13
     |
   5 |   title.pad(width)
     |             ^^^^^
-    = note: `width` is bound by the script's statements, which functions do not see (D0012); declare it with `const` for functions to see it
+    = note: `width` is bound by the script's statements, which functions do not see; declare it with `const` for functions to see it
   
   [1]
 
@@ -74,14 +74,14 @@ A type is looked up among types, and `Self` exists only in a protocol, impl or d
     |
   2 | fn greet(name: Strng) -> Self { name }
     |                          ^^^^
-    = note: `Self` names the type that a protocol, `impl`, `derive` or `extend` block is about (D0044)
+    = note: `Self` names the type that a protocol, `impl`, `derive` or `extend` block is about
   
   error[E0042]: `Size` is a type, not an actor
    --> types.mori:3:15
     |
   3 | let s = spawn Size(width: 1, height: 2)
     |               ^^^^
-    = note: `spawn` starts an actor (D0041)
+    = note: `spawn` starts an actor
   
   [1]
 
@@ -97,7 +97,7 @@ A type is looked up among types, and `Self` exists only in a protocol, impl or d
     |
   2 | fn Point.sum() -> Int { self.x + self.y }
     |                         ^^^^
-    = note: only a function whose first parameter is `self` can use it (D0013)
+    = note: only a function whose first parameter is `self` can use it
     = help: take `self` as the first parameter
   
   [1]
@@ -116,7 +116,7 @@ block's parameter, at its brace and at each of its uses.
   2 | let doubled = rows.map { it.map { it * 2 } + it }
     |                                   ^^
     |                          -- the outer block's `it`
-    = note: a block that uses `it` may not contain another that does (D0009)
+    = note: a block that uses `it` may not contain another that does
     = help: name the outer block's parameter `x`
   
   [1]

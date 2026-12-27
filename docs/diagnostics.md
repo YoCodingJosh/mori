@@ -12,6 +12,7 @@ reports the unsupported flag and gives an edit to remove it.
   {
     "code": "E0016",
     "title": "invalid regex flag",
+    "page": "https://github.com/YoCodingJosh/mori/blob/main/docs/errors/E0016.md",
     "severity": "error",
     "message": "`g` is not a regex flag",
     "file": "bad.mori",
@@ -48,6 +49,7 @@ reports the unsupported flag and gives an edit to remove it.
 | --- | --- |
 | `code` | The diagnostic's code. `mori explain CODE` prints its page, `docs/errors/CODE.md`. |
 | `title` | The code's title, the same for every diagnostic with that code. |
+| `page` | The address of the code's page on the web. |
 | `severity` | `"error"`, `"warning"` or `"hole"`. Any error makes the command exit with status 1. Warnings and [typed holes](errors/H0001.md) alone let the check pass. |
 | `message` | What is wrong here, in one sentence. |
 | `file` | The path of the source containing the primary span. This can be an imported module. |

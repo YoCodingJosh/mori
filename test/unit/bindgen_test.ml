@@ -58,7 +58,7 @@ int demo_ok(void);
     // Not written, and why:
     // - `twice`: the header defines it, so no library has it
     // - `demo_handler`: it returns a function pointer, which Mori cannot call
-    // - `demo_on`: its parameter `f` is a function pointer, which C may keep; declare it with a function type by hand if C calls it only during the call (D0121)
+    // - `demo_on`: its parameter `f` is a function pointer, which C may keep; declare it with a function type by hand if C calls it only during the call
     // - `demo_open`: it returns a pointer to the struct `handle`, which the header does not define
     // - `demo_after`: its symbol is `demo_after64`, not its name
     // - a declaration bindgen could not read: `int demo_bad(int x y)`
@@ -128,7 +128,7 @@ float GetFrameTime(void);
     // - `ReadFlags`: its parameter `f` is the struct `Flags`, whose field `flag` is a bitfield
     // - `HoldIt`: its parameter `h` is the struct `Holder`, whose field `e` is the union with no name, passed by value
     // - `UseOpaque`: its parameter `w` is the struct `WithOpaque`, whose field `o` is a pointer to the struct `opaque`, which the header does not define
-    // - `MoveSprite`: its parameter `s` is a pointer C may write through; declare it `var` by hand if C writes one value there (D0120)
+    // - `MoveSprite`: its parameter `s` is a pointer C may write through; declare it `var` by hand if C writes one value there
     // - `get_fps`: its Mori name `get_fps` is `GetFPS`'s already
     |}]
 

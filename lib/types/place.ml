@@ -43,7 +43,7 @@ let not_var (ctx : Ctx.t) ?(change = Assigned) (d : Def.t) (span : Span.t) =
             Diagnostic.fix "take `var self`"
               [ Diagnostic.replace (Span.point ~file:site.file site.start) "var " ];
           ],
-          [ "a method that changes its receiver takes `var self` (D0029)" ] )
+          [ "a method that changes its receiver takes `var self`" ] )
     | Local _, Some site -> (
         match let_before ctx.m.src.text site with
         | Some keyword ->
@@ -87,8 +87,8 @@ let captured (ctx : Ctx.t) ?(change = Assigned) (d : Def.t) (span : Span.t) =
        ~labels:(List.map (fun s -> Diagnostic.label s "bound outside it") (Option.to_list d.site))
        ~notes:
          [
-           "a block captures the values of the bindings it uses (D0043); use a `for` loop, or \
-            return the new value from the block";
+           "a block captures the values of the bindings it uses; use a `for` loop, or return the \
+            new value from the block";
          ])
 
 (** Checks that [place] can be assigned, or changed by a [var self] method. *)
@@ -131,8 +131,8 @@ let through_optional (ctx : Ctx.t) ~by ~(after : Span.t) ~(at : Span.t) =
        ~labels:[ Diagnostic.label at (Printf.sprintf "`%s` takes `var self`" by) ]
        ~notes:
          [
-           "a `var self` method changes a place (D0029), and the value inside an option is not \
-            stored in one, so the change would be lost";
+           "a `var self` method changes a place, and the value inside an option is not stored in \
+            one, so the change would be lost";
            "call a method that returns a changed copy and store the option back, as `xs = \
             xs?.appended(x)` does for a list, or take the value out with `if let`, change it and \
             store it back";
@@ -154,8 +154,8 @@ let changeable (ctx : Ctx.t) (target : expr) ~by ~(at : Span.t) ~optional =
            ~notes:
              [
                "a `var self` method changes a place: a `var` binding, an actor's `state` field or \
-                `self` in a `var self` method, then any fields and indexes (D0029); bind the value \
-                with `var` first";
+                `self` in a `var self` method, then any fields and indexes; bind the value with \
+                `var` first";
              ])
 
 (** {1 `var` arguments (D0120)} *)
@@ -186,7 +186,7 @@ let written (ctx : Ctx.t) (arg : expr) ~fn =
              [
                "C writes a `var` parameter, and the argument's place takes what it wrote: a `var` \
                 binding, an actor's `state` field or `self` in a `var self` method, then any \
-                fields and indexes (D0120); bind the value with `var` first";
+                fields and indexes; bind the value with `var` first";
              ])
 
 (* One step down from where a place starts: a field, by name, or an index, which may be any. *)
@@ -237,8 +237,8 @@ let overlapping (ctx : Ctx.t) ~fn (args : expr list) =
                    ~notes:
                      [
                        "C writes both, and the places take what it wrote one after the other, so \
-                        one write would be lost (D0120); two indexes may be the same, so they \
-                        count as one place";
+                        one write would be lost; two indexes may be the same, so they count as one \
+                        place";
                      ]))
           rest;
         check rest

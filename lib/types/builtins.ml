@@ -2,7 +2,7 @@
    source to write an `impl` in, and an `impl` cannot be generic, so this table says
    which protocols each one has; a generic one, such as `List[T]`, has a protocol when
    its parameters do. Option, Result and the standard library's other variant and record
-   types derive theirs in their source instead. *)
+   types derive theirs in their source instead. docs/errors/E0075.md lists what is here for users. *)
 
 module Def = Mori_resolve.Def
 module P = Mori_resolve.Program

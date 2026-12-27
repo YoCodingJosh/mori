@@ -216,7 +216,7 @@ An extension cannot add a method its type already has (D0038).
     |
   3 | fn String.shout(self) -> String { self }
     |    ^^^^^^
-    = note: `fn String.name` is only for the module's own types; add methods to another module's type with `extend String { ... }` (D0013)
+    = note: `fn String.name` is only for the module's own types; add methods to another module's type with `extend String { ... }`
     = help: move it into `extend String`
   
   error[E0055]: `Point` is defined in this module
@@ -224,7 +224,7 @@ An extension cannot add a method its type already has (D0038).
     |
   4 | extend Point {
     |        ^^^^^
-    = note: `extend` is for another module's type; write this module's methods as `fn Point.name(self, ...)` (D0013)
+    = note: `extend` is for another module's type; write this module's methods as `fn Point.name(self, ...)`
     = help: write them as `fn Point.name`
   
   error[E0047]: `Money` already has `Money.cents(_:)`
@@ -232,7 +232,7 @@ An extension cannot add a method its type already has (D0038).
     |
   8 |   fn cents(_ n: Int) -> Money { Money.cents(n) }
     |      ^^^^^
-    = note: an extension adds methods a type does not have (D0038)
+    = note: an extension adds methods a type does not have
   
   [1]
 

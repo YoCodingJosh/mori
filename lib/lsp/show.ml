@@ -5,9 +5,6 @@ open Mori_query
 
 type json = Yojson.Safe.t
 
-let error_page (code : Codes.t) =
-  Printf.sprintf "https://github.com/YoCodingJosh/mori/blob/main/docs/errors/%s.md" code.id
-
 let severity : Diagnostic.severity -> int = function Error -> 1 | Warning -> 2 | Hole -> 3
 
 (* All that `mori check` prints around the source it shows, since an editor shows one text. *)
@@ -36,7 +33,7 @@ let diagnostic encoding ~locate src (d : Diagnostic.t) : json =
       ("range", Position.range encoding src d.span);
       ("severity", `Int (severity d.severity));
       ("code", `String d.code.id);
-      ("codeDescription", `Assoc [ ("href", `String (error_page d.code)) ]);
+      ("codeDescription", `Assoc [ ("href", `String (Codes.page d.code)) ]);
       ("source", `String "mori");
       ("message", `String (message d));
       ("relatedInformation", `List (List.filter_map related d.labels));

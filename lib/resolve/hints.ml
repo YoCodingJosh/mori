@@ -21,8 +21,8 @@ let candidates names name = List.filter (fun n -> is_upper n = is_upper name) na
 let script_note = function
   | "env" | "print" | "stdin" ->
       [
-        "`env`, `print` and `stdin` belong to a script's top-level statements (D0060); pass a \
-         function the capability it needs, such as `env.stdio`";
+        "`env`, `print` and `stdin` belong to a script's top-level statements; pass a function the \
+         capability it needs, such as `env.stdio`";
       ]
   | _ -> []
 
@@ -55,15 +55,14 @@ let unknown_name (ctx : Ctx.t) name (span : Span.t) =
         | Some f when ctx.in_function && Hashtbl.mem f.values name ->
             [
               Printf.sprintf
-                "`%s` is bound by the script's statements, which functions do not see (D0012); \
-                 declare it with `const` for functions to see it"
+                "`%s` is bound by the script's statements, which functions do not see; declare it \
+                 with `const` for functions to see it"
                 name;
             ]
         | Some _ | None -> []
       in
       let it_note =
-        if name = "it" then [ "`it` is the parameter of a block that declares none (D0009)" ]
-        else []
+        if name = "it" then [ "`it` is the parameter of a block that declares none" ] else []
       in
       Ctx.report ctx
         (Diagnostic.error Codes.unknown_name span
@@ -75,9 +74,7 @@ let unknown_type (ctx : Ctx.t) name (span : Span.t) =
   let label, fixes = did_you_mean span (Suggest.closest name (Scope.type_names ctx.scope)) in
   let notes =
     if name = "Self" then
-      [
-        "`Self` names the type that a protocol, `impl`, `derive` or `extend` block is about (D0044)";
-      ]
+      [ "`Self` names the type that a protocol, `impl`, `derive` or `extend` block is about" ]
     else []
   in
   Ctx.report ctx
@@ -253,7 +250,7 @@ let nested_it (ctx : Ctx.t) ~(outer : Ctx.it_block) ~(inner : Ctx.it_block) =
         (Diagnostic.error Codes.nested_it inner_use
            "this `it` is inside another block that uses `it`"
            ~labels:[ Diagnostic.label outer_use "the outer block's `it`" ]
-           ~notes:[ "a block that uses `it` may not contain another that does (D0009)" ]
+           ~notes:[ "a block that uses `it` may not contain another that does" ]
            ~fixes)
   | [], _ | _, [] -> ()
 
@@ -285,8 +282,8 @@ let overloaded_value (ctx : Ctx.t) (defs : Def.t list) (span : Span.t) =
        ~notes:
          [
            Printf.sprintf
-             "a call's labels choose between them (D0007); to use one as a value, call it in a \
-              block, as `{ x -> %s(x) }`"
+             "a call's labels choose between them; to use one as a value, call it in a block, as \
+              `{ x -> %s(x) }`"
              name;
          ])
 
@@ -312,7 +309,7 @@ let self_outside (ctx : Ctx.t) (span : Span.t) =
   let report fix =
     Ctx.report ctx
       (Diagnostic.error Codes.self_outside_method span "`self` outside a method"
-         ~notes:[ "only a function whose first parameter is `self` can use it (D0013)" ]
+         ~notes:[ "only a function whose first parameter is `self` can use it" ]
          ~fixes:
            (Option.to_list
               (Option.map (fun e -> Diagnostic.fix "take `self` as the first parameter" [ e ]) fix)))

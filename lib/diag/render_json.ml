@@ -32,6 +32,7 @@ let diagnostic ~(source : int -> Source.t) (d : Diagnostic.t) : Yojson.Safe.t =
     [
       ("code", `String d.code.id);
       ("title", `String d.code.title);
+      ("page", `String (Codes.page d.code));
       ("severity", `String (Render.severity_name d.severity));
       ("message", `String d.message);
       ("file", `String src.path);

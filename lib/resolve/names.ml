@@ -178,7 +178,7 @@ let sigil (ctx : Ctx.t) name (span : Span.t) =
         (Diagnostic.error Codes.unknown_name sigil_span
            (Printf.sprintf "unknown sigil `~%s`" name)
            ?label ~fixes
-           ~notes:[ "a sigil is a `comptime fn ~name` in this module or the prelude (D0024)" ])
+           ~notes:[ "a sigil is a `comptime fn ~name` in this module or the prelude" ])
 
 (** Binds a lowercase name in an expression, or reports it. *)
 let value_name (ctx : Ctx.t) name (span : Span.t) : P.binding option =

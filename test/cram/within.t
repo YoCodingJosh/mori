@@ -135,7 +135,7 @@ What nothing waits for takes no limit, and a limit is a `Duration`.
     |
   7 | work() within 1s
     |        ^^^^^^^^^ this call is not a message
-    = note: `within` says how long to wait for an actor to handle a message, as `store.save() within 500ms`; a function always runs to its end (D0152)
+    = note: `within` says how long to wait for an actor to handle a message, as `store.save() within 500ms`; a function always runs to its end
     = help: remove the limit
   
   error[E0128]: `send` does not wait, so it takes no `within`
@@ -143,7 +143,7 @@ What nothing waits for takes no limit, and a limit is a `Duration`.
     |
   8 | send store.save() within 1s
     |                   ^^^^^^^^^ nothing waits here
-    = note: `send` goes on at once, and never learns whether the message was handled; without `send`, the call waits (D0148)
+    = note: `send` goes on at once, and never learns whether the message was handled; without `send`, the call waits
     = help: remove the limit
   
   error[E0057]: expected `Duration`, found an integer
@@ -151,14 +151,14 @@ What nothing waits for takes no limit, and a limit is a `Duration`.
     |
   9 | store.save() within 5
     |                     ^ an integer literal
-    = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d` (D0031)
+    = note: an integer literal has an integer type; a Float is written `2.0` and a Decimal `2d`
   
   error[E0128]: `within` needs a message to an actor
     --> bad.mori:11:14
      |
   11 | task.await() within 1s
      |              ^^^^^^^^^ this call is not a message
-     = note: a task keeps the limit its message was sent with, as `async store.save() within 500ms` (D0152)
+     = note: a task keeps the limit its message was sent with, as `async store.save() within 500ms`
      = help: remove the limit
   
   error[E0069]: `?` needs an `Option` or a `Result`, found `Duration`
@@ -193,14 +193,14 @@ What nothing waits for takes no limit, and a limit is a `Duration`.
     |
   5 | let a = store.get(1)? within 1s
     |                       ^^^^^^
-    = note: `within` comes right after a message to an actor, before any `?`, as `(try store.get(key) within 1s)?` (D0152)
+    = note: `within` comes right after a message to an actor, before any `?`, as `(try store.get(key) within 1s)?`
   
   error[E0022]: expected the end of the statement, found `within`
    --> worse.mori:6:7
     |
   6 | store within 1s
     |       ^^^^^^
-    = note: `within` comes right after a message to an actor, before any `?`, as `(try store.get(key) within 1s)?` (D0152)
+    = note: `within` comes right after a message to an actor, before any `?`, as `(try store.get(key) within 1s)?`
   
   error[E0041]: unknown name `within`
    --> worse.mori:8:3
@@ -213,7 +213,7 @@ What nothing waits for takes no limit, and a limit is a `Duration`.
     |
   8 |   within 1s
     |          ^^
-    = note: `within` goes on the line where its call ends (D0152)
+    = note: `within` goes on the line where its call ends
   
   [1]
 

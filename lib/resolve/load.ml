@@ -100,7 +100,7 @@ let undeclared_uses prog ~package:name tokens =
                      [
                        Printf.sprintf
                          "under `[package]`, `uses = [\"%s\"]` says so, and `mori add` asks before \
-                          it installs such a package (D0149)"
+                          it installs such a package"
                          word;
                      ]))
           (Package.uses_of tokens)

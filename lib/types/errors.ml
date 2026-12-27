@@ -56,8 +56,7 @@ let to_list_fix (ctx : Ctx.t) (span : Span.t) ~found =
       ]
   | Some _ | None -> []
 
-let stream_note =
-  "a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)"
+let stream_note = "a `Stream` gives each value once, as it comes; `.to_list()` keeps them all"
 
 (** Reports that the value at [span] has type [found] where [expected] is needed. *)
 let mismatch ?(notes = []) ?(labels = []) (ctx : Ctx.t) (span : Span.t) ~expected ~found
@@ -93,7 +92,7 @@ let mismatch ?(notes = []) ?(labels = []) (ctx : Ctx.t) (span : Span.t) ~expecte
              (notes
              @ [
                  "an integer literal has an integer type; a Float is written `2.0` and a Decimal \
-                  `2d` (D0031)";
+                  `2d`";
                ])
            ~fixes:(literal_fix ctx span expected))
   | Occurs ->
@@ -119,9 +118,8 @@ let ref_notes (ctx : Ctx.t) ~expected ~found =
   | Some ({ kind = Protocol; _ } as p), Some ({ kind = Actor _; _ } as a) ->
       [
         Printf.sprintf
-          "`%s` does not declare `%s`; an actor converts to the protocols it lists after `:` \
-           (D0041)"
-          a.name p.name;
+          "`%s` does not declare `%s`; an actor converts to the protocols it lists after `:`" a.name
+          p.name;
       ]
   | Some _, Some _ | Some _, None | None, (Some _ | None) -> []
 
@@ -156,9 +154,8 @@ let expect ?notes ?labels (ctx : Ctx.t) (span : Span.t) ~expected ~found =
 let block_notes (b : Mori_syntax.Ast.block) expected =
   match (b.params, Ty.repr expected) with
   | [], Fn (_ :: _ :: _, _) ->
-      [ "a block for a function of two or more parameters names them: `{ a, b -> ... }` (D0026)" ]
-  | [], Fn ([], _) ->
-      [ "`it` makes a block take one argument, and a block here takes none (D0026)" ]
+      [ "a block for a function of two or more parameters names them: `{ a, b -> ... }`" ]
+  | [], Fn ([], _) -> [ "`it` makes a block take one argument, and a block here takes none" ]
   | ([] | _ :: _), (Fn _ | Con _ | Tuple _ | Var _ | Param _ | Error) -> []
 
 (** A method call, field read or index on a value whose type nothing has fixed yet, as a block's

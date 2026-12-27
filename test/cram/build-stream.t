@@ -183,7 +183,7 @@ them, since a second `.to_list()` would find nothing left.
     |
   2 | print(lines[0])
     |       ^^^^^
-    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)
+    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all
     = help: keep all its values with `.to_list()`
   
   error[E0083]: `Stream[String]` has no method `length`
@@ -191,22 +191,22 @@ them, since a second `.to_list()` would find nothing left.
     |
   3 | print("#{lines.length()} #{lines}")
     |                ^^^^^^
-    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)
+    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all
     = help: keep all its values with `.to_list()`
   
   error[E0075]: `Stream[String]` does not implement `Show`
    --> needs.mori:3:28
     |
   3 | print("#{lines.length()} #{lines}")
-    |                            ^^^^^ `#{...}` shows its value with `Show` (D0017)
-    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)
+    |                            ^^^^^ `#{...}` shows its value with `Show`
+    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all
   
   error[E0057]: expected `List[String]`, found `Stream[String]`
    --> needs.mori:5:16
     |
   5 | print("#{count(lines)} #{count(stdin.lines())}")
     |                ^^^^^ expected `List[String]`
-    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)
+    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all
     = help: keep all its values with `.to_list()`
   
   error[E0057]: expected `List[String]`, found `Stream[String]`
@@ -214,7 +214,7 @@ them, since a second `.to_list()` would find nothing left.
     |
   5 | print("#{count(lines)} #{count(stdin.lines())}")
     |                                ^^^^^^^^^^^^^ expected `List[String]`
-    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all (D0169)
+    = note: a `Stream` gives each value once, as it comes; `.to_list()` keeps them all
     = help: keep all its values with `.to_list()`
   
   error[E0057]: `forall` cannot draw from an integer
@@ -222,7 +222,7 @@ them, since a second `.to_list()` would find nothing left.
     |
   7 |   forall n in 3 { assert n == 3 }
     |               ^ expected a `List` or a `Range`
-    = note: `forall x in xs` draws a list's elements or a range's integers (D0039)
+    = note: `forall x in xs` draws a list's elements or a range's integers
   
   [1]
   $ mori check --json needs.mori | grep -A 12 '"edits"' | grep '"\(line\|column\|replacement\)"' | tr -d ' \n'

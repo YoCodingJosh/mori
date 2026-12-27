@@ -17,21 +17,21 @@ needs each field to have the protocol it derives, given the type's parameters do
     |
   3 |   url: ~u"//localhost:8080/",
     |        ^^^^^^^^^^^^^^^^^^^^^ `~u` rejects this text
-    = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
+    = note: a sigil checks its literal while compiling, so a bad one fails the build
   
   error[E0088]: `1.2` is not a version written `MAJOR.MINOR.PATCH`
    --> builtins.mori:4:12
     |
   4 |   version: ~v"1.2",
     |            ^^^^^^^ `~v` rejects this text
-    = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
+    = note: a sigil checks its literal while compiling, so a bad one fails the build
   
   error[E0088]: `2027-02-30` has no day 30 in month 2
    --> builtins.mori:5:11
     |
   5 |   launch: ~d"2027-02-30",
     |           ^^^^^^^^^^^^^^ `~d` rejects this text
-    = note: a sigil checks its literal while compiling, so a bad one fails the build (D0024)
+    = note: a sigil checks its literal while compiling, so a bad one fails the build
   
   error[E0075]: `Inner` does not implement `Eq`
    --> builtins.mori:8:21
@@ -60,29 +60,29 @@ directly, inside a list, through `dbg` or by a derive, points to the `Duration` 
     |
   1 | type Stamp = { at: Instant } derive(Eq, Show)
     |                    ^^^^^^^ `derive(Show)` shows each field with `Show`
-    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start` (D0082)
+    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start`
   
   error[E0075]: `Instant` does not implement `Show`
    --> instant.mori:3:13
     |
   3 | print("at #{start}")
-    |             ^^^^^ `#{...}` shows its value with `Show` (D0017)
-    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start` (D0082)
+    |             ^^^^^ `#{...}` shows its value with `Show`
+    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start`
   
   error[E0075]: `Instant` does not implement `Show`
    --> instant.mori:4:10
     |
   4 | print("#{[start]}")
-    |          ^^^^^^^ `#{...}` shows its value with `Show` (D0017)
+    |          ^^^^^^^ `#{...}` shows its value with `Show`
     = note: `List[Instant]` implements `Show` only when `Instant` does
-    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start` (D0082)
+    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start`
   
   error[E0075]: `Instant` does not implement `Show`
    --> instant.mori:5:13
     |
   5 | let again = dbg(env.clock.now())
     |             ^^^ `dbg` needs `T: Show`
-    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start` (D0082)
+    = note: an `Instant` counts from when its clock started, so it means something only beside another: show the `Duration` between them, such as `clock.now() - start`
   
   [1]
 
@@ -113,7 +113,7 @@ their parts to index instead, though not to assign to.
     |
   2 | let a = word[0]
     |         ^^^^
-    = note: `.chars()` gives a list with one string per character (D0018)
+    = note: `.chars()` gives a list with one string per character
     = help: index `.chars()`
   
   error[E0129]: `Bytes` has no index

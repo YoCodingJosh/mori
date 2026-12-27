@@ -25,7 +25,7 @@ let as_value (ctx : Ctx.t) (span : Span.t) =
              [
                Printf.sprintf
                  "a function value can leave the actor, and calling it there would change `%s`'s \
-                  state from outside (D0077)"
+                  state from outside"
                  actor.name;
                Printf.sprintf
                  "code outside the actor sends it a message instead, whose handler calls `%s`"
@@ -44,7 +44,7 @@ let called (ctx : Ctx.t) (span : Span.t) =
              [
                Printf.sprintf
                  "a block can leave the actor, as a value or in a message, so it cannot reach \
-                  `%s`'s state (D0043, D0077)"
+                  `%s`'s state"
                  actor.name;
                Printf.sprintf "use a `for` loop, or call `%s` outside the block" f.name;
              ])

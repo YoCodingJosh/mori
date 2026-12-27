@@ -95,4 +95,4 @@ let report (ctx : Ctx.t) ~(span : Span.t) ~whole ~left ?into (operands : expr li
   Ctx.report ctx
     (Diagnostic.error Codes.missing_impl span
        (Printf.sprintf "`+` adds numbers and does not join %s" what)
-       ~label:"`+` calls `Add` (D0045)" ~notes:[ note ] ~fixes)
+       ~label:"`+` calls `Add`" ~notes:[ note ] ~fixes)

@@ -15,7 +15,7 @@ called.
     |
   3 | pub fn main(env: Env) {
     |        ^^^^ this one returns `()`
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
     = help: give `main` the signature a program starts with
   
   [1]
@@ -25,7 +25,7 @@ called.
     |
   3 | pub fn main(env: Env) {
     |        ^^^^ this one returns `()`
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
     = help: give `main` the signature a program starts with
   
   [1]
@@ -35,7 +35,7 @@ called.
     |
   3 | pub fn main(env: Env) {
     |        ^^^^ this one returns `()`
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
     = help: give `main` the signature a program starts with
   
   [1]
@@ -53,7 +53,7 @@ A `main` that takes nothing gets the parameter too, in one fix.
     |
   3 | pub fn main() {}
     |        ^^^^ this one takes no parameters and returns `()`
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
     = help: give `main` the signature a program starts with
   
   [1]
@@ -72,7 +72,7 @@ generic, or that is no function.
     |
   3 | pub fn main(env: Env, name: String) -> Int { name.length() }
     |        ^^^^ this one takes 2 parameters and returns `Int`
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
   
   [1]
   $ cat > generic.mori <<'MORI'
@@ -86,7 +86,7 @@ generic, or that is no function.
     |
   3 | pub fn main[E: Show](env: Env) -> Result[(), E] { Ok(()) }
     |        ^^^^ this one is generic
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
   
   [1]
   $ cat > constant.mori <<'MORI'
@@ -100,7 +100,7 @@ generic, or that is no function.
     |
   3 | pub const main: Int = 3
     |           ^^^^ this one is not a function
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
   
   [1]
 
@@ -118,7 +118,7 @@ A program starts at one `main`, not at an overload.
     |
   4 | pub fn main(env: Env, name: String) -> Result[(), String] { Err(name) }
     |        ^^^^ this one is another `main`
-    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1 (D0027)
+    = note: the runtime gives `main` the root capabilities, and an `Err` from it is shown and ends the program with status 1
   
   [1]
 

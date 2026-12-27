@@ -25,7 +25,7 @@ let field_need (k : Known.t) ~(into_response : Def.t option) (protocol : Def.t) 
   else
     match into_response with
     | Some r when Known.is protocol r ->
-        Some (k.show, "`derive(IntoResponse)` shows each field with `Show` in its answer (D0050)")
+        Some (k.show, "`derive(IntoResponse)` shows each field with `Show` in its answer")
     | Some _ | None -> None
 
 (* Each field's type, from the declaration the checker made, with its span in the source,
@@ -77,11 +77,11 @@ let no_derive (env : Env.t) (n : name) (protocol : Def.t) =
        ~notes:
          [
            (if Known.is protocol env.known.json_key then
-              "only `String` and the integer types implement `JsonKey` (D0076)"
+              "only `String` and the integer types implement `JsonKey`"
             else
               "only `Eq`, `Ord`, `Show`, `ToJson`, `FromJson`, `Json` and `IntoResponse` derive \
-               without help; another protocol needs a `derive P for T` item in its package \
-               (D0034), or an `impl`");
+               without help; another protocol needs a `derive P for T` item in its package, or an \
+               `impl`");
          ])
 
 (* Decoding makes a value, and an opaque type's values come only from its own module, which may
@@ -114,7 +114,7 @@ let opaque_decoder (ctx : Ctx.t) (decl : Decl.t) (derived : name list) (n : name
        ~notes:
          [
            Printf.sprintf
-             "decode it with an `impl FromJson for %s` whose `from_json` checks the value (D0153)"
+             "decode it with an `impl FromJson for %s` whose `from_json` checks the value"
              decl.def.name;
          ]
        ~fixes:[ fix ])

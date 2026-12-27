@@ -46,7 +46,7 @@ name, and a `var self` method changes a place (D0029).
     |
   9 |   rows().append(2)
     |   ^^^^^^ a temporary value
-    = note: a `var self` method changes a place: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes (D0029); bind the value with `var` first
+    = note: a `var self` method changes a place: a `var` binding, an actor's `state` field or `self` in a `var self` method, then any fields and indexes; bind the value with `var` first
   
   error[E0084]: cannot tell the type of the value `.length()` is used on
     --> methods.mori:10:21
@@ -81,7 +81,7 @@ call a `var self` method, and neither can a call on a value reached through `?.`
   8 | lines?.append("body")
     |      ^^ this reaches a copy of the value inside the option
     |        ------ `append` takes `var self`
-    = note: a `var self` method changes a place (D0029), and the value inside an option is not stored in one, so the change would be lost
+    = note: a `var self` method changes a place, and the value inside an option is not stored in one, so the change would be lost
     = note: call a method that returns a changed copy and store the option back, as `xs = xs?.appended(x)` does for a list, or take the value out with `if let`, change it and store it back
   
   error[E0099]: `remove` changes its receiver, so it cannot be called through `?.`
@@ -90,7 +90,7 @@ call a `var self` method, and neither can a call on a value reached through `?.`
   10 | let first = draft?.lines?.remove(at: 0)
      |                         ^^ this reaches a copy of the value inside the option
      |                           ------ `remove` takes `var self`
-     = note: a `var self` method changes a place (D0029), and the value inside an option is not stored in one, so the change would be lost
+     = note: a `var self` method changes a place, and the value inside an option is not stored in one, so the change would be lost
      = note: call a method that returns a changed copy and store the option back, as `xs = xs?.appended(x)` does for a list, or take the value out with `if let`, change it and store it back
   
   error[E0099]: `clear` changes its receiver, so it cannot be called through `?.`
@@ -99,7 +99,7 @@ call a `var self` method, and neither can a call on a value reached through `?.`
   11 | draft?.mark.clear()
      |      ^^ this reaches a copy of the value inside the option
      |             ----- `clear` takes `var self`
-     = note: a `var self` method changes a place (D0029), and the value inside an option is not stored in one, so the change would be lost
+     = note: a `var self` method changes a place, and the value inside an option is not stored in one, so the change would be lost
      = note: call a method that returns a changed copy and store the option back, as `xs = xs?.appended(x)` does for a list, or take the value out with `if let`, change it and store it back
   
   [1]
@@ -135,14 +135,14 @@ segments name kinds from D0030.
   7 |     <<len: u16, _: bytes>> -> len.to_int()
     |            ^^^
     = note: a kind wider than a byte names its byte order: `u16be` or `u16le`
-    = note: the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes` (D0030)
+    = note: the kinds are `u8`, `i8`, `u16be` to `i64le`, `bytes(n)` and `bytes`
   
   error[E0087]: `bytes` takes every byte left, so only the last segment can have it
    --> bits.mori:8:7
     |
   8 |     <<body: bytes, check: u8>> -> body.length()
     |       ^^^^^^^^^^^
-    = note: give it a size, `bytes(n)`, or move it to the end (D0030)
+    = note: give it a size, `bytes(n)`, or move it to the end
   
   [1]
 

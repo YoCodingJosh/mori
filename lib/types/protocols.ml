@@ -151,7 +151,8 @@ let duplicate (env : Env.t) (m : P.module_) (i : Proto.impl) (span : Span.t) =
       let labels, notes =
         match first.source with
         | Written s | Derived s -> ([ Diagnostic.label s "first implemented here" ], [])
-        | Built_in -> ([], [ "the built-in types' protocols are listed in D0064" ])
+        | Built_in ->
+            ([], [ "`mori explain E0075` lists the protocols that the built-in types have" ])
       in
       Env.report env
         (Diagnostic.error Codes.duplicate_impl span
@@ -159,7 +160,7 @@ let duplicate (env : Env.t) (m : P.module_) (i : Proto.impl) (span : Span.t) =
               (Ty_print.quoted ~here:m.path i.target)
               i.protocol.name)
            ~labels
-           ~notes:("a type implements a protocol once for each argument (D0044)" :: notes));
+           ~notes:("a type implements a protocol once for each argument" :: notes));
       true
 
 (* The protocol a method signature promises, for this impl: [Self] is the target and the
@@ -229,8 +230,8 @@ let receiver_mismatch (env : Env.t) (proto : Proto.protocol) (pm : Proto.method_
     if pm.var_self then
       ( "`self` cannot change the receiver",
         Printf.sprintf
-          "a call through `%s` stores the receiver `%s` gives back (D0029), so it takes `var self` \
-           even if it leaves the receiver unchanged"
+          "a call through `%s` stores the receiver `%s` gives back, so it takes `var self` even if \
+           it leaves the receiver unchanged"
           proto.def.name name.text,
         Option.map
           (fun (at : Span.t) ->
@@ -240,8 +241,7 @@ let receiver_mismatch (env : Env.t) (proto : Proto.protocol) (pm : Proto.method_
     else
       ( "`var self` changes the receiver",
         Printf.sprintf
-          "a call through `%s` does not store a changed receiver back (D0029), so `%s` cannot \
-           change it"
+          "a call through `%s` does not store a changed receiver back, so `%s` cannot change it"
           proto.def.name name.text,
         (* [var self]'s span ends with [self]: the fix removes what comes before it. *)
         Option.map
@@ -280,8 +280,7 @@ let check_members (env : Env.t) (m : P.module_) (proto : Proto.protocol) ~target
                ?label ~fixes
                ~notes:
                  [
-                   "an `impl` holds its protocol's methods; put other methods in an `extend` block \
-                    (D0038)";
+                   "an `impl` holds its protocol's methods; put other methods in an `extend` block";
                  ])
       | Some pm ->
           let own = Annot.type_params env f.type_params in
@@ -365,14 +364,12 @@ let written_builtin (env : Env.t) (m : P.module_) (i : item) (p : Def.t) target 
           else Printf.sprintf "the compiler writes `%s`'s methods" p.name)
        ~notes:
          [
-           (if key then "only `String` and the integer types implement `JsonKey` (D0076)"
+           (if key then "only `String` and the integer types implement `JsonKey`"
             else if both then
-              "write an `impl` of each: `to_json` in `ToJson`'s and `from_json` in `FromJson`'s \
-               (D0153)"
+              "write an `impl` of each: `to_json` in `ToJson`'s and `from_json` in `FromJson`'s"
             else
               Printf.sprintf
-                "`derive(%s)` on a type's declaration writes them from its fields or cases (D0057)"
-                p.name);
+                "`derive(%s)` on a type's declaration writes them from its fields or cases" p.name);
          ]
        ~fixes)
 

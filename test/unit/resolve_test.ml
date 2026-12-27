@@ -155,7 +155,7 @@ fn f(value: String) {
       |
     5 |   put("k", value)
       |            ^^^^^ the name `value` stands for the label `value:`
-      = note: `put(_:at:)` takes as many arguments, so renaming `value` would call it instead (D0080)
+      = note: `put(_:at:)` takes as many arguments, so renaming `value` would call it instead
       = help: write `value:`
 
     1:15 String -> type std/prelude

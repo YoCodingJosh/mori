@@ -34,7 +34,7 @@ binds a name once (D0061).
   1 | fn total(items: List[Int], items: Int) -> Int {
     |                            ^^^^^
     |          ----- first bound here
-    = note: a nested block may reuse a name, but one scope binds it once (D0061)
+    = note: a nested block may reuse a name, but one scope binds it once
   
   error[E0047]: `sum` is already bound in this scope
    --> twice.mori:3:7
@@ -43,7 +43,7 @@ binds a name once (D0061).
     |       --- first bound here
   3 |   let sum = 1
     |       ^^^
-    = note: a nested block may reuse a name, but one scope binds it once (D0061)
+    = note: a nested block may reuse a name, but one scope binds it once
   
   error[E0047]: `x` is already bound in this scope
    --> twice.mori:5:9
@@ -51,7 +51,7 @@ binds a name once (D0061).
   5 |     (x, x) -> x
     |         ^
     |      - first bound here
-    = note: a nested block may reuse a name, but one scope binds it once (D0061)
+    = note: a nested block may reuse a name, but one scope binds it once
   
   error[E0047]: `parse(_:)` is defined twice
    --> twice.mori:9:4
@@ -78,7 +78,7 @@ binds a name once (D0061).
      |                ------ first defined here
   13 | type Round = | Circle(Float)
      |                ^^^^^^
-     = note: two types in one module cannot share a constructor name (D0014); give one of them another name
+     = note: two types in one module cannot share a constructor name; give one of them another name
   
   [1]
 
@@ -99,7 +99,7 @@ function, handler or constant with a hole.
     |
   1 | fn area(radius: Float) -> Float
     |    ^^^^
-    = note: only the standard library declares built-ins, which the runtime provides (D0057)
+    = note: only the standard library declares built-ins, which the runtime provides
     = help: fill it in with a hole
   
   error[E0052]: constant `limit` has no value
@@ -107,7 +107,7 @@ function, handler or constant with a hole.
     |
   2 | const limit: Int
     |       ^^^^^
-    = note: only the standard library declares built-ins, which the runtime provides (D0057)
+    = note: only the standard library declares built-ins, which the runtime provides
     = help: fill it in with a hole
   
   error[E0052]: type `Handle` has no definition
@@ -115,14 +115,14 @@ function, handler or constant with a hole.
     |
   3 | type Handle
     |      ^^^^^^
-    = note: only the standard library declares built-ins, which the runtime provides (D0057)
+    = note: only the standard library declares built-ins, which the runtime provides
   
   error[E0052]: handler `now` has no body
    --> builtins.mori:5:6
     |
   5 |   on now() -> Int
     |      ^^^
-    = note: only the standard library declares built-ins, which the runtime provides (D0057)
+    = note: only the standard library declares built-ins, which the runtime provides
     = help: fill it in with a hole
   
   [1]

@@ -57,13 +57,10 @@ let unknown (ctx : Ctx.t) (d : Def.t) (field : Ast.name) hs =
   in
   let notes =
     if Option.is_some own then
-      [
-        Printf.sprintf "`fn %s` is the actor's own, which only its code can call (D0041)" field.text;
-      ]
+      [ Printf.sprintf "`fn %s` is the actor's own, which only its code can call" field.text ]
     else if Known.is d (Ctx.known ctx).actor then
-      [ "a `Ref[Actor]` takes no messages; it can be linked, monitored and supervised (D0047)" ]
-    else if field.text = "upgrade" then
-      [ "only the runtime sends `upgrade`, during hot reload (D0053)" ]
+      [ "a `Ref[Actor]` takes no messages; it can be linked, monitored and supervised" ]
+    else if field.text = "upgrade" then [ "only the runtime sends `upgrade`, during hot reload" ]
     else []
   in
   Ctx.report ctx
@@ -81,7 +78,7 @@ let no_actor (ctx : Ctx.t) ~(target : Span.t) (field : Ast.name) t =
       Ctx.report ctx
         (Diagnostic.error Codes.unknown_method field.span
            (Printf.sprintf "%s has no handler `%s`" (Ctx.quoted ctx t) field.text)
-           ~notes:[ "a `Ref` sends messages to an actor, or to a protocol of them (D0041)" ])
+           ~notes:[ "a `Ref` sends messages to an actor, or to a protocol of them" ])
 
 let no_labels (ctx : Ctx.t) (d : Def.t) (field : Ast.name) (hs : Proto.handler list) supplied =
   let candidates = List.filter (fun (h : Proto.handler) -> h.name = field.text) hs in
@@ -149,7 +146,7 @@ let not_a_message (ctx : Ctx.t) ~(op : Ast.message_op) ~(span : Span.t) ~(operan
        ~notes:
          [
            "`send`, `try` and `async` work on a message to an actor's handler, as `try \
-            store.get(key)` (D0041)";
+            store.get(key)`";
          ]
        ~fixes:
          [
@@ -205,11 +202,10 @@ let not_limited (ctx : Ctx.t) ~call ~limit =
     ~notes:
       [
         (if awaits ctx call then
-           "a task keeps the limit its message was sent with, as `async store.save() within 500ms` \
-            (D0152)"
+           "a task keeps the limit its message was sent with, as `async store.save() within 500ms`"
          else
            "`within` says how long to wait for an actor to handle a message, as `store.save() \
-            within 500ms`; a function always runs to its end (D0152)");
+            within 500ms`; a function always runs to its end");
       ]
 
 (** Reports a limit on a [send], which waits for nothing. *)
@@ -219,5 +215,5 @@ let nothing_waits (ctx : Ctx.t) ~call ~limit =
     ~notes:
       [
         "`send` goes on at once, and never learns whether the message was handled; without `send`, \
-         the call waits (D0148)";
+         the call waits";
       ]

@@ -144,7 +144,7 @@ let blocking p ~in_extern =
          ~notes:
            [
              "`blocking fn` marks a C function that may block, so a built program runs it on a \
-              thread of its own (D0114)";
+              thread of its own";
            ]
          ~fixes:[ Diagnostic.fix "remove `blocking`" [ Diagnostic.replace removed "" ] ]);
     None
@@ -170,7 +170,7 @@ let c_symbol p =
              ~notes:
                [
                  "a C symbol is a letter or `_`, then letters, digits and `_`, as `\"InitWindow\"` \
-                  is (D0119)";
+                  is";
                ]);
         None
     | None -> None
@@ -406,7 +406,7 @@ let member p ~container : member =
       | In_extend -> ()
       | In_extern ->
           misplaced_pub p span
-            ~notes:[ "`pub extern \"C\" { ... }` makes each of a block's functions public (D0109)" ]
+            ~notes:[ "`pub extern \"C\" { ... }` makes each of a block's functions public" ]
       | In_actor -> pub_in_actor p span
       | In_protocol | In_impl | In_derive -> misplaced_pub p span);
       Some span
@@ -580,7 +580,7 @@ let extern p : item_kind =
           (Diagnostic.error Codes.extern_abi span
              (Printf.sprintf "Mori calls C functions only, not `%s` ones" abi)
              ~label:"not `\"C\"`"
-             ~notes:[ "a library with another ABI usually also offers a C interface (D0054)" ]
+             ~notes:[ "a library with another ABI usually also offers a C interface" ]
              ~fixes:[ Diagnostic.fix "use the C ABI" [ Diagnostic.replace span "\"C\"" ] ]);
       let library =
         match P.kind p with

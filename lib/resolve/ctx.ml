@@ -43,7 +43,7 @@ let rebound ctx (first : Def.t) (span : Span.t) name =
        (Printf.sprintf "`%s` is already bound in this scope" name)
        ~labels:
          (Option.to_list (Option.map (fun s -> Diagnostic.label s "first bound here") first.site))
-       ~notes:[ "a nested block may reuse a name, but one scope binds it once (D0061)" ])
+       ~notes:[ "a nested block may reuse a name, but one scope binds it once" ])
 
 (** Binds a local name in [frame], reporting a second binding in the same scope (D0061). *)
 let bind_value ctx (frame : Scope.frame) ~(span : Span.t) name kind =
