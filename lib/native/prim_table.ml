@@ -165,6 +165,7 @@ let entries () =
       prim ~site:true "Task.await_all(_:)" "mori_p_task_await_all";
       prim "Ref.show" "mori_p_ref_show";
       prim "Ref.debug" "mori_p_ref_show";
+      prim "finish" "mori_p_finish";
       (* Lower gives `link` where it was called, as its crash reports say it. *)
       prim ~site:true "link(_:)" "mori_p_link";
       prim ~site:true "monitor(_:)" "mori_p_monitor";

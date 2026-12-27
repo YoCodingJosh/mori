@@ -147,7 +147,14 @@ and else_branch = Else of body | Else_if of expr
 and arm = { pattern : pattern; result : arm_result; span : Span.t; id : id }
 and arm_result = Arm_body of body | Arm_jump of jump | Arm_expr of expr
 and jump = { jump : jump_kind; span : Span.t }
-and jump_kind = J_return of expr option | J_break | J_continue | J_panic of expr
+
+and jump_kind =
+  | J_return of expr option
+  | J_finish of expr option  (** replies, and ends the actor's life (D0168) *)
+  | J_break
+  | J_continue
+  | J_panic of expr
+
 and stmt = { stmt : stmt_kind; span : Span.t; id : id }
 
 and stmt_kind =

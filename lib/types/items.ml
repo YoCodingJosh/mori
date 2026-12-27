@@ -371,7 +371,7 @@ let actor_bodies (ctx : Ctx.t) (ms : member list) =
           match h.body with
           | Some b ->
               bind_params ctx h.params params;
-              check_body ctx b ~result
+              check_body { ctx with in_handler = true } b ~result
           | None -> ())
       | M_type _ | M_error -> ())
     ms

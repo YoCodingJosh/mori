@@ -336,31 +336,35 @@ let rec receive (p : Proc.process) =
       Effect.perform (Proc.Suspend (fun wake -> p.receiving <- Some wake));
       receive p
 
-(* The process [ref_] names, or [None] when its run is over, so it has stopped. An actor of a
-   run this one is inside cannot be reached, since its run waits for this one to finish. *)
+type target =
+  | Here of Proc.process
+  | Gone of V.exit_reason
+      (** it finished and its record is gone, or its run is over and it stopped with it *)
+
+(* The process [ref_] names. An actor of a run this one is inside cannot be reached, since its run
+   waits for this one to finish. *)
 let target (s : Proc.t) ~at = function
   | V.Ref r when r.run = s.run -> (
-      match Hashtbl.find_opt s.procs r.pid with
-      | Some p -> (r, Some p)
-      | None -> Ice.fail "Sched.target: no process %d" r.pid)
+      match Hashtbl.find_opt s.procs r.pid with Some p -> (r, Here p) | None -> (r, Gone Finished))
   | V.Ref r when Proc.inside s r.run ->
       V.crash at "%s was spawned outside this simulated run, so nothing in the run can reach it"
         (V.ref_text r)
-  | V.Ref r -> (r, None)
+  | V.Ref r -> (r, Gone Stopped)
   | v -> V.wrong "a Ref" v
 
 (** Sends a cast, which nothing answers. One to an actor that has ended is dropped. *)
 let cast (rt : Rt.t) ~at ref_ message args =
   match target rt.st.sched ~at ref_ with
-  | _, Some ({ life = Alive; _ } as p) -> deliver p { message; args; reply = None }
-  | _, (Some { life = Ended _; _ } | None) -> ()
+  | _, Here ({ life = Alive; _ } as p) -> deliver p { message; args; reply = None }
+  | _, (Here { life = Ended _; _ } | Gone _) -> ()
 
 (* [ns] nanoseconds after [now], or the last moment there is. *)
 let after now ns =
   if Int64.compare ns (Int64.sub Int64.max_int now) > 0 then Int64.max_int else Int64.add now ns
 
 (** Sends a call, whose reply [await] waits for, until its deadline, [limit] from now. One to an
-    actor that has ended fails at once with [Ended(Stopped)] (D0041). *)
+    actor that has ended fails at once with [Ended(Stopped)] (D0041), or [Ended(Finished)] if it
+    finished (D0168). *)
 let call (rt : Rt.t) ~at ?limit ref_ message args : V.reply =
   let s = rt.st.sched in
   let wait = Option.value limit ~default:(Int64.of_float (rt.st.call_timeout *. 1e9)) in
@@ -377,8 +381,9 @@ let call (rt : Rt.t) ~at ?limit ref_ message args : V.reply =
     }
   in
   (match p with
-  | Some ({ life = Alive; _ } as p) -> deliver p { message; args; reply = Some reply }
-  | Some { life = Ended _; _ } | None -> reply.answer <- Failed (Ended Stopped));
+  | Here ({ life = Alive; _ } as p) -> deliver p { message; args; reply = Some reply }
+  | Here { life = Ended _; _ } -> reply.answer <- Failed (Ended Stopped)
+  | Gone reason -> reply.answer <- Failed (Ended reason));
   reply
 
 (** Crashes at [at] in a callback from C, which cannot wait, since C's frames lie under it (D0121).

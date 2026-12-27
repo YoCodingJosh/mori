@@ -204,6 +204,10 @@ let opaque_decoder = { id = "E0127"; title = "derived decoder for an opaque type
 let misplaced_within = { id = "E0128"; title = "`within` on something nothing waits for" }
 let bad_index = { id = "E0129"; title = "index that does not fit the value" }
 
+(* Ending an actor (D0168). *)
+
+let finish_outside = { id = "E0130"; title = "`finish` outside a handler's own body" }
+
 (* Warnings. Their codes start with W and are numbered on their own. *)
 
 let plain_string_braces = { id = "W0001"; title = "braces that look like interpolation" }
@@ -353,6 +357,7 @@ let all =
     opaque_decoder;
     misplaced_within;
     bad_index;
+    finish_outside;
     plain_string_braces;
     unreachable_arm;
     catch_all;

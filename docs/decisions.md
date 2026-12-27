@@ -642,7 +642,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0041 · Actors
 
 - **Status:** accepted; D0058 changes `CallError` to `Timeout | Ended(ExitReason)`, and D0148
-  makes every plain send a call. D0152 lets a call set its limit
+  makes every plain send a call. D0152 lets a call set its limit, and D0168 lets an actor end
+  itself
 - **Context:** rate-limiter, kv-store and job-queue are the first actor programs. The design
   shows an actor, the five ways to send to one, and a message protocol, and leaves the
   details open.
@@ -781,7 +782,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0047 · Supervisors, links and monitors
 
-- **Status:** accepted; D0058 wraps `ExitReason` in `CallError`'s `Ended`
+- **Status:** accepted; D0058 wraps `ExitReason` in `CallError`'s `Ended`. D0168 adds a third reason,
+  `Finished`, which links do not carry and supervisors do not restart
 - **Context:** The design names links, monitors and supervisors and sketches
   `Supervisor.start(strategy: supervisor.OneForOne, children: [worker(Store), ...])`, but
   `worker(RateLimiter, capacity: 100, ...)` passes an actor and its arguments as values,
@@ -1598,7 +1600,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 ## D0081 · How the M8 scheduler runs actors
 
 - **Status:** accepted; Josh approved it at the M8 gate; D0087 drops a reply that comes after
-  its deadline, even when the caller had not yet awaited it
+  its deadline, even when the caller had not yet awaited it, and D0168 fails later calls to an actor
+  that finished with `Finished`
 - **Context:** M8 runs rate-limiter, kv-store, job-queue and traffic-light on a
   single-threaded scheduler. D0041 gives the shape of sends and crashes, but leaves open
   what happens to calls still in a crashed actor's mailbox, when an actor's state is made,
@@ -1718,7 +1721,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0084 · How links, monitors and supervisors run
 
-- **Status:** accepted; Josh approved it at the M10 gate
+- **Status:** accepted; Josh approved it at the M10 gate. D0168 adds a way for a life to end, which
+  no link carries
 - **Context:** M10 runs D0047's links, monitors and supervisors, and chat-room with them.
   D0047 leaves open when a crash reaches the other end of a link, whether anything but a
   crash travels along one, what a crash a link causes reports, what the main program can
@@ -4245,8 +4249,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0167 · Built-ins charge steps for the work they do
 
-- **Status:** proposed; made for finding 6 of the Phase 4 review, and waits for Josh's approval. It
-  amends D0086 and D0155
+- **Status:** accepted; Josh approved it. Made for finding 6 of the Phase 4 review. It amends D0086
+  and D0155
 - **Context:** A call or a loop step cost one step, however much a built-in inside it did. A plugin
   with 1,000 reductions multiplied long numbers for 99 seconds and matched a long text for 168, and
   nothing else in its host ran meanwhile. A constant did the same to `mori check` for 116 seconds:
@@ -4277,3 +4281,66 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     are the same.
   - Looking up a short `Decimal` in a map charges for that key, not for a far longer one that the map
     may hold.
+
+## D0168 · An actor ends itself with `finish`
+
+- **Status:** accepted; Josh approved it. Made for finding 8 of the Phase 4 review. It adds a
+  keyword, and amends D0047, D0081 and D0084
+- **Context:** A life ends only by a crash, a link, a supervisor or the end of the run (D0084). So a
+  server that spawns an actor for each session grows until it dies. A crash is no way out: it prints
+  a report, ends whatever is linked, and gives back little. Built, 400,000 actors that each held a
+  list of 200 numbers and then crashed kept 802 MB, about as much as if they had lived.
+- **Decision:**
+  - **The jump.** `finish` is a jump, as `return` is. `finish value` replies with `value` and ends the
+    actor's life. A handler without a result writes `finish` alone, and `finish value if done` guards
+    it. Its value has the handler's result type.
+
+    ```mori
+    actor Session(user: String) {
+      state lines: List[String] = []
+
+      on add(line: String) { lines.append(line) }
+      on close() -> List[String] { finish lines }
+    }
+    ```
+
+  - **Where it goes.** Only in a handler's own body, `down`'s included. In a private function, a block
+    or a field's initializer it is an error with a code of its own. A private function that decides
+    the end returns a `Bool`, and the handler finishes.
+  - **The reason.** `ExitReason` gains `Finished`, shown as `finished`. `Stopped` still means that
+    something else ended the actor.
+  - **Order.** The life ends before the reply is given. So a caller that has the reply never finds the
+    actor still running.
+  - **Its mailbox.** Calls that wait in it fail with `Ended(Finished)`, and so does every call made
+    later. Casts are dropped. After a crash, later calls still fail with `Stopped` (D0081).
+  - **Links.** `Finished` does not travel along a link: the other end goes on, without the link.
+    Linking to an actor that has finished makes no link and does not crash, so it does not matter
+    which came first.
+  - **Monitors.** They send `down` with `Finished`, at once if the actor has already finished.
+  - **Supervisors.** A finished actor never lives again. Its supervisor drops it from its children and
+    counts no restart, and a later `OneForAll` or `RestForOne` restart passes over it. So does a
+    supervisor that is given it, or that restarts and takes its first children again.
+  - **Adding children.** `Supervisor.add(child, to: app)` puts `child` last among a running
+    supervisor's children, and returns it as `link` does. It runs in the caller, as
+    `Supervisor.start` does, and not as a message: a mistake crashes the caller and not the
+    supervisor, and a child can add a sibling without waiting for itself. A child that has crashed
+    already is restarted at once. It crashes the caller if the supervisor has ended or the child has
+    another one.
+  - **Memory.** Finishing frees the actor's state, header, mailbox and stack. The interpreter forgets
+    the actor. A built program keeps a small record, since any `Ref` may still point at it: the
+    record is 256 bytes now, and the aim is under 100.
+- **Consequences:**
+  - A `match` over `ExitReason` with no `_` arm needs an arm for `Finished`.
+  - `finish` can no longer name a value, function or handler. No example, benchmark or test does. The
+    review suggested `stop`, but `http.Server.stop` has that name, and `Stopped` means something else.
+  - Nothing in a handler's type says that it may end the actor. Its doc comment should.
+  - A helper that an actor linked to outlives it when it finishes, as in Erlang. The actor can tell the
+    helper to finish first, or the helper can monitor the actor and finish in `down`.
+  - Children added later are not taken again when their supervisor restarts, as in Erlang. The limit of
+    3 restarts in 5 seconds covers all children together, so a pool whose sessions crash often would
+    end its supervisor. Sessions that should not be restarted need no supervisor.
+  - A built server still grows by that small record for each actor, about 100 MB for each million.
+  - A crash still leaks what its handler held (D0107).
+- **Left for later:** Ending an actor from outside, freeing the last record, and collecting idle actors
+  that no `Ref` reaches. The last two need counted refs between threads. Restart policies for each
+  child, and a limit that can be set, wait for a program that needs them.

@@ -71,7 +71,7 @@ let%expect_test "a name is completed where the editor asks, in bytes" =
     {|
     from 75, 1: "width"
     {"text":"width","detail":"Int","docs":""}
-    from 55, 107: "bump" "Clock" "Crashed" "Dir"
+    from 55, 108: "bump" "Clock" "Crashed" "Dir"
     {"text":"bump","detail":"fn bump(_ n: Int) -> Int","docs":"Adds one."}
     |}]
 

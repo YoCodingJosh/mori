@@ -19,6 +19,7 @@ type t = {
   m : P.module_;
   level : int;
   result : Ty.t option;  (** what `return` gives back: the function's or block's result *)
+  in_handler : bool;  (** in an actor's handler's own body, and in no block there (D0168) *)
   in_loop : bool;  (** inside a `for` in the same function or block body (D0036) *)
   depth : int;  (** how many blocks enclose this position (D0043) *)
   comptime : bool;
@@ -41,6 +42,7 @@ let make env m ~walk =
     m;
     level = 0;
     result = None;
+    in_handler = false;
     in_loop = false;
     depth = 0;
     comptime = false;

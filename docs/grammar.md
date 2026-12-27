@@ -51,7 +51,7 @@ Identifiers are ASCII.
 
 ```
 actor  assert  async  break  comptime  const  continue  derive  else  extend  extern
-false  fn  for  forall  if  impl  import  in  let  match  module  on  opaque  panic
+false  finish  fn  for  forall  if  impl  import  in  let  match  module  on  opaque  panic
 protocol  pub  return  self  send  spawn  state  test  todo  true  try  type  unsafe  var
 ```
 
@@ -272,7 +272,7 @@ assert_stmt = "assert" expr ;
 forall_stmt = "forall" binding { "," binding } body ;
 binding    = LOWER_IDENT ":" type | LOWER_IDENT "in" head_expr ;
 jump_stmt  = jump [ "if" expr ] ;
-jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
+jump       = ( "return" | "finish" ) [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
 ```
 
 - The patterns of `let` without `else`, `var` and `for` must be irrefutable (D0016). With
@@ -300,6 +300,9 @@ jump       = "return" [ expr ] | "break" | "continue" | "panic" "(" expr ")" ;
 - `return` leaves the nearest function or block. It is an error where neither encloses it,
   even inside a script's top-level `if`, `match` or `for` (D0088). `break` and `continue`
   belong to the nearest `for` within the same block or function body (D0036).
+- `finish` replies to the message being handled, with a value as `return` takes one, and ends the
+  actor (D0168). It is allowed only in a handler's own body, and not in a block there: anywhere
+  else it is E0130.
 - `forall` runs its body for generated values, and `assert` fails the test when its
   expression is false. Both belong in tests (D0039).
 - `for` is the only loop (D0020). `comptime for` is not a loop at run time: inside a derive,

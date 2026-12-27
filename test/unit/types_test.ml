@@ -490,7 +490,7 @@ for x in 5 {}
        |
     10 |   let Some(first) = xs.get(0) else { let none = true }
        |                                                      ^ the `else` can reach its end here
-       = note: end it with `return`, `break`, `continue` or `panic`, since the pattern's names would be unbound after it
+       = note: end it with `return`, `finish`, `break`, `continue` or `panic`, since the pattern's names would be unbound after it
 
     error[E0057]: `for` cannot iterate an integer
       --> /p/main.mori:13:10

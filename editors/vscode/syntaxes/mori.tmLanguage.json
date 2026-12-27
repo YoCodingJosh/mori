@@ -68,7 +68,7 @@
     },
     "regex": {
       "comment": "A `/` starts a regex where a value may start, and otherwise divides (D0002).",
-      "match": "(?<=^|[=(\\[{,:|&!?~<>+\\-*%]|\\bmatch|\\bin|\\breturn|\\bassert|\\bif)\\s*(/(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+/)([a-z]*)",
+      "match": "(?<=^|[=(\\[{,:|&!?~<>+\\-*%]|\\bmatch|\\bin|\\breturn|\\bfinish|\\bassert|\\bif)\\s*(/(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+/)([a-z]*)",
       "captures": {
         "1": { "name": "string.regexp.mori" },
         "2": { "name": "keyword.other.regexp-flags.mori" }
@@ -106,7 +106,7 @@
         },
         {
           "name": "keyword.control.mori",
-          "match": "\\b(?:assert|async|break|continue|else|for|if|import|in|match|panic|return|send|spawn|todo|try)\\b"
+          "match": "\\b(?:assert|async|break|continue|else|finish|for|if|import|in|match|panic|return|send|spawn|todo|try)\\b"
         },
         {
           "name": "storage.type.mori",

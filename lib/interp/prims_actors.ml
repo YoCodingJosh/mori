@@ -40,6 +40,12 @@ let entries : entry list =
             V.list (Array.map (await rt at) (V.to_list tasks))));
     pure "Ref.show" (A1 ref_text);
     pure "Ref.debug" (A1 ref_text);
+    (* What `finish` lowers to, before the handler returns. *)
+    with_rt "finish" (fun rt ->
+        A0
+          (fun () ->
+            Life.finish rt;
+            V.Unit));
     rt_at "link(_:)" (fun rt at ->
         A1
           (fun r ->

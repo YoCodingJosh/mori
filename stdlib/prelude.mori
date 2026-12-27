@@ -1397,21 +1397,23 @@ pub protocol Actor {}
 /// others run on every core.
 pub protocol MainThread {}
 
-/// How a process ended.
+/// How a process ended: it crashed, something else stopped it, or it ended itself with `finish`.
 ///
 /// > "#{Crashed("out of ink")}"
 /// "crashed: out of ink"
 pub type ExitReason =
   | Crashed(String)
   | Stopped
+  | Finished
   derive(Eq)
 
-/// Shows as a phrase: `crashed: REASON` or `stopped`.
+/// Shows as a phrase: `crashed: REASON`, `stopped` or `finished`.
 impl Show for ExitReason {
   fn show(self) -> String {
     match self {
       Crashed(reason) -> "crashed: #{reason}"
       Stopped         -> "stopped"
+      Finished        -> "finished"
     }
   }
 }
@@ -1443,7 +1445,8 @@ pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]
 pub fn Task.await(self) -> T
 
 /// Ties the caller's life to `ref`'s, and returns `ref`: when either crashes, so does the other.
-/// Linking to an actor that has ended crashes the caller.
+/// When either finishes, the other goes on. Linking to an actor that has crashed or been stopped
+/// crashes the caller.
 pub fn link[T](_ ref: Ref[T]) -> Ref[T]
 
 /// Asks for `down(watch:reason:)` when `ref` ends. The actor that calls this must have that

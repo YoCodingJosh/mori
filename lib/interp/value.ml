@@ -84,7 +84,7 @@ and answer =
 (** The prelude's [CallError] and [ExitReason] (D0058). *)
 and call_error = Timeout | Ended of exit_reason
 
-and exit_reason = Crashed of string | Stopped
+and exit_reason = Crashed of string | Stopped | Finished
 and regex = Mori_core.Regex_prog.program
 
 and map = { entries : (t * t) option Pvec.t; index : (t, int) Ptree.t; size : int }
@@ -240,13 +240,18 @@ let of_option = function Some v -> some v | None -> none
 let ok v = Con { tag = 0; name = "Ok"; args = [| v |] }
 let err v = Con { tag = 1; name = "Err"; args = [| v |] }
 
-(** An [ExitReason] as the prelude declares it: [Crashed(String) | Stopped] (D0058). *)
+(** An [ExitReason] as the prelude declares it: [Crashed(String) | Stopped | Finished] (D0058,
+    D0168). *)
 let exit_reason_value = function
   | Crashed why -> Con { tag = 0; name = "Crashed"; args = [| Str why |] }
   | Stopped -> Con { tag = 1; name = "Stopped"; args = [||] }
+  | Finished -> Con { tag = 2; name = "Finished"; args = [||] }
 
 (** An [ExitReason] as the prelude's [Show] writes it. *)
-let exit_reason_text = function Crashed why -> "crashed: " ^ why | Stopped -> "stopped"
+let exit_reason_text = function
+  | Crashed why -> "crashed: " ^ why
+  | Stopped -> "stopped"
+  | Finished -> "finished"
 
 (** A [CallError] as the prelude declares it: [Timeout | Ended(ExitReason)] (D0058). *)
 let call_error_value = function

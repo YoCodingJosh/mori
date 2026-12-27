@@ -142,7 +142,7 @@ let assign_op : Token.kind -> assign_op option = function
   | _ -> None
 
 let starts_jump : Token.kind -> bool = function
-  | Keyword (Return | Break | Continue | Panic) -> true
+  | Keyword (Return | Finish | Break | Continue | Panic) -> true
   | _ -> false
 
 (** {1 Errors with hints} *)
@@ -899,15 +899,18 @@ and for_statement p start ~comptime =
   let body = body p in
   make_stmt p (S_for { comptime; pattern; iterable; body }) start
 
-(* `return` takes a value only if one starts on the same line (grammar §5). *)
+(* `return` and `finish` take a value only if one starts on the same line (grammar §5). *)
 and jump p : jump =
   let start = P.start_of p in
+  let value () =
+    let ends = P.at p Rbrace || P.at_eof p || P.at_keyword p If || not (P.continues p) in
+    if ends then None else Some (expr p)
+  in
   let t = P.advance p in
   let jump =
     match t.kind with
-    | Keyword Return ->
-        let ends = P.at p Rbrace || P.at_eof p || P.at_keyword p If || not (P.continues p) in
-        J_return (if ends then None else Some (expr p))
+    | Keyword Return -> J_return (value ())
+    | Keyword Finish -> J_finish (value ())
     | Keyword Break -> J_break
     | Keyword Continue -> J_continue
     | Keyword Panic -> (

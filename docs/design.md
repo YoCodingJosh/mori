@@ -179,7 +179,7 @@ let city = order.customer?.address?.city ?? "unknown"
 ```
 
 - `let ... else` (from Rust) unpacks a pattern or exits early.
-- Postfix `if` is allowed only after `return`, `break`, `continue` and `panic`. Perl's best idiom survives as a guard clause, and nowhere else can a condition hide at the end of a line.
+- Postfix `if` is allowed only after `return`, `finish`, `break`, `continue` and `panic`. Perl's best idiom survives as a guard clause, and nowhere else can a condition hide at the end of a line.
 
 ### Functions, labels and blocks
 
@@ -359,6 +359,17 @@ let allowed = admit(spawn AlwaysAllow())
 Mori has two tiers of failure. `Result` covers what you expect to go wrong. A `panic`, an overflow, a failed call or an out-of-bounds index crashes the current process, and only that process.
 
 Links and monitors (from Erlang) carry a crash to whoever needs to know. Supervisors restart crashed children with fresh state, in place, so every `Ref` to a child reaches its new life.
+
+An actor whose work is done ends itself with `finish`, which replies and frees what it held (D0168). It never lives again: later calls to it fail with `Finished`, its links carry nothing, its monitors get `down`, and its supervisor lets it go.
+
+```mori
+actor Session(user: String) {
+  state lines: List[String] = []
+
+  on add(line: String) { lines.append(line) }
+  on close() -> List[String] { finish lines }
+}
+```
 
 ```mori
 import std/supervisor.{Supervisor, OneForOne}

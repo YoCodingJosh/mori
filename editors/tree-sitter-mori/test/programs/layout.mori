@@ -69,3 +69,17 @@ let slow = try store.save(for: 1, _x) within limit * 2 + 1
 let safe = (async store.get(1) within 5s)?.value
 let within = 1
 let from = within ** -from
+
+actor Leaver {
+  on leave(n: Int) -> Int {
+    finish n if n > 1
+    match n {
+      0 -> finish 0
+      _ -> n
+    }
+  }
+  on stop() {
+    finish if true
+    finish
+  }
+}

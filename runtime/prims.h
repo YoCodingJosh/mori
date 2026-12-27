@@ -38,6 +38,7 @@ mv mori_p_async(mv target, mv message, mv args, mv limit);
 mv mori_p_task_await(mv task, const char *site);
 mv mori_p_task_await_all(mv tasks, const char *site);
 mv mori_p_ref_show(mv r);
+mv mori_p_finish(void);
 mv mori_p_link(mv target, mv place, const char *site);
 mv mori_p_monitor(mv target, const char *site);
 mv mori_p_demonitor(mv m);

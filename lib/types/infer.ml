@@ -296,7 +296,9 @@ and block ctx (b : block) ~expected : Ty.t =
     | Some (Con _ | Tuple _ | Var _ | Param _) | None -> None
   in
   let result = match expected_fn with Some (_, r) -> r | None -> Ctx.fresh ctx in
-  let inner = { ctx with result = Some result; in_loop = false; depth = ctx.depth + 1 } in
+  let inner =
+    { ctx with result = Some result; in_handler = false; in_loop = false; depth = ctx.depth + 1 }
+  in
   let params =
     match b.params with
     | _ :: _ ->

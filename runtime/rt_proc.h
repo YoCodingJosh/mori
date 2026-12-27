@@ -80,6 +80,8 @@ struct mori_proc {
   bool started;   /* its life has begun to run */
   bool inited;    /* its life has its state, so a fresh stack goes straight to its mail */
   bool idle;      /* between messages, so its stack holds nothing */
+  bool finishing; /* its life ends once its handler returns (D0168) */
+  bool finished;  /* it ended itself, and never lives again */
   bool pinned;    /* an actor kept on the main thread, with its C calls (D0115) */
   /* Its stack, while it has one: from when it first runs, but for an actor between messages,
      which goes on on another when it next runs (rt_sched.c). */
@@ -96,6 +98,7 @@ struct mori_proc {
      supervisor that restarts it, in that one's life; its own children, if it supervises; and
      the monitors on it, by number, oldest first. */
   struct tie *links;
+  uint32_t nlinks, link_room;
   struct mori_proc *sup;
   uint32_t sup_gen;
   struct supervision *supervision;

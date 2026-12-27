@@ -975,6 +975,12 @@ and jump ctx (j : jump) =
   match j.jump with
   | J_return None -> return_ ctx span (L.unit span)
   | J_return (Some e) -> return_ ctx span (expr ctx e)
+  | J_finish value ->
+      (* The value first, since computing it may crash. Then the runtime is told, and the handler
+         returns: its reply is given once its life has ended (D0168). *)
+      let value = match value with Some e -> expr ctx e | None -> L.unit span in
+      L.share ctx span "reply" Ty.Error value (fun value ->
+          L.seq span (L.prim span "finish" []) (return_ ctx span value))
   | J_break -> mk span Ir.Break
   | J_continue -> mk span Ir.Continue
   | J_panic e -> mk span (Ir.Panic (expr ctx e))

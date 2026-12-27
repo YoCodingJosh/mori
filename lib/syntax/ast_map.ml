@@ -154,6 +154,7 @@ and jump m (j : jump) : jump =
   let kind =
     match j.jump with
     | J_return e -> J_return (Option.map (m.on_expr m) e)
+    | J_finish e -> J_finish (Option.map (m.on_expr m) e)
     | J_panic e -> J_panic (m.on_expr m e)
     | (J_break | J_continue) as k -> k
   in

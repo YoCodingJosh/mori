@@ -143,7 +143,7 @@ let in_expression : Token.keyword list =
   [ If; Match; True; False; Spawn; Send; Try; Async; Unsafe; Todo; Panic ]
 
 let starts_statement : Token.keyword list =
-  [ Let; Var; For; Return; Break; Continue; Assert; Forall ]
+  [ Let; Var; For; Return; Finish; Break; Continue; Assert; Forall ]
 
 let starts_item : Token.keyword list =
   Token.

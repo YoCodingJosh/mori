@@ -539,6 +539,8 @@ and jump ctx (j : jump) =
   match j.jump with
   | J_return None -> text "return"
   | J_return (Some e) -> text "return " ^^ expr ctx e
+  | J_finish None -> text "finish"
+  | J_finish (Some e) -> text "finish " ^^ expr ctx e
   | J_break -> text "break"
   | J_continue -> text "continue"
   | J_panic e ->

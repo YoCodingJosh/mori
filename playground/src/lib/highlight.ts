@@ -5,7 +5,7 @@ import { escape } from "./text.ts";
 type Kind = "comment" | "string" | "number" | "keyword" | "type" | "";
 
 const keywords = new Set(
-  ("actor assert async break comptime const continue derive else extend extern false fn for forall " +
+  ("actor assert async break comptime const continue derive else extend extern false finish fn for forall " +
     "if impl import in let match module on opaque panic protocol pub return self send spawn state " +
     "test todo true try type unsafe var").split(" "),
 );
@@ -19,7 +19,7 @@ const rules: [Kind | "word" | "space", RegExp][] = [
 ];
 
 // A `/` starts a regex where a value may start, and otherwise divides.
-const beforeValue = /(?:^|[=(\[{,:|&!?~<>+\-*%]|\b(?:match|in|return|assert|if))\s*$/;
+const beforeValue = /(?:^|[=(\[{,:|&!?~<>+\-*%]|\b(?:match|in|return|finish|assert|if))\s*$/;
 
 // `within` is a word like any other, but after a call.
 const afterCall = /[)}][ \t]+$/;

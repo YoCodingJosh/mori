@@ -118,6 +118,7 @@
 ] @keyword.repeat
 
 (return "return" @keyword.return)
+(finish "finish" @keyword.return)
 (panic "panic" @keyword.exception)
 (todo) @keyword.exception
 "import" @keyword.import
@@ -130,7 +131,7 @@
 (label
   [
     "actor" "assert" "async" "break" "comptime" "const" "continue" "derive" "else" "extend"
-    "extern" "false" "fn" "for" "forall" "if" "impl" "import" "in" "match" "module" "on" "opaque"
+    "extern" "false" "finish" "fn" "for" "forall" "if" "impl" "import" "in" "match" "module" "on" "opaque"
     "panic" "protocol" "pub" "return" "self" "send" "spawn" "state" "test" "todo" "true" "try"
     "type" "unsafe"
   ] @label)

@@ -73,3 +73,5 @@ for x in [true] { return if x }
 //        ^ boolean
 //                ^ keyword.return
 //                       ^ keyword.conditional
+actor Leaver { on leave() { finish } }
+//                          ^ keyword.return

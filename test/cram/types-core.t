@@ -186,7 +186,7 @@ fixes bind with `var`, or take `var self` (D0029).
     |
   8 |   }
     |   ^ the `else` can reach its end here
-    = note: end it with `return`, `break`, `continue` or `panic`, since the pattern's names would be unbound after it
+    = note: end it with `return`, `finish`, `break`, `continue` or `panic`, since the pattern's names would be unbound after it
   
   [1]
 

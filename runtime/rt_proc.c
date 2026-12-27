@@ -162,9 +162,10 @@ bool mori_life_goes_on(uint32_t pid, uint32_t gen) {
 
 static mv text_value(const char *text) { return mori_string_new(text, strlen(text)); }
 
-/* ExitReason is Crashed(String) | Stopped, and CallError is Timeout | Ended(ExitReason). */
+/* ExitReason is Crashed(String) | Stopped | Finished, and CallError is Timeout | Ended(ExitReason). */
 static mv crashed(mv why) { return mori_con1(0, why); }
 static mv stopped(void) { return mori_nullary(1); }
+static mv finished(void) { return mori_nullary(2); }
 static mv call_error_timeout(void) { return mori_nullary(0); }
 static mv call_error_ended(mv reason) { return mori_con1(1, reason); }
 
@@ -173,7 +174,8 @@ static void reason_text(mori_buffer *b, mv reason) {
   if (MORI_BLOCK(reason)->tag == 0) {
     mori_buffer_add(b, "crashed: ", 9);
     mori_buffer_text(b, MORI_FIELDS(reason)[0]);
-  } else mori_buffer_add(b, "stopped", 7);
+  } else if (MORI_BLOCK(reason)->tag == 1) mori_buffer_add(b, "stopped", 7);
+  else mori_buffer_add(b, "finished", 8);
 }
 
 static void call_error_text(mori_buffer *b, mv error) {
@@ -432,13 +434,16 @@ static void fail_call(mv reason, envelope *e) {
 
 /* {1 Lives}
 
-   A life ends when a handler crashes, when a link ends it, or when its supervisor restarts it
-   beside a crashed sibling. When it ends, the call it was handling fails, its links end their
+   A life ends when a handler crashes or finishes, when a link ends it, or when its supervisor
+   restarts it beside a crashed sibling. When it ends, the call it was handling fails, its links end their
    other ends with the same reason, a supervisor's children end with it, and its monitors send
    `down`. An actor that has ended for good fails the calls left in its mailbox too; a
    supervised one keeps them for the life its supervisor starts at once. A supervisor's work
    happens in the process whose crash set it off, and restarts that one crash causes in turn
-   wait until those before them are done (Life). */
+   wait until those before them are done (Life).
+
+   An actor that finishes never lives again (D0168): its links carry nothing, and its supervisor
+   lets it go. */
 
 typedef struct tie {
   struct tie *next;
@@ -507,7 +512,25 @@ static void free_supervision(supervision *sv) {
   free(sv);
 }
 
+/* The lives at the other ends come and go, so once `p`'s links fill their room, those to lives
+   that are over go. Doubling the room keeps the cost of each link the same however many there
+   are. */
 static void add_link(mori_proc *p, mori_proc *other, const char *site) {
+  if (p->nlinks >= p->link_room) {
+    p->nlinks = 0;
+    for (tie **at = &p->links; *at != NULL;) {
+      tie *l = *at;
+      if (live_link(l)) {
+        p->nlinks++;
+        at = &l->next;
+      } else {
+        *at = l->next;
+        free(l);
+      }
+    }
+    p->link_room = p->nlinks < 4 ? 8 : 2 * p->nlinks;
+  }
+  p->nlinks++;
   tie *l = record(sizeof *l);
   l->other = other;
   l->gen = other->gen;
@@ -579,13 +602,13 @@ static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reaso
 }
 
 /* Ends `p`'s life with `reason`, which it borrows: the call it was handling fails, and unless
-   `keep`, so do those in its mailbox. Then its links end their other ends, a supervisor's
-   children end with it, and its monitors fire, oldest first. The main program's end is the
+   `keep`, so do those in its mailbox. Then its links end their other ends, unless it finished,
+   a supervisor's children end with it, and its monitors fire, oldest first. The main program's end is the
    run's, which stops every actor without signals, so its links carry nothing (Life.close). */
 static void close_life(mori_proc *p, mv reason, bool keep) {
   if (holds_frames(p)) abandoned_frames = p->abandoned = true;
   tie *links = p->links;
-  if (p->kind == P_MAIN) {
+  if (p->kind == P_MAIN || p->finished) {
     free_links(links);
     links = NULL;
   }
@@ -602,6 +625,7 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   mori_spin_unlock(&p->mail_lock);
   mori_timers_end(p);
   p->links = NULL;
+  p->nlinks = p->link_room = 0;
   p->watched_by = NULL;
   p->watchers = p->watch_room = 0;
   p->sup = NULL;
@@ -618,6 +642,10 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   if (handling != NULL) free_envelope(handling);
   free_envelopes(mail);
   if (state != 0) mori_drop(state);
+  if (p->finished) { /* no life will start from it again */
+    mori_drop(p->header);
+    p->header = MORI_UNIT;
+  }
   free_orphans(p);
   mori_owner = was;
   mori_sockets_end(&p->sockets);
@@ -640,10 +668,10 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
 }
 
 /* `p`'s life ends with `reason`, which it borrows. A supervisor still in the life `p` was
-   given to restarts it; otherwise it has ended for good. */
+   given to restarts it; otherwise, or when it finished, it has ended for good. */
 static void end_life(mori_proc *p, mv reason) {
   mori_proc *sup = p->sup;
-  if (supervised(p)) {
+  if (supervised(p) && !p->finished) {
     close_life(p, reason, true);
     child_ended(sup, p, reason);
   } else close_life(p, reason, false);
@@ -699,7 +727,7 @@ static void crashed_starting(mori_proc *c, char *text) {
 /* Starts `c`'s next life under `sup`, with the mailbox its last one left. A supervisor's own
    life takes its children again as it starts, here. */
 static void restart(mori_proc *sup, mori_proc *c) {
-  if (c->alive) return;
+  if (c->alive || c->finished) return;
   if (c->kind != P_ACTOR) broken("only an actor has a supervisor");
   free(c->cause);
   c->cause = NULL;
@@ -798,7 +826,8 @@ static void child_ended(mori_proc *sup, mori_proc *child, mv reason) {
 }
 
 /* Makes `me` a supervisor of the actors `children` names, by `strategy` (D0047). A child that
-   has already ended is restarted at once. Every child is checked before any is taken, so a
+   has already crashed or stopped is restarted at once, and one that has finished is passed over
+   (D0168). Every child is checked before any is taken, so a
    mistake leaves the others as they were. Gives why it cannot, as malloc'd text, or NULL. */
 static char *supervise(mori_proc *me, int strategy, mv children) {
   uint32_t n = MORI_BLOCK(children)->n;
@@ -817,7 +846,7 @@ static char *supervise(mori_proc *me, int strategy, mv children) {
   sv->children = record((n ? n : 1) * sizeof *sv->children);
   for (uint32_t i = 0; i < n; i++) {
     mori_proc *c = PROC(MORI_FIELDS(children)[i]);
-    bool seen = false;
+    bool seen = c->finished;
     for (uint32_t j = 0; j < sv->count; j++) seen = seen || sv->children[j] == c;
     if (!seen) sv->children[sv->count++] = c;
   }
@@ -897,9 +926,15 @@ static void handle(mori_proc *p, envelope *e, bool *locked) {
   if (*locked) mori_unlock();
   mv pair = mori_apply3(code, state, header, args);
   take_pair(pair, &state, &result);
-  *locked = lock_after_code(e->reply != 0);
+  *locked = lock_after_code(e->reply != 0 || p->finishing);
   p->state = state;
   p->handling = NULL;
+  if (p->finishing) {
+    /* Before the reply, so whoever has it never finds the actor alive. No other life ends with
+       this one, so the other threads can go on. */
+    p->finished = p->idle = true;
+    end_life(p, finished());
+  }
   answer(e->reply, REPLIED, result);
   free_envelope(e);
 }
@@ -915,6 +950,7 @@ _Noreturn static void serve(void) {
     if (!p->inited) make_state(p, &locked);
     envelope *e = receive(p, &locked);
     if (e != NULL) handle(p, e, &locked);
+    if (p->finished) mori_leave_life();
   }
 }
 
@@ -963,6 +999,7 @@ static void begin_life(mori_proc *p) {
   mori_spin_unlock(&p->mail_lock);
   p->started = false;
   p->idle = false;
+  p->finishing = false;
   p->inited = false;
 }
 
@@ -1077,7 +1114,16 @@ mv mori_p_cast(mv target, mv message, mv args) {
   return MORI_UNIT;
 }
 
-/* A call's task. One to an actor that has ended fails at once with Ended(Stopped). */
+/* Ends the running actor's life once its handler returns (D0168). */
+mv mori_p_finish(void) {
+  running()->finishing = true;
+  return MORI_UNIT;
+}
+
+/* Why a call to `p`, which has ended, fails: with Stopped, unless it finished. */
+static mv gone(const mori_proc *p) { return p->finished ? finished() : stopped(); }
+
+/* A call's task. One to an actor that has ended fails at once. */
 static mv send_call(mv target, mv message, mv args, mv limit) {
   mori_proc *p = PROC(target);
   mv task = new_task(p, mori_text(message), limit);
@@ -1085,7 +1131,7 @@ static mv send_call(mv target, mv message, mv args, mv limit) {
   else {
     mori_drop(args);
     TASK(task)->answer = FAILED;
-    TASK(task)->value = call_error_ended(stopped());
+    TASK(task)->value = call_error_ended(gone(p));
   }
   return task;
 }
@@ -1145,10 +1191,15 @@ mv mori_p_task_await_all(mv tasks, const char *site) {
 /* {1 Links, monitors and supervisors} */
 
 /* Ties the running process's life to that of the actor `target` names (D0047). `place` is where,
-   as a link's crash report says it. Linking to an actor that has ended crashes at once. */
+   as a link's crash report says it. Linking to an actor that has crashed or stopped crashes at
+   once. One that has finished leaves nothing to link to. */
 mv mori_p_link(mv target, mv place, const char *site) {
   mori_lock();
   mori_proc *me = running(), *p = PROC(target);
+  if (p->finished) {
+    mori_unlock();
+    return target;
+  }
   if (!p->alive) {
     mori_buffer b = {0};
     char head[160];
@@ -1164,6 +1215,20 @@ mv mori_p_link(mv target, mv place, const char *site) {
   }
   mori_unlock();
   return target;
+}
+
+/* Forgets the monitors on `p` whose watchers' lives are over. */
+static void drop_past_watchers(mori_proc *p) {
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < p->watchers; i++) {
+    monitor *m = &run.monitors[p->watched_by[i]];
+    if (m->watcher->gen == m->watcher_gen) p->watched_by[kept++] = p->watched_by[i];
+    else {
+      m->active = false;
+      m->watched = NULL;
+    }
+  }
+  p->watchers = kept;
 }
 
 /* Asks for `down` when the actor `target` names ends, and gives the monitor. The running
@@ -1195,7 +1260,9 @@ mv mori_p_monitor(mv target, const char *site) {
   if (p->alive) {
     m->watched = p;
     if (p->watchers == p->watch_room) {
-      p->watch_room = p->watch_room ? 2 * p->watch_room : 4;
+      /* The lives that watch it come and go too, so those that are over make room first. */
+      drop_past_watchers(p);
+      p->watch_room = p->watchers < 2 ? 4 : 2 * p->watchers;
       p->watched_by = realloc(p->watched_by, p->watch_room * sizeof *p->watched_by);
       if (p->watched_by == NULL) mori_crash(NULL, "out of memory");
     }

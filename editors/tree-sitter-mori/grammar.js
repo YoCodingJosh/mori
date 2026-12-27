@@ -45,6 +45,7 @@ const KEYWORDS = [
   "extend",
   "extern",
   "false",
+  "finish",
   "fn",
   "for",
   "forall",
@@ -421,9 +422,10 @@ module.exports = grammar({
         choice(seq(":", field("type", $._type)), seq("in", field("values", $._head_expression))),
       ),
     jump_statement: ($) => seq($._jump, optional(seq("if", field("guard", $._expression)))),
-    _jump: ($) => choice($.return, $.break, $.continue, $.panic),
-    // `return if done` has a guard, and no value.
+    _jump: ($) => choice($.return, $.finish, $.break, $.continue, $.panic),
+    // `return if done` has a guard, and no value, and so does `finish if done`.
     return: ($) => choice(prec(1, "return"), seq("return", field("value", $._expression))),
+    finish: ($) => choice(prec(1, "finish"), seq("finish", field("value", $._expression))),
     break: () => "break",
     continue: () => "continue",
     panic: ($) => seq("panic", "(", field("message", $._expression), ")"),

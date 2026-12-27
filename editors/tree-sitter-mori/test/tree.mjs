@@ -176,6 +176,7 @@ const shapes = {
   forall_binding: (n) => [field(n, "name").text, ...(has(n, "in") ? ["in"] : []), shape(named(n)[1])],
   jump_statement: (n) => [...shape(named(n)[0]), ...maybe(field(n, "guard"), (g) => ["if", shape(g)])],
   return: (n) => ["return", ...all(n)],
+  finish: (n) => ["finish", ...all(n)],
   break: () => ["break"],
   continue: () => ["continue"],
   panic: (n) => ["panic", ...all(n)],

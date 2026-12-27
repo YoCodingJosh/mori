@@ -17,6 +17,7 @@ type keyword =
   | Extend
   | Extern
   | False
+  | Finish
   | Fn
   | For
   | Forall
@@ -154,6 +155,7 @@ let keyword_text = function
   | Extend -> "extend"
   | Extern -> "extern"
   | False -> "false"
+  | Finish -> "finish"
   | Fn -> "fn"
   | For -> "for"
   | Forall -> "forall"
@@ -198,6 +200,7 @@ let keywords =
     Extend;
     Extern;
     False;
+    Finish;
     Fn;
     For;
     Forall;

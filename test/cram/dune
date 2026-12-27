@@ -45,6 +45,7 @@
   (alias build-cpu)
   (alias build-ffi)
   (alias build-fields)
+  (alias build-finish)
   (alias build-flood)
   (alias build-http)
   (alias build-io)

@@ -215,8 +215,9 @@ let skip_line p = skip p ~stop:(fun p -> (P.peek p).newline_before)
     line inside an unclosed bracket means the bracket was never closed. *)
 let starts_statement_only : Token.kind -> bool = function
   | Keyword
-      ( Let | Var | For | Return | Break | Continue | Assert | Forall | Fn | Type | Protocol | Impl
-      | Actor | Extend | Test | Const | Extern | Import | Module | Pub | Opaque | Panic ) ->
+      ( Let | Var | For | Return | Finish | Break | Continue | Assert | Forall | Fn | Type
+      | Protocol | Impl | Actor | Extend | Test | Const | Extern | Import | Module | Pub | Opaque
+      | Panic ) ->
       true
   | _ -> false
 

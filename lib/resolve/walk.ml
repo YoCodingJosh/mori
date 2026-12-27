@@ -321,7 +321,7 @@ and arm ctx (a : arm) =
 
 and jump ctx (j : jump) =
   match j.jump with
-  | J_return e -> Option.iter (expr ctx) e
+  | J_return e | J_finish e -> Option.iter (expr ctx) e
   | J_break | J_continue -> ()
   | J_panic e -> expr ctx e
 

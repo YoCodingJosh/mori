@@ -176,6 +176,7 @@ and arm (a : arm) =
 and jump (j : Ast.jump) guard =
   match j.jump with
   | J_return value -> tagged "return" (opt expr value @ guard)
+  | J_finish value -> tagged "finish" (opt expr value @ guard)
   | J_break -> tagged "break" guard
   | J_continue -> tagged "continue" guard
   | J_panic message -> tagged "panic" (expr message :: guard)

@@ -18,7 +18,7 @@ let ends_with (s : stmt) =
   | S_let { value; else_ = None; _ }
   | S_var { value; _ }
   | S_assign { value; _ }
-  | S_jump { jump = { jump = J_return (Some value); _ }; guard = None } ->
+  | S_jump { jump = { jump = J_return (Some value) | J_finish (Some value); _ }; guard = None } ->
       Some value
   | S_expr { expr = E_if _ | E_match _; _ } -> None
   | S_expr e -> Some e
@@ -256,8 +256,8 @@ and else_body ctx (b : body) =
          ~label:"the `else` can reach its end here"
          ~notes:
            [
-             "end it with `return`, `break`, `continue` or `panic`, since the pattern's names \
-              would be unbound after it";
+             "end it with `return`, `finish`, `break`, `continue` or `panic`, since the pattern's \
+              names would be unbound after it";
            ])
 
 (* What a `for` binds each time round: a list's elements, or a range's `Int`s (D0032). *)
@@ -310,21 +310,36 @@ and drawable ctx t =
   | Fn _ | Var _ | Param _ -> false
 
 and jump ?(ends_script = false) ctx (j : jump) =
+  let gives r = function
+    | Some e -> Ctx.check ctx e r
+    | None -> Errors.expect ctx j.span ~expected:r ~found:Ty.unit
+  and value_alone = Option.iter (fun e -> ignore (Ctx.infer ctx e)) in
   match j.jump with
   | J_return value -> (
-      match (ctx.result, value) with
-      | Some r, Some e -> Ctx.check ctx e r
-      | Some r, None -> Errors.expect ctx j.span ~expected:r ~found:Ty.unit
-      | None, _ ->
-          Option.iter (fun e -> ignore (Ctx.infer ctx e)) value;
+      match ctx.result with
+      | Some r -> gives r value
+      | None ->
+          value_alone value;
           return_outside ctx j value ~ends_script)
+  | J_finish value -> (
+      match ctx.result with
+      | Some r when ctx.in_handler -> gives r value
+      | Some _ | None ->
+          value_alone value;
+          Ctx.report ctx
+            (Diagnostic.error Codes.finish_outside j.span "`finish` is not in a handler's own body"
+               ~notes:
+                 [
+                   "`finish` replies to the message being handled and ends the actor, so only the \
+                    handler can do it, and not a block or a private function (D0168)";
+                 ]))
   | J_break | J_continue ->
       if not ctx.in_loop then
         let keyword =
           match j.jump with
           | J_break -> "break"
           | J_continue -> "continue"
-          | J_return _ | J_panic _ -> Ice.fail "only break and continue need a loop"
+          | J_return _ | J_finish _ | J_panic _ -> Ice.fail "only break and continue need a loop"
         in
         Ctx.report ctx
           (Diagnostic.error Codes.jump_outside_loop j.span

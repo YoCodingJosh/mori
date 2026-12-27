@@ -22,6 +22,10 @@ type envelope = {
 
 type life = Alive | Ended of V.exit_reason
 
+type 'a ties = { mutable all : 'a list; mutable count : int; mutable room : int }
+(** What reaches a life from others, newest first: links, or monitors. Lives at the other ends come
+    and go, so once [count] fills [room], those that are over are dropped. *)
+
 (** std/supervisor's [Strategy] (D0047): which children a supervisor restarts when one crashes. *)
 type strategy =
   | One_for_one  (** the crashed child *)
@@ -52,16 +56,15 @@ and process = {
   mutable gen : int;
       (** which life it is in. Each end of a life counts one, so what an earlier life left waiting,
           a continuation or a timer, is dropped rather than run *)
-  mutable links : link list;  (** the links its life has made or been given, newest first *)
+  links : link ties;  (** the links its life has made or been given *)
   mutable supervisor : link option;  (** the supervisor that restarts it, in that one's life *)
   mutable supervision : supervision option;  (** a supervisor's children and restarts *)
-  mutable watched_by : int list;
-      (** the monitors on its life, by number, newest first, so making one costs the same however
-          many there are. A cancelled one leaves the list *)
+  watched_by : int ties;  (** the monitors on its life, by number. A cancelled one leaves *)
   mutable cause : (string * Mori_diag.Span.t option) option;
       (** when a link ended its life: why, as its crash says, and where the link was made *)
   mutable receiving : (unit -> unit) option;  (** wakes it when it waits for a message *)
   mutable handling : envelope option;  (** the message it is handling, if any *)
+  mutable finishing : bool;  (** whether its life ends once its handler returns (D0168) *)
   mutable state : V.t;
   (* The calls it is inside (Rt), kept here while another process runs. *)
   mutable sites : int array;
@@ -223,6 +226,26 @@ let create ~run ?outer mode =
     sockets = [];
   }
 
+let no_ties () = { all = []; count = 0; room = 8 }
+
+(** Adds [x], newest first, after dropping what is not [live] if there is no more room. Doubling the
+    room keeps the cost of each addition the same however many there are. *)
+let tie ts ~live x =
+  if ts.count >= ts.room then begin
+    ts.all <- List.filter live ts.all;
+    ts.count <- List.length ts.all;
+    ts.room <- max 8 (2 * ts.count)
+  end;
+  ts.all <- x :: ts.all;
+  ts.count <- ts.count + 1
+
+(** Takes all of them, leaving none. *)
+let untie ts =
+  let all = ts.all in
+  ts.all <- [];
+  ts.count <- 0;
+  all
+
 let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~depth () =
   {
     pid;
@@ -232,13 +255,14 @@ let process ~run ~pid ~name ?behavior ?(header = [||]) ?plugin ~sites ~callees ~
     mailbox = Queue.create ();
     life = Alive;
     gen = 0;
-    links = [];
+    links = no_ties ();
     supervisor = None;
     supervision = None;
-    watched_by = [];
+    watched_by = no_ties ();
     cause = None;
     receiving = None;
     handling = None;
+    finishing = false;
     state = V.Unit;
     sites;
     callees;

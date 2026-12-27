@@ -662,6 +662,10 @@
         },
         {
           "type": "STRING",
+          "value": "finish"
+        },
+        {
+          "type": "STRING",
           "value": "fn"
         },
         {
@@ -2417,6 +2421,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "finish"
+        },
+        {
+          "type": "SYMBOL",
           "name": "break"
         },
         {
@@ -2446,6 +2454,36 @@
             {
               "type": "STRING",
               "value": "return"
+            },
+            {
+              "type": "FIELD",
+              "name": "value",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_expression"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "finish": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "PREC",
+          "value": 1,
+          "content": {
+            "type": "STRING",
+            "value": "finish"
+          }
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "finish"
             },
             {
               "type": "FIELD",
@@ -6287,6 +6325,10 @@
       {
         "type": "STRING",
         "value": "false"
+      },
+      {
+        "type": "STRING",
+        "value": "finish"
       },
       {
         "type": "STRING",
