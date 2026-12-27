@@ -601,8 +601,6 @@ let entries : entry list =
         (A1 (fun s -> V.of_option (Option.map (fun f -> V.Float f) (parse_float (V.to_string s)))));
       (* Numbers. *)
       pure "Int.to_float()" (A1 (fun n -> V.Float (Int64.to_float (V.to_int n))));
-      pure "Float.sqrt()"
-        (A1 (function V.Float f -> V.Float (Float.sqrt f) | v -> V.wrong "a Float" v));
       (* C's `%.*f` rounds the exact binary value to nearest, ties to even (coverage.md). *)
       rt_at "Float.to_fixed(_:)" (fun rt at ->
           A2

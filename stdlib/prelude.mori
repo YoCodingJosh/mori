@@ -106,11 +106,102 @@ pub fn Int.to_decimal(self) -> Decimal
 /// The number as a `BigInt`, whose arithmetic never overflows.
 pub fn Int.to_big_int(self) -> BigInt
 
+/// The number without its sign. It crashes for the smallest `Int`, whose opposite does not fit.
+///
+/// > (-3).abs()
+/// 3
+pub fn Int.abs(self) -> Int {
+  if self < 0 { -self } else { self }
+}
+
 /// The nearest `Float` to the square root; `NaN` for a negative number.
 ///
 /// > 9.0.sqrt()
 /// 3.0
 pub fn Float.sqrt(self) -> Float
+
+/// The whole part, without the fraction. It crashes when the number is `NaN` or does not fit in an
+/// `Int`. `x.round().to_int()` gives the nearest one.
+///
+/// > 7.9.to_int()
+/// 7
+/// > (-7.9).to_int()
+/// -7
+pub fn Float.to_int(self) -> Int
+
+/// The largest whole number that is not above it.
+///
+/// > (-2.5).floor()
+/// -3.0
+pub fn Float.floor(self) -> Float
+
+/// The smallest whole number that is not below it.
+///
+/// > 2.1.ceil()
+/// 3.0
+pub fn Float.ceil(self) -> Float
+
+/// The nearest whole number. A tie goes to the even one, as in `to_fixed`.
+///
+/// > 2.6.round()
+/// 3.0
+/// > 2.5.round()
+/// 2.0
+pub fn Float.round(self) -> Float
+
+/// The number without its sign.
+///
+/// > (-2.5).abs()
+/// 2.5
+pub fn Float.abs(self) -> Float
+
+/// The sine of an angle in radians.
+///
+/// > 0.0.sin()
+/// 0.0
+pub fn Float.sin(self) -> Float
+
+/// The cosine of an angle in radians.
+///
+/// > 0.0.cos()
+/// 1.0
+pub fn Float.cos(self) -> Float
+
+/// The tangent of an angle in radians.
+///
+/// > 0.0.tan()
+/// 0.0
+pub fn Float.tan(self) -> Float
+
+/// The angle in radians, from -π to π, of the point that is this far up and `x` across.
+///
+/// > 1.0.atan2(1.0) == pi / 4.0
+/// true
+pub fn Float.atan2(self, _ x: Float) -> Float
+
+/// e to the power of the number.
+///
+/// > 0.0.exp()
+/// 1.0
+pub fn Float.exp(self) -> Float
+
+/// The natural logarithm; `NaN` for a negative number.
+///
+/// > 1.0.ln()
+/// 0.0
+pub fn Float.ln(self) -> Float
+
+/// The logarithm to base 2; `NaN` for a negative number.
+///
+/// > 8.0.log2()
+/// 3.0
+pub fn Float.log2(self) -> Float
+
+/// The logarithm to base 10; `NaN` for a negative number.
+///
+/// > 1000.0.log10()
+/// 3.0
+pub fn Float.log10(self) -> Float
 
 /// The number rounded to `places` digits after the point, as text. It rounds the exact value of the
 /// `Float`, which may be a little less than was written, and a tie goes to the even digit. `NaN`
@@ -127,6 +218,14 @@ pub fn Float.to_fixed(self, _ places: Int) -> String
 /// > 59.00d.places()
 /// 2
 pub fn Decimal.places(self) -> Int
+
+/// The number without its sign, with as many places.
+///
+/// > (-2.50d).abs()
+/// 2.50d
+pub fn Decimal.abs(self) -> Decimal {
+  if self < 0d { -self } else { self }
+}
 
 /// The number rounded to `places` digits after the point, as text. A tie goes to the even digit.
 ///

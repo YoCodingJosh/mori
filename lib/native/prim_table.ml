@@ -39,6 +39,26 @@ let widths : (string * Mori_core.Ir.sized option) list =
 
 let sized_types = List.map fst widths
 
+(** The methods that make a `Float` from one, each with the C function that does it on plain
+    numbers. The first few are exact, so C may work them out while compiling. The rest are the
+    runtime's, which calls the C library as the interpreter does: a compiler that knew a constant's
+    sine might round it another way (D0169). *)
+let on_float =
+  [
+    ("Float.sqrt()", "sqrt");
+    ("Float.floor()", "floor");
+    ("Float.ceil()", "ceil");
+    ("Float.round()", "rint");
+    ("Float.abs()", "fabs");
+    ("Float.sin()", "mori_sin");
+    ("Float.cos()", "mori_cos");
+    ("Float.tan()", "mori_tan");
+    ("Float.exp()", "mori_exp");
+    ("Float.ln()", "mori_ln");
+    ("Float.log2()", "mori_log2");
+    ("Float.log10()", "mori_log10");
+  ]
+
 (* Showing a built-in type: the same text for `show` and `debug`, as Prims.show writes it. *)
 let shows () =
   List.concat_map
@@ -156,6 +176,19 @@ let entries () =
       prim "max(_:_:)" "mori_max";
       (* Numbers. *)
       prim "Float.sqrt()" "mori_p_float_sqrt";
+      prim "Float.floor()" "mori_p_float_floor";
+      prim "Float.ceil()" "mori_p_float_ceil";
+      prim "Float.round()" "mori_p_float_round";
+      prim "Float.abs()" "mori_p_float_abs";
+      prim "Float.sin()" "mori_p_float_sin";
+      prim "Float.cos()" "mori_p_float_cos";
+      prim "Float.tan()" "mori_p_float_tan";
+      prim "Float.exp()" "mori_p_float_exp";
+      prim "Float.ln()" "mori_p_float_ln";
+      prim "Float.log2()" "mori_p_float_log2";
+      prim "Float.log10()" "mori_p_float_log10";
+      prim "Float.atan2(_:)" "mori_p_float_atan2";
+      prim ~site:true "Float.to_int()" "mori_p_float_to_int";
       (* Time: a Duration's arithmetic is the operators' (rt_time.c). *)
       prim ~option:true "String.to_duration()" "mori_p_string_to_duration";
       prim "Clock.now()" "mori_p_clock_now";

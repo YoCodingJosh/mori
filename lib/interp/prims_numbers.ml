@@ -100,18 +100,52 @@ let big_int_of_json (rt : Rt.t) j =
       V.ok (V.Big (Z.of_string text))
   | Some _ | None -> Json_rt.expected "an integer" j
 
-let entries : entry list =
-  List.concat_map sized_json
+let float = function V.Float f -> f | v -> V.wrong "a Float" v
+
+(* A tie goes to the even number, as C's `rint` has it: half of a tie is a quarter from the half of
+   that one, and three from the other's. *)
+let round_even x =
+  if Float.abs (x -. Float.trunc x) = 0.5 then 2. *. Float.round (x /. 2.) else Float.round x
+
+(* The functions of one Float (D0169). The runtime calls the same ones of the C library. *)
+let on_float =
+  List.map
+    (fun (name, f) -> pure ("Float." ^ name ^ "()") (A1 (fun x -> V.Float (f (float x)))))
     [
-      ("Int8", I8);
-      ("Int16", I16);
-      ("Int32", I32);
-      ("UInt8", U8);
-      ("UInt16", U16);
-      ("UInt32", U32);
-      ("UInt64", U64);
+      ("sqrt", Float.sqrt);
+      ("floor", Float.floor);
+      ("ceil", Float.ceil);
+      ("round", round_even);
+      ("abs", Float.abs);
+      ("sin", Float.sin);
+      ("cos", Float.cos);
+      ("tan", Float.tan);
+      ("exp", Float.exp);
+      ("ln", Float.log);
+      ("log2", Float.log2);
+      ("log10", Float.log10);
     ]
+
+(* The fraction dropped, of a number that fits. *)
+let int_of_float at x =
+  if x >= -0x1p63 && x < 0x1p63 then Int64.of_float x
+  else V.crash at "%s does not fit in an Int" (Num.float_text x)
+
+let entries : entry list =
+  on_float
+  @ List.concat_map sized_json
+      [
+        ("Int8", I8);
+        ("Int16", I16);
+        ("Int32", I32);
+        ("UInt8", U8);
+        ("UInt16", U16);
+        ("UInt32", U32);
+        ("UInt64", U64);
+      ]
   @ [
+      pure "Float.atan2(_:)" (A2 (fun y x -> V.Float (Float.atan2 (float y) (float x))));
+      at "Float.to_int()" (fun at -> A1 (fun x -> V.int64 (int_of_float at (float x))));
       pure "Int.to_decimal()" (A1 (fun n -> V.Decimal (Decimal.of_int (V.to_int n))));
       pure "Int.to_big_int()" (A1 (fun n -> V.Big (Z.of_int64 (V.to_int n))));
       pure "Int64.to_json" (A1 (fun n -> Json_rt.con 2 "Int" n));

@@ -603,7 +603,12 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
       (* Both operands have one type, so what one is, the other is too. *)
       let n = Option.get (match number a with Some _ as n -> n | None -> number b) in
       Some (boolean (comparison n (as_number ctx n a) (as_number ctx n b) name))
-  | "Float.sqrt()", [ a ] -> Some (f64 (sprintf "sqrt(%s)" (as_float ctx a)))
+  | name, [ a ] when List.mem_assoc name Prim_table.on_float ->
+      Some (f64 (sprintf "%s(%s)" (List.assoc name Prim_table.on_float) (as_float ctx a)))
+  | "Float.atan2(_:)", [ y; x ] ->
+      Some (f64 (sprintf "mori_atan2(%s, %s)" (as_float ctx y) (as_float ctx x)))
+  | "Float.to_int()", [ a ] ->
+      Some (i64 (sprintf "mori_float_to_int(%s, %s)" (as_float ctx a) (site ())))
   | "Int.to_float()", [ n ] -> Some (f64 (sprintf "(double)%s" (as_int ctx n)))
   | ("Float.show" | "Float.debug"), [ a ] when is_float ctx a ->
       Some (Owned (sprintf "mori_show_float_value(%s)" (var a)))

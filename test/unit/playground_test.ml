@@ -111,8 +111,8 @@ let%expect_test "asking runs no code, and an offset is in the text" =
   ask (("offset", `Int 9) :: program "hover" "let a");
   [%expect
     {|
-    from 112, 20: "bit_and" "bit_not" "bit_or" "bit_xor"
-    {"text":"bit_and","detail":"pub fn Int.bit_and(self, _ other: Int) -> Int","docs":"The bits that are 1 in both numbers.\n\n> 6.bit_and(3)\n2"}
+    from 112, 21: "abs" "bit_and" "bit_not" "bit_or"
+    {"text":"abs","detail":"pub fn Int.abs(self) -> Int","docs":"The number without its sign. It crashes for the smallest `Int`, whose opposite does not fit.\n\n> (-3).abs()\n3"}
     {"error":"`offset` is missing or malformed"}
     |}]
 

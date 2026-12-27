@@ -586,7 +586,44 @@ mv mori_p_cfloat_from(mv x) {
 }
 mv mori_p_cfloat_to_float(mv x) { return mori_shared(x); }
 
-mv mori_p_float_sqrt(mv f) { return mori_float_new(sqrt(mori_float_value(f))); }
+/* The C library's, called from here so that no compiler works one out for a constant. */
+double mori_sin(double x) { return sin(x); }
+double mori_cos(double x) { return cos(x); }
+double mori_tan(double x) { return tan(x); }
+double mori_exp(double x) { return exp(x); }
+double mori_ln(double x) { return log(x); }
+double mori_log2(double x) { return log2(x); }
+double mori_log10(double x) { return log10(x); }
+double mori_atan2(double y, double x) { return atan2(y, x); }
+
+#define ON_FLOAT(name, f) \
+  mv mori_p_float_##name(mv x) { return mori_float_new(f(mori_float_value(x))); }
+ON_FLOAT(sqrt, sqrt)
+ON_FLOAT(floor, floor)
+ON_FLOAT(ceil, ceil)
+ON_FLOAT(round, rint)
+ON_FLOAT(abs, fabs)
+ON_FLOAT(sin, sin)
+ON_FLOAT(cos, cos)
+ON_FLOAT(tan, tan)
+ON_FLOAT(exp, exp)
+ON_FLOAT(ln, log)
+ON_FLOAT(log2, log2)
+ON_FLOAT(log10, log10)
+
+mv mori_p_float_atan2(mv y, mv x) {
+  return mori_float_new(atan2(mori_float_value(y), mori_float_value(x)));
+}
+
+/* C's cast drops the fraction, and is defined only for a number that fits. */
+int64_t mori_float_to_int(double x, const char *site) {
+  if (!(x >= -0x1p63 && x < 0x1p63))
+    mori_crash(site, "%s does not fit in an Int", mori_text(mori_show_float_value(x)));
+  return (int64_t)x;
+}
+mv mori_p_float_to_int(mv x, const char *site) {
+  return mori_int(mori_float_to_int(mori_float_value(x), site));
+}
 mv mori_p_int_to_float(mv n) { return mori_float_new((double)mori_int_value(n)); }
 
 /* C's `%.*f` rounds the exact binary value to nearest, ties to even, as the interpreter's

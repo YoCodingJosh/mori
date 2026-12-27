@@ -135,7 +135,9 @@ let comparisons = orderings @ [ "not"; "=~" ]
 let sized_to method_ = List.map (fun t -> t ^ method_) Prim_table.sized_types
 
 (* Primitives whose result is a `Float` whatever their operands. *)
-let floats = "Float.sqrt()" :: "Int.to_float()" :: sized_to ".to_float()"
+let floats =
+  "Float.atan2(_:)" :: "Int.to_float()"
+  :: (List.map fst Prim_table.on_float @ sized_to ".to_float()")
 
 (* Primitives whose result is an `Int` whatever their operands: counts, positions, and a
    sized integer widened. *)
@@ -152,14 +154,14 @@ let counts =
     "iter.first";
     "iter.last";
   ]
-  @ sized_to ".to_int()"
+  @ ("Float.to_int()" :: sized_to ".to_int()")
 
 (* Whether a primitive computes with its operands when they are `Float`s or sized integers, in
    a form Emit writes on plain numbers. *)
 let computes name args =
   Option.is_some (deciding name args)
   || List.mem name orderings || List.mem name floats
-  || List.mem name (sized_to ".to_int()")
+  || List.mem name ("Float.to_int()" :: sized_to ".to_int()")
   || Option.is_some (Prim_table.on_integer name)
 
 (* What is in the Option that primitive [name] gives. *)
