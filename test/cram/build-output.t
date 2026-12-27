@@ -79,7 +79,7 @@ output is a file, and each has to be there while the program still waits.
   $ mori build waits.mori
   $ mkfifo silent; exec 3<> silent
   $ shows() {
-  >   out=$1; shift
+  >   out=$1; shift; rm -f "$out"
   >   "$@" < silent > "$out" 2>&1 &
   >   for _ in $(seq 400); do test -s "$out" && break; sleep 0.05; done
   >   kill -0 $! && kill $!; wait $! 2> /dev/null
