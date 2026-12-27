@@ -125,10 +125,11 @@ mv mori_p_stdio_read_line(mv stdio) {
 
 /* All the rest, once the input has ended. Nothing arrives after that, so only one reader gets any,
    and the buffer itself becomes its String, which lasts as long as the program: a static count, like
-   a literal's, shares it across processes but never grows it in place. */
+   a literal's, shares it across processes but never grows it in place. [all] is what the leak check
+   finds it by. Nothing reads it, so without `volatile` gcc leaves the store out. */
 mv mori_p_stdio_read_all(mv stdio) {
   (void)stdio;
-  static mori_string *all;
+  static mori_string *volatile all;
   pthread_mutex_lock(&input.lock);
   while (!input.ended) more();
   size_t len = input.stop - input.start;
