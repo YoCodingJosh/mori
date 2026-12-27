@@ -200,6 +200,51 @@ let%expect_test "comments in a broken chain keep their lines" =
     }
     |}]
 
+(* A comment after an operator stays there, with the operand on the next line. Moved to the end
+   of the operand's line, it would leave the group, which formatting again would join up. *)
+let%expect_test "a comment after an operator keeps its line" =
+  let text =
+    "fn f() {\n\
+    \  if a == // equals\n\
+     0 { g() }\n\
+    \  let x = a + 2 ** // power\n\
+     b + // plus\n\
+     1\n\
+    \  let y = a ?? // or\n\
+     b\n\
+    \  for i in 0..< // below\n\
+     9 { g() }\n\
+    \  h(a + // last\n\
+     1)\n\
+     }"
+  in
+  let once = format text in
+  print_string once;
+  if format once <> once then print_endline "formatting again changes it";
+  [%expect
+    {|
+    fn f() {
+      if a == // equals
+        0 {
+        g()
+      }
+      let x = a +
+        2 ** // power
+          b + // plus
+        1
+      let y = a // or
+        ?? b
+      for i in 0..< // below
+        9 {
+        g()
+      }
+      h(
+        a + // last
+          1,
+      )
+    }
+    |}]
+
 let%expect_test "a triple-quoted string moves with its line" =
   show
     "fn f() {\n      print(\"\"\"\n        <p>\n          #{x}\n\n        </p>\n        \"\"\")\n}";

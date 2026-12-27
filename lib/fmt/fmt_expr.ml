@@ -377,18 +377,23 @@ and binary ctx (e : expr) =
       | Tight ->
           let l = expr ctx left in
           let comments = L.inline_comments ctx op_span.start in
-          let r = expr ctx right in
-          l ^^ comments ^^ text (binary_op_text op) ^^ r
+          l ^^ comments ^^ text (binary_op_text op) ^^ after_operator ctx ~gap:empty right
       | Power ->
           let l = expr ctx left in
           let comments = L.inline_comments ctx op_span.start in
-          let r = expr ctx right in
-          l ^^ comments ^^ text " ** " ^^ r
+          l ^^ comments ^^ text " **" ^^ after_operator ctx ~gap:(text " ") right
       | Single -> operator_chain ctx e left [ (op, op_span, right) ]
       | Chain | Leading_chain ->
           let first, rest = collect_left (level op) e [] in
           operator_chain ctx e first rest
       | Right_chain -> operator_chain ctx e left (collect_right (level op) (op, op_span) right))
+
+(* The right side of an operator that no line breaks at, after [gap], except for a comment written
+   between the two, which ends the operator's line. *)
+and after_operator ctx ~gap (right : expr) =
+  let comments = L.inline_comments ctx right.span.start in
+  let right = expr ctx right in
+  if is_empty comments then gap ^^ right else comments ^^ nest 2 (hardline ^^ right)
 
 (* `a + b - c` is `(a + b) - c`: the operands of one level, read from the left. *)
 and collect_left lvl (e : expr) acc =
@@ -406,18 +411,21 @@ and collect_right lvl (op, op_span) (right : expr) =
 
 (* Operands joined by operators, all on one line or broken at every operator. A
    comparison whose right side is a list or record may instead open it on the line:
-   `assert names == [`. *)
+   `assert names == [`. A comment between an operator and its operand ends the line above the
+   break. At the end of the operand's own line it would leave the group, which would then fit on
+   one line when the output is formatted again. *)
 and operator_chain ctx (e : expr) first rest =
   let quiet = not (Tr.any_before ctx e.span.stop) in
   let first_doc = expr ctx first in
-  let step (op, (op_span : Mori_diag.Span.t), operand) =
+  let step (op, (op_span : Mori_diag.Span.t), (operand : expr)) =
     let comments = L.inline_comments ctx op_span.start in
+    let after = L.inline_comments ctx operand.span.start in
     let operand_doc = expr ctx operand in
     match shape op with
     | Leading_chain | Right_chain ->
-        comments ^^ line ^^ text (binary_op_text op ^ " ") ^^ operand_doc
+        comments ^^ after ^^ line ^^ text (binary_op_text op ^ " ") ^^ operand_doc
     | Chain | Single | Tight | Power ->
-        comments ^^ text (" " ^ binary_op_text op) ^^ line ^^ operand_doc
+        comments ^^ text (" " ^ binary_op_text op) ^^ after ^^ line ^^ operand_doc
   in
   let steps = List.map step rest in
   let normal = group (first_doc ^^ nest 2 (concat steps)) in
