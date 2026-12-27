@@ -4,7 +4,8 @@
      in order, and formatting the result changes nothing;
    - spaces and newlines added between tokens, where they keep the tree, change nothing
      in the output, because the layout comes from the tree alone;
-   - comments added at the ends and starts of lines each come out once, in order.
+   - comments added at the ends and starts of lines, or between any two tokens, each come out
+     once, in order.
 
    Every comment is checked by its text, and every tree by its dump, which leaves out
    spans. *)
@@ -26,14 +27,25 @@ let format text =
   | Ok out -> out
   | Error _ -> QCheck.Test.fail_report "the formatter refused a file that parses cleanly"
 
+(* All the comments' text run together, without slashes and spaces. Two comments inside one line of
+   code both move to its end, where the first takes in the second. *)
+let comment_text r =
+  String.concat "" (comments r)
+  |> String.to_seq
+  |> Seq.filter (fun c -> c <> '/' && c <> ' ')
+  |> String.of_seq
+
 (* The output parses to the same tree, keeps every comment in order, and is a fixed point. *)
-let round_trips text =
+let round_trips ?(may_join = false) text =
   let before = parse text in
   let out = format text in
   let after = parse out in
   if not (clean after) then QCheck.Test.fail_reportf "the output does not parse:\n%s" out;
   if tree before <> tree after then QCheck.Test.fail_reportf "the tree changed:\n%s" out;
-  if comments before <> comments after then QCheck.Test.fail_reportf "a comment changed:\n%s" out;
+  let kept =
+    if may_join then comment_text before = comment_text after else comments before = comments after
+  in
+  if not kept then QCheck.Test.fail_reportf "a comment changed:\n%s" out;
   if format out <> out then QCheck.Test.fail_reportf "formatting twice changes it:\n%s" out;
   true
 
@@ -133,6 +145,23 @@ let comment text =
       let edits = List.sort_uniq (fun (a, _) (b, _) -> compare b a) edits in
       return (List.fold_left (fun t (at, s) -> insert t at s) text edits))
 
+(* Up to three comments, each in a gap between tokens, so that the line ends there. *)
+let comment_inside text =
+  QCheck.Gen.(
+    let offsets = gaps text in
+    if Array.length offsets = 0 then return text
+    else
+      let* picks = list_size (1 -- 3) (0 -- (Array.length offsets - 1)) in
+      let* forms =
+        list_size
+          (return (List.length picks))
+          (oneof_list [ " // %"; "\n// %"; " /// %"; "\n/// %" ])
+      in
+      let form n f = String.concat (string_of_int n) (String.split_on_char '%' f) ^ "\n" in
+      let edits = List.mapi (fun n (i, f) -> (offsets.(i), form n f)) (List.combine picks forms) in
+      let edits = List.sort_uniq (fun (a, _) (b, _) -> compare b a) edits in
+      return (List.fold_left (fun t (at, s) -> insert t at s) text edits))
+
 let property ~count name gen check =
   QCheck.Test.make ~count ~name
     (QCheck.make ~print:(fun (_, text) -> Printf.sprintf "%S" text) gen)
@@ -144,6 +173,8 @@ let%expect_test "formatting keeps the tree and the comments, and changes nothing
     [
       property ~count:200 "corpus files with edits that still parse" edited check;
       property ~count:200 "corpus files with comments added" (variant ~edit:comment) check;
+      property ~count:400 "corpus files with comments between any tokens"
+        (variant ~edit:comment_inside) (fun ~original:_ text -> round_trips ~may_join:true text);
     ];
   [%expect {| |}]
 

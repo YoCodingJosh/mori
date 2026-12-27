@@ -33,6 +33,7 @@ statements (section 2).
 
 `//` starts a comment that runs to the end of the line. `///` starts a doc comment, which
 attaches to the item that follows it, or before the `module` header, to the module (D0158).
+One that follows code on its line attaches to nothing (D0175).
 Both are kept as trivia for the formatter. There are
 no block comments.
 

@@ -4583,3 +4583,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:**
   - A page now has to say by itself what its reader needs.
   - The addresses are the repository's, until the site has pages for the errors.
+
+## D0175 · A `///` after code on its line documents nothing
+
+- **Status:** proposed. Made while fixing `mori fmt`, which moves comments. It amends D0158
+- **Context:** A doc comment attached to the next declaration wherever it stood. In
+  `state total: Int = 0 /// what was sold`, the text became the docs of the member on the next line,
+  which is not the one it is about. `mori fmt` moves a comment that sits inside a declaration to the end
+  of its line, so there it could give the next declaration docs that were never its own.
+- **Decision:** A `///` documents the declaration after it only when it has a line of its own. After code,
+  or after an opening brace on the same line, it is a plain comment.
+- **Consequences:**
+  - `mori doc`, the editor and doc tests no longer read such a comment. No file in this repo has one.
+  - Formatting never changes what is documented.
+- **Alternatives:**
+  - Attaching it to the declaration it follows is what its author most likely meant, but it makes a
+    second way to write docs, and which declaration it ends is unclear when several share the line.
+  - An error or a warning would tell the author. It can come later.

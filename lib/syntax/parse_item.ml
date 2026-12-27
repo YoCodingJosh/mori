@@ -8,8 +8,13 @@ module C = Parse_common
 module T = Parse_type
 module E = Parse_expr
 
-let docs_of (t : Token.t) =
-  List.filter (fun (c : Token.comment) -> c.comment_kind = Token.Doc) t.comments
+(* The doc comments before the declaration at the cursor. One that follows code on its line is about
+   that code, not about the declaration on the next line, so it documents nothing (D0175). *)
+let docs_of p =
+  let on_own_line (c : Token.comment) = c.comment_newline_before || Option.is_none (P.previous p) in
+  List.filter
+    (fun (c : Token.comment) -> c.comment_kind = Token.Doc && on_own_line c)
+    (P.peek p).comments
 
 let next_is p n (k : Token.kind) = (P.peek_nth p n).kind = k
 
@@ -414,7 +419,7 @@ let pub_in_actor p (pub : Span.t) =
 
 let member p ~container : member =
   let start = P.start_of p in
-  let docs = docs_of (P.peek p) in
+  let docs = docs_of p in
   let pub =
     if P.at_keyword p Pub then begin
       let span = (P.advance p).span in
@@ -625,7 +630,7 @@ let starts_item p = item_keyword_at p 0 || (P.at_keyword p Pub && item_keyword_a
 (** Parses an item, with its doc comments and [pub]. Call it where [starts_item]. *)
 let item p : item =
   let start = P.start_of p in
-  let docs = docs_of (P.peek p) in
+  let docs = docs_of p in
   let pub = if P.at_keyword p Pub then Some (P.advance p).span else None in
   let item =
     match P.kind p with

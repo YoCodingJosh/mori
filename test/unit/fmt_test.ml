@@ -325,3 +325,88 @@ return: value) }|};
       )
     }
     |}]
+
+(* Each comment moves to the end of a line that the layout ends anyway. Moved, it must not break the
+   code around it, which would no longer hold it when formatted again. *)
+let%expect_test "a comment inside an expression moves to the end of its line" =
+  show "let y = xs.sum() / xs. // why\nlength().to_float()";
+  show "let y = a(1) && !self // why\n  .name.ends_with(\"x\")";
+  show
+    "let outcomes = jobs.map { async workers[(it.id - 1) % workers. // why\n\
+     length()].run(it) within 1m }";
+  show "assert ada. // why\ntranscript() == [\n\n1]";
+  show "let x // why\n = 1";
+  show "let s = ( // why\n\"\"\"\n  a\n  \"\"\")";
+  show "let r = f(a. // why\nb, Hit { x: 1 })";
+  [%expect
+    {|
+    let y = xs.sum() /
+      xs // why
+        .length().to_float()
+    let y = a(1) && !self.name.ends_with("x") // why
+    let outcomes = jobs.map {
+      async workers[
+        (it.id - 1) % workers.length(), // why
+      ].run(it) within 1m
+    }
+    assert ada.transcript() == [1] // why
+    let x = 1 // why
+    let s = ("""
+      a
+      """) // why
+    let r = f(a.b, Hit { // why
+      x: 1,
+    })
+    |}]
+
+let%expect_test "a comment before a bracket or a brace moves past it" =
+  show "pub // why\nfn List.append(var self, _ item: T) {}";
+  show "actor Tally // why\n{\n  state n: Int = 0\n}";
+  show "extern \"C\" {\n  fn a(c: CInt) // why\n  = \"A\"\n  fn b()\n}";
+  show "type A =\n  | Go\n  | // why\n  Size";
+  [%expect
+    {|
+    pub fn List.append(var self, _ item: T) {} // why
+    actor Tally { // why
+      state n: Int = 0
+    }
+    extern "C" {
+      fn a(c: CInt) = "A" // why
+      fn b()
+    }
+    type A =
+      | Go
+      | Size // why
+    |}]
+
+let%expect_test "a comment above a call in a chain keeps the call on its own line" =
+  show "let x = names // all\n  .filter { it != \"\" } // some\n  .map { it.trim() }";
+  [%expect
+    {|
+    let x = names // all
+      .filter { it != "" } // some
+      .map { it.trim() }
+    |}]
+
+let%expect_test "a comment in a call's last argument leaves it at the parentheses" =
+  show "f(a, Hit {\n  x: 1, // why\n  y: 2 })";
+  show "f(a, // why\n  Hit { x: 1, y: 2 })";
+  show "f(a\n// one\n, // two\n\n// three\nb)";
+  [%expect
+    {|
+    f(a, Hit {
+      x: 1, // why
+      y: 2,
+    })
+    f(
+      a, // why
+      Hit { x: 1, y: 2 },
+    )
+    f(
+      a,
+      // one
+      // two
+      // three
+      b,
+    )
+    |}]

@@ -76,3 +76,22 @@ A corpus program parses cleanly.
   $ mori parse
   mori parse: give one or more files
   [1]
+
+A `///` documents the declaration after it only from a line of its own. After code it is a plain
+comment.
+
+  $ cat > trailing.mori <<'MORI'
+  > /// One.
+  > const one = 1 /// not two's
+  > const two = 2
+  > actor Tally { /// not n's
+  >   state n: Int = 0 /// not m's
+  >   /// Another.
+  >   state m: Int = 0
+  > }
+  > MORI
+  $ mori parse trailing.mori
+  (doc " One.")
+  (const one 1)
+  (const two 2)
+  (actor Tally (state n Int 0) (doc " Another.") (state m Int 0))

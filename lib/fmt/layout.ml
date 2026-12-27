@@ -14,20 +14,32 @@ module Tr = Trivia
 (** A comment that ends a line. It breaks the groups around it, since the line must end. *)
 let trailing_comment c = suffix (" " ^ Tr.comment_text c) ^^ break_parent
 
-(** Comments before a node in the middle of an expression, moved to the end of the line. *)
-let inline_comments ctx offset = concat (List.map trailing_comment (Tr.take_before ctx offset))
+(** Comments before a node in the middle of an expression, moved to the end of the line. They may
+    leave the groups they were written in, which then must not break for them: formatted again, such
+    a group would no longer hold them, and would close up. The list or statement they stay in breaks
+    instead. *)
+let inline_comments ctx offset =
+  match Tr.take_before ctx offset with
+  | [] -> empty
+  | comments ->
+      Tr.note_moved ctx;
+      concat (List.map (fun c -> suffix (" " ^ Tr.comment_text c)) comments)
+
+(** Comments right before a place where the line may break, which end the line there. *)
+let comments_at_break ctx offset = concat (List.map trailing_comment (Tr.take_before ctx offset))
 
 (** The comment that ends the line, if one comes before [offset]. *)
 let trailing ctx offset =
   match Tr.take_trailing ctx offset with Some c -> trailing_comment c | None -> empty
 
 (* Comments before an item of a list or sequence: a comment on its own line stays
-   there, and a blank line between two of them is kept when [blank_lines] is set. The
-   result says whether any had a line of its own. *)
+   there, and a blank line between two of them is kept when [blank_lines] is set. One that
+   follows only a comma, after a comment with its own line, takes a line too, to stay in order.
+   The result says whether any had a line of its own. *)
 let leading_comments ctx ~blank_lines offset =
   List.fold_left
     (fun (doc, own) (c : Token.comment) ->
-      if Tr.own_line ctx c then
+      if own || Tr.own_line ctx c then
         let blank =
           if blank_lines && own && Tr.blank_before ctx c.comment_span.start then hardline else empty
         in
@@ -48,13 +60,27 @@ type item = { span : Span.t; build : unit -> Doc.t }
 
 let item span build = { span; build }
 
+(* Builds the element at [span], and adds to its tail the comments inside it that no part of it took,
+   such as one before the `=` of a C function's symbol. An element with a comment in it breaks what
+   it is in, as a comment at the end of its line does. *)
+let build_element ctx (span : Span.t) build =
+  let (value, rest), commented =
+    Tr.noting_comments ctx (fun () ->
+        let value = build () in
+        (value, inline_comments ctx span.stop))
+  in
+  (value, if commented then rest ^^ break_parent else rest)
+
 (** A comma-separated list between [opener] and [closer], which sits at offset [stop]. Flat, it
     reads [(a, b)], or [{ a, b }] when [padded]; broken, each item takes a line of its own and,
     where the grammar allows, a trailing comma. With [force] it breaks, as the last argument of a
     call does when it hugs the parentheses. *)
 let delimited ctx ?(force = false) ?(padded = false) ?(trailing_comma = true) ~opener ~closer ~stop
     items =
-  let opening = trailing ctx (match items with it :: _ -> it.span.start | [] -> stop) in
+  (* A comment before the bracket is not in the list. *)
+  let first = match items with it :: _ -> it.span.start | [] -> stop in
+  let before = inline_comments ctx (Tr.token_before ctx first) in
+  let opening = trailing ctx first in
   let rec go ~first = function
     | [] -> []
     | it :: rest ->
@@ -65,7 +91,8 @@ let delimited ctx ?(force = false) ?(padded = false) ?(trailing_comma = true) ~o
           else line
         in
         let lead, _ = leading_comments ctx ~blank_lines:false it.span.start in
-        let doc = it.build () in
+        let doc, rest_comments = build_element ctx it.span it.build in
+        let doc = doc ^^ rest_comments in
         let bound = match rest with next :: _ -> next.span.start | [] -> stop in
         let comma =
           match rest with
@@ -86,6 +113,8 @@ let delimited ctx ?(force = false) ?(padded = false) ?(trailing_comma = true) ~o
         else trailing_comment c)
       (Tr.take_before ctx stop)
   in
+  before
+  ^^
   match (docs, dangling) with
   | [], [] when is_empty opening -> text (opener ^ closer)
   | _ ->
@@ -113,9 +142,13 @@ type 'a lines = {
 
 (** The parts of a sequence of statements, arms, members or items, one per line, keeping one blank
     line wherever the source had any, and the comments after the last one, before [stop]. Each
-    element is built in order, after the comments above it are taken. *)
+    element is built in order, after the comments above it are taken; [doc] is what its value
+    prints. *)
 let parts ctx ~stop (items : (Span.t * (unit -> 'a)) list) =
-  let opening = trailing ctx (match items with (span, _) :: _ -> span.Span.start | [] -> stop) in
+  let first = match items with (span, _) :: _ -> span.Span.start | [] -> stop in
+  (* A comment before the opening brace ends the brace's line too. *)
+  let before = comments_at_break ctx (Tr.token_before ctx first) in
+  let opening = before ^^ trailing ctx first in
   let rec go ~first = function
     | [] -> []
     | (span, build) :: rest ->
@@ -123,9 +156,9 @@ let parts ctx ~stop (items : (Span.t * (unit -> 'a)) list) =
         let separator = if first then empty else if blank then hardline ^^ hardline else hardline in
         let lead, own = leading_comments ctx ~blank_lines:true span.start in
         let lead = if own && Tr.blank_before ctx span.start then lead ^^ hardline else lead in
-        let value = build () in
+        let value, rest_comments = build_element ctx span build in
         let bound = match rest with (next, _) :: _ -> next.Span.start | [] -> stop in
-        let tail = trailing ctx bound in
+        let tail = rest_comments ^^ trailing ctx bound in
         let part = { separator; comments = lead; apart = blank || own; value; tail } in
         part :: go ~first:false rest
   in

@@ -108,7 +108,8 @@ let top_level p ~is_module =
 let file_of p =
   let module_docs, module_name =
     if P.at_keyword p Module then begin
-      let docs = Parse_item.docs_of (P.advance p) in
+      let docs = Parse_item.docs_of p in
+      ignore (P.advance p);
       (docs, C.upper_name p ~what:"a module name")
     end
     else ([], None)

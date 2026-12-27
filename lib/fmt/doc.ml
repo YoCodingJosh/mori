@@ -32,7 +32,11 @@ type t =
       (** with [relative], each line is indented two columns past the current line *)
   | Fill of { indent : int; items : fill_item list; hard : bool }
 
-and fill_item = { doc : t; hug : t option  (** the item broken so it hugs its line *) }
+and fill_item = {
+  doc : t;
+  hug : t option;  (** the item broken so it hugs its line *)
+  own_line : bool;  (** the item starts a line, since a comment ends the one before *)
+}
 
 (* Whether a document forces the groups around it to break. An [alt] chooses its own
    layout, so a break inside it does not reach the groups outside. *)
@@ -104,15 +108,16 @@ let alt = function [] -> Empty | [ d ] -> d | docs -> Alt docs
 let fill ~indent items =
   match items with
   | [] -> Empty
-  | _ -> Fill { indent; items; hard = List.exists (fun i -> hard i.doc) items }
+  | _ -> Fill { indent; items; hard = List.exists (fun i -> i.own_line || hard i.doc) items }
 
-let fill_item ?hug doc = { doc; hug }
+let fill_item ?hug ~own_line doc = { doc; hug; own_line }
 
-(** The group [doc] is, made to break. *)
-let force_break = function
+(** The group [doc] is, or ends with, made to break. *)
+let rec force_break = function
   | Group g -> Group { g with broken = true }
-  | ( Empty | Text _ | Cat _ | Nest _ | Line _ | Hard | Break_parent | Alt _ | If_broken _
-    | Suffix _ | Verbatim_lines _ | Fill _ ) as d ->
+  | Cat { left; right; hard = _ } -> left ^^ force_break right
+  | ( Empty | Text _ | Nest _ | Line _ | Hard | Break_parent | Alt _ | If_broken _ | Suffix _
+    | Verbatim_lines _ | Fill _ ) as d ->
       d
 
 let if_broken ?(flat = Empty) broken = If_broken { broken; flat }
@@ -141,7 +146,8 @@ let rec flat_width = function
           match (acc, flat_width i.doc) with Some a, Some b -> Some (a + b) | _ -> None)
         (Some 0) items
 
-let concat_items items = List.fold_left (fun acc i -> acc ^^ i.doc) Empty items
+let concat_items items =
+  List.fold_left (fun acc i -> (if i.own_line then acc ^^ Hard else acc) ^^ i.doc) Empty items
 
 (** {1 Rendering} *)
 
@@ -221,9 +227,12 @@ let newline out indent =
   out.line_indent <- indent;
   out.column <- indent
 
-(* A triple-quoted string's lines sit two columns in from the line it starts on. *)
+(* A triple-quoted string's lines sit two columns in from the line it starts on. A comment waiting
+   for its newline waits until the string has ended, or it would become part of the string. *)
 let verbatim out ~relative lines =
   let indent = if relative then out.line_indent + 2 else 0 in
+  let waiting = out.suffixes in
+  out.suffixes <- [];
   List.iter
     (fun l ->
       newline out indent;
@@ -231,7 +240,8 @@ let verbatim out ~relative lines =
         write out l (Mori_diag.Display.width l ~start:0 ~stop:(String.length l));
         out.verbatim_end <- true
       end)
-    lines
+    lines;
+  out.suffixes <- waiting
 
 (** Lays the document out in [width] columns. The result ends with one newline unless it is empty.
 *)
@@ -300,18 +310,21 @@ let render ?(width = 100) doc =
         | Fill { indent; items; hard = _ } -> (
             match (c.mode, items) with
             | _, [] -> go rest
-            | Flat, _ -> push (concat_items items)
-            | Break, item :: later -> (
+            | Flat, _ when not (List.exists (fun i -> i.own_line) items) ->
+                push (concat_items items)
+            | (Flat | Break), item :: later -> (
                 (* The last item is measured with what follows it; the others need room only
                    for themselves, since the next item makes its own choice. *)
                 let after = match later with [] -> rest | _ :: _ -> [] in
                 let room = width - out.column in
                 let flat doc = { c with mode = Flat; doc } in
                 let remaining = { c with doc = Fill { indent; items = later; hard = false } } in
-                if fits room [ flat item.doc ] after then go (flat item.doc :: remaining :: rest)
+                if (not item.own_line) && fits room [ flat item.doc ] after then
+                  go (flat item.doc :: remaining :: rest)
                 else
                   match item.hug with
-                  | Some hug when fits room [ flat hug ] after -> go (flat hug :: remaining :: rest)
+                  | Some hug when (not item.own_line) && fits room [ flat hug ] after ->
+                      go (flat hug :: remaining :: rest)
                   | Some _ | None ->
                       let indent = c.indent + indent in
                       newline out indent;

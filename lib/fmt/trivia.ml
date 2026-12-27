@@ -14,7 +14,7 @@ type t = {
   comments : Token.comment array;  (** in source order *)
   mutable next : int;  (** the first comment not yet printed *)
   mutable reached : int;  (** the furthest offset asked about so far *)
-  mutable replaying : int;  (** how deep the formatter is in building a node a second time *)
+  mutable moved : bool;  (** whether a comment was sent on to the end of a line *)
 }
 
 let make (src : Source.t) (tokens : Token.t list) =
@@ -25,7 +25,7 @@ let make (src : Source.t) (tokens : Token.t list) =
     comments = Array.of_list comments;
     next = 0;
     reached = 0;
-    replaying = 0;
+    moved = false;
   }
 
 (* OCaml evaluates a function's arguments right to left, so `f a ^^ f b` builds [b]
@@ -33,18 +33,25 @@ let make (src : Source.t) (tokens : Token.t list) =
    the invariant that keeps every comment with its node; breaking it is a bug in the
    formatter, so it raises even when no comment is there to misplace. *)
 let reach t offset =
-  if t.replaying = 0 then begin
-    if offset < t.reached then
-      Ice.fail "Trivia: the formatter asked about offset %d after offset %d, out of source order"
-        offset t.reached;
-    t.reached <- offset
-  end
+  if offset < t.reached then
+    Ice.fail "Trivia: the formatter asked about offset %d after offset %d, out of source order"
+      offset t.reached;
+  t.reached <- offset
 
-(** Builds a node again, for another layout of it. Only a node with no comments inside may be built
-    twice, since building takes its comments. *)
-let replay t f =
-  t.replaying <- t.replaying + 1;
-  Fun.protect ~finally:(fun () -> t.replaying <- t.replaying - 1) f
+(** Builds one node in two layouts, of which the printer picks one. Building takes the node's
+    comments, so the cursor goes back before the second, and both layouts must print them all. *)
+let twice t first second =
+  let next = t.next and reached = t.reached in
+  let a = first () in
+  let next_after = t.next and reached_after = t.reached in
+  t.next <- next;
+  t.reached <- reached;
+  let b = second () in
+  if t.next <> next_after then
+    Ice.fail "Trivia.twice: two layouts of a node print %d and %d comments" (next_after - next)
+      (t.next - next);
+  t.reached <- max t.reached reached_after;
+  (a, b)
 
 (** {1 Source text} *)
 
@@ -69,8 +76,8 @@ let blank_before t offset =
   in
   back (offset - 1) 0
 
-(** The first token that starts at or after [offset]. *)
-let token_from t offset =
+(* The index of the first token that starts at or after [offset]. *)
+let index_from t offset =
   let rec search low high =
     if low >= high then low
     else
@@ -78,7 +85,15 @@ let token_from t offset =
       if t.tokens.(mid).span.start < offset then search (mid + 1) high else search low mid
   in
   let last = Array.length t.tokens - 1 in
-  t.tokens.(min last (search 0 last))
+  min last (search 0 last)
+
+(** The first token that starts at or after [offset]. *)
+let token_from t offset = t.tokens.(index_from t offset)
+
+(** Where the token before the one at [offset] starts, such as the bracket that opens a list, before
+    its first item. At the start of the file, that is 0. *)
+let token_before t offset =
+  match index_from t offset with 0 -> 0 | i -> t.tokens.(i - 1).span.start
 
 (** The first token from [offset] on that is [kind], such as the `(` that opens a function's
     parameters after its name and type parameters. *)
@@ -109,6 +124,9 @@ let comment_text (c : Token.comment) =
   done;
   marker ^ String.sub text 0 !n
 
+(** Notes that a comment leaves its place for the end of whatever line it lands on. *)
+let note_moved t = t.moved <- true
+
 (** Whether the comment begins its line, rather than following code on it. *)
 let own_line t (c : Token.comment) = starts_line t c.comment_span.start
 
@@ -120,9 +138,6 @@ let take_before t offset =
   let rec go acc =
     match peek t with
     | Some c when c.comment_span.start < offset ->
-        if t.replaying > 0 then
-          Ice.fail "Trivia: a node built a second time holds a comment at offset %d"
-            c.comment_span.start;
         t.next <- t.next + 1;
         go (c :: acc)
     | Some _ | None -> List.rev acc
@@ -138,11 +153,23 @@ let take_trailing t offset =
       Some c
   | Some _ | None -> None
 
-(** Whether any comment not yet printed starts before [offset]. A layout that tries several
-    alternatives builds a node more than once, so it checks this first: comments are taken as they
-    are printed, and only a node with none inside can be built twice. *)
-let any_before t offset =
-  match peek t with Some c -> c.comment_span.start < offset | None -> false
+(** Runs [f], and says whether it took any comments. *)
+let noting_comments t f =
+  let next = t.next in
+  let result = f () in
+  (result, t.next > next)
+
+(** Whether a comment from [start] to [stop] is outside all of [spans], as one between the items of
+    a list is. *)
+let any_outside t ~start ~stop (spans : Span.t list) =
+  let inside at = List.exists (fun (s : Span.t) -> s.start <= at && at < s.stop) spans in
+  let rec go i =
+    i < Array.length t.comments
+    &&
+    let at = t.comments.(i).comment_span.start in
+    at < stop && ((at >= start && not (inside at)) || go (i + 1))
+  in
+  go t.next
 
 (** Drops the comments inside text printed verbatim, which already holds them. *)
 let skip_before t offset = ignore (take_before t offset)

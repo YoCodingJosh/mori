@@ -145,14 +145,6 @@ let rec segments = function
       let calls, rest = take_while (fun l -> not (is_field l)) rest in
       (fields @ calls) :: segments rest
 
-(* Whether a link's last argument or block can hug the end of its line. *)
-let can_hug = function
-  | Call { trailing = Some { body = _ :: _; _ }; _ } -> true
-  | Call { trailing = None; args = Some args; _ } -> (
-      match List.rev args with last :: _ -> huggable last.value | [] -> false)
-  | Call { trailing = Some { body = []; _ }; _ } | Call { args = None; trailing = None; _ } -> false
-  | Field _ | Index _ | Try -> false
-
 (* All on one line, else hugging, else broken. A layout that must break, as a list
    with a blank line in it must, cannot be on one line, so hugging comes first. *)
 let hug_alt ~normal ~hugged =
@@ -237,7 +229,11 @@ and map_entry ctx (m : map_entry) =
 
 and record ctx ~force ~stop type_name base fields =
   let base =
-    match base with Some b -> [ L.item b.span (fun () -> text ".." ^^ expr ctx b) ] | None -> []
+    match base with
+    | Some b ->
+        let span = { b.span with start = Tr.token_before ctx b.span.start } in
+        [ L.item span (fun () -> text ".." ^^ expr ctx b) ]
+    | None -> []
   in
   let field (f : field_init) =
     match f.value with
@@ -273,16 +269,27 @@ and arguments ctx ?(hug = false) ~stop args =
           let d = argument ctx a in
           d :: go rest
     in
-    text "(" ^^ join (text ", ") (go args) ^^ text ")"
+    let args = go args in
+    text "(" ^^ join (text ", ") args ^^ text ")"
   in
   if hug then hugged ()
   else
     match List.rev args with
-    | last :: _ when huggable last.value && not (Tr.any_before ctx stop) ->
-        let normal = normal () in
-        let hugged = Tr.replay ctx hugged in
+    | last :: _ when huggable last.value && not (loose_comments ctx ~stop args) ->
+        let normal, hugged = Tr.twice ctx normal hugged in
         hug_alt ~normal ~hugged
     | _ :: _ | [] -> normal ()
+
+(* Whether a comment stands between the arguments that end at [stop]. It keeps one argument per line,
+   so none of them hugs the parentheses. *)
+and loose_comments ctx ~stop args =
+  match args with
+  | [] -> false
+  | first :: _ ->
+      Tr.any_outside ctx
+        ~start:(Tr.token_before ctx first.span.start)
+        ~stop
+        (List.map (fun (a : arg) -> a.span) args)
 
 (* One link of a chain. With [force], a call's last argument or block breaks so that
    it hugs the end of the line. *)
@@ -314,13 +321,22 @@ and link ctx ~force = function
         (List.map (fun (a : arg) -> L.item a.span (fun () -> argument ctx a)) args)
   | Try -> text "?"
 
+(* Whether a link's last argument or block can hug the end of its line. *)
+and can_hug ctx = function
+  | Call { trailing = Some { body = _ :: _; _ }; _ } -> true
+  | Call { trailing = None; args = Some args; stop; _ } -> (
+      match List.rev args with
+      | last :: _ -> huggable last.value && not (loose_comments ctx ~stop:(stop - 1) args)
+      | [] -> false)
+  | Call { trailing = Some { body = []; _ }; _ } | Call { args = None; trailing = None; _ } -> false
+  | Field _ | Index _ | Try -> false
+
 and links ctx ls = concat (List.map (link ctx ~force:false) ls)
 
 (* A chain with two or more method calls fills its line: each call stays while it
    fits, a call whose block or last argument does not fit breaks inside itself while
    its first line fits, and otherwise a new line starts with the call's `.`. *)
 and chain ctx (e : expr) =
-  let quiet = not (Tr.any_before ctx e.span.stop) in
   let head, all_links = unchain e [] in
   let head_links, rest = split_head [] all_links in
   let head_doc =
@@ -331,41 +347,44 @@ and chain ctx (e : expr) =
   let calls = List.length (List.filter (List.exists is_call) segs) in
   if calls < 2 then head_doc ^^ concat (List.map (links ctx) segs)
   else
-    let item seg =
-      let doc = links ctx seg in
-      let hug =
-        match List.rev seg with
-        | last :: _ when quiet && can_hug last ->
-            let rec build = function
-              | [] -> empty
-              | [ l ] -> link ctx ~force:true l
-              | l :: ls ->
-                  let d = link ctx ~force:false l in
-                  d ^^ build ls
-            in
-            Some (Tr.replay ctx (fun () -> build seg))
-        | _ :: _ | [] -> None
-      in
-      fill_item ?hug doc
+    (* [tail] ends the segment's last line in either layout. *)
+    let item ~own_line ~tail seg =
+      match List.rev seg with
+      | last :: _ when can_hug ctx last ->
+          let rec build = function
+            | [] -> empty
+            | [ l ] -> link ctx ~force:true l
+            | l :: ls ->
+                let d = link ctx ~force:false l in
+                d ^^ build ls
+          in
+          let doc, hug = Tr.twice ctx (fun () -> links ctx seg) (fun () -> build seg) in
+          let tail = tail () in
+          fill_item ~own_line ~hug:(hug ^^ tail) (doc ^^ tail)
+      | _ :: _ | [] ->
+          let doc = links ctx seg in
+          fill_item ~own_line (doc ^^ tail ())
     in
-    (* The comments before a segment's `.` end the line before it, where they were written.
-       Taken with the segment, they would follow the line break that starts it, and move a
-       line down each time the chain is formatted. *)
+    (* The comments before a segment's `.` end the line before it, where they were written, and
+       the segment starts the next line. *)
     let comments_before = function
-      | Field { name; _ } :: _ -> L.inline_comments ctx name.span.start
-      | (Call _ | Index _ | Try) :: _ | [] -> empty
+      | (Field { name; _ } :: _) :: _ -> L.comments_at_break ctx name.span.start
+      | ((Call _ | Index _ | Try) :: _ | []) :: _ | [] -> empty
     in
-    let rec items = function
+    let rec items ~own_line = function
       | [] -> []
       | seg :: rest ->
-          let it = item seg in
-          let after = match rest with next :: _ -> comments_before next | [] -> empty in
-          { it with doc = it.doc ^^ after } :: items rest
+          let after = ref empty in
+          let tail () =
+            after := comments_before rest;
+            !after
+          in
+          let it = item ~own_line ~tail seg in
+          it :: items ~own_line:(not (is_empty !after)) rest
     in
-    let head_doc =
-      match segs with first :: _ -> head_doc ^^ comments_before first | [] -> head_doc
-    in
-    head_doc ^^ fill ~indent:2 (items segs)
+    let before = comments_before segs in
+    let head_doc = head_doc ^^ before in
+    head_doc ^^ fill ~indent:2 (items ~own_line:(not (is_empty before)) segs)
 
 (** {2 Binary operators} *)
 
@@ -382,11 +401,11 @@ and binary ctx (e : expr) =
           let l = expr ctx left in
           let comments = L.inline_comments ctx op_span.start in
           l ^^ comments ^^ text " **" ^^ after_operator ctx ~gap:(text " ") right
-      | Single -> operator_chain ctx e left [ (op, op_span, right) ]
+      | Single -> operator_chain ctx left [ (op, op_span, right) ]
       | Chain | Leading_chain ->
           let first, rest = collect_left (level op) e [] in
-          operator_chain ctx e first rest
-      | Right_chain -> operator_chain ctx e left (collect_right (level op) (op, op_span) right))
+          operator_chain ctx first rest
+      | Right_chain -> operator_chain ctx left (collect_right (level op) (op, op_span) right))
 
 (* The right side of an operator that no line breaks at, after [gap], except for a comment written
    between the two, which ends the operator's line. *)
@@ -412,28 +431,37 @@ and collect_right lvl (op, op_span) (right : expr) =
 (* Operands joined by operators, all on one line or broken at every operator. A
    comparison whose right side is a list or record may instead open it on the line:
    `assert names == [`. A comment between an operator and its operand ends the line above the
-   break. At the end of the operand's own line it would leave the group, which would then fit on
-   one line when the output is formatted again. *)
-and operator_chain ctx (e : expr) first rest =
-  let quiet = not (Tr.any_before ctx e.span.stop) in
+   break, and keeps it. *)
+and operator_chain ctx first rest =
   let first_doc = expr ctx first in
-  let step (op, (op_span : Mori_diag.Span.t), (operand : expr)) =
-    let comments = L.inline_comments ctx op_span.start in
-    let after = L.inline_comments ctx operand.span.start in
-    let operand_doc = expr ctx operand in
-    match shape op with
-    | Leading_chain | Right_chain ->
-        comments ^^ after ^^ line ^^ text (binary_op_text op ^ " ") ^^ operand_doc
-    | Chain | Single | Tight | Power ->
-        comments ^^ text (" " ^ binary_op_text op) ^^ after ^^ line ^^ operand_doc
+  let comments_around (op_span : Mori_diag.Span.t) (operand : expr) =
+    let before = L.comments_at_break ctx op_span.start in
+    before ^^ L.comments_at_break ctx operand.span.start
   in
-  let steps = List.map step rest in
-  let normal = group (first_doc ^^ nest 2 (concat steps)) in
+  let step op comments operand =
+    match shape op with
+    | Leading_chain | Right_chain -> comments ^^ line ^^ text (binary_op_text op ^ " ") ^^ operand
+    | Chain | Single | Tight | Power ->
+        text (" " ^ binary_op_text op) ^^ comments ^^ line ^^ operand
+  in
+  let normal steps = group (first_doc ^^ nest 2 (concat steps)) in
   match rest with
-  | [ (op, _, operand) ] when quiet && huggable operand && shape op = Single ->
-      let operand = Tr.replay ctx (fun () -> expr ~force:true ctx operand) in
-      hug_alt ~normal ~hugged:(first_doc ^^ text (" " ^ binary_op_text op ^ " ") ^^ operand)
-  | _ :: _ | [] -> normal
+  | [ (op, op_span, operand) ] when huggable operand && shape op = Single ->
+      let comments = comments_around op_span operand in
+      let plain, forced =
+        Tr.twice ctx (fun () -> expr ctx operand) (fun () -> expr ~force:true ctx operand)
+      in
+      let normal = normal [ step op comments plain ] in
+      if is_empty comments then
+        hug_alt ~normal ~hugged:(first_doc ^^ text (" " ^ binary_op_text op ^ " ") ^^ forced)
+      else normal
+  | _ :: _ | [] ->
+      normal
+        (List.map
+           (fun (op, op_span, operand) ->
+             let comments = comments_around op_span operand in
+             step op comments (expr ctx operand))
+           rest)
 
 (** {2 Blocks and bodies} *)
 
