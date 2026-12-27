@@ -484,9 +484,12 @@ let rec from_input (rt : Rt.t) take =
   match take rt.st.input with
   | Input.Taken x -> x
   | More ->
-      if Sched.input_ready rt then
+      if Sched.input_ready rt then begin
+        (* The read waits where nothing could say whether it would. *)
+        Sched.send_output ();
         Input.feed rt.st.input (fun data at most ->
             try In_channel.input stdin data at most with Sys_error _ -> 0)
+      end
       else Sched.wait_input rt;
       from_input rt take
 
@@ -561,6 +564,20 @@ let entries : entry list =
            (fun _ s ->
              print_string (V.to_string s);
              print_char '\n';
+             V.Unit));
+      pure "Stdio.write(_:)"
+        (A2
+           (fun _ s ->
+             print_string (V.to_string s);
+             V.Unit));
+      (* What was printed before goes first, so the two are in order where both go to one place. *)
+      pure "Stdio.print_error(_:)"
+        (A2
+           (fun _ s ->
+             Sched.send_output ();
+             prerr_string (V.to_string s);
+             prerr_char '\n';
+             flush stderr;
              V.Unit));
       with_rt "Stdio.read_line()" (fun rt ->
           A1 (fun _ -> V.of_option (Option.map str (from_input rt Input.line))));

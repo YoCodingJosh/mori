@@ -271,6 +271,7 @@ static int park(mori_socket *s, bool writing, int64_t deadline) {
 }
 
 int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
+  if (!mori_locked()) mori_output_send();
   bool took = mori_lock_once();
   int outcome = MORI_READY;
   /* A descriptor the poller refuses is ready as far as waiting goes: the operation that

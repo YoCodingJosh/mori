@@ -1197,6 +1197,15 @@ static void count_resting(int by) {
 static void rest(mori_worker *w) {
   if (sched.ending)
     for (;;) sleep_on(w);
+  /* With nothing left running, what was printed could wait here for long. Then this looks again
+     for something to run, since the lock was let go. */
+  if (mori_output_unsent() &&
+      __atomic_load_n(&sched.resting, __ATOMIC_RELAXED) + 1 == sched.count) {
+    mori_unlock();
+    mori_output_send();
+    mori_lock();
+    return;
+  }
   bool sockets = mori_poll_waiting();
   if (sched.keeper == NULL && (sockets || sched.timers != NULL)) {
     sched.keeper = w;

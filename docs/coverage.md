@@ -203,6 +203,8 @@ counts bytes.
   stream, and `to_list()`, which reads to the end. Each value is given once. (grep-lite)
 - `stdin.read_line() -> String?` reads one line, and gives `None` at the end.
 - `stdin.read_all() -> String` reads the rest of standard input. (json-pretty)
+- `write(_ text: String)` prints with no newline, and `print_error(_ text: String)` writes a line
+  to standard error (D0169). What was printed is sent before the program waits.
 - In a module, `env.stdio` provides the same: `env.stdio.print(...)`, `env.stdio.lines()` and
   `env.stdio.read_all()`. (bank-transfer)
 - `env.args: List[String]`, the command-line arguments after the program's path (D0035).

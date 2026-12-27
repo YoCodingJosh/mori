@@ -69,6 +69,7 @@ static got read_some(void) {
    and in a callback from C, which cannot wait (D0121), this thread waits. */
 static void wait_for_more(void) {
   pthread_mutex_unlock(&input.lock);
+  mori_output_send();
   if (mori_c_in_callback() || !mori_input_wait(STDIN_FILENO)) readable(-1);
   pthread_mutex_lock(&input.lock);
 }

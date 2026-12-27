@@ -1494,6 +1494,7 @@ mv mori_p_supervisor_restarts(mv state) {
 /* Waits `ns` nanoseconds on the run's clock, while the others run. */
 void mori_sleep(int64_t ns) {
   if (ns <= 0) return;
+  mori_output_send();
   mori_lock();
   mori_timer_wake(mori_run_clock() + ns);
   mori_suspend();

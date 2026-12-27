@@ -4387,8 +4387,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     - The first end of input is the last, on a terminal too. `forall x in xs` does not draw from a
       stream.
   - **Writing output.** `Stdio.write(text)` prints with no newline, and `Stdio.print_error(text)`
-    writes a line to standard error. A program sends what it has printed before it waits for input,
-    a clock or a socket.
+    writes a line to standard error, after sending what was printed before it. A program sends what
+    it has printed before it waits for input, a clock or a socket, and once none of its processes
+    can run.
   - **Numbers.** `Float` gains `to_int`, `floor`, `ceil`, `round`, `abs`, `sin`, `cos`, `tan`, `atan2`,
     `exp`, `ln`, `log2` and `log10`. `Int` and `Decimal` gain `abs`.
     - `to_int` drops the fraction. It crashes on a NaN or a number that does not fit, as overflow and

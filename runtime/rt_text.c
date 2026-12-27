@@ -505,22 +505,53 @@ mv mori_p_list_join(mv xs, mv sep) {
 
 /* {1 Standard output} */
 
-/* A line at a time: processes on other threads print theirs before or after it. */
-static void print_line(mv s) {
-  flockfile(stdout);
-  fwrite(mori_text(s), 1, mori_text_len(s), stdout);
-  putc('\n', stdout);
-  funlockfile(stdout);
+/* Whether something printed may still be in stdout's buffer: atomic. */
+static bool unsent;
+
+bool mori_output_unsent(void) { return __atomic_load_n(&unsent, __ATOMIC_RELAXED); }
+
+void mori_output_send(void) {
+  if (__atomic_exchange_n(&unsent, false, __ATOMIC_RELAXED)) fflush(stdout);
+}
+
+/* `s`, and then a newline if it is a line, at a time: processes on other threads print theirs
+   before or after it. */
+static void print_to(FILE *file, mv s, bool line) {
+  flockfile(file);
+  fwrite(mori_text(s), 1, mori_text_len(s), file);
+  if (line) putc('\n', file);
+  funlockfile(file);
+}
+
+/* The mark is set after the text is in the buffer, so whoever clears it sends the text. */
+static void print_out(mv s, bool line) {
+  print_to(stdout, s, line);
+  if (!mori_output_unsent()) __atomic_store_n(&unsent, true, __ATOMIC_RELAXED);
 }
 
 mv mori_p_script_print(mv s) {
-  print_line(s);
+  print_out(s, true);
   return MORI_UNIT;
 }
 
 mv mori_p_stdio_print(mv stdio, mv s) {
   (void)stdio;
-  print_line(s);
+  print_out(s, true);
+  return MORI_UNIT;
+}
+
+mv mori_p_stdio_write(mv stdio, mv s) {
+  (void)stdio;
+  print_out(s, false);
+  return MORI_UNIT;
+}
+
+/* What was printed before goes first, so the two are in order where both go to one place. */
+mv mori_p_stdio_print_error(mv stdio, mv s) {
+  (void)stdio;
+  mori_output_send();
+  print_to(stderr, s, true);
+  fflush(stderr);
   return MORI_UNIT;
 }
 

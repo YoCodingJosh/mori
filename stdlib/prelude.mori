@@ -1539,8 +1539,15 @@ pub fn Clock.now(self) -> Instant
 /// Returns once the clock has moved `duration` on.
 pub fn Clock.sleep(self, for duration: Duration)
 
-/// Writes `text` and a newline.
+/// Writes `text` and a newline to standard output.
 pub fn Stdio.print(self, _ text: String)
+
+/// Writes `text` to standard output without a newline, as a prompt needs. It shows by the time the
+/// program waits for an answer.
+pub fn Stdio.write(self, _ text: String)
+
+/// Writes `text` and a newline to standard error, where a program reports what went wrong.
+pub fn Stdio.print_error(self, _ text: String)
 
 /// The lines of standard input, each as it arrives, without a final empty one. Each line is given
 /// once: `read_line`, `read_all` and another `lines` go on from where this one is.

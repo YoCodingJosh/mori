@@ -101,6 +101,12 @@ _Noreturn void mori_wrong(const char *expected, mv v);
    from malloc, and is the caller's to free (rt_io.c). */
 char *mori_system_reason(int e);
 
+/* What the program has printed is sent before a process waits for input, a clock or a socket, and
+   before every process waits (D0169). Sending can block, so not with the runtime's lock held
+   (rt_text.c). */
+bool mori_output_unsent(void);
+void mori_output_send(void);
+
 /* Time (rt_time.c): a Duration or an Instant made from nanoseconds, the nanoseconds either
    holds, a Duration's text, and the run's clock, in nanoseconds since mori_clock_start. */
 mv mori_duration(int64_t ns);

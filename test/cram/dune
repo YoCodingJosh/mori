@@ -58,6 +58,7 @@
   (alias build-maps)
   (alias build-math)
   (alias build-numbers)
+  (alias build-output)
   (alias build-random)
   (alias build-regex)
   (alias build-release)

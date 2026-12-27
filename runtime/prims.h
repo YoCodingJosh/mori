@@ -92,6 +92,8 @@ mv mori_p_script_print(mv s);
 mv mori_p_script_env(void);
 mv mori_p_script_stdin(void);
 mv mori_p_stdio_print(mv stdio, mv s);
+mv mori_p_stdio_write(mv stdio, mv s);
+mv mori_p_stdio_print_error(mv stdio, mv s);
 mv mori_p_stdio_read_line(mv stdio);
 mv mori_p_counter(void);
 mv mori_p_counter_next(mv counter);
