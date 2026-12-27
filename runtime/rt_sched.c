@@ -491,7 +491,7 @@ static void stack_entry(void);
 /* Makes `p` the process of its stack, which holds none of its frames yet. The runtime's call of
    an actor's code has no site, as the interpreter's does not. */
 static void settle(mori_proc *p) {
-  mori_here_t *here = p->stack->here;
+  mori_here_t *here = p->own->stack->here;
   here->proc = p;
   here->ended = false;
   here->callback = NULL;
@@ -505,8 +505,8 @@ static void settle(mori_proc *p) {
 
 /* Gives `p` a fresh stack whose first switch starts stack_entry. */
 static void give_stack(mori_proc *p) {
-  if (p->stack == NULL) p->stack = any_stack(p->name, p->pid);
-  fresh_frame(p->stack, stack_entry, &p->sp);
+  if (p->own->stack == NULL) p->own->stack = any_stack(p->name, p->pid);
+  fresh_frame(p->own->stack, stack_entry, &p->own->sp);
   settle(p);
 }
 
@@ -886,7 +886,7 @@ static void free_zombie(mori_worker *w) {
    as one at a time does, so the waits cannot go round in a circle. */
 static bool prepare(mori_proc *next) {
   while (__atomic_load_n(&next->switching, __ATOMIC_ACQUIRE)) mori_relax();
-  return next->stack != NULL;
+  return next->own->stack != NULL;
 }
 
 /* In the process, or the home, just switched to, on the thread that switched to it. Marks the
@@ -909,7 +909,7 @@ static void arrive(bool locked) {
   if (w->holds && !locked) mori_unlock();
   here->reductions = MORI_SLICE;
   mori_proc *p = here->proc;
-  if (p != NULL && p->stack != NULL && p->stack->here == here) {
+  if (p != NULL && p->own->stack != NULL && p->own->stack->here == here) {
     here->owner = p->pid;
     mori_proc_arrived(p);
   } else if (p == NULL) here->owner = MORI_RUNTIME;
@@ -934,7 +934,7 @@ static void switch_out(void **save, mori_proc *next) {
   mori_proc *me = here->proc;
   bool locked = me == NULL || w->holds;
   if (next != NULL && !prepare(next)) give_stack(next);
-  if (me != NULL && me->stack != NULL && me->stack->here == here) {
+  if (me != NULL && me->own->stack != NULL && me->own->stack->here == here) {
     __atomic_store_n(&me->on, NULL, __ATOMIC_RELAXED);
     if (save != NULL) {
       mori_begin_switch(me);
@@ -945,8 +945,8 @@ static void switch_out(void **save, mori_proc *next) {
   void *to;
   if (next != NULL) {
     __atomic_store_n(&next->on, w, __ATOMIC_RELAXED);
-    to_stack = next->stack;
-    to = next->sp;
+    to_stack = next->own->stack;
+    to = next->own->sp;
   } else {
     to_stack = w->home;
     to = w->home_sp;
@@ -1002,7 +1002,7 @@ void mori_suspend(void) {
     mori_end_switch(me);
     return;
   }
-  switch_out(&me->sp, next);
+  switch_out(&me->own->sp, next);
 }
 
 /* The running actor has set `switching`, and from here on any thread may run it. Until this
@@ -1013,9 +1013,9 @@ void mori_give_way(void) {
   if (here->ended) mori_leave_life();
   mori_worker *w = here->worker;
   mori_proc *me = here->proc;
-  mori_stack *mine = me->stack;
-  me->stack = NULL;
-  me->sp = NULL;
+  mori_stack *mine = me->own->stack;
+  me->own->stack = NULL;
+  me->own->sp = NULL;
   __atomic_store_n(&me->on, NULL, __ATOMIC_RELAXED);
   here->proc = NULL;
   here->owner = MORI_RUNTIME;
@@ -1028,7 +1028,7 @@ void mori_give_way(void) {
     if (next == NULL) next = look_around(w);
   }
   if (next == NULL || prepare(next) || next->kind != P_ACTOR) abandon_stack(here, next);
-  next->stack = mine;
+  next->own->stack = mine;
   __atomic_store_n(&next->on, w, __ATOMIC_RELAXED);
   settle(next);
   here->reductions = MORI_SLICE;
@@ -1107,16 +1107,16 @@ void mori_start_life(mori_proc *p) {
 bool mori_spawning(void) { return threads_started() && mori_sending(); }
 
 void mori_drop_stack(mori_proc *p) {
-  mori_stack *s = p->stack;
+  mori_stack *s = p->own->stack;
   if (s == NULL) return;
-  p->stack = NULL;
+  p->own->stack = NULL;
   /* A thread running on the stack goes on until it leaves it, and lets go of it then; a life its
      supervisor gives the process meanwhile has a stack of its own. */
   if (__atomic_load_n(&p->on, __ATOMIC_RELAXED) != NULL) {
     s->here->ended = true;
     __atomic_store_n(&p->on, NULL, __ATOMIC_RELAXED);
-  } else release_stack(s, p->sp);
-  p->sp = NULL;
+  } else release_stack(s, p->own->sp);
+  p->own->sp = NULL;
 }
 
 /* {1 Waits} */
@@ -1331,16 +1331,16 @@ _Noreturn void mori_sched_start(mori_proc *main) {
   if (w == NULL) no_room();
   w->thread = pthread_self();
   take(w);
-  main->stack = map_stack();
-  if (main->stack == NULL) no_room();
+  main->own->stack = map_stack();
+  if (main->own->stack == NULL) no_room();
   give_stack(main);
   enqueue(w, main, main->gen, false);
   go_home(w);
 }
 
 bool mori_stack_used(const mori_proc *p, void **from, size_t *size) {
-  if (p->stack == NULL || p->sp == NULL || p->on != NULL) return false;
-  *from = p->sp;
-  *size = (size_t)(stack_high(p->stack) - (char *)p->sp);
+  if (p->own->stack == NULL || p->own->sp == NULL || p->on != NULL) return false;
+  *from = p->own->sp;
+  *size = (size_t)(stack_high(p->own->stack) - (char *)p->own->sp);
   return true;
 }

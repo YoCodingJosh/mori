@@ -4327,8 +4327,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     already is restarted at once. It crashes the caller if the supervisor has ended or the child has
     another one.
   - **Memory.** Finishing frees the actor's state, header, mailbox and stack. The interpreter forgets
-    the actor. A built program keeps a small record, since any `Ref` may still point at it: the
-    record is 256 bytes now, and the aim is under 100.
+    the actor. A built program keeps about 90 bytes, since any `Ref` may still point at them.
 - **Consequences:**
   - A `match` over `ExitReason` with no `_` arm needs an arm for `Finished`.
   - `finish` can no longer name a value, function or handler. No example, benchmark or test does. The
@@ -4339,7 +4338,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Children added later are not taken again when their supervisor restarts, as in Erlang. The limit of
     3 restarts in 5 seconds covers all children together, so a pool whose sessions crash often would
     end its supervisor. Sessions that should not be restarted need no supervisor.
-  - A built server still grows by that small record for each actor, about 100 MB for each million.
+  - A built server still grows by that record for each actor, about 90 MB for each million, and by
+    another 24 bytes for each monitor. The process of an HTTP request now leaves no more than that.
   - A crash still leaks what its handler held (D0107).
 - **Left for later:** Ending an actor from outside, freeing the last record, and collecting idle actors
   that no `Ref` reaches. The last two need counted refs between threads. Restart policies for each

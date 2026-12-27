@@ -56,13 +56,9 @@ static inline void mori_spin_unlock(mori_spin *l) {
   __atomic_store_n(&l->held, 0, __ATOMIC_RELEASE);
 }
 
-struct mori_proc {
-  mori_block ref; /* its Ref, a static block, so the process outlives every Ref to it */
-  uint32_t pid;
-  uint32_t gen; /* which life it is in */
-  uint32_t timers; /* timers still on the scheduler's list, under the runtime's lock */
-  int kind;
-  const char *name;    /* its actor's, its job's, or "main" */
+/* What a process has while it may still run: freed once an actor finishes (D0168) or a job is
+   done, since neither has another life. */
+typedef struct mori_own {
   mv behavior;         /* an actor's tuple (Lower.behavior), or 0 */
   const mori_job *job; /* a job's, with what it is given */
   void *job_data;
@@ -70,30 +66,19 @@ struct mori_proc {
   mv header;
   mv state; /* 0 while a handler has it, and once the life ends */
   /* Its mailbox, and whether it waits for a message, which senders on other threads change
-     under mail_lock. Its life sets `alive` and `gen` under it too, so a sender holding it
-     sees both as they are. */
-  mori_spin mail_lock;
+     under mail_lock. */
   envelope *mail, *mail_last;
   envelope *handling; /* the message its handler is running for */
-  bool alive;
   bool receiving; /* waits for a message, and will run when one comes: atomic */
   bool started;   /* its life has begun to run */
   bool inited;    /* its life has its state, so a fresh stack goes straight to its mail */
   bool idle;      /* between messages, so its stack holds nothing */
   bool finishing; /* its life ends once its handler returns (D0168) */
-  bool finished;  /* it ended itself, and never lives again */
-  bool pinned;    /* an actor kept on the main thread, with its C calls (D0115) */
+  bool made;      /* a supervisor's state is made by the process that starts it (D0084) */
   /* Its stack, while it has one: from when it first runs, but for an actor between messages,
      which goes on on another when it next runs (rt_sched.c). */
   mori_stack *stack;
-  void *sp;               /* where it stopped, while it is not running */
-  struct mori_worker *on; /* the thread running it, if one is: atomic */
-  /* Its thread is switching away from it, and no other thread may run it until that is
-     done: atomic. A process sets it before anything can make it ready without the lock. */
-  bool switching;
-  /* Tasks whose last reference went in another process while their replies were in its heap,
-     for it to free (rt_proc.c). */
-  struct mori_block *orphans;
+  void *sp; /* where it stopped, while it is not running */
   /* Its life's ties (D0047): the links it has made or been given, newest first; the
      supervisor that restarts it, in that one's life; its own children, if it supervises; and
      the monitors on it, by number, oldest first. */
@@ -107,10 +92,37 @@ struct mori_proc {
   mv reason;              /* how its last life ended, once one has */
   char *cause;            /* when a link ended its life: why, as its crash says */
   const char *cause_site; /* and where the link was made */
-  bool made;              /* a supervisor's state is made by the process that starts it (D0084) */
-  bool abandoned;         /* a life of it ended, or the run did, with frames on its stack */
   const char *start_site; /* where Supervisor.start was called, for a supervisor */
+} mori_own;
+
+/* A process. This much of it is never freed, since any Ref may point at it, and a queue, a timer
+   or a link may hold one whose life is over: so it is kept small. */
+struct mori_proc {
+  mori_block ref; /* its Ref, a static block */
+  uint32_t pid;
+  uint32_t gen; /* which life it is in */
+  uint32_t timers; /* timers still on the scheduler's list, under the runtime's lock */
+  /* Its life sets `alive` and `gen` under this lock, so a sender holding it sees both as they
+     are, and may use `own` if it is alive. */
+  mori_spin mail_lock;
+  uint8_t kind;
+  bool alive;
+  bool finished;  /* it ended itself, and never lives again */
+  bool pinned;    /* an actor kept on the main thread, with its C calls (D0115) */
+  bool abandoned; /* a life of it ended, or the run did, with frames on its stack */
+  /* Its thread is switching away from it, and no other thread may run it until that is
+     done: atomic. A process sets it before anything can make it ready without the lock. */
+  bool switching;
+  const char *name;       /* its actor's, its job's, or "main" */
+  struct mori_worker *on; /* the thread running it, if one is: atomic */
+  /* Tasks whose last reference went in another process while their replies were in its heap,
+     for it to free (rt_proc.c). */
+  struct mori_block *orphans;
+  mori_own *own; /* NULL once it can have no other life */
 };
+
+/* About 80 bytes with malloc's own, for each actor that has finished (D0168). */
+_Static_assert(sizeof(mori_proc) <= 72, "a finished process keeps a small record");
 
 #define PROC(v) ((mori_proc *)(uintptr_t)(v))
 
