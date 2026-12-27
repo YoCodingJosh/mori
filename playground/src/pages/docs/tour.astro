@@ -1,0 +1,163 @@
+---
+import Footer from "../../components/Footer.astro";
+import Header from "../../components/Header.astro";
+import Step from "../../components/Step.astro";
+import Page from "../../layouts/Page.astro";
+import { repository } from "../../lib/site.ts";
+
+const files = `${repository}/blob/main`;
+const contents = [
+  ["values", "Values"],
+  ["functions", "Functions"],
+  ["types", "Types and match"],
+  ["results", "Missing and failed"],
+  ["collections", "Lists and maps"],
+  ["text", "Text and regexes"],
+  ["protocols", "Protocols"],
+  ["actors", "Actors"],
+  ["crashes", "Crashes"],
+  ["capabilities", "Capabilities"],
+  ["tests", "Tests"],
+];
+---
+
+<Page
+  title="A tour of Mori"
+  description="Mori in eleven short programs: values, types, errors, collections, actors, crashes, capabilities and tests. Each one runs in the browser."
+>
+  <Header current="docs" />
+  <main
+    class="mx-auto grid content-start max-w-[72rem] gap-10 px-edge py-10 wide:grid-cols-[1fr_2.5fr] wide:gap-gutter wide:py-16"
+  >
+    <div>
+      <nav aria-label="On this page" class="wide:sticky wide:top-[calc(var(--spacing-header)+2rem)]">
+        <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">A tour of Mori</h1>
+        <ul class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-base wide:flex-col wide:gap-y-2">
+          {contents.map(([name, title]) => <li><a href={`#${name}`}>{title}</a></li>)}
+        </ul>
+      </nav>
+    </div>
+
+    <article class="min-w-0 space-y-12 *:scroll-mt-8 *:space-y-4">
+      <p>
+        Eleven short programs show most of the language. Below each one is what it prints. If you
+        haven’t run Mori yet, <a href="/docs#start">start with a script</a>.
+      </p>
+
+      <Step name="values" title="Values">
+        <p>
+          <code>let</code> names a value for good. <code>var</code> makes a name you can change. Lists,
+          maps and records are values, so changing <code>forest</code> leaves <code>trees</code> as it
+          was. You never need to copy a list to keep it safe.
+        </p>
+      </Step>
+
+      <Step name="functions" title="Functions">
+        <p>
+          The last expression in a function is its result. The first argument goes by position, and the
+          others by their labels. A label can differ from the name inside, as <code>from</code> does
+          here. <code>x |&gt; f</code> passes <code>x</code> to <code>f</code>.
+        </p>
+      </Step>
+
+      <Step name="types" title="Types and match">
+        <p>
+          A type can be a choice between variants, as <code>Shape</code> is, or a record of named
+          fields. <code>match</code> takes a value apart, and must cover every variant. Add a
+          <code>Triangle</code> to <code>Shape</code> and Mori points to the <code>match</code> that
+          needs it. <code>{"{ ..sign, shape: … }"}</code> makes a new record with one field changed.
+        </p>
+      </Step>
+
+      <Step name="results" title="Missing and failed">
+        <p>
+          Mori has no null and no exceptions. A value that may be missing has a type such as
+          <code>Int?</code>, and a function that may fail returns a <code>Result</code>. A
+          <code>?</code> after a result takes the value out of <code>Ok</code>, or returns the
+          <code>Err</code> to the caller. <code>??</code> gives a value to use when there is none.
+        </p>
+      </Step>
+
+      <Step name="collections" title="Lists and maps">
+        <p>
+          A block in braces is a function you pass to another. With one parameter you can leave it
+          unnamed and call it <code>it</code>. A map keeps its keys in the order they were added.
+        </p>
+      </Step>
+
+      <Step name="text" title="Text and regexes">
+        <p>
+          Anything between <code>{"#{"}</code> and <code>{"}"}</code> in a string is worked out and put in
+          its place. A regex is part of the language, so Mori checks it before the program runs. Its
+          named groups become fields. Misspell <code>m.what</code> and you get an error, not a missing
+          value.
+        </p>
+      </Step>
+
+      <Step name="protocols" title="Protocols">
+        <p>
+          A protocol is a list of functions that a type can promise to have, and an <code>impl</code>
+          keeps the promise. <code>T: Describe</code> accepts a list of any type that does.
+          <code>derive</code> writes the common ones for you: here <code>==</code>, an order for sorting
+          and the text that <code>{"#{…}"}</code> shows.
+        </p>
+      </Step>
+
+      <Step name="actors" title="Actors">
+        <p>
+          Values never change, so anything that does is an actor. An actor has private
+          <code>state</code> and handles one message at a time. Checking a name and adding it is one
+          message here, so two people can’t both take it. <code>room</code> and <code>lobby</code> are
+          two names for one actor.
+        </p>
+        <p>
+          A call waits for the answer. Write <code>send</code> before it to go on without one, or
+          <code>async</code> to get the answer later.
+        </p>
+      </Step>
+
+      <Step name="crashes" title="Crashes">
+        <p>
+          A bug, such as dividing by zero, crashes the actor it happens in and leaves the others
+          running. <code>try</code> turns the failed call into a <code>Result</code>. The supervisor
+          starts the actor again with fresh state, and <code>till</code> reaches the new one.
+        </p>
+      </Step>
+
+      <Step name="capabilities" title="Capabilities">
+        <p>
+          A function can’t reach the clock, the screen, a file or the network unless you hand it over.
+          A script finds them in <code>env</code>. What a function asks for tells you what it may touch,
+          and a test can pass a clock that it moves by hand.
+        </p>
+      </Step>
+
+      <Step name="tests" title="Tests" mode="test">
+        <p>
+          Tests sit beside the code, and <code>mori test</code> runs them. An example in a
+          <code>///</code> comment is a test too. <code>forall</code> tries a hundred random cases.
+          <code>simulate</code> runs actors in many different orders, and when one fails it gives you a
+          seed that <a href="/docs#tests">replays the race</a>.
+        </p>
+      </Step>
+
+      <section id="next">
+        <h2 class="text-heading">Where to go next</h2>
+        <ul class="space-y-3">
+          <li>
+            Read a whole program in the playground, such as the
+            <a href="/play?example=kv-store">key-value store that crashes</a> or the
+            <a href="/play?example=chat-room">simulated chat room</a>.
+          </li>
+          <li>Look up a type or function in the <a href="/docs/std">standard library</a>.</li>
+          <li><a href="/docs#local">Build Mori</a> on your own machine.</li>
+          <li>
+            The <a href={`${files}/docs/design.md`}>language design</a> covers everything here in full,
+            with the reasons.
+          </li>
+        </ul>
+      </section>
+    </article>
+  </main>
+  <Footer />
+</Page>

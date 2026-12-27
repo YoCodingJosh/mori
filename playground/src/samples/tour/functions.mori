@@ -1,0 +1,10 @@
+fn greet(_ name: String, from place: String) -> String {
+  "Hello #{name}, from #{place}"
+}
+
+fn shout(text: String) -> String {
+  "#{text.upper()}!"
+}
+
+print(greet("Ada", from: "the forest"))
+print(greet("Grace", from: "the shore") |> shout)

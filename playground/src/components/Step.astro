@@ -1,0 +1,25 @@
+---
+// One step of the tour: what it says, its program, what that prints and a link to try it.
+import type { Mode } from "../lib/mori.ts";
+import { highlight } from "../lib/highlight.ts";
+import { step } from "../lib/tour.ts";
+
+interface Props {
+  /** The program's name in src/samples/tour/, and the step's anchor. */
+  name: string;
+  title: string;
+  mode?: Mode;
+}
+const { name, title, mode = "run" } = Astro.props;
+const { source, output, link } = await step(name, mode);
+---
+
+<section id={name}>
+  <h2 class="text-heading">{title}</h2>
+  <slot />
+  <div>
+    <pre class="code bg-mist p-4 whitespace-pre-wrap phone:px-6" set:html={highlight(source)} />
+    <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6" set:text={output} />
+  </div>
+  <p><a href={link}>Change it in the playground</a></p>
+</section>

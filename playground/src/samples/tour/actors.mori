@@ -1,0 +1,18 @@
+actor Room {
+  state guests: List[String] = []
+
+  on join(name: String) -> Bool {
+    return false if guests.contains(name)
+    guests.append(name)
+    true
+  }
+
+  on names() -> List[String] {
+    guests
+  }
+}
+
+let room = spawn Room()
+let lobby = room
+print("#{room.join("Ada")}, #{lobby.join("Ada")}, #{lobby.join("Grace")}")
+print("#{room.names()}")

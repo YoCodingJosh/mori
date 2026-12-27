@@ -1,0 +1,29 @@
+/// The middle of three numbers.
+/// > middle(3, 1, 2)
+/// 2
+fn middle(_ a: Int, _ b: Int, _ c: Int) -> Int {
+  max(min(a, b), min(max(a, b), c))
+}
+
+actor Counter {
+  state count: Int = 0
+
+  on add(_ n: Int) -> Int {
+    count += n
+    count
+  }
+}
+
+test "the middle is one of the three" {
+  forall a: Int, b: Int, c: Int {
+    assert [a, b, c].contains(middle(a, b, c))
+  }
+}
+
+test "no update is lost, whatever the order" {
+  simulate(runs: 100) { sim ->
+    let counter = spawn Counter()
+    Task.await_all((1..=10).map { async counter.add(1) })
+    assert counter.add(0) == 10
+  }
+}

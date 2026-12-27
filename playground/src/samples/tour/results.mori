@@ -1,0 +1,15 @@
+fn age(text: String) -> Result[Int, String] {
+  let Some(years) = text.to_int() else { return Err("`#{text}` is not a number") }
+  return Err("nobody is #{years}") if years < 0
+  Ok(years)
+}
+
+fn older(_ a: String, _ b: String) -> Result[Int, String] {
+  Ok(max(age(a)?, age(b)?))
+}
+
+print("#{older("36", "85")}")
+print("#{older("36", "a cedar")}")
+
+let heights = %{ "cedar" => 40, "maple" => 25 }
+print("#{heights.get("cedar") ?? 0} and #{heights.get("ginkgo") ?? 0}")

@@ -1,0 +1,11 @@
+let words = "the cedar and the maple and the moss".split(" ")
+let long = words.filter { it.length() > 3 }.map { word -> word.upper() }
+print("#{long}")
+
+var counts: Map[String, Int] = %{}
+for word in words {
+  counts[word] = counts.get(word, default: 0) + 1
+}
+for (word, n) in counts.entries() {
+  if n > 1 { print("#{word}: #{n}") }
+}

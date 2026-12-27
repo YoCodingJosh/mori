@@ -1,0 +1,9 @@
+let entry = /(?<hour>\d+):(?<minute>\d+) (?<what>.+)/
+
+for line in ["9:30 plant cedars", "no time given"] {
+  if let Some(m) = entry.find(line) {
+    print("#{m.what}, at #{m.minute} past #{m.hour}")
+  } else {
+    print("skipped: #{line}")
+  }
+}

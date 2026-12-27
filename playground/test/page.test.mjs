@@ -94,8 +94,8 @@ const modules = readdirSync(root + "playground/dist/docs/std")
   .filter((file) => file.endsWith(".html"))
   .map((file) => "/docs/std/" + file.slice(0, -".html".length));
 
-test("every link in the standard library's reference leads somewhere", async () => {
-  const pages = await Promise.all(["/docs", "/docs/std", ...modules].map(async (path) => {
+test("every link in the docs leads somewhere", async () => {
+  const pages = await Promise.all(["/docs", "/docs/tour", "/docs/std", ...modules].map(async (path) => {
     const page = await visit(path);
     return page(`({ path: ${JSON.stringify(path)}, ids: [...document.querySelectorAll("[id]")].map((e) => e.id),
       links: [...document.querySelectorAll("a[href]")].map((a) => a.href) })`);
@@ -166,7 +166,7 @@ test("the reference's search finds a name in another module", async () => {
 });
 
 test("the header stays at the top, and the footer is never above the window's bottom", async () => {
-  for (const path of ["/", "/about", "/docs", "/docs/std", "/docs/std/json", "/404"]) {
+  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/json", "/404"]) {
     for (const viewport of [{ width: 360, height: 700 }, { width: 1280, height: 720 }, { width: 2560, height: 2400 }]) {
       const page = await visit(path, viewport);
       const seen = await page(`(async () => {
@@ -202,8 +202,8 @@ test("a link to a place in a page stops below the header", async () => {
   }
 });
 
-test("About and the reference fit a phone", async () => {
-  for (const path of ["/about", "/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
+test("About and the docs fit a phone", async () => {
+  for (const path of ["/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
     const page = await visit(path, { width: 360, height: 700 });
     const over = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
     assert.equal(await page(over), 0, path);
@@ -225,6 +225,26 @@ test("each example in the reference opens in the playground as a program that ru
     assert.equal(formatted.text, source);
     assert.deepEqual(ran.diagnostics ?? [], [], source);
     assert.ok(ran.exit === 0 && ran.printed !== "", source);
+  }
+});
+
+test("each step of the tour prints in the playground what the page says", async () => {
+  const tour = await visit("/docs/tour");
+  const steps = await tour(`[...document.querySelectorAll("article section")].flatMap((section) => {
+    const [code, output] = section.querySelectorAll("pre");
+    return code ? [{ id: section.id, code: code.textContent, output: output.textContent,
+      link: section.querySelector('a[href^="/play#"]').hash }] : [];
+  })`);
+  assert.equal(steps.length, 11);
+  const page = await visit("/play");
+  for (const { id, code, output, link } of steps) {
+    const { source, file, mode } = await decode(link);
+    assert.deepEqual([source.trimEnd(), file], [code, `${id}.mori`]);
+    const ran = await page(`(async () => { let printed = "";
+      const answer = await mori.ask(${JSON.stringify({ op: mode, source, file })}, { onOutput: (_, text) => { printed += text; } });
+      return { ...answer, printed }; })()`);
+    assert.equal(ran.exit, 0, id);
+    assert.equal(ran.printed.trimEnd(), output, id);
   }
 });
 

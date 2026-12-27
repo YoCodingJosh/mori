@@ -2,7 +2,8 @@
 
 [mori-lang.org](https://mori-lang.org) includes a runnable race, a
 [tour of Mori’s design](https://mori-lang.org/about), a
-[getting started guide](https://mori-lang.org/docs), the
+[getting started guide](https://mori-lang.org/docs), a
+[tour of the language](https://mori-lang.org/docs/tour), the
 [standard library's reference](https://mori-lang.org/docs/std) and a
 [playground](https://mori-lang.org/play). Mori runs in the browser as WebAssembly (D0142).
 
@@ -61,6 +62,8 @@ npm run build && npm test && npm run deploy
 - `src/lib/place.ts` finds where the editor's text is on the screen, for what it shows beside it.
 - `src/samples/` is the front page's programs. Their colors and errors are made when the site is
   built, the errors by the compiler, so what the page shows is what Mori does.
+- `src/samples/tour/` is the language tour's programs, which `src/lib/tour.ts` runs when the site is built,
+  so the output on the page is Mori's.
 - `src/styles/site.css` names the site's colors, type and spaces for Tailwind.
 - `public/` is served as it is. `public/fonts/` holds subsets of open fonts, each with its
   license, and `public/_headers` what Cloudflare sends with each file.

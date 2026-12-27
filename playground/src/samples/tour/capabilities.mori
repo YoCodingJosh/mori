@@ -1,0 +1,12 @@
+fn wait(for time: Duration, on clock: Clock) -> Duration {
+  let start = clock.now()
+  clock.sleep(for: time)
+  clock.now() - start
+}
+
+fn report(_ text: String, to out: Stdio) {
+  out.print(text)
+}
+
+let waited = wait(for: 10ms, on: env.clock)
+report("waited at least 10ms: #{waited >= 10ms}", to: env.stdio)

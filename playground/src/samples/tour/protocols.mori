@@ -1,0 +1,20 @@
+protocol Describe {
+  fn describe(self) -> String
+}
+
+type Tree = { name: String, height: Int } derive(Eq, Ord, Show)
+
+impl Describe for Tree {
+  fn describe(self) -> String {
+    "#{self.name}, #{self.height} m tall"
+  }
+}
+
+fn list[T: Describe](_ items: List[T]) -> String {
+  items.map { it.describe() }.join("; ")
+}
+
+let cedar: Tree = { name: "cedar", height: 40 }
+let maple: Tree = { name: "maple", height: 25 }
+print(list([cedar, maple]))
+print("#{cedar == maple}, #{[maple, cedar].sorted()}")

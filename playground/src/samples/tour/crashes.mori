@@ -1,0 +1,16 @@
+import std/supervisor.{OneForOne, Supervisor}
+
+actor Till {
+  state coins: Int = 100
+
+  on share(among people: Int) -> Int {
+    coins / people
+  }
+}
+
+let till = spawn Till()
+let _ = Supervisor.start(strategy: OneForOne, children: [till])
+
+print("#{till.share(among: 4)}")
+print("#{try till.share(among: 0)}")
+print("#{till.share(among: 5)}")

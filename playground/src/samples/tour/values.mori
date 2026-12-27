@@ -1,0 +1,6 @@
+let trees = ["cedar", "maple"]
+var forest = trees
+forest.append("ginkgo")
+
+print("trees:  #{trees}")
+print("forest: #{forest}")
