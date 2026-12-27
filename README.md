@@ -82,7 +82,7 @@ CLI link `libgmp.a` when available in Zarith's library directory. Set
 `MORI_STATIC_GMP=0` when building to keep Zarith's default linking.
 This setting has no effect on binaries produced by `mori build`.
 
-With [opam](https://opam.ocaml.org/) initialized, run these commands from the repository
+With [opam](https://opam.ocaml.org/) 2.2 or newer initialized, run these commands from the repository
 root to create a local switch and install the [locked dependencies](mori.opam.locked).
 
 ```sh
