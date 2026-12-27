@@ -116,6 +116,7 @@ mv mori_p_string_replace(mv s, mv target, mv replacement);
 mv mori_p_string_lines(mv s);
 mv mori_p_string_to_float(mv s);
 mv mori_p_string_from_utf8(mv b);
+mv mori_p_string_from_utf8_replacing(mv b);
 mv mori_p_stdio_read_all(mv stdio);
 mv mori_p_dbg(mv dict, mv value, mv where);
 mv mori_p_tuple_show(uint32_t n, const mv *args);

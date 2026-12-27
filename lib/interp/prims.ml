@@ -572,7 +572,7 @@ let entries : entry list =
                           V.Handle Random;
                           V.Handle Stdio;
                           V.Handle Vars;
-                          V.of_list (List.map str rt.Rt.args);
+                          V.of_list (List.map (fun a -> str (Utf8.repaired a)) rt.Rt.args);
                         |];
                       floats = [];
                     }));

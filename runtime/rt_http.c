@@ -269,7 +269,7 @@ static int read_request(const char *t, size_t n, request *r) {
   const char *version = sp2 ? sp2 + 1 : NULL;
   size_t version_len = version ? h.first_len - (size_t)(version - h.first) : 0;
   if (sp2 == NULL || sp1 == h.first || sp2 == sp1 + 1 || memchr(version, ' ', version_len) ||
-      !prefix_ci(version, version_len, "http/1."))
+      !prefix_ci(version, version_len, "http/1.") || !mori_valid_utf8(h.first, h.first_len))
     goto done;
   if (header(&h, "transfer-encoding") != NULL) {
     verdict = 501;
@@ -485,8 +485,8 @@ static mv header_list(const head *h) {
   mv list = mori_list_new((uint32_t)h->n);
   for (size_t i = 0; i < h->n; i++) {
     const field *f = &h->fields[i];
-    MORI_FIELDS(list)[i] = mori_tuple2(mori_string_new(f->name, f->name_len),
-                                       mori_string_new(f->value, f->value_len));
+    MORI_FIELDS(list)[i] = mori_tuple2(mori_text_from(f->name, f->name_len),
+                                       mori_text_from(f->value, f->value_len));
   }
   return list;
 }
@@ -502,7 +502,8 @@ static mv response_value(int64_t code, mv headers, mv body) {
 /* A text answer whose body is its reason phrase, as the runtime's own answers are. */
 static mv plain(int64_t code) {
   const char *p = phrase(code);
-  return response_value(code, one_header("Content-Type", str(TEXT_TYPE)), str(p ? p : ""));
+  return response_value(code, one_header("Content-Type", str(TEXT_TYPE)),
+                        mori_bytes_new(p ? p : "", p ? strlen(p) : 0));
 }
 
 /* std/http's Error and Method, numbered as std/http declares them. */
@@ -794,7 +795,7 @@ static void answer(void *data) {
     MORI_FIELDS(req)[0] = method_value(r.meth, r.meth_len);
     MORI_FIELDS(req)[1] = str(rq->path);
     MORI_FIELDS(req)[2] = header_list(&r.h);
-    MORI_FIELDS(req)[3] = mori_string_new(r.body, r.body_len);
+    MORI_FIELDS(req)[3] = mori_bytes_new(r.body, r.body_len);
     free(r.h.fields);
     mv answer = mori_apply1(rq->handler, req);
     mori_buffer out = {0};
@@ -1018,25 +1019,27 @@ mv mori_p_http_reason(mv code) {
 }
 
 mv mori_p_http_created(mv dict, mv body) {
-  return response_value(201, one_header("Content-Type", str(JSON_TYPE)),
-                        mori_p_json_encode(dict, body));
+  mv text = mori_p_json_encode(dict, body);
+  mv bytes = mori_p_string_to_utf8(text);
+  mori_drop(text);
+  return response_value(201, one_header("Content-Type", str(JSON_TYPE)), bytes);
 }
 
 mv mori_p_http_redirect(mv url) {
-  return response_value(302, one_header("Location", mori_p_sigil_show(url)), str(""));
+  return response_value(302, one_header("Location", mori_p_sigil_show(url)), mori_bytes_new("", 0));
 }
 
 mv mori_p_http_not_found(void) { return plain(404); }
 
 mv mori_p_http_text(mv body) {
-  return response_value(200, one_header("Content-Type", str(TEXT_TYPE)), mori_shared(body));
+  return response_value(200, one_header("Content-Type", str(TEXT_TYPE)), mori_p_string_to_utf8(body));
 }
 
 mv mori_p_http_text_status(mv body, mv code, const char *site) {
   int64_t c = mori_int_value(code);
   if (!valid_status(c))
     mori_crash(site, "%lld is not an HTTP status: statuses run from 100 to 599", (long long)c);
-  return response_value(c, one_header("Content-Type", str(TEXT_TYPE)), mori_shared(body));
+  return response_value(c, one_header("Content-Type", str(TEXT_TYPE)), mori_p_string_to_utf8(body));
 }
 
 /* The response, or the error's own answer through its IntoResponse dictionary. */
@@ -1048,7 +1051,7 @@ mv mori_p_http_from_result(mv dict, mv result) {
 
 /* `derive(IntoResponse)`'s answer, given its text. */
 mv mori_p_http_bad_request(mv text) {
-  return response_value(400, one_header("Content-Type", str(TEXT_TYPE)), mori_shared(text));
+  return response_value(400, one_header("Content-Type", str(TEXT_TYPE)), mori_p_string_to_utf8(text));
 }
 
 /* {1 Requests} */
@@ -1065,7 +1068,7 @@ static int response_complete(mori_buffer *in, bool ended, void *out) {
 }
 
 static mv response_of(const response *r) {
-  return response_value(r->code, header_list(&r->h), mori_string_new(r->body, r->body_len));
+  return response_value(r->code, header_list(&r->h), mori_bytes_new(r->body, r->body_len));
 }
 
 /* Sends one request and reads its answer, within `limit`, a Duration, if there is one. */

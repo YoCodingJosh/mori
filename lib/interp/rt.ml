@@ -414,7 +414,7 @@ let input rt =
   match rt.st.input with
   | Some text -> text
   | None ->
-      let text = In_channel.input_all stdin in
+      let text = Utf8.repaired (In_channel.input_all stdin) in
       rt.st.input <- Some text;
       text
 

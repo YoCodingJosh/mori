@@ -23,7 +23,10 @@ module W = Http_wire
 let status code = V.Record { type_name = "Status"; fields = [| V.Int code |]; floats = [] }
 
 let header_list headers =
-  V.of_list (List.map (fun (k, v) -> V.Tuple [| V.Str k; V.Str v |]) headers)
+  V.of_list
+    (List.map
+       (fun (k, v) -> V.Tuple [| V.Str (Utf8.repaired k); V.Str (Utf8.repaired v) |])
+       headers)
 
 let headers_of headers =
   Array.to_list
@@ -38,7 +41,7 @@ let response ~code ~headers body =
   V.Record
     {
       type_name = "Response";
-      fields = [| status code; header_list headers; V.Str body |];
+      fields = [| status code; header_list headers; V.Bytes body |];
       floats = [];
     }
 
@@ -70,7 +73,7 @@ let request_value (r : W.request) =
   V.Record
     {
       type_name = "Request";
-      fields = [| method_value r.meth; V.Str r.path; header_list r.fields; V.Str r.body |];
+      fields = [| method_value r.meth; V.Str r.path; header_list r.fields; V.Bytes r.body |];
       floats = [];
     }
 
@@ -80,7 +83,7 @@ let wire_of_response = function
       { type_name = "Response"; fields = [| Record { fields = [| code |]; _ }; headers; body |]; _ }
     ->
       let code = Int64.to_int (V.to_int code) in
-      let answer = { W.code; fields = headers_of headers; text = V.to_string body } in
+      let answer = { W.code; fields = headers_of headers; text = Prims_bytes.bytes body } in
       Option.fold (W.unsendable answer) ~none:(Ok answer) ~some:(fun why ->
           Error ("the handler's answer has " ^ why))
   | v -> V.wrong "a Response" v
@@ -334,6 +337,6 @@ let entries : entry list =
                 | _ -> None
               in
               fetch rt ~at net ~meth:(V.to_string meth) url ~headers:(headers_of headers)
-                ~body:(V.to_string body) ~timeout
+                ~body:(Prims_bytes.bytes body) ~timeout
           | _ -> Mori_diag.Ice.fail "Prims_http: a request has six arguments"));
   ]

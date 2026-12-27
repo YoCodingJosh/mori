@@ -636,6 +636,12 @@ pub type Match
 /// Some("hi")
 pub fn String.from_utf8(_ bytes: Bytes) -> String?
 
+/// The text of `bytes`, with `�` for each part of them that is not valid UTF-8.
+///
+/// > String.from_utf8(replacing: <<104, 105, 255>>)
+/// "hi�"
+pub fn String.from_utf8(replacing bytes: Bytes) -> String
+
 /// How many Unicode scalar values the text has.
 ///
 /// > "né".length()

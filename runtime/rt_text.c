@@ -409,6 +409,14 @@ mv mori_p_string_to_float(mv s) {
   return mori_float_new(d);
 }
 
+/* How many bytes follow `c`, a byte past ASCII, in a character that it starts, and between what the
+   first of them lies. Zero when no character starts so. */
+static inline size_t utf8_rest(unsigned char c, unsigned char *lo, unsigned char *hi) {
+  *lo = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80;
+  *hi = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+  return c < 0xC2 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : c < 0xF5 ? 3 : 0;
+}
+
 /* Whether [t] is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF. */
 static bool valid_utf8(const unsigned char *t, size_t len) {
   size_t i = 0;
@@ -421,18 +429,10 @@ static bool valid_utf8(const unsigned char *t, size_t len) {
 #endif
   while (i < len) {
     unsigned char c = t[i];
-    size_t n;
-    uint32_t lo = 0x80, hi = 0xBF;
     if (c < 0x80) { i++; continue; }
-    else if (c >= 0xC2 && c <= 0xDF) n = 1;
-    else if (c == 0xE0) { n = 2; lo = 0xA0; }
-    else if (c == 0xED) { n = 2; hi = 0x9F; }
-    else if (c >= 0xE1 && c <= 0xEF) n = 2;
-    else if (c == 0xF0) { n = 3; lo = 0x90; }
-    else if (c == 0xF4) { n = 3; hi = 0x8F; }
-    else if (c >= 0xF1 && c <= 0xF3) n = 3;
-    else return false;
-    if (i + n >= len) return false;
+    unsigned char lo, hi;
+    size_t n = utf8_rest(c, &lo, &hi);
+    if (n == 0 || i + n >= len) return false;
     if (t[i + 1] < lo || t[i + 1] > hi) return false;
     for (size_t k = 2; k <= n; k++)
       if (t[i + k] < 0x80 || t[i + k] > 0xBF) return false;
@@ -440,6 +440,35 @@ static bool valid_utf8(const unsigned char *t, size_t len) {
   }
   return true;
 }
+
+bool mori_valid_utf8(const char *t, size_t len) { return valid_utf8((const unsigned char *)t, len); }
+
+/* The String that text from outside the program makes (D0170). U+FFFD stands for each start of a
+   character that breaks off, and for each byte that starts none, as Utf8.repaired has it. */
+mv mori_text_from(const char *data, size_t len) {
+  if (mori_valid_utf8(data, len)) return mori_string_new(data, len);
+  const unsigned char *t = (const unsigned char *)data;
+  mori_buffer b = {0};
+  for (size_t i = 0; i < len;) {
+    unsigned char lo = 0, hi = 0;
+    size_t n = 1, rest = t[i] < 0x80 ? 0 : utf8_rest(t[i], &lo, &hi);
+    bool whole = t[i] < 0x80;
+    if (rest > 0) {
+      while (n <= rest && i + n < len && t[i + n] >= lo && t[i + n] <= hi) {
+        n++;
+        lo = 0x80;
+        hi = 0xBF;
+      }
+      whole = n > rest;
+    }
+    if (whole) mori_buffer_add(&b, data + i, n);
+    else mori_buffer_add(&b, "\xEF\xBF\xBD", 3);
+    i += n;
+  }
+  return mori_buffer_string(&b);
+}
+
+mv mori_p_string_from_utf8_replacing(mv b) { return mori_text_from(mori_text(b), mori_text_len(b)); }
 
 mv mori_p_string_from_utf8(mv b) {
   if (!valid_utf8((const unsigned char *)mori_text(b), mori_text_len(b))) return MORI_NOTHING;
@@ -513,6 +542,13 @@ static void read_all_input(void) {
       s = mori_grow(s, sizeof *s + cap + 1);
     }
   }
+  if (!mori_valid_utf8(s->data, len)) {
+    mv repaired = mori_text_from(s->data, len);
+    len = mori_text_len(repaired);
+    s = mori_grow(s, sizeof *s + len + 1);
+    memcpy(s->data, mori_text(repaired), len);
+    mori_drop(repaired);
+  }
   s->h = (mori_block){0, MK_STRING, 0, 0, 0, 0};
   s->len = len;
   s->data[len] = '\0';
@@ -559,7 +595,7 @@ mv mori_p_script_env(void) {
   int argc = mori_argc();
   char **argv = mori_argv();
   mv args = mori_list_new(argc > 1 ? (uint32_t)(argc - 1) : 0);
-  for (int i = 1; i < argc; i++) MORI_FIELDS(args)[i - 1] = mori_string_new(argv[i], strlen(argv[i]));
+  for (int i = 1; i < argc; i++) MORI_FIELDS(args)[i - 1] = mori_text_from(argv[i], strlen(argv[i]));
   MORI_FIELDS(env)[6] = args;
   return env;
 }

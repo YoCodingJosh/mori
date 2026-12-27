@@ -15,6 +15,7 @@ typedef struct {
   const char *s; /* NUL-terminated, and may also hold NUL inside */
   size_t pos, len, line, bol;
   bool exact;
+  int half; /* the first escape for the second half of a surrogate pair, alone (D0170) */
   mv error;
 } reader;
 
@@ -42,7 +43,9 @@ static mv bad(reader *r, const char *message, size_t token) {
     mori_buffer_add(&buf, r->s + r->pos, n);
     mori_buffer_add(&buf, "'", 1);
   }
-  r->error = mori_json_error(mori_buffer_string(&buf));
+  /* The bytes quoted can end inside a character. */
+  r->error = mori_json_error(mori_text_from(buf.data, buf.len));
+  free(buf.data);
   return 0;
 }
 
@@ -155,6 +158,10 @@ static bool escape(reader *r, mori_buffer *buf) {
       }
       r->pos += 6;
       code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+    } else if (code >= 0xdc00 && code <= 0xdfff && r->half == 0) {
+      /* Reported once the rest is read, as the interpreter does: a mistake in the syntax comes
+         first. */
+      r->half = code;
     }
     utf8(buf, code);
     return true;
@@ -311,7 +318,14 @@ mv mori_json_read(mv text, bool exact) {
   if (r.pos == r.len) return mori_json_error(mori_string_new("Blank input data", 16));
   mv value = read_value(&r);
   if (!value) return r.error;
-  if (space(&r) && r.pos == r.len) return mori_ok(value);
+  if (space(&r) && r.pos == r.len) {
+    if (r.half == 0) return mori_ok(value);
+    mori_drop(value);
+    char why[64];
+    int n = snprintf(why, sizeof why, "\\u%04x is half of a character, without its other half",
+                     (unsigned)r.half);
+    return mori_json_error(mori_string_new(why, (size_t)n));
+  }
   mori_drop(value);
   if (!r.error) bad(&r, "Junk after end of JSON value:", 0);
   return r.error;
@@ -454,6 +468,7 @@ static inline mv try_record(mv text, mv layout, mori_json_space *local) {
     seen |= bit;
   }
   if (!punctuation(&r, '}') || (r.pos != r.len && (!space(&r) || r.pos != r.len))) goto fallback;
+  if (r.half != 0) goto fallback;
   if (!local) return mori_ok(record);
   local->result = (mori_block){0, MK_CON, 0, 0, 1, 1};
   local->value = record;

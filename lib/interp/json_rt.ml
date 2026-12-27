@@ -38,9 +38,30 @@ let within name = function
       V.Con { tag = 0; name = "json.Error"; args = [| V.Str path; message |] }
   | v -> V.wrong "a json.Error" v
 
+(* An escape can name half of a surrogate pair, which is no character. Yojson reads the second half
+   alone as three bytes that are not UTF-8 (D0170). *)
+exception Half of string
+
+let whole s =
+  if Utf8.valid s then s
+  else
+    let rec find i =
+      let d = String.get_utf_8_uchar s i in
+      if Uchar.utf_decode_is_valid d then find (i + Uchar.utf_decode_length d)
+      else
+        let low i = Char.code s.[i] land 0x3f in
+        Printf.sprintf "\\u%04x" (0xd000 lor (low (i + 1) lsl 6) lor low (i + 2))
+    in
+    raise (Half (find 0))
+
+let half escape = error (escape ^ " is half of a character, without its other half")
+
 (* Insert fields in source order, replacing a repeated key in its original place. *)
 let object_of convert fields =
-  let add map (k, v) = Vmap.set map (V.Str k) (convert v) in
+  let add map (k, v) =
+    let k = V.Str (whole k) in
+    Vmap.set map k (convert v)
+  in
   con 6 "Object" (V.Map (List.fold_left add Vmap.empty fields))
 
 let rec of_yojson (j : Yojson.Safe.t) : V.t =
@@ -53,15 +74,17 @@ let rec of_yojson (j : Yojson.Safe.t) : V.t =
       | Some n -> con 2 "Int" (V.int64 n)
       | None -> con 3 "Float" (V.Float (float_of_string s)))
   | `Float f -> con 3 "Float" (V.Float f)
-  | `String s -> con 4 "String" (V.Str s)
+  | `String s -> con 4 "String" (V.Str (whole s))
   | `List items -> con 5 "Array" (V.of_list (List.map of_yojson items))
   | `Assoc fields -> object_of of_yojson fields
 
-(** [text] as a `json.Value`, or the error. *)
+(** [text] as a `json.Value`, or the error. A message quotes a fixed number of bytes, which can end
+    inside a character, so it is repaired. *)
 let parse text =
-  match Yojson.Safe.from_string text with
-  | j -> V.ok (of_yojson j)
-  | exception Yojson.Json_error message -> V.err (error message)
+  match of_yojson (Yojson.Safe.from_string text) with
+  | j -> V.ok j
+  | exception Half escape -> V.err (half escape)
+  | exception Yojson.Json_error message -> V.err (error (Utf8.repaired message))
 
 (* A string literal's text, without its quotes and with its escapes read. *)
 let unquote literal =
@@ -81,7 +104,7 @@ let rec of_raw (j : Yojson.Raw.t) : V.t =
   | `Intlit s -> (
       match Int64.of_string_opt s with Some n -> con 2 "Int" (V.int64 n) | None -> raw_number s)
   | `Floatlit s -> raw_number s
-  | `Stringlit s -> con 4 "String" (V.Str (unquote s))
+  | `Stringlit s -> con 4 "String" (V.Str (whole (unquote s)))
   | `List items -> con 5 "Array" (V.of_list (List.map of_raw items))
   | `Assoc fields -> object_of of_raw fields
 
@@ -91,8 +114,11 @@ let rec of_raw (j : Yojson.Raw.t) : V.t =
 let parse_exact text =
   match of_raw (Yojson.Raw.from_string text) with
   | v -> V.ok v
+  | exception Half escape -> V.err (half escape)
   | exception Yojson.Json_error message -> (
-      match parse text with V.Con { tag = 1; _ } as failed -> failed | _ -> V.err (error message))
+      match parse text with
+      | V.Con { tag = 1; _ } as failed -> failed
+      | _ -> V.err (error (Utf8.repaired message)))
 
 (** A string as JSON writes it, as UTF-8 with the escapes JSON needs. *)
 let quote b s =

@@ -89,7 +89,7 @@ pub fn main(env: Env) -> Result[(), http.Error] {
   for url in urls {
     env.stdio.print("GET #{url.replace(base, with: "")}")
     match get_with_retry(url, client, policy, clock: env.clock, log: env.stdio) {
-      Ok(response) -> env.stdio.print("  #{response.status}: #{response.body}")
+      Ok(response) -> env.stdio.print("  #{response.status}: #{response.body_text()}")
       Err(problem) -> env.stdio.print("  #{problem}")
     }
   }

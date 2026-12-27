@@ -32,7 +32,7 @@ takes the place of an earlier one by that name.
   > let right = wrong.with_header("authorization", "Bearer moss")
   > for client in [plain, wrong, right, plain] {
   >   match client.get(url) {
-  >     Ok(r)  -> print("#{r.status} #{r.body}")
+  >     Ok(r)  -> print("#{r.status} #{r.body_text()}")
   >     Err(e) -> print("#{e}")
   >   }
   > }
@@ -55,7 +55,7 @@ that the program chose, and a header that would add a line is refused before any
   > fn seen(_ req: Request) -> Response {
   >   let lines = req.headers.filter { (k, _) -> k != "Host" }.map { (k, v) -> "#{k}=#{v}" }
   >   let host = (req.header("host") ?? "").starts_with("localhost:")
-  >   Response.text("#{req.method} #{lines.join(", ")} | #{host} | #{req.body}")
+  >   Response.text("#{req.method} #{lines.join(", ")} | #{host} | #{req.body_text()}")
   > }
   > 
   > let Ok(server) = Server.start(env.net, port: 0, handler: seen) else { panic("no server") }
@@ -64,7 +64,7 @@ that the program chose, and a header that would add a line is refused before any
   > 
   > fn say(_ r: Result[Response, http.Error]) -> String {
   >   match r {
-  >     Ok(r)  -> r.body
+  >     Ok(r)  -> r.body_text()
   >     Err(e) -> "failed: #{e}"
   >   }
   > }

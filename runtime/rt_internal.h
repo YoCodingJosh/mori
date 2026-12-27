@@ -296,6 +296,10 @@ void mori_map_start(void);
 
 /* Fills `out` from the system's entropy (rt_text.c). */
 void mori_entropy(void *out, size_t n);
+
+/* Whether text is UTF-8, and a String of text from outside the program, which may not be (D0170). */
+bool mori_valid_utf8(const char *t, size_t len);
+mv mori_text_from(const char *data, size_t len);
 mv mori_map_new(void);
 uint32_t mori_map_length(mv m);
 /* Start cursor at zero. Each call borrows the next key/value pair, or NULL at the end. */

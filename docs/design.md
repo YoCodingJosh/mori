@@ -94,7 +94,7 @@ actor Store {
 }
 
 fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiError] {
-  let body = json.decode[NewLink](req.body).map_err(BadJson)?
+  let body = json.decode[NewLink](req.body_text()).map_err(BadJson)?
   let url = Url.parse(body.url).map_err(BadUrl)?
   let code = Code.generate(rng)
   let stored = store.put(code, url)

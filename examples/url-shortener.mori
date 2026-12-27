@@ -44,7 +44,7 @@ actor Store {
 }
 
 fn create(req: Request, store: Ref[Store], rng: Random) -> Result[Response, ApiError] {
-  let body = json.decode[NewLink](req.body).map_err(BadJson)?
+  let body = json.decode[NewLink](req.body_text()).map_err(BadJson)?
   let url = Url.parse(body.url).map_err(BadUrl)?
   let code = Code.generate(rng)
   let stored = store.put(code, url)
@@ -87,8 +87,8 @@ fn demo(net: Net, handler: (Request) -> Response, out: Stdio) -> Result[(), AppE
 
   let made = client.post("#{base}/links", json: %{ "url" => "https://example.com/forest" })
     .map_err(Http)?
-  let Ok(created) = json.decode[Created](made.body) else {
-    return Err(Unexpected("POST /links answered #{made.body}"))
+  let Ok(created) = json.decode[Created](made.body_text()) else {
+    return Err(Unexpected("POST /links answered #{made.body_text()}"))
   }
   out.print("POST /links -> #{made.status}, with a code of #{created.code.length()} characters")
 
@@ -100,7 +100,7 @@ fn demo(net: Net, handler: (Request) -> Response, out: Stdio) -> Result[(), AppE
   out.print("GET /nothing -> #{missing.status}")
 
   let bad_url = client.post("#{base}/links", json: %{ "url" => "forest" }).map_err(Http)?
-  out.print("POST /links with a bad url -> #{bad_url.status}: #{bad_url.body}")
+  out.print("POST /links with a bad url -> #{bad_url.status}: #{bad_url.body_text()}")
 
   let bad_json = client.post("#{base}/links", body: "{url:").map_err(Http)?
   out.print("POST /links with bad json -> #{bad_json.status}")

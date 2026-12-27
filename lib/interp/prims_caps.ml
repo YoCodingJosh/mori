@@ -162,7 +162,8 @@ let entries : entry list =
             if not (inside name) then V.err (outside name path)
             else
               match rt.st.files.read path name with
-              | text -> V.ok (V.Str text)
+              | text when Utf8.valid text -> V.ok (V.Str text)
+              | _ -> V.err (refused name ~dir:path (Because "it is not UTF-8 text"))
               | exception Files.Refused why -> V.err (refused name ~dir:path why)));
     with_rt "fs.Dir[ReadWrite].write(_:text:)" (fun rt ->
         A3
@@ -174,5 +175,8 @@ let entries : entry list =
               | () -> V.ok V.Unit
               | exception Files.Refused why -> V.err (refused name ~dir:path why)));
     pure "Vars.get(_:)"
-      (A2 (fun _ name -> V.of_option (Option.map str (Sys.getenv_opt (V.to_string name)))));
+      (A2
+         (fun _ name ->
+           V.of_option
+             (Option.map (fun v -> str (Utf8.repaired v)) (Sys.getenv_opt (V.to_string name)))));
   ]

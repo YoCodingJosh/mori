@@ -4424,3 +4424,42 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   renaming, a `Dir` for a subdirectory, cookies as a type, comparing secrets in constant time, the
   other inverse functions, and streams of a program's own. What text that is not UTF-8 becomes, in a
   line, a file or a file's name, is for finding 11.
+
+## D0170 · A `String` always holds UTF-8
+
+- **Status:** accepted; Josh approved it. Made for finding 11 of the Phase 4 review. It amends D0050
+  and D0060, and settles what D0169 leaves open
+- **Context:** The design says that strings are UTF-8, and `String.from_utf8` refuses bytes that are
+  not. Every other way in lets them through, in both tiers: standard input, files, arguments,
+  environment variables and HTTP. Such a `String` has a length and can be compared, but JSON made
+  from it is not JSON, and `json.parse` accepts it back.
+- **Decision:**
+  - **The rule.** No `String` holds bytes that are not UTF-8. Where text comes in through a call that
+    can fail, it fails. Where it comes in with no way to fail, each bad part becomes U+FFFD, `�`, as
+    browsers and Python's `errors="replace"` do.
+  - **Files.** `Dir.read` gives `Failed(name, "it is not UTF-8 text")`. A file read, changed and written
+    back is thus never damaged unseen. `Dir.read_bytes` reads any file.
+  - **Standard input, arguments and environment variables.** Bad parts are replaced. One bad byte in a
+    log should not end the program that filters it.
+  - **HTTP bodies.** `body` becomes `Bytes` in `Request` and `Response`, so a service can take and give
+    images and archives. `body_text()` gives it as a `String`, with bad parts replaced.
+    `Response.text("...")` and `post(url, body: "...")` stay, and `post(url, bytes: ...)` joins them.
+  - **HTTP paths and headers.** A request whose path is not UTF-8 is answered 400, and the handler never
+    sees it. Bad parts of a header's value are replaced, since old software sends Latin-1 there.
+  - **JSON.** `"\udc00"` names half of a character, which no `String` can hold. `json.parse` and
+    `json.decode` give an error for it, as they did for a first half alone. This was found while
+    building.
+  - **A program's own bytes.** `String.from_utf8(bytes)` still gives `None`, and
+    `String.from_utf8(replacing: bytes)` replaces.
+  - **File names.** `Dir.list` gives a name that is not UTF-8 with its bad parts replaced. Opening it by
+    that name is then `NotFound`.
+- **Consequences:**
+  - Code that reads `body` as text calls `body_text()`, in the design's example and the corpus too.
+  - Replacing loses what the bytes were. A filter that must pass them on unchanged waits for `Bytes`
+    from standard input, which D0169 leaves for later.
+  - Text is checked once as it comes in. Text that is all ASCII takes a fast path, as `from_utf8` has
+    already. In a built program the check takes about 6 ms for 222 MB of ASCII, and
+    90 ms for 190 MB with two characters past ASCII in each line.
+  - The rest of the library can rely on the rule, and a test feeds bad bytes to each way in.
+  - A `Request` or `Response` shown whole now shows its body as bytes, `<<78, 111>>`. Text in a string
+    shows as text again with `body_text()`.

@@ -222,7 +222,8 @@ let read_request text =
   | Ok (Some h) -> (
       match String.split_on_char ' ' h.first with
       | [ meth; path; version ]
-        when meth <> "" && path <> "" && lowercase_prefix ~prefix:"http/1." version -> (
+        when meth <> "" && path <> "" && Utf8.valid h.first
+             && lowercase_prefix ~prefix:"http/1." version -> (
           if Option.is_some (header h.headers "transfer-encoding") then Error 501
           else
             match content_length h.headers with

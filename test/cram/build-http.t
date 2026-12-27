@@ -48,10 +48,10 @@ Statuses, errors and the response builders, and a `derive(IntoResponse)`'s answe
   > print("#{NotAllowed("example.com")}")
   > print("#{Failed("could not connect to localhost:9: connection refused")}")
   > let made = Response.created(json: %{ "code" => "abc" })
-  > print("#{made.status} #{made.header("content-type") ?? "none"} #{made.body}")
+  > print("#{made.status} #{made.header("content-type") ?? "none"} #{made.body_text()}")
   > let moved = Response.redirect(~u"https://example.com/forest")
   > print(
-  >   "#{moved.status} to #{moved.header("LOCATION") ?? "nowhere"}, body #{json.encode(moved.body)}",
+  >   "#{moved.status} to #{moved.header("LOCATION") ?? "nowhere"}, body #{json.encode(moved.body_text())}",
   > )
   > print("#{Response.not_found()}")
   > print("#{Response.text("hello", status: 503).status}")
@@ -63,12 +63,12 @@ Statuses, errors and the response builders, and a `derive(IntoResponse)`'s answe
   > ]
   > for answer in answers {
   >   let r = Response.from_result(answer)
-  >   print("#{r.status}: #{r.body}")
+  >   print("#{r.status}: #{r.body_text()}")
   > }
   > let rejected: Result[Response, Rejection] = Err(Rejection { field: "url", reason: "has no scheme" })
-  > print(Response.from_result(rejected).body)
+  > print(Response.from_result(rejected).body_text())
   > let twice: Result[Response, Twice[Int]] = Err(Twice(1, 2))
-  > print(Response.from_result(twice).body)
+  > print(Response.from_result(twice).body_text())
   > MORI
   $ both values
   200 OK
@@ -82,7 +82,7 @@ Statuses, errors and the response builders, and a `derive(IntoResponse)`'s answe
   could not connect to localhost:9: connection refused
   201 Created application/json {"code":"abc"}
   302 Found to https://example.com/forest, body ""
-  Response { status: 404 Not Found, headers: [("Content-Type", "text/plain; charset=utf-8")], body: "Not Found" }
+  Response { status: 404 Not Found, headers: [("Content-Type", "text/plain; charset=utf-8")], body: <<78, 111, 116, 32, 70, 111, 117, 110, 100>> }
   503 Service Unavailable
   200 OK: fine
   400 Bad Request: Missing
@@ -115,7 +115,7 @@ client gets 500. A timeout covers the whole exchange.
   >       let empty: List[Int] = []
   >       Response.text("never #{empty[0]}")
   >     }
-  >     "/odd"  -> Response { status: Status { code: 42 }, headers: [], body: "" }
+  >     "/odd"  -> Response { status: Status { code: 42 }, headers: [], body: <<>> }
   >     "/slow" -> {
   >       clock.sleep(for: 300ms)
   >       Response.text("slow")
@@ -127,7 +127,7 @@ client gets 500. A timeout covers the whole exchange.
   >         Other(name) -> "other #{name}"
   >         _           -> "another"
   >       }
-  >       Response.text("#{verb} #{req.path} with [#{req.body}]")
+  >       Response.text("#{verb} #{req.path} with [#{req.body_text()}]")
   >     }
   >   }
   > }
@@ -140,7 +140,7 @@ client gets 500. A timeout covers the whole exchange.
   > let client = Client.new(env.net)
   > fn show(result: Result[Response, http.Error], port: Int) -> String {
   >   match result {
-  >     Ok(r)  -> "#{r.status}: #{r.body}"
+  >     Ok(r)  -> "#{r.status}: #{r.body_text()}"
   >     Err(e) -> "error: #{e}".replace("#{port}", with: "PORT")
   >   }
   > }
@@ -236,21 +236,21 @@ that HTTP does not allow, is reported and becomes a 500. A tab may be in a value
   > }
   > let Ok(server) = Server.start(env.net, port: 0) { req ->
   >   let header = (names.get(req.path) ?? "X-User", values.get(req.path) ?? "ada")
-  >   Response { status: Status { code: 200 }, headers: [header], body: "hi" }
+  >   Response { status: Status { code: 200 }, headers: [header], body: "hi".to_utf8() }
   > } else { panic("no server") }
   > let client = Client.new(env.net)
   > let base = "http://localhost:#{server.port()}"
   > for path in names.keys() {
-  >   print("#{client.get("#{base}#{path}").map { (it.status, it.header("set-cookie"), it.body) }}")
+  >   print("#{client.get("#{base}#{path}").map { (it.status, it.header("set-cookie"), it.body_text()) }}")
   > }
   > for path in values.keys() {
-  >   print("#{client.get("#{base}#{path}").map { (it.status, it.header("x-user"), it.body) }}")
+  >   print("#{client.get("#{base}#{path}").map { (it.status, it.header("x-user"), it.body_text()) }}")
   > }
   > for end in ["\r", "\n", "\u{0}", " ", "\t", "\u{7f}", "7 HTTP/1.1\r\nHost: x\r\n\r\nDELETE /7"] {
   >   print("#{client.get("#{base}/items/#{end}")} #{client.post("#{base}/#{end}", body: "x")}")
   > }
   > print("#{client.get("http://local\nhost/")} #{client.get("#{base}/#a b")}")
-  > print("#{client.get("#{base}/forêt").map { it.body }}")
+  > print("#{client.get("#{base}/forêt").map { it.body_text() }}")
   > MORI
   $ both lines
   crash handling GET /name-cr: the handler's answer has a header whose name is not an HTTP token
@@ -297,7 +297,7 @@ An actor's request waits on the server while the main process's is answered.
   > actor Fetcher(client: Client) {
   >   on fetch(url: String) -> String {
   >     match client.get(url) {
-  >       Ok(r)  -> r.body
+  >       Ok(r)  -> r.body_text()
   >       Err(e) -> "#{e}"
   >     }
   >   }
@@ -312,7 +312,7 @@ An actor's request waits on the server while the main process's is answered.
   > let fetcher = spawn Fetcher(client)
   > let slow = async fetcher.fetch("#{base}/slow")
   > match client.get("#{base}/fast") {
-  >   Ok(r)  -> print(r.body)
+  >   Ok(r)  -> print(r.body_text())
   >   Err(e) -> print("#{e}")
   > }
   > print(slow.await())
@@ -343,7 +343,7 @@ An actor's request waits on the server while the main process's is answered.
   > send spawn Listener().serve(env.net, port)
   > env.clock.sleep(for: 10ms)
   > match Client.new(env.net).get("http://localhost:#{port}/") {
-  >   Ok(r)  -> print("#{r.status}: #{r.body}")
+  >   Ok(r)  -> print("#{r.status}: #{r.body_text()}")
   >   Err(e) -> print("#{e}")
   > }
   > MORI

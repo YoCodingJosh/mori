@@ -265,6 +265,7 @@ let entries () =
       prim "String.lines()" "mori_p_string_lines";
       prim ~option:true "String.to_float()" "mori_p_string_to_float";
       prim ~option:true "String.from_utf8(_:)" "mori_p_string_from_utf8";
+      prim "String.from_utf8(replacing:)" "mori_p_string_from_utf8_replacing";
       (* Bytes. *)
       (* Reify embeds comptime Bytes in a length-delimited string, including any NULs. *)
       prim "Bytes.raw" "mori_p_string_to_utf8";

@@ -251,6 +251,7 @@ counts bytes.
   argument has the regex's typed fields. (markdown-lite)
 - `String.from_utf8(_ bytes: Bytes) -> String?` and `to_utf8() -> Bytes`. (frame-parser,
   zlib-crc)
+  `String.from_utf8(replacing: Bytes) -> String` gives U+FFFD for each bad part (D0170).
 - `scan(_ pattern: Regex) -> List[String]`, every match's text, as Ruby's `scan`. (word-count)
 - `to_int() -> Int?`, `to_float() -> Float?` and `to_decimal() -> Decimal?`, `None` when the
   text is not that kind of number or does not fit. (calc, csv-to-json, bank-transfer)
@@ -462,12 +463,13 @@ Phase 4 designs the full module.
   (url-shortener, http-retry)
 - `Client.new(_ net: Net) -> Client`. `client.get(_ url: String) -> Result[Response, Error]`
   and `client.get(_ url: String, timeout: Duration)`; `client.post(_ url: String, json:
-  Map[String, String])` and `client.post(_ url: String, body: String)`. A client does not
-  follow redirects. (url-shortener, http-retry)
-- A `Request` has `method` (`Get`, `Post` and the rest), `path`, `body: String`, and since D0169
-  `headers` as a `Response` has them.
+  Map[String, String])` and `client.post(_ url: String, body: String)`, and since D0170
+  `client.post(_ url: String, bytes: Bytes)`. A client does not follow redirects. (url-shortener, http-retry)
+- A `Request` has `method` (`Get`, `Post` and the rest), `path`, `body: Bytes` with
+  `body_text() -> String` (D0170), and since D0169 `headers` as a `Response` has them.
   (url-shortener)
-- A `Response` has `status: Status`, `headers: List[(String, String)]`, `body: String` and
+- A `Response` has `status: Status`, `headers: List[(String, String)]`, `body: Bytes` with
+  `body_text() -> String` (D0170), and
   `header(_ name: String) -> String?`, which finds a header in any case. A `Status` has
   `code: Int` and shows as `404 Not Found`. (url-shortener, http-retry)
 - `Response.created(json:)`, `Response.redirect(_ url: Url)`, `Response.not_found()`,

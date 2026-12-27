@@ -26,7 +26,7 @@ static bool has_nul(mv s) { return memchr(mori_text(s), 0, mori_text_len(s)) != 
 mv mori_p_vars_get(mv vars, mv name) {
   (void)vars;
   const char *value = has_nul(name) ? NULL : getenv(mori_text(name));
-  return value ? mori_string_new(value, strlen(value)) : MORI_NOTHING;
+  return value ? mori_text_from(value, strlen(value)) : MORI_NOTHING;
 }
 
 static mv directory(mv path, bool writable) {
@@ -60,15 +60,20 @@ static mv outside(mv name, mv path) {
   return mori_err(error);
 }
 
+static mv failed(mv name, const char *why) {
+  mv error = mori_make(MK_CON, 2, 2);
+  MORI_FIELDS(error)[0] = mori_shared(name);
+  MORI_FIELDS(error)[1] = mori_string_new(why, strlen(why));
+  return mori_err(error);
+}
+
 /* Why the system would not use `name`, from its error `e` (D0161). */
 static mv refused(mv name, int e) {
   if (e == ENOENT) return not_found(name);
   char *why = mori_system_reason(e);
-  mv error = mori_make(MK_CON, 2, 2);
-  MORI_FIELDS(error)[0] = mori_shared(name);
-  MORI_FIELDS(error)[1] = mori_string_new(why, strlen(why));
+  mv error = failed(name, why);
   free(why);
-  return mori_err(error);
+  return error;
 }
 
 /* Like Prims_caps.inside, check every prefix before doing I/O. An absolute path or any
@@ -151,6 +156,10 @@ mv mori_p_dir_read(mv dir, mv name) {
   if (error != 0) {
     free(b.data);
     return refused(name, error);
+  }
+  if (!mori_valid_utf8(b.data, b.len)) {
+    free(b.data);
+    return failed(name, "it is not UTF-8 text");
   }
   return mori_ok(mori_buffer_string(&b));
 }

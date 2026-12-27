@@ -26,7 +26,7 @@ pub type Request = {
   method: Method,
   path: String,
   headers: List[(String, String)],
-  body: String,
+  body: Bytes,
 } derive(Eq, Show)
 
 /// A status code, which shows as `404 Not Found`.
@@ -51,7 +51,7 @@ fn reason(_ code: Int) -> String?
 /// A response, with its headers in order. A server adds `Content-Length` and `Connection` when it
 /// sends one. A header needs a name that HTTP allows, and a value with no line break or other
 /// control character, or the client gets a 500 instead.
-pub type Response = { status: Status, headers: List[(String, String)], body: String } derive(
+pub type Response = { status: Status, headers: List[(String, String)], body: Bytes } derive(
   Eq,
   Show,
 )
@@ -103,7 +103,7 @@ pub fn Client.with_header(self, _ name: String, _ value: String) -> Client {
 
 /// 201 Created, with `body` as JSON.
 ///
-/// > http.Response.created(json: ["oak"]).body
+/// > http.Response.created(json: ["oak"]).body_text()
 /// "[\"oak\"]"
 pub fn Response.created[T: ToJson](json body: T) -> Response
 
@@ -146,19 +146,19 @@ fn request(
   _ method: String,
   _ url: String,
   headers: List[(String, String)],
-  body: String,
+  body: Bytes,
   timeout: Duration?,
 ) -> Result[Response, Error]
 
 /// Asks for `url`, and gives what the server answers. A URL with a space or a control character is
 /// `Failed`, and nothing is sent.
 pub fn Client.get(self, _ url: String) -> Result[Response, Error] {
-  request(self.net, "GET", url, headers: self.headers, body: "", timeout: None)
+  request(self.net, "GET", url, headers: self.headers, body: <<>>, timeout: None)
 }
 
 /// Asks for `url`, and fails with `TimedOut` when no answer comes in time.
 pub fn Client.get(self, _ url: String, timeout: Duration) -> Result[Response, Error] {
-  request(self.net, "GET", url, headers: self.headers, body: "", timeout: Some(timeout))
+  request(self.net, "GET", url, headers: self.headers, body: <<>>, timeout: Some(timeout))
 }
 
 /// Posts `json` as a JSON object.
@@ -167,20 +167,39 @@ pub fn Client.post(
   _ url: String,
   json fields: Map[String, String],
 ) -> Result[Response, Error] {
-  self.post(url, kind: "application/json", json.encode(fields))
+  self.post(url, kind: "application/json", json.encode(fields).to_utf8())
 }
 
 /// Posts `body` as it is, as plain text unless the client has a `Content-Type` of its own.
 pub fn Client.post(self, _ url: String, body: String) -> Result[Response, Error] {
-  self.post(url, kind: "text/plain; charset=utf-8", body)
+  self.post(url, kind: "text/plain; charset=utf-8", body.to_utf8())
 }
 
-fn Client.post(self, _ url: String, kind: String, _ body: String) -> Result[Response, Error] {
+/// Posts `bytes` as they are, as `application/octet-stream` unless the client has a `Content-Type` of
+/// its own.
+pub fn Client.post(self, _ url: String, bytes: Bytes) -> Result[Response, Error] {
+  self.post(url, kind: "application/octet-stream", bytes)
+}
+
+fn Client.post(self, _ url: String, kind: String, _ body: Bytes) -> Result[Response, Error] {
   let headers = match find(self.headers, "content-type") {
     Some(_) -> self.headers
     None    -> [("Content-Type", kind)].appended(all: self.headers)
   }
   request(self.net, "POST", url, headers, body, timeout: None)
+}
+
+/// The body as text, with `�` for each part that is not valid UTF-8.
+pub fn Request.body_text(self) -> String {
+  String.from_utf8(replacing: self.body)
+}
+
+/// The body as text, with `�` for each part that is not valid UTF-8.
+///
+/// > http.Response.text("hello").body_text()
+/// "hello"
+pub fn Response.body_text(self) -> String {
+  String.from_utf8(replacing: self.body)
 }
 
 /// The value of the first header called `name`, in any case.
