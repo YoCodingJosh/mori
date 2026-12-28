@@ -80,13 +80,13 @@ actor Store {
   state links: Map[Code, Url] = %{}
   state hits: Map[Code, Int] = %{}
 
-  // Returns the code it stored, so sending it is a call: the reply says the link is saved.
+  // Replies with the code it stored. A call waits for that, so its caller knows the link is saved.
   on put(code: Code, url: Url) -> Code {
     links[code] = url
     code
   }
 
-  // Returns a value, so sending it is a call.
+  // Replies with the link, if there is one, and counts the visit.
   on resolve(code: Code) -> Url? {
     hits[code] = hits.get(code, default: 0) + 1
     links.get(code)

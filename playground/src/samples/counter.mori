@@ -11,10 +11,9 @@ actor Counter {
 }
 
 actor Client(counter: Ref[Counter]) {
-  on bump() -> Bool {
+  on bump() {
     let seen = counter.get()
     counter.set(seen + 1)
-    true
   }
 }
 

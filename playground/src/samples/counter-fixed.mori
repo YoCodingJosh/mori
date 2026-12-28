@@ -11,9 +11,8 @@ actor Counter {
 }
 
 actor Client(counter: Ref[Counter]) {
-  on bump() -> Bool {
+  on bump() {
     counter.add(1)
-    true
   }
 }
 

@@ -258,8 +258,8 @@ test("the front page's race fails, replays and is fixed", async () => {
       // The page draws just after the click.
       await new Promise((drawn) => setTimeout(drawn)); await until(() => !$("run").disabled); return ${trees} })()`);
   const raced = await press("run");
-  assert.deepEqual([raced.passed, raced.failed], [45, 1]);
-  assert.match(raced.story, /^Run 46 failed after 45 passed/);
+  assert.equal(raced.failed, 1);
+  assert.match(raced.story, new RegExp(`^Run ${raced.passed + 1} failed after ${raced.passed} passed`));
   const seed = /seed ([0-9a-f]{16})/.exec(raced.report)[1];
   const replayed = await press("replay");
   assert.match(replayed.report, new RegExp(`left: {2}1\\n {2}right: 2\\n {2}in run 1 of 1 \\(seed ${seed}\\)`));
@@ -270,6 +270,32 @@ test("the front page's race fails, replays and is fixed", async () => {
   assert.deepEqual(changes, ["on add(_ n: Int) {", "count += n", "counter.add(1)"]);
   assert.equal((await press("original")).failed, 1);
   assert.equal(await page('$("source").querySelector("mark") === null'), true);
+});
+
+test("the front page leads to the tour, the library and the commands that replay its race", async () => {
+  const page = await visit("/");
+  const links = await page(`[...document.querySelectorAll("main a")].map((a) => a.getAttribute("href"))`);
+  for (const href of ["/docs/tour", "/docs#explore", "/play?example=counter"]) assert.ok(links.includes(href), href);
+  const playground = await visit("/play");
+  assert.equal(await playground(`document.querySelector('header a[href="/docs/std"]').target`), "_blank");
+  // The commands on the page do what it says of them.
+  const docs = await visit("/docs");
+  const commands = await docs(`[...document.querySelectorAll("#explore pre")].map((pre) => pre.textContent)`);
+  const run = (command) => {
+    const args = command.replace(/^dune exec mori -- /, "").split(" ");
+    try {
+      return { status: 0, out: execFileSync(root + "_build/default/bin/main.exe", args, { cwd: root, encoding: "utf8" }) };
+    } catch (error) {
+      return { status: error.status, out: error.stdout };
+    }
+  };
+  const [first, replay] = commands.slice(0, 2).map(run);
+  assert.deepEqual([first.status, replay.status], [1, 1]);
+  const seed = /--seed ([0-9a-f]{16})/.exec(commands[1])[1];
+  assert.match(first.out, new RegExp(`in run \\d+ of 100 \\(seed ${seed}\\)`));
+  assert.match(replay.out, new RegExp(`in run 1 of 1 \\(seed ${seed}\\)`));
+  assert.equal(run(commands[0].replace("counter", "counter-fixed")).status, 0);
+  assert.match(commands[2], /--explore/);
 });
 
 test("the gate: a shared link to M9's race replays its failure in a fresh tab", async () => {

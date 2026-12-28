@@ -144,6 +144,10 @@
           ]}>{report.text}</pre>
       {/if}
     </div>
+    <p class="text-base">
+      New to Mori? <a href="/docs/tour">Tour the language</a>. To look for races in your own tests,
+      <a href="/docs#explore">explore schedules on the command line</a>.
+    </p>
   </div>
   <pre id="source" class="code">{@html code}</pre>
 </section>

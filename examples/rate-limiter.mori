@@ -71,8 +71,7 @@ for line in stdin.lines() {
       print("#{at} #{line}")
     }
     /^wait (?<span>\S+)$/ -> {
-      // `advance` returns the new time, so it is a call, and the clock has moved before
-      // the next line runs.
+      // `advance` is a call, so the clock has moved before the next line runs.
       time.advance(by: span.to_duration() ?? 0s)
       print("#{at} #{line}")
     }

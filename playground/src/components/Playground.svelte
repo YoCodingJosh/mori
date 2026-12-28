@@ -68,6 +68,8 @@
       {/each}
     </select>
   </label>
+  <!-- In a tab of its own, since leaving the page would lose the drafts. -->
+  <a href="/docs/std" target="_blank">Standard library</a>
   <div class="flex flex-wrap items-center gap-2 wide:ml-auto">
     {#each [["run", "Run"], ["test", "Test"]] as const as [mode, title] (mode)}
       <Button

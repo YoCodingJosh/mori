@@ -30,6 +30,7 @@ counter.set(seen + 1)`;
           <li><a href="#actors">Send a message</a></li>
           <li><a href="#tests">Replay a race</a></li>
           <li><a href="#local">Build locally</a></li>
+          <li><a href="#explore">Explore schedules</a></li>
           <li><a href="#reference">Reference</a></li>
         </ul>
       </nav>
@@ -105,6 +106,28 @@ counter.set(seen + 1)`;
           Set up <a href={`${files}/editors/vscode/README.md`}>VS Code or Neovim</a> for completions,
           error messages and fixes as you type.
         </p>
+      </section>
+
+      <section id="explore">
+        <h2 class="text-heading">Explore schedules</h2>
+        <p>
+          <code>mori test</code> tries the same schedules every time, as the playground does, so a test
+          that passes keeps passing until the code changes. With a <a href="#local">local build</a>, the
+          counter race fails at the same run as in your browser:
+        </p>
+        <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- test playground/src/samples/counter.mori</pre>
+        <p>
+          The report gives the seed of the schedule that failed. Pass it with <code>--seed</code> to run
+          only that schedule, while you find the bug and after you fix it:
+        </p>
+        <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- test --seed ed55d5b4b40a2d2a playground/src/samples/counter.mori</pre>
+        <p>
+          A rare race can slip past those schedules. On the command line, <code>--explore</code> goes on
+          with new ones once the tests have passed, for as long as you say, and stops at the first
+          failure. Its report has a seed too. The playground cannot explore, but it can replay a seed
+          from a link.
+        </p>
+        <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- test --explore 10s examples/chat-room.mori</pre>
       </section>
 
       <section id="reference">
