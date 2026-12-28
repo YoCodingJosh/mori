@@ -727,6 +727,23 @@ Choices:
 
 A project's own pages link to it for the standard library's types (D0160).
 
+### First release
+
+Version 0.1.0 is the first that people can install without building the compiler. Stop after each step.
+
+1. **Platforms.** CI builds Mori and runs its tests on Linux arm64 and macOS arm64, as it does on Linux x86-64. Until now macOS was only run by hand, for the benchmarks, and Linux on arm64 not at all.
+2. **Binaries.** Pushing a version tag builds `mori` for each platform and drafts a GitHub release with checksums. A binary needs nothing but a C compiler for `mori build`, and git for `mori add`.
+3. **Soak.** The notes service runs for three days under steady traffic, with some requests that crash. Its memory, latency and failures are recorded in `bench/README.md`. Then Josh publishes the draft.
+
+Choices:
+- The sanitizers, the fuzzer, the game, the playground and the editors stay on Linux x86-64, except that ThreadSanitizer also runs on Linux arm64, whose weaker memory order can show races that x86-64 hides.
+- Intel Macs are left out.
+- **Windows waits** until after 0.1.0. WSL 2 runs the Linux x86-64 binary. A native port would start with what needs no runtime in C: `check`, `fmt`, `run`, `test` and `lsp`. `mori build` needs Windows versions of the runtime's stacks, overflow handler, poller, threads and file access, so it gets a plan of its own.
+
+#### First release gate
+
+CI is green on the three platforms. On a clean machine of each, with only a C compiler and git, the released binary makes a project with `mori new`, then checks, runs, tests and builds it. In the soak, memory is level after the first hour, apart from what D0177 says still grows.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.
