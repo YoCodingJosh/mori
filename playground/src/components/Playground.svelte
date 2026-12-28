@@ -166,6 +166,14 @@
         budget.
       </p>
     {/if}
+    <!-- The box is always there, so that a screen reader says when the notice comes. -->
+    <div role="status">
+      {#if session.view === "output" && session.outdated}
+        <p id="outdated" class="max-w-none border-l-4 border-ginkgo bg-[#1c463c] px-5 py-2.5">
+          Previous run · code or inputs changed
+        </p>
+      {/if}
+    </div>
     <div
       id="pane"
       class="code font-mono min-h-24 flex-1 overflow-auto px-5 py-4 wrap-anywhere whitespace-pre-wrap"

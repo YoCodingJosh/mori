@@ -341,6 +341,116 @@ test("the default example explains which button runs a test, even after choosing
   assert.ok(await page('$("guide").getBoundingClientRect().bottom <= innerHeight'));
 });
 
+test("output of an earlier program says so until the program runs again", async () => {
+  const source = 'let total = 10\n  - 4\nprint("#{total}")\n';
+  const page = await writing(source);
+  const seen = await page(`(async () => {
+    const seen = {};
+    const notice = async () => { await drawn(); return $("outdated")?.textContent.trim() ?? null; };
+    const run = async (id = "run") => { $(id).click(); await drawn(); await ended(); };
+    seen.before = await notice();
+    await run();
+    seen.first = [$("pane").textContent, await notice()];
+    // The fix changes the code, and a new check of it must not make the old output look new.
+    const fix = [...document.querySelectorAll("#problems button")].find((b) => b.textContent.startsWith("Fix"));
+    fix.click();
+    seen.fixed = [$("pane").textContent, await notice()];
+    await until(() => $("problems").children.length === 0);
+    seen.rechecked = await notice();
+    const good = area.value;
+    document.execCommand("undo");
+    seen.undone = [area.value, await notice()];
+    await until(() => $("problems").children.length > 0);
+    document.querySelector("#problems li > div button").click();
+    await run();
+    seen.second = [$("pane").textContent, await notice()];
+    // Each input counts, and putting it back clears the notice.
+    seen.inputs = [];
+    for (const field of ["args", "input", "file"]) {
+      const old = $(field).value;
+      edit($(field), "other.mori");
+      const changed = await notice();
+      edit($(field), old);
+      seen.inputs.push([changed !== null, await notice()]);
+    }
+    // Formatting changes the text too.
+    edit(area, good.replace("print(", "print( "));
+    await run();
+    $("format").click();
+    await until(() => $("status").textContent === "Formatted");
+    seen.formatted = await notice();
+    // The other views are of the code as it is now.
+    $("tab-core").click();
+    seen.view = await notice();
+    // An old error is not taken for one in the new code.
+    edit(area, "let n: Int = true\\n");
+    await run();
+    seen.error = [$("pane").textContent.includes("error[") , await notice()];
+    edit(area, "let n: Int = 1\\n");
+    seen.corrected = [$("pane").textContent.includes("error["), await notice()];
+    pick("hello");
+    await drawn();
+    seen.picked = [$("pane").textContent, await notice()];
+    return seen;
+  })()`);
+  const notice = "Previous run · code or inputs changed";
+  assert.deepEqual(seen, {
+    before: null,
+    first: ["10\n", null],
+    fixed: ["10\n", notice],
+    rechecked: notice,
+    undone: [source, null],
+    second: ["6\n", null],
+    inputs: [[true, null], [true, null], [true, null]],
+    formatted: notice,
+    view: null,
+    error: [true, null],
+    corrected: [true, notice],
+    picked: ["", null],
+  });
+});
+
+test("an edit during a run marks its output, and the run's link keeps what ran", async () => {
+  const source = "print(\"1\")\nfor _ in 0..<9000000000 {\n}\n";
+  const page = await writing(source);
+  const seen = await page(`(async () => {
+    const seen = {};
+    $("run").click();
+    await until(() => $("status").textContent === "Running");
+    seen.running = $("outdated") === null;
+    type("// more");
+    await until(() => $("outdated"));
+    $("stop").click();
+    await until(() => $("status").textContent === "Stopped");
+    seen.stopped = $("outdated") !== null;
+    pick("counter");
+    $("test").click();
+    await until(() => $("share-run"));
+    seen.ran = area.value;
+    seen.failed = $("outdated") === null;
+    edit(area, 'print("2")');
+    await until(() => $("outdated"));
+    $("share-run").click();
+    await until(() => /ink/.test($("status").textContent) && location.hash.length > 5);
+    seen.link = location.hash;
+    $("share").click();
+    await until(() => location.hash !== seen.link);
+    seen.current = location.hash;
+    return seen;
+  })()`);
+  assert.deepEqual([seen.running, seen.stopped, seen.failed], [true, true, true]);
+  const failing = await decode(seen.link);
+  assert.equal(failing.source, seen.ran);
+  assert.match(failing.seed, /^[0-9a-f]{16}$/);
+  assert.equal((await decode(seen.current)).source, "print(\"2\")");
+  // Replaying from the link gives the failure as it was, with no notice.
+  const replay = await visit("/play" + seen.link);
+  const replayed = await replay(`(async () => { $("test").click();
+    await until(() => $("status").textContent.startsWith("Ended"));
+    return [$("pane").textContent.includes("seed ${failing.seed}"), $("outdated") === null] })()`);
+  assert.deepEqual(replayed, [true, true]);
+});
+
 test("switching examples keeps edits until the reader resets them", async () => {
   const page = await visit("/play?example=hello");
   const draft = await page(`(async () => {

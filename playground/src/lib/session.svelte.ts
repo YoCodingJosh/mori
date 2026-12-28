@@ -75,6 +75,13 @@ export class Session {
   status = $state("Loading Mori");
   failure = $state.raw<Failure | null>(null);
   usesEval = $state(false);
+  /** The program whose output is shown, as it was when it started. */
+  #ran = $state.raw<ReturnType<Session["program"]> | null>(null);
+  /** Whether the output is of another program than the one that would run now. */
+  outdated = $derived.by(() => {
+    if (!this.#ran) return false;
+    return JSON.stringify(this.#ran) !== JSON.stringify(this.program());
+  });
 
   /** What the last check found, and the text it was about. */
   #checked = $state.raw<{ source: string; diagnostics: Diagnostic[] }>({
@@ -127,12 +134,13 @@ export class Session {
     return this.file.trim() || "main.mori";
   }
 
-  #program() {
+  /** The program that would run now. */
+  program() {
     const { source, input, seed, mode } = this;
     return { file: this.#fileName, source, args: lines(this.args), input, seed, mode };
   }
 
-  #request(op: Request["op"], program = this.#program()): Request {
+  #request(op: Request["op"], program = this.program()): Request {
     const { file, source, args, input, seed } = program;
     return { op, file, source, args, input, seed, modules: this.#modules };
   }
@@ -155,6 +163,7 @@ export class Session {
     this.seed = program.seed ?? "";
     this.failure = null;
     this.output = [];
+    this.#ran = null;
     this.usesEval = false;
     this.view = "output";
     this.status = !name && this.shared && this.shared.version !== this.#version
@@ -309,6 +318,7 @@ export class Session {
     this.mode = mode;
     this.view = "output";
     this.output = [];
+    this.#ran = null;
     this.failure = null;
     this.running = true;
     await this.#brief;
@@ -324,7 +334,8 @@ export class Session {
     };
     const drawing = setInterval(draw, DRAW_MS);
     // Edits made during or after the run must not change a link to its failing schedule.
-    const program = this.#program();
+    const program = this.program();
+    this.#ran = program;
     const request = this.#request(mode, program);
     const began = performance.now();
     const answer = await this.mori.ask(request, {
@@ -390,7 +401,7 @@ export class Session {
   // {1 Links}
 
   /** Puts a link to the program in the address bar and on the clipboard. */
-  async share(program = this.#program()) {
+  async share(program = this.program()) {
     const link = await encode({ ...program, version: this.#version });
     history.replaceState(null, "", "/play" + link);
     try {
