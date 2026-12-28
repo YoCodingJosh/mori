@@ -4683,7 +4683,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0179 · A duration too long for 64 bits is an error
 
-- **Status:** proposed (awaiting Josh). Made when the tests first ran on arm64 in CI
+- **Status:** accepted; Josh approved it. Made when the tests first ran on arm64 in CI
 - **Context:** `99999999999h` passed the checker, though a `Duration` counts nanoseconds in 64 bits.
   What it became was left to the processor's conversion from a Float: the most negative duration on
   x86-64, and the longest one on arm64. `to_duration()` did the same, and the C runtime copied
