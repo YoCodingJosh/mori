@@ -314,13 +314,13 @@ static void let_go(mori_worker *w) {
   __atomic_store_n(&sched.halting, false, __ATOMIC_RELEASE);
 }
 
-void mori_unlock(void) {
-  mori_here_t *here = mori_here();
-  mori_worker *w = here->worker;
+/* Lets go of the lock, and with `executes`, goes on to run a process's own code. */
+static void unlock_to(bool executes) {
+  mori_worker *w = mori_here()->worker;
   if (!w->holds) mori_broken("the runtime's lock is let go of but not held");
   /* Counted before the lock goes, so a thread that takes it next and stops the others waits
      for this one. */
-  if (here->proc != NULL) {
+  if (executes) {
     w->executing = true;
     __atomic_fetch_add(&sched.executing, 1, __ATOMIC_ACQ_REL);
   }
@@ -328,6 +328,8 @@ void mori_unlock(void) {
   w->holds = false;
   pthread_mutex_unlock(&sched.lock);
 }
+
+void mori_unlock(void) { unlock_to(mori_here()->proc != NULL); }
 
 /* Waits on `w`'s condition, letting go of the lock meanwhile. */
 static void sleep_on(mori_worker *w) {
@@ -740,9 +742,13 @@ static mori_proc *look_around(mori_worker *w) {
   }
   __atomic_fetch_sub(&sched.searching, 1, __ATOMIC_RELAXED);
   if (p != NULL && wake_wanted() && any_spare(w)) {
+    uint32_t gen = gen_of(p);
     mori_lock();
     wake_for_work();
-    mori_unlock();
+    /* A thread that stopped this one here may have ended the life it was to run. */
+    if (gen_of(p) != gen) p = NULL;
+    /* It is no process now, but goes on to run `p` without taking the lock. */
+    unlock_to(true);
   }
   return p;
 }

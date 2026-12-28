@@ -997,13 +997,22 @@ _Noreturn static void serve(void) {
   }
 }
 
-/* A job's process: it runs the job, and its life ends when the job does. */
+/* Whether a life's end can end others, through a link or a supervisor. */
+static bool has_ties(const mori_proc *p) {
+  return p->own->links != NULL || supervised(p) || p->own->supervision != NULL;
+}
+
+/* A job's process: it runs the job, and its life ends when the job does. The lives it is tied to
+   may be running on the other threads, which stop first. */
 _Noreturn static void run_job(mori_proc *p) {
   mori_unlock();
   p->own->job->run(p->own->job_data);
   mori_lock();
   p->own->idle = true;
-  if (p->alive) end_life(p, stopped());
+  if (p->alive) {
+    if (has_ties(p)) mori_halt_others(false);
+    end_life(p, stopped());
+  }
   mori_leave_life();
 }
 
@@ -1062,11 +1071,6 @@ bool mori_crash_heading(void) {
     fprintf(stderr, "crash in %s#%u handling %s: ", p->name, p->pid, p->own->handling->message);
   else fprintf(stderr, "crash in %s#%u starting: ", p->name, p->pid);
   return true;
-}
-
-/* Whether a life's end can end others, through a link or a supervisor. */
-static bool has_ties(const mori_proc *p) {
-  return p->own->links != NULL || supervised(p) || p->own->supervision != NULL;
 }
 
 /* An actor's handler or a job crashed: its life ends, unless something ended it already while
@@ -1421,6 +1425,8 @@ mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
   p->alive = true;
   char *error = supervise(p, MORI_BLOCK(strategy)->tag, children);
   if (error != NULL) {
+    /* The children it took already may be running on the other threads. */
+    mori_halt_others(false);
     mv why = crashed(text_value(error));
     close_life(p, why, false);
     mori_drop(why);

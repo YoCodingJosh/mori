@@ -294,3 +294,117 @@ Keep a loopback socket waiting while a ring passes messages.
   2 tokens made 20 hops around 4 actors
   $ MORI_THREADS=4 ./ring 4 2 10 listen
   2 tokens made 20 hops around 4 actors
+
+A life's end may take others with it that are running on other threads, which have to stop first. Here
+each request links to an actor that is still at work when the request has been answered.
+
+  $ cat > busy.mori <<'MORI'
+  > import std/http.{Client, Response, Server}
+  > 
+  > actor Busy {
+  >   state n: Int = 0
+  >   on spin(_ k: Int) {
+  >     for i in 0..<k { n = (n + i) % 1_000_003 }
+  >   }
+  > }
+  > 
+  > actor Asker(net: Net, port: Int) {
+  >   on ask(_ k: Int) -> Int {
+  >     let client = Client.new(net)
+  >     var ok = 0
+  >     for _ in 0..<k {
+  >       match client.get("http://localhost:#{port}/") {
+  >         Ok(r) -> { if r.status.code == 200 { ok += 1 } }
+  >         Err(_) -> ()
+  >       }
+  >     }
+  >     ok
+  >   }
+  > }
+  > 
+  > let Ok(server) = Server.start(env.net, port: 0) { _ ->
+  >   let busy = spawn Busy()
+  >   link(busy)
+  >   for _ in 0..<20 { send busy.spin(300) }
+  >   Response.text("ok")
+  > } else { panic("no server") }
+  > let askers = (0..<6).map { _ -> spawn Asker(net: env.net, port: server.port()) }
+  > print("#{Task.await_all(askers.map { async it.ask(80) within 1m })}")
+  > server.stop()
+  > MORI
+  $ mori build busy.mori
+  $ for _ in 1 2 3; do MORI_THREADS=8 timeout 60 ./busy 2>&1 | tail -3; done
+  [80, 80, 80, 80, 80, 80]
+  [80, 80, 80, 80, 80, 80]
+  [80, 80, 80, 80, 80, 80]
+
+And here a supervisor gives up as it starts, because more of its children had crashed than it may restart,
+after it took others that are at work.
+
+  $ cat > gives-up.mori <<'MORI'
+  > import std/supervisor.{OneForOne, Supervisor}
+  > 
+  > actor Busy {
+  >   state n: Int = 0
+  >   on spin(_ k: Int) {
+  >     for i in 0..<k {
+  >       n = (n + i) % 1_000_003
+  >     }
+  >   }
+  > }
+  > 
+  > actor Broken {
+  >   on fail() {
+  >     panic("broken")
+  >   }
+  > }
+  > 
+  > actor Starter {
+  >   on start() {
+  >     let broken = (0..<4).map { _ -> spawn Broken() }
+  >     for b in broken {
+  >       let _ = try b.fail()
+  >     }
+  >     let busy = (0..<4).map { _ -> spawn Busy() }
+  >     for b in busy {
+  >       for _ in 0..<20 {
+  >         send b.spin(300)
+  >       }
+  >     }
+  >     // It takes the busy ones, and then has more to restart than it may.
+  >     let _ = Supervisor.start(strategy: OneForOne, children: [
+  >       busy[0],
+  >       busy[1],
+  >       busy[2],
+  >       busy[3],
+  >       broken[0],
+  >       broken[1],
+  >       broken[2],
+  >       broken[3],
+  >     ])
+  >   }
+  > }
+  > 
+  > var failed = 0
+  > for _ in 0..<50 {
+  >   let four = (0..<4).map { _ -> spawn Starter() }
+  >   for s in four {
+  >     send s.start()
+  >   }
+  >   for s in four {
+  >     match try s.start() within 1m {
+  >       Ok(_)  -> ()
+  >       Err(_) -> { failed += 1 }
+  >     }
+  >   }
+  > }
+  > print("#{failed} starts failed")
+  > MORI
+  $ mori build gives-up.mori
+  $ for _ in 1 2 3; do MORI_THREADS=8 timeout 60 ./gives-up 2> err; grep -c Sanitizer err || true; done
+  200 starts failed
+  0
+  200 starts failed
+  0
+  200 starts failed
+  0
