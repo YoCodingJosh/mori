@@ -51,7 +51,8 @@ of them however few connections it means to hold.
   >         say(f"beside a slow client: {status(ask(whole))}")
   >         say(f"half a request: {status(late)}")
   >         say(f"after 10 seconds: {9 < time.monotonic() - start < 20}")
-  >         time.sleep(2)
+  >         # macOS sends a stalled client a little more after 5 seconds, which starts the 10 again.
+  >         time.sleep(8)
   >         taken = 0
   >         try:
   >             while chunk := large.recv(1 << 20):

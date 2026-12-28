@@ -75,9 +75,6 @@ missing file is still `NotFound`, and anything else the system refuses is `Faile
   $ echo hidden > refused/locked && chmod 000 refused/locked
   $ cat > failures.mori <<'MORI'
   > import std/fs.{NotFound}
-  > let dev = env.fs.dir("/dev")
-  > print("small: #{dev.write("full", text: "x")}")
-  > print("large: #{dev.write("full", text: "x".repeat(300_000))}")
   > let dir = env.fs.dir("refused")
   > print("folder: #{dir.read("folder")} #{dir.write("folder", text: "x")}")
   > print("under a file: #{dir.read("locked/x")} #{env.fs.dir("refused/locked/x").create()}")
@@ -88,8 +85,6 @@ missing file is still `NotFound`, and anything else the system refuses is `Faile
   $ ./failures > built.txt
   $ diff run.txt built.txt
   $ cat built.txt
-  small: Err(could not use full: no space left on device)
-  large: Err(could not use full: no space left on device)
   folder: Err(could not use folder: is a directory) Err(could not use folder: is a directory)
   under a file: Err(could not use locked/x: not a directory) Err(could not use refused/locked/x: not a directory)
   missing: true

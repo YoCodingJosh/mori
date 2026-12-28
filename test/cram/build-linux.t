@@ -1,6 +1,8 @@
+What only Linux has: /dev/full, which refuses every byte as a full disk does, and names that are not
+UTF-8.
+
 A program does not stop when its output cannot be written, as on a full disk. Its end says why, and it
-fails (D0176). /dev/full, which only Linux has,
-refuses every byte, as a full disk does.
+fails (D0176).
 
   $ cat > full.mori <<'MORI'
   > let big = "x".repeat(100_000)
@@ -79,3 +81,26 @@ that is full.
   $ mori run crash.mori 2> /dev/full
   small
   [101]
+
+A file handle says that the disk is full, for text and bytes, small and large, written and added.
+
+  $ cat > handle.mori <<'MORI'
+  > let dev = env.fs.dir("/dev")
+  > print("small: #{dev.write("full", text: "x")} #{dev.write("full", bytes: <<1>>)}")
+  > print("large: #{dev.write("full", text: "x".repeat(300_000))}")
+  > print("added: #{dev.append("full", text: "x")}")
+  > MORI
+  $ mori build --check-leaks handle.mori
+  $ mori run handle.mori
+  small: Err(could not use full: no space left on device) Err(could not use full: no space left on device)
+  large: Err(could not use full: no space left on device)
+  added: Err(could not use full: no space left on device)
+  $ mori run handle.mori > run.txt; ./handle | diff run.txt -
+
+A name that is not UTF-8, which macOS refuses to make, is listed with U+FFFD in it.
+
+  $ mkdir names && : > "names/$(printf 'bad\377')"
+  $ echo 'print("#{env.fs.dir("names").list(".")}")' > names.mori
+  $ mori build --check-leaks names.mori -o names.bin && mori run names.mori && ./names.bin
+  Ok([Entry { name: "bad�", kind: File }])
+  Ok([Entry { name: "bad�", kind: File }])

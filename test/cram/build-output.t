@@ -12,18 +12,18 @@ What a program has printed is sent before it waits, in both tiers, even to a fil
   > MORI
   $ mori build --check-leaks both.mori
   $ for run in "mori run both.mori" ./both; do
-  >   $run > out 2> err; od -c out | head -3; cat err
+  >   $run > out 2> err; od -c out | head -3 | tr -s ' ' | sed 's/ $//'; cat err
   >   $run 2>&1 | tr '\0' 0; echo
   > done
-  0000000   a  \0 303 251       b  \n   n   o       n   e   w   l   i   n
-  0000020   e
+  0000000 a \0 303 251 b \n n o n e w l i n
+  0000020 e
   0000021
   to standard error
   a0é to standard error
   b
   no newline
-  0000000   a  \0 303 251       b  \n   n   o       n   e   w   l   i   n
-  0000020   e
+  0000000 a \0 303 251 b \n n o n e w l i n
+  0000020 e
   0000021
   to standard error
   a0é to standard error

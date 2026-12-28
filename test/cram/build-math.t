@@ -37,12 +37,13 @@ Rounding: a tie goes to the even number, and the closest number under a half goe
   3 3 2.50 0
   [0]
 
-The C library's functions, of constants and of numbers a program works out.
+The C library's functions, of constants and of numbers a program works out. Their last digit is the
+system's own: macOS's `tan` ends in another than glibc's.
 
   $ cat > library.mori <<'MORI'
   > import std/random.Random
   > 
-  > print("#{1.0.sin()} #{1.0.cos()} #{1.0.tan()} #{1.0.exp()} #{10.0.ln()} #{10.0.log2()} #{2.0.log10()}")
+  > print("#{1.0.sin()} #{1.0.cos()} #{(1.0.tan() - 1.5574077246549023).abs() < 1.0e-15} #{1.0.exp()} #{10.0.ln()} #{10.0.log2()} #{2.0.log10()}")
   > print("#{1.0.atan2(2.0)} #{0.0.atan2(-1.0) == pi} #{(-1.0).atan2(0.0)} #{pi.sin()}")
   > print("#{(-1.0).ln()} #{0.0.ln()} #{1000.0.exp()} #{(1.0 / 0.0).sin()}")
   > 
@@ -58,7 +59,7 @@ The C library's functions, of constants and of numbers a program works out.
   > print("total #{total}")
   > MORI
   $ both library | grep -v '^total'
-  0.8414709848078965 0.5403023058681398 1.5574077246549023 2.718281828459045 2.302585092994046 3.321928094887362 0.3010299956639812
+  0.8414709848078965 0.5403023058681398 true 2.718281828459045 2.302585092994046 3.321928094887362 0.3010299956639812
   0.4636476090008061 true -1.5707963267948966 1.2246467991473532e-16
   NaN -Infinity Infinity NaN
   [0]

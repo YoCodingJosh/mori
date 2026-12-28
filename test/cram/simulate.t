@@ -538,7 +538,7 @@ outside it.
   [1]
 
 A run's end frees the actors it leaves waiting. Kept, those of this test's runs would need more
-memory than it may use here.
+memory than it may use here, on a system that can limit it: macOS cannot.
 
   $ cat > many.mori <<'MORI'
   > actor Idle {
@@ -552,6 +552,6 @@ memory than it may use here.
   >   }
   > }
   > MORI
-  $ (ulimit -d 200000; mori test many.mori)
+  $ (ulimit -d 200000 2> /dev/null; mori test many.mori)
   test "actors left waiting" ... ok (400000 runs)
   1 passed, 0 failed

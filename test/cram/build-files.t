@@ -6,7 +6,6 @@ for each: what leads outside is `Outside`, and any other failure says why.
   >   echo secret > away/secret
   >   (cd tree
   >    echo b > b.txt; echo 10 > a10; echo 9 > a9; echo é > é; echo Z > Z; : > .hidden
-  >    printf 'x' > "$(printf 'bad\377')"
   >    printf '\377\000\n' > raw
   >    mkfifo pipe
   >    ln -s sub folder-link; ln -s b.txt file-link; ln -s nowhere dangling; ln -s ../away out
@@ -55,7 +54,6 @@ for each: what leads outside is `Outside`, and any other failure says why.
   Entry { name: "a10", kind: File }
   Entry { name: "a9", kind: File }
   Entry { name: "b.txt", kind: File }
-  Entry { name: "bad�", kind: File }
   Entry { name: "dangling", kind: Symlink }
   Entry { name: "empty", kind: Directory }
   Entry { name: "file-link", kind: Symlink }
@@ -72,7 +70,7 @@ for each: what leads outside is `Outside`, and any other failure says why.
   folder-link/deep: Ok([Entry { name: "file", kind: File }])
   b.txt: Err(could not use b.txt: not a directory)
   nothing: Err(nothing was not found)
-  : Ok([Entry { name: ".hidden", kind: File }, Entry { name: "Z", kind: File }, Entry { name: "a10", kind: File }, Entry { name: "a9", kind: File }, Entry { name: "b.txt", kind: File }, Entry { name: "bad�", kind: File }, Entry { name: "dangling", kind: Symlink }, Entry { name: "empty", kind: Directory }, Entry { name: "file-link", kind: Symlink }, Entry { name: "folder-link", kind: Symlink }, Entry { name: "out", kind: Symlink }, Entry { name: "pipe", kind: Other }, Entry { name: "raw", kind: File }, Entry { name: "sub", kind: Directory }, Entry { name: "é", kind: File }])
+  : Ok([Entry { name: ".hidden", kind: File }, Entry { name: "Z", kind: File }, Entry { name: "a10", kind: File }, Entry { name: "a9", kind: File }, Entry { name: "b.txt", kind: File }, Entry { name: "dangling", kind: Symlink }, Entry { name: "empty", kind: Directory }, Entry { name: "file-link", kind: Symlink }, Entry { name: "folder-link", kind: Symlink }, Entry { name: "out", kind: Symlink }, Entry { name: "pipe", kind: Other }, Entry { name: "raw", kind: File }, Entry { name: "sub", kind: Directory }, Entry { name: "é", kind: File }])
   raw/x: Err(could not use raw/x: not a directory)
   ["out"]: Err(out is outside tree) Err(out is outside tree)
   ["out/there"]: Err(out/there is outside tree) Err(out/there is outside tree)
@@ -97,7 +95,6 @@ for each: what leads outside is `Outside`, and any other failure says why.
   ./a10
   ./a9
   ./b.txt
-  ./badM-^?
   ./dangling
   ./empty
   ./file-link
@@ -115,20 +112,15 @@ for each: what leads outside is `Outside`, and any other failure says why.
   secret
   there
 
-A full disk refuses what is added, and a directory that may not be read does not open. Root may read
-any directory, so that is tried only as another user.
+A directory that may not be read does not open. Root may read any directory, so that is tried only
+as another user.
 
   $ mkdir shut && chmod 000 shut
   $ cat > refused.mori <<'MORI'
-  > let dev = env.fs.dir("/dev")
-  > print("#{dev.append("full", text: "x")} #{dev.write("full", bytes: <<1>>)}")
   > if env.args == ["user"] { print("#{env.fs.dir(".").list("shut")}") }
   > MORI
   $ mori build --check-leaks refused.mori
   $ who=$(test "$(id -u)" = 0 && echo root || echo user)
-  $ for run in "mori run refused.mori" ./refused; do $run $who; done | grep -v shut
-  Err(could not use full: no space left on device) Err(could not use full: no space left on device)
-  Err(could not use full: no space left on device) Err(could not use full: no space left on device)
   $ for run in "mori run refused.mori" ./refused; do $run $who; done | grep -c "could not use shut: permission denied" | sed "s/^0$/$(test $who = root && echo 2)/"
   2
   $ chmod 700 shut

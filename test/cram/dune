@@ -32,10 +32,10 @@
  (deps
   (glob_files %{project_root}/bench/blood/*.mori)))
 
-; /dev/full stands in for a full disk, and only Linux has it.
+; /dev/full, which stands in for a full disk, and names that are not UTF-8 need Linux.
 
 (cram
- (applies_to build-output-full)
+ (applies_to build-linux)
  (enabled_if
   (= %{system} linux)))
 
@@ -69,7 +69,7 @@
   (alias build-math)
   (alias build-numbers)
   (alias build-output)
-  (alias build-output-full)
+  (alias build-linux)
   (alias build-random)
   (alias build-regex)
   (alias build-release)
