@@ -41,10 +41,15 @@ static struct {
   uint32_t queued, threads, idle;
 } pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER};
 
+static void free_call(call *c) {
+  mori_proc_let_go(c->wait.p);
+  free(c);
+}
+
 static void forget(call *c) {
   c->discard(c->data);
   free(c->data);
-  free(c);
+  free_call(c);
 }
 
 /* With the runtime's lock held: wakes the process, or frees the call if nothing waits. */
@@ -136,11 +141,12 @@ int mori_blocking(void (*run)(void *data), void (*discard)(void *data), void *da
   c->data = data;
   c->waiting = true;
   mori_wait_begin(&c->wait);
+  mori_proc_keep(c->wait.p);
   in_flight++;
   if (!queue(c)) {
     in_flight--;
     /* No thread could start: the call runs here, holding up this thread only. */
-    free(c);
+    free_call(c);
     mori_unlock();
     run(data);
     mori_lock();
@@ -148,7 +154,7 @@ int mori_blocking(void (*run)(void *data), void (*discard)(void *data), void *da
   }
   int outcome = mori_wait_park(&c->wait, deadline);
   c->waiting = false;
-  if (outcome == MORI_READY) free(c);
+  if (outcome == MORI_READY) free_call(c);
   else if (c->done) forget(c);
   return outcome;
 }

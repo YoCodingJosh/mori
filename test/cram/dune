@@ -32,8 +32,8 @@
  (deps
   (glob_files %{project_root}/bench/blood/*.mori)))
 
-; CI runs the native suite again with AddressSanitizer and UBSan in CFLAGS, and build-stress.t
-; and build-threads.t with ThreadSanitizer.
+; CI runs the native suite again with AddressSanitizer and UBSan in CFLAGS, and build-stress.t,
+; build-threads.t, build-lifetimes.t and build-retention.t with ThreadSanitizer.
 
 (alias
  (name native)
@@ -53,6 +53,7 @@
   (alias build-http)
   (alias build-io)
   (alias build-json)
+  (alias build-lifetimes)
   (alias build-links)
   (alias build-linked-requests)
   (alias build-loops)
@@ -64,6 +65,7 @@
   (alias build-random)
   (alias build-regex)
   (alias build-release)
+  (alias build-retention)
   (alias build-sigils)
   (alias build-sorts)
   (alias build-stream)

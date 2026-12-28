@@ -445,9 +445,11 @@ static void release(mori_block *b) {
   case MK_LAYOUT:
   case MK_DURATION:
   case MK_INSTANT:
-  case MK_REF:
   case MK_MONITOR:
     break;
+  case MK_REF:
+    mori_proc_release(b, drop_inner);
+    return;
   }
   free_block(b);
 }
@@ -567,24 +569,36 @@ enum { WAITING = 0, READY = 2, COMPUTING = 3 };
    process computes it while any other that reads it waits, letting the rest run, unless the
    life computing it has ended, by a crash, which leaves it without a value. */
 mv mori_global_force(mori_global *g, mv (*init)(void), const char *name) {
-  uint32_t pid, gen;
-  mori_life(&pid, &gen);
-  uint64_t mine = (uint64_t)gen << 32 | (pid + COMPUTING);
+  uint64_t state = __atomic_load_n(&g->state, __ATOMIC_ACQUIRE);
+  if (state == READY) return g->value;
+  /* The process is kept while its name is in the state, so no other can have the same one. */
+  uint32_t heap, gen;
+  mori_proc *me = mori_life(&heap, &gen);
+  if (me != NULL) mori_proc_keep(me);
+  uint64_t mine = (uint64_t)gen << 32 | (heap + COMPUTING);
   for (;;) {
-    uint64_t state = WAITING;
+    state = WAITING;
     if (__atomic_compare_exchange_n(&g->state, &state, mine, false, __ATOMIC_ACQ_REL,
                                     __ATOMIC_ACQUIRE))
       break;
-    if (state == READY) return g->value;
+    if (state == READY) {
+      if (me != NULL) mori_proc_let_go(me);
+      return g->value;
+    }
     uint32_t by = (uint32_t)state - COMPUTING, by_gen = (uint32_t)(state >> 32);
-    if (state == mine || !mori_life_goes_on(by, by_gen))
+    if (state == mine || !mori_life_goes_on(by, by_gen)) {
+      /* It may have ended since it was done. */
+      if (__atomic_load_n(&g->state, __ATOMIC_ACQUIRE) == READY) continue;
+      if (me != NULL) mori_proc_let_go(me);
       mori_crash(NULL, "`%s` is read while its value is being computed", name);
+    }
     mori_pause();
   }
   mv v = init();
   mori_freeze(v);
   g->value = v;
   __atomic_store_n(&g->state, READY, __ATOMIC_RELEASE);
+  if (me != NULL) mori_proc_let_go(me);
   return v;
 }
 
@@ -673,7 +687,7 @@ static int finish(void) {
   int code = mori_output_finish(0);
 #ifdef MORI_CHECK_LEAKS
   program_release();
-  int64_t never_freed = leaked(abandoned);
+  int64_t never_freed = leaked(abandoned) + (abandoned ? 0 : mori_procs_kept());
   if (never_freed != 0) {
     fprintf(stderr, "mori: %lld blocks were never freed\n", (long long)never_freed);
     exit(102);

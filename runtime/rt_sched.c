@@ -459,7 +459,7 @@ static void release_stack(mori_stack *s, void *used) {
 }
 
 /* A stack for a process: one nobody uses, or a new one. */
-static mori_stack *any_stack(const char *name, uint32_t pid) {
+static mori_stack *any_stack(const mori_proc *p) {
   mori_worker *w = worker();
   mori_stack *s = w->spare;
   w->spare = NULL;
@@ -472,7 +472,10 @@ static mori_stack *any_stack(const char *name, uint32_t pid) {
   }
   mori_spin_unlock(&stacks.lock);
   if (s == NULL) s = map_stack();
-  if (s == NULL) mori_crash(NULL, "out of memory: no stack for %s#%u", name, pid);
+  if (s == NULL) {
+    mv name = mori_p_ref_show(MORI_VALUE(&p->ref));
+    mori_crash(NULL, "out of memory: no stack for %s", mori_text(name));
+  }
   return s;
 }
 
@@ -497,7 +500,7 @@ static void settle(mori_proc *p) {
   here->proc = p;
   here->ended = false;
   here->callback = NULL;
-  here->owner = p->pid;
+  here->owner = p->place;
   if (p->kind == P_MAIN) here->trace.depth = 0;
   else {
     here->trace.sites[0] = NULL;
@@ -507,7 +510,7 @@ static void settle(mori_proc *p) {
 
 /* Gives `p` a fresh stack whose first switch starts stack_entry. */
 static void give_stack(mori_proc *p) {
-  if (p->own->stack == NULL) p->own->stack = any_stack(p->name, p->pid);
+  if (p->own->stack == NULL) p->own->stack = any_stack(p);
   fresh_frame(p->own->stack, stack_entry, &p->own->sp);
   settle(p);
 }
@@ -516,6 +519,8 @@ static void give_stack(mori_proc *p) {
 
 /* The ring operations; the caller holds `r`'s lock. */
 static void ring_push(ring *r, mori_proc *p, uint32_t gen, bool spare) {
+  if (p->queued) mori_broken("%s is made ready twice", p->name);
+  p->queued = true;
   if (r->len == r->room) {
     uint32_t room = r->room ? 2 * r->room : 64;
     ready_task *tasks = malloc(room * sizeof *tasks);
@@ -533,11 +538,14 @@ static void ring_push(ring *r, mori_proc *p, uint32_t gen, bool spare) {
 
 static uint32_t gen_of(const mori_proc *p) { return __atomic_load_n(&p->gen, __ATOMIC_RELAXED); }
 
-/* Drops the entries at the front of `r` whose life has ended since they became ready. */
+/* Drops the entries at the front of `r` whose life has ended since they became ready. Such an entry
+   keeps its process's record, since the life's end left it to (close_life). */
 static void ring_settle(ring *r) {
   while (r->len > 0 && r->tasks[r->first].gen != gen_of(r->tasks[r->first].p)) {
+    mori_proc *p = r->tasks[r->first].p;
     r->first = (r->first + 1) % r->room;
     __atomic_store_n(&r->queued, --r->len, __ATOMIC_RELAXED);
+    mori_proc_let_go(p);
   }
 }
 
@@ -654,6 +662,7 @@ static bool push(ring *r, mori_proc *p, uint32_t gen, bool spare) {
    `spare` says the thread will not run it next. Wakes a thread for it if it is work to
    spare. */
 static void enqueue(mori_worker *w, mori_proc *p, uint32_t gen, bool spare) {
+  if (gen_of(p) != gen) return; /* what it waited for came after its life had ended */
   if (p->pinned) {
     push(&sched.pinned, p, gen, false);
     if (w == NULL || !on_main_thread(w)) wake_main_thread();
@@ -746,7 +755,10 @@ static mori_proc *look_around(mori_worker *w) {
     mori_lock();
     wake_for_work();
     /* A thread that stopped this one here may have ended the life it was to run. */
-    if (gen_of(p) != gen) p = NULL;
+    if (gen_of(p) != gen) {
+      mori_proc_let_go(p);
+      p = NULL;
+    }
     /* It is no process now, but goes on to run `p` without taking the lock. */
     unlock_to(true);
   }
@@ -756,8 +768,12 @@ static mori_proc *look_around(mori_worker *w) {
 /* {1 Timers} */
 
 static void free_timer(timer *t) {
-  t->owner->timers--;
+  mori_proc *p = t->owner;
   if (t->task != 0) mori_drop(t->task);
+  if (--p->timers == 0 && p->timed) {
+    p->timed = false;
+    mori_proc_let_go(p);
+  }
   free(t);
 }
 
@@ -776,7 +792,10 @@ static void fire(timer *t) {
 /* Only a change of generation can invalidate a timer. A short job that finishes with no
    timers must not make the next scheduling choice visit every sleeping process. */
 void mori_timers_end(mori_proc *p) {
-  if (p->timers != 0) sched.stale_timers = true;
+  if (p->timers == 0) return;
+  sched.stale_timers = true;
+  if (!p->timed) mori_proc_keep(p);
+  p->timed = true;
 }
 
 static void drop_stale_timers(void) {
@@ -916,7 +935,7 @@ static void arrive(bool locked) {
   here->reductions = MORI_SLICE;
   mori_proc *p = here->proc;
   if (p != NULL && p->own->stack != NULL && p->own->stack->here == here) {
-    here->owner = p->pid;
+    here->owner = p->place;
     mori_proc_arrived(p);
   } else if (p == NULL) here->owner = MORI_RUNTIME;
 }
@@ -950,6 +969,7 @@ static void switch_out(void **save, mori_proc *next) {
   mori_stack *to_stack;
   void *to;
   if (next != NULL) {
+    next->queued = false;
     __atomic_store_n(&next->on, w, __ATOMIC_RELAXED);
     to_stack = next->own->stack;
     to = next->own->sp;
@@ -988,11 +1008,12 @@ _Noreturn static void abandon_stack(mori_here_t *here, mori_proc *next) {
 _Noreturn void mori_leave_life(void) {
   mori_here_t *here = mori_here();
   mori_proc *me = here->proc;
-  if (!here->ended) mori_broken("%s#%u leaves a life that has not ended", me->name, me->pid);
+  if (!here->ended) mori_broken("%s leaves a life that has not ended", me->name);
   /* Its supervisor may have given the process a new life, which runs on another thread and
      changes the process without the lock. So from here on this stack is no process's. */
   here->proc = NULL;
   here->owner = MORI_RUNTIME;
+  mori_proc_let_go(me);
   abandon_stack(here, next_to_run(here->worker));
 }
 
@@ -1009,6 +1030,7 @@ void mori_suspend(void) {
   mori_proc *me = here->proc;
   mori_proc *next = next_to_run(here->worker);
   if (next == me) {
+    me->queued = false;
     mori_end_switch(me);
     return;
   }
@@ -1039,6 +1061,7 @@ void mori_give_way(void) {
   }
   if (next == NULL || prepare(next) || next->kind != P_ACTOR) abandon_stack(here, next);
   next->own->stack = mine;
+  next->queued = false;
   __atomic_store_n(&next->on, w, __ATOMIC_RELAXED);
   settle(next);
   here->reductions = MORI_SLICE;
@@ -1116,17 +1139,19 @@ void mori_start_life(mori_proc *p) {
 
 bool mori_spawning(void) { return threads_started() && mori_sending(); }
 
-void mori_drop_stack(mori_proc *p) {
+bool mori_drop_stack(mori_proc *p) {
   mori_stack *s = p->own->stack;
-  if (s == NULL) return;
+  if (s == NULL) return false;
   p->own->stack = NULL;
   /* A thread running on the stack goes on until it leaves it, and lets go of it then; a life its
      supervisor gives the process meanwhile has a stack of its own. */
-  if (__atomic_load_n(&p->on, __ATOMIC_RELAXED) != NULL) {
+  bool runs = __atomic_load_n(&p->on, __ATOMIC_RELAXED) != NULL;
+  if (runs) {
     s->here->ended = true;
     __atomic_store_n(&p->on, NULL, __ATOMIC_RELAXED);
   } else release_stack(s, p->own->sp);
   p->own->sp = NULL;
+  return runs;
 }
 
 /* {1 Waits} */

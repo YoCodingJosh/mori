@@ -56,7 +56,7 @@ enum mori_kind {
   MK_LAYOUT,    /* a binary literal or pattern's static layout (rt_bytes.c) */
   MK_DURATION,  /* a Duration, in nanoseconds, laid out as mori_int64 (rt_time.c) */
   MK_INSTANT,   /* an Instant, in nanoseconds since its clock began, laid out the same way */
-  MK_REF,       /* a Ref: always static, the first member of its process (rt_proc.c) */
+  MK_REF,       /* a Ref: shared, and the first member of its process (rt_proc.c) */
   MK_TASK,      /* a call's reply, which `await` waits for (rt_proc.c) */
   MK_MONITOR,   /* a Monitor, laid out as mori_monitor (rt_internal.h) */
 };

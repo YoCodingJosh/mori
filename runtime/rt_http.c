@@ -930,7 +930,7 @@ static void serve(void *data) {
     __atomic_fetch_add(&sv->open, 1, __ATOMIC_RELAXED);
     mori_proc *p = mori_job_new("request", &REQUEST, rq);
     rq->socket = mori_socket_hold(fd, p);
-    rq->handler = mori_copy(sv->handler, mori_proc_pid(p));
+    rq->handler = mori_copy(sv->handler, mori_proc_heap(p));
     mori_job_go(p);
   }
   mori_drop(sv->handler);
@@ -998,7 +998,7 @@ static mv start(mv net, mv port, mv handler, server **made) {
   mori_proc *acceptor = mori_job_new("server", &SERVER, sv);
   char *why = NULL;
   sv->listener = listen_on(wanted, acceptor, &sv->port, &why);
-  if (sv->listener != NULL) sv->handler = mori_copy(handler, mori_proc_pid(acceptor));
+  if (sv->listener != NULL) sv->handler = mori_copy(handler, mori_proc_heap(acceptor));
   mori_job_go(acceptor);
   if (why != NULL) return mori_err(failed(why));
   sv->next = __atomic_load_n(&servers, __ATOMIC_RELAXED);

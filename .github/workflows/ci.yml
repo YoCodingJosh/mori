@@ -53,11 +53,12 @@ jobs:
           CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
       # The M18 gate: 100,000 actors messaging across threads, and an actor kept on the main
-      # thread while blocking C calls run on the pool, in which ThreadSanitizer finds no race.
+      # thread while blocking C calls run on the pool, in which ThreadSanitizer finds no race. Nor
+      # does it where actors' records are freed while other threads hold their refs (D0177).
       # Its memory layout needs the kernel's address randomization narrowed, and the runner's
       # gcc has no TSan library, so clang builds them.
       - run: sudo sysctl vm.mmap_rnd_bits=28
-      - run: opam exec -- dune build @test/cram/build-stress @test/cram/build-threads
+      - run: opam exec -- dune build @test/cram/build-stress @test/cram/build-threads @test/cram/build-lifetimes @test/cram/build-retention
         env:
           CC: clang
           CFLAGS: -fsanitize=thread -fno-omit-frame-pointer

@@ -8,19 +8,19 @@ how many of them are alive. Sizes in bytes and times differ between machines, so
   $ ./actor-churn drop 3 1000 | cut -f1-3
   done	records	alive
   0	1	1
-  1000	1001	1
-  2000	2001	1
-  3000	3001	1
+  1000	1	1
+  2000	1	1
+  3000	1	1
   $ ./actor-churn keep 2 1000 | cut -f1-3
   done	records	alive
   0	1	1
   1000	1001	1
   2000	2001	1
   dropping 2000 refs
-  2000	2001	1
+  2000	1	1
   $ ./http-churn drop 3 400 | cut -f1-3
   done	records	alive
   0	6	6
-  400	406	6
-  800	806	6
-  1200	1206	6
+  400	6	6
+  800	6	6
+  1200	6	6

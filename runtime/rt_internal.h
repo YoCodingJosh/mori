@@ -46,16 +46,17 @@ mv mori_copy(mv v, uint32_t to);
 /* Makes `v` static, so any process may read it uncounted: what a constant computes. */
 void mori_freeze(mv v);
 
-/* Whether a leak check excuses what process `pid` left: it abandoned frames (rt_proc.c). */
-bool mori_proc_excused(uint32_t pid);
-/* Process `pid`'s name and number, as crash reports write them, into `out`. */
-void mori_proc_label(uint32_t pid, char *out, size_t size);
+/* Whether a leak check excuses what is left in `heap`: its process abandoned frames (rt_proc.c). */
+bool mori_proc_excused(uint32_t heap);
+/* The name and number of `heap`'s process, as crash reports write them, into `out`. */
+void mori_proc_label(uint32_t heap, char *out, size_t size);
 
 /* A Monitor: its number, from 1, and its watcher's process (rt_proc.c). */
 typedef struct {
   mori_block h;
   int64_t number;
-  uint32_t watcher;
+  uint32_t watcher; /* its place in the table, and its number (rt_proc.c) */
+  int64_t watcher_number;
 } mori_monitor;
 
 /* The words to walk, skipping the removed prefix but including placeholders for holes. */
@@ -162,10 +163,11 @@ void mori_sched_poke(void);
 void mori_crash_begin(void);
 /* Lets the other processes run for a while, as one waiting for another's work does. */
 void mori_pause(void);
-/* The running process's number and life, or the main process's before any runs. */
-void mori_life(uint32_t *pid, uint32_t *gen);
-/* Whether life `gen` of process `pid` has yet to end. */
-bool mori_life_goes_on(uint32_t pid, uint32_t gen);
+typedef struct mori_proc mori_proc;
+/* The running process, with its heap and life, or NULL with the main process's before any runs. */
+mori_proc *mori_life(uint32_t *heap, uint32_t *gen);
+/* Whether life `gen` of the process whose heap is `heap` has yet to end. */
+bool mori_life_goes_on(uint32_t heap, uint32_t gen);
 /* The main process's code: the program, then the end of the run (rt_core.c). */
 _Noreturn void mori_main_process(void);
 /* Gives the calling thread a stack for the signal that reports an overflow (rt_core.c). */
@@ -181,7 +183,6 @@ void mori_signal_stack(void);
    job has is freed. A link may end it from another thread, with the lock held, so that must not
    wait. With `in_c`, C is calling the job's code, which runs on until C returns, so the values it
    was given must stay. */
-typedef struct mori_proc mori_proc;
 typedef struct {
   void (*run)(void *data);
   void (*heading)(void *data);
@@ -194,7 +195,12 @@ mori_proc *mori_job_new(const char *name, const mori_job *job, void *data);
 void mori_job_go(mori_proc *p);
 /* The running process, or NULL on a scheduler thread's own stack. */
 mori_proc *mori_running(void);
-uint32_t mori_proc_pid(const mori_proc *p);
+/* Which heap is `p`'s. */
+uint32_t mori_proc_heap(const mori_proc *p);
+/* `p`'s record stays until as many have let go of it as keep it. Neither needs the lock, and a
+   thread of the pool may let go too. */
+void mori_proc_keep(mori_proc *p);
+void mori_proc_let_go(mori_proc *p);
 
 /* What the running process parks on until something settles it: the first outcome to come
    wins, and later ones are ignored. A wait lives on its process's stack. These need the
@@ -271,7 +277,13 @@ bool mori_procs_finish(void);
 /* Frees a Task's contents, as its last reference goes, unless its reply is in a heap other
    than the running process's: then that process frees it, and this says true. */
 bool mori_task_release(mori_block *b, void (*drop)(mv));
-uint32_t mori_ref_number(mv r);
+/* Frees the process whose record begins with `b`, once nothing keeps it. */
+void mori_proc_release(mori_block *b, void (*drop)(mv));
+int64_t mori_ref_number(mv r);
+#ifdef MORI_CHECK_LEAKS
+/* How many processes that ended themselves are still kept, once the run's values are gone. */
+int64_t mori_procs_kept(void);
+#endif
 void mori_sleep(int64_t ns);
 void mori_manual_sleep(mv clock, int64_t ns, const char *site);
 

@@ -49,7 +49,8 @@ typedef struct {
   int64_t deadline;
   int64_t limit;      /* how long it may take, in nanoseconds */
   bool chosen;        /* whether the program chose the limit, with `within` (D0152) */
-  mori_proc *callee;
+  const char *callee; /* its name, and its number: the call may outlast it */
+  int64_t callee_number;
   const char *message;
   waiter *waiters;
   mori_block *orphan_next; /* in its caller's orphans, once its last reference went elsewhere */
@@ -104,48 +105,104 @@ void *mori_record(size_t size) {
 
 static mori_proc *running(void) { return mori_running(); }
 
-/* The processes by number, the main one 0, in chunks that never move, each twice as large as the
-   one before, so that one thread reads them while another adds to them. */
+/* The processes by place, the main one's 0, in chunks that never move, each twice as large as the
+   one before, so that one thread reads them while another adds to them. The place of a process
+   whose record is freed goes to the next one made, so the table grows with how many there are at
+   once. A number, which is what a program sees, goes to one process only. */
 #define FIRST_CHUNK 16
 static struct {
   mori_spin lock;
   mori_proc **chunks[28];
-  uint32_t count; /* atomic */
+  uint32_t count;  /* the places that have been used: atomic */
+  uint32_t vacant; /* the last place given back, or 0. A vacant place holds the next, marked */
+  uint32_t kept;   /* how many records there are */
+  int64_t made;    /* how many there have been */
 } procs;
 
-static mori_proc **place_of(uint32_t pid) {
-  uint32_t at = pid + FIRST_CHUNK;
+static mori_proc **slot_of(uint32_t place) {
+  uint32_t at = place + FIRST_CHUNK;
   int chunk = __builtin_clz(FIRST_CHUNK) - __builtin_clz(at);
   return &procs.chunks[chunk][at - ((uint32_t)FIRST_CHUNK << chunk)];
 }
 
 static uint32_t proc_count(void) { return __atomic_load_n(&procs.count, __ATOMIC_ACQUIRE); }
 
-/* The process numbered `pid`, of those there are. */
-static mori_proc *numbered(uint32_t pid) { return *place_of(pid); }
+/* What is in a vacant place: an odd number, which no record's address is. */
+static mori_proc *vacancy(uint32_t next) { return (mori_proc *)((uintptr_t)next << 1 | 1); }
+static bool is_vacant(const mori_proc *p) { return ((uintptr_t)p & 1) != 0; }
 
-/* A process with no life yet. Its number is the next, whichever thread asks. */
-static mori_proc *new_proc(const char *name) {
-  mori_proc *p = record(sizeof *p);
-  p->own = record(sizeof *p->own);
-  p->ref.kind = MK_REF;
-  p->kind = P_ACTOR;
-  p->name = name;
-  p->own->header = MORI_UNIT;
-  mori_spin_lock(&procs.lock);
-  p->pid = procs.count;
-  uint32_t at = p->pid + FIRST_CHUNK;
+/* The process at `place`, of those that have been used, or NULL when it is vacant. */
+static mori_proc *process_at(uint32_t place) {
+  mori_proc *p = *slot_of(place);
+  return is_vacant(p) ? NULL : p;
+}
+
+/* The number a program knows `p` by, from 0 for the main process. */
+static int64_t number_of(const mori_proc *p) {
+  return (int64_t)((uint64_t)p->ref.cap << 32 | p->ref.n);
+}
+
+/* It, as printf's %lld takes it. */
+#define NUMBER(p) ((long long)number_of(p))
+
+/* A place for `p`, with procs.lock held. */
+static void take_place(mori_proc *p) {
+  if (procs.vacant != 0) {
+    p->place = procs.vacant;
+    procs.vacant = (uint32_t)((uintptr_t)*slot_of(p->place) >> 1);
+    *slot_of(p->place) = p;
+    return;
+  }
+  p->place = procs.count;
+  uint32_t at = p->place + FIRST_CHUNK;
   if ((at & (at - 1)) == 0) {
     int chunk = __builtin_clz(FIRST_CHUNK) - __builtin_clz(at);
     procs.chunks[chunk] = record(at * sizeof *procs.chunks[chunk]);
   }
-  *place_of(p->pid) = p;
-  __atomic_store_n(&procs.count, p->pid + 1, __ATOMIC_RELEASE);
+  *slot_of(p->place) = p;
+  __atomic_store_n(&procs.count, p->place + 1, __ATOMIC_RELEASE);
+}
+
+/* A process with no life yet, kept by whoever makes it. Its number is the next, whichever thread
+   asks. */
+static mori_proc *new_proc(const char *name) {
+  mori_proc *p = record(sizeof *p);
+  p->own = record(sizeof *p->own);
+  p->ref.kind = MK_REF;
+  p->ref.rc = -1;
+  p->kind = P_ACTOR;
+  p->name = name;
+  p->own->header = MORI_UNIT;
+  mori_spin_lock(&procs.lock);
+  take_place(p);
+  uint64_t number = (uint64_t)procs.made++;
+  p->ref.n = (uint32_t)number;
+  p->ref.cap = (uint32_t)(number >> 32);
+  procs.kept++;
   mori_spin_unlock(&procs.lock);
   return p;
 }
 
-uint32_t mori_proc_pid(const mori_proc *p) { return p->pid; }
+uint32_t mori_proc_heap(const mori_proc *p) { return p->place; }
+
+void mori_proc_keep(mori_proc *p) { __atomic_fetch_sub(&p->ref.rc, 1, __ATOMIC_RELAXED); }
+
+void mori_proc_let_go(mori_proc *p) { mori_drop_shared(&p->ref); }
+
+/* The process numbered `number` that had `place`, kept for the caller, or NULL once it is gone. */
+static mori_proc *find(uint32_t place, int64_t number) {
+  mori_spin_lock(&procs.lock);
+  mori_proc *p = process_at(place);
+  if (p != NULL && number_of(p) == number) {
+    /* Whoever let go of it last may be about to take it out of the table. */
+    int32_t rc = __atomic_load_n(&p->ref.rc, __ATOMIC_RELAXED);
+    while (rc != 0 && !__atomic_compare_exchange_n(&p->ref.rc, &rc, rc - 1, true, __ATOMIC_RELAXED,
+                                                   __ATOMIC_RELAXED)) {}
+    if (rc == 0) p = NULL;
+  } else p = NULL;
+  mori_spin_unlock(&procs.lock);
+  return p;
+}
 
 /* Test builds can ask what the runtime keeps, through a C function that a program declares
    (bench/http-churn.mori). */
@@ -157,12 +214,15 @@ enum { COUNT_RECORDS, COUNT_LIVE, COUNT_TABLE, COUNT_HEAP, COUNT_RSS };
 long mori_count(int what);
 long mori_count(int what) {
   bool took = mori_lock_once();
-  uint32_t records = proc_count();
   long n = -1;
-  if (what == COUNT_RECORDS) n = records;
+  mori_spin_lock(&procs.lock);
+  if (what == COUNT_RECORDS) n = procs.kept;
   else if (what == COUNT_LIVE) {
     n = 0;
-    for (uint32_t i = 0; i < records; i++) n += numbered(i)->alive;
+    for (uint32_t i = 0; i < procs.count; i++) {
+      const mori_proc *p = process_at(i);
+      n += p != NULL && __atomic_load_n(&p->alive, __ATOMIC_RELAXED);
+    }
   } else if (what == COUNT_TABLE) {
     n = 0;
     for (int i = 0; i < 28 && procs.chunks[i] != NULL; i++) n += (long)FIRST_CHUNK << i;
@@ -179,6 +239,7 @@ long mori_count(int what) {
       fclose(f);
     }
   }
+  mori_spin_unlock(&procs.lock);
   mori_unlock_if(took);
   return n;
 }
@@ -186,15 +247,24 @@ long mori_count(int what) {
 
 mori_socket **mori_proc_sockets(mori_proc *p) { return &p->own->sockets; }
 
-void mori_life(uint32_t *pid, uint32_t *gen) {
+mori_proc *mori_life(uint32_t *heap, uint32_t *gen) {
   mori_proc *p = running();
-  *pid = p != NULL ? p->pid : 0;
+  *heap = p != NULL ? p->place : 0;
   *gen = p != NULL ? p->gen : 0;
+  return p;
 }
 
-bool mori_life_goes_on(uint32_t pid, uint32_t gen) {
+bool mori_life_goes_on(uint32_t heap, uint32_t gen) {
   mori_lock();
-  bool on = pid < proc_count() && numbered(pid)->gen == gen && numbered(pid)->alive;
+  mori_spin_lock(&procs.lock);
+  mori_proc *p = heap < procs.count ? process_at(heap) : NULL;
+  bool on = false;
+  if (p != NULL) {
+    mori_spin_lock(&p->mail_lock);
+    on = p->gen == gen && p->alive;
+    mori_spin_unlock(&p->mail_lock);
+  }
+  mori_spin_unlock(&procs.lock);
   mori_unlock();
   return on;
 }
@@ -227,11 +297,11 @@ static void call_error_text(mori_buffer *b, mv error) {
 
 mv mori_p_ref_show(mv r) {
   char text[96];
-  int len = snprintf(text, sizeof text, "%s#%u", PROC(r)->name, PROC(r)->pid);
+  int len = snprintf(text, sizeof text, "%s#%lld", PROC(r)->name, NUMBER(PROC(r)));
   return mori_string_new(text, (size_t)len);
 }
 
-uint32_t mori_ref_number(mv r) { return PROC(r)->pid; }
+int64_t mori_ref_number(mv r) { return number_of(PROC(r)); }
 
 /* {1 Replies} */
 
@@ -246,53 +316,67 @@ static mv new_task(mori_proc *callee, const char *message, mv limit) {
   mori_task *t = mori_alloc(sizeof *t);
   t->h = (mori_block){-1, MK_TASK, 0, 0, 0, 0};
   t->answer = PENDING;
-  t->owner = me->pid;
+  t->owner = me->place;
   t->caller = me;
+  mori_proc_keep(me);
   t->value = 0;
   t->chosen = limit != MORI_UNIT;
   t->limit = t->chosen ? mori_nanoseconds(limit) : CALL_TIMEOUT;
   t->deadline = from_now(t->limit);
-  t->callee = callee;
+  t->callee = callee->name;
+  t->callee_number = number_of(callee);
   t->message = message;
   t->waiters = NULL;
   t->orphan_next = NULL;
   return MORI_VALUE(t);
 }
 
-/* Frees the tasks whose last references went in other processes, in `p`'s heap. */
-static void free_orphans(mori_proc *p) {
+/* Frees the tasks whose last references went in other processes, in `p`'s heap. They no longer keep
+   `p`, since they are its own. */
+static void free_orphans_by(mori_proc *p, void (*drop)(mv)) {
   if (__atomic_load_n(&p->orphans, __ATOMIC_RELAXED) == NULL) return;
   mori_block *b = __atomic_exchange_n(&p->orphans, NULL, __ATOMIC_ACQUIRE);
   while (b != NULL) {
     mori_task *t = (mori_task *)b;
     b = t->orphan_next;
-    mori_drop(t->value);
+    drop(t->value);
     mori_token_free(MORI_VALUE(t));
   }
 }
 
+static void free_orphans(mori_proc *p) { free_orphans_by(p, mori_drop); }
+
 void mori_proc_arrived(mori_proc *p) { free_orphans(p); }
+
+/* A waiter whose life has ended keeps its process, since the life's end left it to (close_life). */
+static void free_waiter(waiter *w) {
+  if (__atomic_load_n(&w->p->gen, __ATOMIC_RELAXED) != w->gen) mori_proc_let_go(w->p);
+  free(w);
+}
 
 /* A reply is in its caller's heap, which only the caller counts, so a task whose last
    reference goes in another process is left for the caller to free: it is pushed on the
-   caller's orphans, without the lock, which the one dropping it may not hold. */
+   caller's orphans, without the lock, which the one dropping it may not hold. The task keeps
+   its caller until it is freed or there. */
 bool mori_task_release(mori_block *b, void (*drop)(mv)) {
   mori_task *t = (mori_task *)b;
+  mori_proc *p = t->caller;
   for (waiter *w = t->waiters, *next; w != NULL; w = next) {
     next = w->next;
-    free(w);
+    free_waiter(w);
   }
   t->waiters = NULL;
-  if (t->value == 0) return false;
-  if (running() == t->caller || !mori_is_ptr(t->value) || MORI_RC(MORI_BLOCK(t->value)) <= 0) {
-    drop(t->value);
+  if (t->value == 0 || running() == p || !mori_is_ptr(t->value) ||
+      MORI_RC(MORI_BLOCK(t->value)) <= 0) {
+    if (t->value != 0) drop(t->value);
+    mori_proc_let_go(p);
     return false;
   }
-  mori_proc *p = t->caller;
   mori_block *head = __atomic_load_n(&p->orphans, __ATOMIC_RELAXED);
   do t->orphan_next = head;
   while (!__atomic_compare_exchange_n(&p->orphans, &head, b, true, __ATOMIC_RELEASE,
                                       __ATOMIC_RELAXED));
+  mori_proc_let_go(p);
   return true;
 }
 
@@ -320,7 +404,7 @@ static void answer(mv task, int kind, mv value) {
   while (w != NULL) {
     waiter *next = w->next;
     mori_ready(w->p, w->gen);
-    free(w);
+    free_waiter(w);
     w = next;
   }
 }
@@ -339,15 +423,17 @@ static void await_task(mv task) {
   w->gen = me->gen;
   w->next = t->waiters;
   t->waiters = w;
+  me->own->awaiting = true;
   mori_suspend();
+  me->own->awaiting = false;
   mori_timer_cancel(deadline);
   if (t->answer == PENDING) broken("woken before the reply");
 }
 
 /* The answer, for the running process: a Task may have been sent on from the caller. */
 static mv answer_of(mori_task *t) {
-  uint32_t me = running()->pid;
-  return t->owner == me ? mori_shared(t->value) : mori_copy(t->value, me);
+  mori_proc *me = running();
+  return t->caller == me ? mori_shared(t->value) : mori_copy(t->value, me->place);
 }
 
 static void add(mori_buffer *b, const char *text) { mori_buffer_add(b, text, strlen(text)); }
@@ -355,10 +441,10 @@ static void add(mori_buffer *b, const char *text) { mori_buffer_add(b, text, str
 /* What a crash says when the call `t` failed (Sched.failure). A limit the program did not choose is
    explained, since nothing in the program shows it. */
 static void failure_text(mori_buffer *b, mori_task *t) {
-  char number[16];
+  char number[24];
   add(b, "the call to ");
-  add(b, t->callee->name);
-  snprintf(number, sizeof number, "#%u", t->callee->pid);
+  add(b, t->callee);
+  snprintf(number, sizeof number, "#%lld", (long long)t->callee_number);
   add(b, number);
   add(b, "'s ");
   add(b, t->message);
@@ -408,7 +494,7 @@ static void free_envelopes(envelope *e) {
    process held in that process's heap, whichever process it runs in. */
 static uint32_t in_heap_of(mori_proc *p) {
   uint32_t was = mori_owner;
-  mori_owner = p->pid;
+  mori_owner = p->place;
   return was;
 }
 
@@ -552,9 +638,15 @@ static bool supervised(const mori_proc *c) {
 
 static void free_supervision(supervision *sv) {
   if (sv == NULL) return;
+  for (uint32_t i = 0; i < sv->count; i++) mori_proc_let_go(sv->children[i]);
   free(sv->children);
   free(sv->recent);
   free(sv);
+}
+
+static void free_link(tie *l) {
+  mori_proc_let_go(l->other);
+  free(l);
 }
 
 /* The lives at the other ends come and go, so once `p`'s links fill their room, those to lives
@@ -570,7 +662,7 @@ static void add_link(mori_proc *p, mori_proc *other, const char *site) {
         at = &l->next;
       } else {
         *at = l->next;
-        free(l);
+        free_link(l);
       }
     }
     p->own->link_room = p->own->nlinks < 4 ? 8 : 2 * p->own->nlinks;
@@ -578,6 +670,7 @@ static void add_link(mori_proc *p, mori_proc *other, const char *site) {
   p->own->nlinks++;
   tie *l = record(sizeof *l);
   l->other = other;
+  mori_proc_keep(other);
   l->gen = other->gen;
   l->site = site;
   l->next = p->own->links;
@@ -587,40 +680,49 @@ static void add_link(mori_proc *p, mori_proc *other, const char *site) {
 static void free_links(tie *l) {
   while (l != NULL) {
     tie *next = l->next;
-    free(l);
+    free_link(l);
     l = next;
   }
 }
 
-static mv monitor_value(uint32_t number, uint32_t watcher) {
+static mv monitor_value(uint32_t number, const mori_proc *watcher) {
   mori_monitor *m = mori_alloc(sizeof *m);
   m->h = (mori_block){1, MK_MONITOR, 0, 0, 0, 0};
   m->number = number;
-  m->watcher = watcher;
+  m->watcher = watcher->place;
+  m->watcher_number = number_of(watcher);
   return MORI_VALUE(m);
+}
+
+/* Monitor `m` sends no `down` any more, or has just sent it. */
+static void deactivate(monitor *m) {
+  if (!m->active) return;
+  m->active = false;
+  m->watched = NULL;
+  mori_proc_let_go(m->watcher);
 }
 
 /* Fires monitor `id` with `reason`, unless it was cancelled or its watcher's life is over. */
 static void down(mv reason, uint32_t id) {
   monitor *m = &run.monitors[id];
   if (!m->active) return;
-  m->active = false;
-  m->watched = NULL;
   if (m->watcher->gen == m->watcher_gen && m->watcher->alive) {
     envelope *e = record(sizeof *e);
     e->message = DOWN;
-    e->args = mori_move(mori_tuple2(monitor_value(id, m->watcher->pid), mori_shared(reason)),
-                        m->watcher->pid);
+    e->args = mori_move(mori_tuple2(monitor_value(id, m->watcher), mori_shared(reason)),
+                        m->watcher->place);
     e->reply = 0;
     deliver(m->watcher, e);
   }
+  deactivate(m);
 }
 
 /* Why a link ends the other end's life, as the crash it causes says: malloc'd text. */
 static char *linked_text(mori_proc *from, mv reason) {
   mori_buffer b = {0};
   char head[128];
-  int len = snprintf(head, sizeof head, "linked to %s#%u, which ", from->name, from->pid);
+  int len = snprintf(head, sizeof head, "linked to %s#%lld, which ", from->name,
+                     NUMBER(from));
   mori_buffer_add(&b, head, (size_t)len);
   reason_text(&b, reason);
   mori_buffer_add(&b, "", 1);
@@ -636,7 +738,7 @@ static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reaso
   if (MORI_BLOCK(reason)->tag == 0 && q->kind != P_MAIN) {
     mori_output_flush();
     if (q->kind == P_JOB) q->own->job->heading(q->own->job_data);
-    else fprintf(stderr, "crash in %s#%u: ", q->name, q->pid);
+    else fprintf(stderr, "crash in %s#%lld: ", q->name, NUMBER(q));
     fputs(why, stderr);
     if (site != NULL) fprintf(stderr, "\n  at %s", site);
     fputc('\n', stderr);
@@ -646,6 +748,14 @@ static void linked_end(mori_proc *q, mori_proc *from, const char *site, mv reaso
   q->own->cause = why;
   q->own->cause_site = site;
   end_life(q, reason);
+}
+
+/* Gives `p` a life, which keeps its record until it ends. */
+static void enliven(mori_proc *p) {
+  mori_spin_lock(&p->mail_lock);
+  if (!p->alive) mori_proc_keep(p);
+  p->alive = true;
+  mori_spin_unlock(&p->mail_lock);
 }
 
 /* Frees what `p` has for a life, since it will have no other. Whatever finds `p` later looks
@@ -660,6 +770,34 @@ static void free_own(mori_proc *p) {
   free(p->own->cause);
   free(p->own);
   p->own = NULL;
+}
+
+/* Nothing keeps the process, so it has no life, and nothing can give it one: what is left of it
+   goes, and its place is another's to take. An actor that crashed still has what a supervisor
+   would have started it again with. This may run on a thread of the pool, which is no process. */
+void mori_proc_release(mori_block *b, void (*drop)(mv)) {
+  mori_proc *p = (mori_proc *)b;
+  if (p->alive) broken("a living process is let go of");
+  if (p->own != NULL) {
+    if (p->own->mail != NULL) broken("a process that is gone has messages");
+    drop(p->own->header);
+    if (p->own->behavior != 0) drop(p->own->behavior);
+    if (p->own->reason != 0) drop(p->own->reason);
+    free(p->own->cause);
+    free(p->own);
+    p->own = NULL;
+  }
+  free_orphans_by(p, drop);
+#ifdef MORI_CHECK_LEAKS
+  /* What its frames held is excused by its place, which no other takes (mori_proc_excused). */
+  if (p->abandoned) return;
+#endif
+  mori_spin_lock(&procs.lock);
+  *slot_of(p->place) = vacancy(procs.vacant);
+  procs.vacant = p->place;
+  procs.kept--;
+  mori_spin_unlock(&procs.lock);
+  free(p);
 }
 
 /* Ends `p`'s life with `reason`, which it borrows: the call it was handling fails, and unless
@@ -686,6 +824,12 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   if (!keep) p->own->mail = p->own->mail_last = NULL;
   mori_spin_unlock(&p->mail_lock);
   mori_timers_end(p);
+  /* An entry in a queue, or among a call's waiters, is dropped by whoever finds it there, and keeps
+     the record until then. A reply that wakes a waiter takes it out and queues the process, so there
+     is one or the other. */
+  if (p->queued || p->own->awaiting) mori_proc_keep(p);
+  p->queued = false;
+  p->own->awaiting = false;
   p->own->links = NULL;
   p->own->nlinks = p->own->link_room = 0;
   p->own->watched_by = NULL;
@@ -708,12 +852,12 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   if (p->kind == P_JOB) p->own->job->ended(p->own->job_data, mori_called_from_c(p));
   mori_owner = was;
   mori_sockets_end(&p->own->sockets);
-  mori_drop_stack(p);
-  if (p->pid == 0) __atomic_store_n(&run.main_ended, true, __ATOMIC_RELEASE);
+  bool runs = mori_drop_stack(p);
+  if (p->place == 0) __atomic_store_n(&run.main_ended, true, __ATOMIC_RELEASE);
   for (tie *l = links, *next; l != NULL; l = next) {
     next = l->next;
     if (live_link(l)) linked_end(l->other, p, l->site, reason);
-    free(l);
+    free_link(l);
   }
   if (sv != NULL) {
     for (uint32_t i = 0; i < sv->count; i++) {
@@ -725,6 +869,7 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
   for (uint32_t i = 0; i < watchers; i++) down(reason, watched[i]);
   free(watched);
   if (p->finished || p->kind == P_JOB) free_own(p);
+  if (!runs) mori_proc_let_go(p);
 }
 
 /* `p`'s life ends with `reason`, which it borrows. A supervisor still in the life `p` was
@@ -732,8 +877,13 @@ static void close_life(mori_proc *p, mv reason, bool keep) {
 static void end_life(mori_proc *p, mv reason) {
   mori_proc *sup = p->own->sup;
   if (supervised(p) && !p->finished) {
+    /* Its end may end the supervisor too, through a link. */
+    mori_proc_keep(p);
+    mori_proc_keep(sup);
     close_life(p, reason, true);
     child_ended(sup, p, reason);
+    mori_proc_let_go(sup);
+    mori_proc_let_go(p);
   } else close_life(p, reason, false);
 }
 
@@ -776,7 +926,7 @@ static char *supervise(mori_proc *me, int strategy, mv children);
 static void crashed_starting(mori_proc *c, char *text) {
   mori_halt_others(false);
   mori_output_flush();
-  fprintf(stderr, "crash in %s#%u starting: %s\n", c->name, c->pid, text);
+  fprintf(stderr, "crash in %s#%lld starting: %s\n", c->name, NUMBER(c), text);
   if (c->own->start_site != NULL) fprintf(stderr, "  at %s\n", c->own->start_site);
   fflush(stderr);
   mv why = crashed(text_value(text));
@@ -792,9 +942,7 @@ static void restart(mori_proc *sup, mori_proc *c) {
   if (c->kind != P_ACTOR) broken("only an actor has a supervisor");
   free(c->own->cause);
   c->own->cause = NULL;
-  mori_spin_lock(&c->mail_lock);
-  c->alive = true;
-  mori_spin_unlock(&c->mail_lock);
+  enliven(c);
   c->own->sup = sup;
   c->own->sup_gen = sup->gen;
   if (c->own->made) {
@@ -808,7 +956,8 @@ static void restart(mori_proc *sup, mori_proc *c) {
   start_life(c);
 }
 
-/* The children a supervisor restarts when `child` crashes, in the order it lists them. */
+/* The children a supervisor restarts when `child` crashes, in the order it lists them. They are kept
+   for the caller, since the list may go before it is done with them. */
 static mori_proc **chosen(supervision *sv, mori_proc *child, uint32_t *n) {
   uint32_t from = 0, count = 1;
   if (sv->strategy == ONE_FOR_ALL) count = sv->count;
@@ -819,6 +968,7 @@ static mori_proc **chosen(supervision *sv, mori_proc *child, uint32_t *n) {
   mori_proc **again = record((count ? count : 1) * sizeof *again);
   if (sv->strategy == ONE_FOR_ONE) again[0] = child;
   else memcpy(again, sv->children + from, count * sizeof *again);
+  for (uint32_t i = 0; i < count; i++) mori_proc_keep(again[i]);
   *n = count;
   return again;
 }
@@ -850,11 +1000,12 @@ static void restart_for(exit_note *e) {
       else if (!restarts_later(sup))
         for (uint32_t i = 0; i < n; i++)
           give_up(again[i], again[i] == child ? e->reason : stopped());
+      for (uint32_t i = 0; i < n; i++) mori_proc_let_go(again[i]);
       free(again);
     } else {
       give_up(child, e->reason);
       mori_output_flush();
-      fprintf(stderr, "crash in %s#%u: %s\n", sup->name, sup->pid, TOO_MANY);
+      fprintf(stderr, "crash in %s#%lld: %s\n", sup->name, NUMBER(sup), TOO_MANY);
       fflush(stderr);
       mv why = crashed(text_value(TOO_MANY));
       end_life(sup, why);
@@ -869,6 +1020,8 @@ static void child_ended(mori_proc *sup, mori_proc *child, mv reason) {
   e->sup = sup;
   e->sup_gen = sup->gen;
   e->child = child;
+  mori_proc_keep(sup);
+  mori_proc_keep(child);
   e->gen = child->gen;
   e->reason = mori_shared(reason);
   if (run.last_exit != NULL) run.last_exit->next = e;
@@ -881,6 +1034,8 @@ static void child_ended(mori_proc *sup, mori_proc *child, mv reason) {
     run.exits = x->next;
     if (run.exits == NULL) run.last_exit = NULL;
     restart_for(x);
+    mori_proc_let_go(x->child);
+    mori_proc_let_go(x->sup);
     mori_drop(x->reason);
     free(x);
   }
@@ -905,11 +1060,13 @@ static void add_child(supervision *sv, mori_proc *c) {
     uint32_t kept = 0;
     for (uint32_t i = 0; i < sv->count; i++)
       if (!sv->children[i]->finished) sv->children[kept++] = sv->children[i];
+      else mori_proc_let_go(sv->children[i]);
     sv->count = kept;
     sv->child_room = kept < 4 ? 8 : 2 * kept;
     sv->children = realloc(sv->children, sv->child_room * sizeof *sv->children);
     if (sv->children == NULL) mori_crash(NULL, "out of memory");
   }
+  mori_proc_keep(c);
   sv->children[sv->count++] = c;
 }
 
@@ -923,8 +1080,8 @@ static char *supervise(mori_proc *me, int strategy, mv children) {
     mori_proc *c = PROC(MORI_FIELDS(children)[i]);
     if (supervised(c) && c->own->sup != me) {
       char *text;
-      if (asprintf(&text, "%s#%u already has a supervisor, %s#%u", c->name, c->pid,
-                   c->own->sup->name, c->own->sup->pid) < 0)
+      if (asprintf(&text, "%s#%lld already has a supervisor, %s#%lld", c->name, NUMBER(c),
+                   c->own->sup->name, NUMBER(c->own->sup)) < 0)
         text = NULL;
       return text;
     }
@@ -937,7 +1094,9 @@ static char *supervise(mori_proc *me, int strategy, mv children) {
     mori_proc *c = PROC(MORI_FIELDS(children)[i]);
     bool seen = c->finished;
     for (uint32_t j = 0; j < sv->count; j++) seen = seen || sv->children[j] == c;
-    if (!seen) sv->children[sv->count++] = c;
+    if (seen) continue;
+    mori_proc_keep(c);
+    sv->children[sv->count++] = c;
   }
   free_supervision(me->own->supervision);
   me->own->supervision = sv;
@@ -1084,13 +1243,12 @@ mori_proc *mori_job_new(const char *name, const mori_job *job, void *data) {
 void mori_job_go(mori_proc *p) {
   bool took = mori_lock_once();
   start_life(p);
+  mori_proc_let_go(p); /* its life keeps it now */
   mori_unlock_if(took);
 }
 
 static void begin_life(mori_proc *p) {
-  mori_spin_lock(&p->mail_lock);
-  p->alive = true;
-  mori_spin_unlock(&p->mail_lock);
+  enliven(p);
   p->own->started = false;
   p->own->idle = false;
   p->own->finishing = false;
@@ -1110,8 +1268,9 @@ bool mori_crash_heading(void) {
   if (p == NULL || p->kind == P_MAIN) return false;
   if (p->kind == P_JOB) p->own->job->heading(p->own->job_data);
   else if (p->own->handling != NULL)
-    fprintf(stderr, "crash in %s#%u handling %s: ", p->name, p->pid, p->own->handling->message);
-  else fprintf(stderr, "crash in %s#%u starting: ", p->name, p->pid);
+    fprintf(stderr, "crash in %s#%lld handling %s: ", p->name, NUMBER(p),
+            p->own->handling->message);
+  else fprintf(stderr, "crash in %s#%lld starting: ", p->name, NUMBER(p));
   return true;
 }
 
@@ -1140,7 +1299,7 @@ bool mori_main_ended(void) { return __atomic_load_n(&run.main_ended, __ATOMIC_AC
 
 /* A link ended the main process's life, and so the run: it crashes where the link was made. */
 _Noreturn void mori_main_linked(void) {
-  mori_proc *main = numbered(0);
+  mori_proc *main = process_at(0);
   mori_output_flush();
   const char *cause = main->own->cause;
   fprintf(stderr, "crash: %s\n", cause != NULL ? cause : "linked to an actor");
@@ -1157,7 +1316,7 @@ mv mori_p_spawn(mv behavior, mv header) {
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(behavior)[B_NAME]));
   p->own->behavior = mori_shared(behavior);
   p->pinned = MORI_FIELDS(behavior)[B_MAIN_THREAD] == MORI_TRUE;
-  p->own->header = mori_move(header, p->pid);
+  p->own->header = mori_move(header, p->place);
   if (!p->pinned && mori_spawning()) {
     begin_life(p);
     mori_ready_unlocked(p, p->gen);
@@ -1172,7 +1331,7 @@ mv mori_p_spawn(mv behavior, mv header) {
 static envelope *envelope_of(mori_proc *to, mv message, mv args, mv reply) {
   envelope *e = record(sizeof *e);
   e->message = mori_text(message);
-  e->args = mori_move(args, to->pid);
+  e->args = mori_move(args, to->place);
   e->reply = reply;
   return e;
 }
@@ -1288,13 +1447,13 @@ mv mori_p_link(mv target, mv place, const char *site) {
   mori_proc *me = running(), *p = PROC(target);
   if (p->finished) {
     mori_unlock();
-    return target;
+    return mori_shared(target);
   }
   if (!p->alive) {
     mori_buffer b = {0};
     char head[160];
-    int len = snprintf(head, sizeof head, "cannot link to %s#%u, which has already ended: ",
-                       p->name, p->pid);
+    int len = snprintf(head, sizeof head, "cannot link to %s#%lld, which has already ended: ",
+                       p->name, NUMBER(p));
     mori_buffer_add(&b, head, (size_t)len);
     reason_text(&b, p->own->reason);
     mori_crash_owned(site, b.data, b.len);
@@ -1304,7 +1463,7 @@ mv mori_p_link(mv target, mv place, const char *site) {
     add_link(p, me, mori_text(place));
   }
   mori_unlock();
-  return target;
+  return mori_shared(target);
 }
 
 /* Forgets the monitors on `p` whose watchers' lives are over. */
@@ -1313,10 +1472,7 @@ static void drop_past_watchers(mori_proc *p) {
   for (uint32_t i = 0; i < p->own->watchers; i++) {
     monitor *m = &run.monitors[p->own->watched_by[i]];
     if (m->watcher->gen == m->watcher_gen) p->own->watched_by[kept++] = p->own->watched_by[i];
-    else {
-      m->active = false;
-      m->watched = NULL;
-    }
+    else deactivate(m);
   }
   p->own->watchers = kept;
 }
@@ -1346,6 +1502,7 @@ mv mori_p_monitor(mv target, const char *site) {
   }
   monitor *m = &run.monitors[id];
   *m = (monitor){me, me->gen, NULL, true};
+  mori_proc_keep(me);
   mori_proc *p = PROC(target);
   if (p->alive) {
     m->watched = p;
@@ -1359,7 +1516,7 @@ mv mori_p_monitor(mv target, const char *site) {
     }
     p->own->watched_by[p->own->watchers++] = id;
   } else down(p->finished ? finished() : p->own->reason, id);
-  mv made = monitor_value(id, me->pid);
+  mv made = monitor_value(id, me);
   mori_unlock();
   return made;
 }
@@ -1378,7 +1535,6 @@ mv mori_p_demonitor(mv mon) {
   uint32_t id = (uint32_t)MONITOR(mon)->number;
   monitor *m = &run.monitors[id];
   if (m->active) {
-    m->active = false;
     mori_proc *p = m->watched;
     if (p != NULL) {
       uint32_t kept = 0;
@@ -1386,10 +1542,11 @@ mv mori_p_demonitor(mv mon) {
         if (p->own->watched_by[i] != id) p->own->watched_by[kept++] = p->own->watched_by[i];
       p->own->watchers = kept;
     }
-    m->watched = NULL;
+    deactivate(m);
   }
-  mori_proc *w = numbered(MONITOR(mon)->watcher);
-  if (w->finished) {
+  mori_proc *w = find(MONITOR(mon)->watcher, MONITOR(mon)->watcher_number);
+  if (w == NULL || w->own == NULL) {
+    if (w != NULL) mori_proc_let_go(w);
     mori_unlock();
     return MORI_UNIT;
   }
@@ -1411,6 +1568,7 @@ mv mori_p_demonitor(mv mon) {
   uint32_t was = in_heap_of(w);
   free_envelopes(taken);
   mori_owner = was;
+  mori_proc_let_go(w);
   mori_unlock();
   return MORI_UNIT;
 }
@@ -1461,10 +1619,10 @@ mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
   mv b = supervisor_behavior();
   mori_proc *p = new_proc(mori_text(MORI_FIELDS(b)[B_NAME]));
   p->own->behavior = mori_shared(b);
-  p->own->header = mori_move(mori_tuple2(mori_shared(strategy), mori_shared(children)), p->pid);
+  p->own->header = mori_move(mori_tuple2(mori_shared(strategy), mori_shared(children)), p->place);
   p->own->start_site = site;
   p->own->made = true;
-  p->alive = true;
+  enliven(p);
   char *error = supervise(p, MORI_BLOCK(strategy)->tag, children);
   if (error != NULL) {
     /* The children it took already may be running on the other threads. */
@@ -1472,6 +1630,7 @@ mv mori_p_supervisor_start(mv strategy, mv children, const char *site) {
     mv why = crashed(text_value(error));
     close_life(p, why, false);
     mori_drop(why);
+    mori_proc_let_go(p);
     mori_crash_owned(site, error, strlen(error));
   }
   start_life(p);
@@ -1497,26 +1656,26 @@ mv mori_p_supervisor_add(mv child, mv to, const char *site) {
   if (!sup->alive) {
     mori_buffer b = {0};
     char head[160];
-    int len = snprintf(head, sizeof head, "cannot add a child to %s#%u, which has already ended: ",
-                       sup->name, sup->pid);
+    int len = snprintf(head, sizeof head, "cannot add a child to %s#%lld, which has already ended: ",
+                       sup->name, NUMBER(sup));
     mori_buffer_add(&b, head, (size_t)len);
     reason_text(&b, sup->own->reason);
     mori_crash_owned(site, b.data, b.len);
   }
   supervise_nothing(sup);
   if (supervised(c) && c->own->sup != sup)
-    mori_crash(site, "%s#%u already has a supervisor, %s#%u", c->name, c->pid, c->own->sup->name,
-               c->own->sup->pid);
+    mori_crash(site, "%s#%lld already has a supervisor, %s#%lld", c->name, NUMBER(c),
+               c->own->sup->name, NUMBER(c->own->sup));
   if (!c->finished && !supervised(c)) {
     for (mori_proc *p = sup; p != NULL; p = supervised(p) ? p->own->sup : NULL)
       if (p == c)
-        mori_crash(site, "%s#%u cannot be in its own care, through %s#%u", c->name, c->pid,
-                   sup->name, sup->pid);
+        mori_crash(site, "%s#%lld cannot be in its own care, through %s#%lld", c->name,
+                   NUMBER(c), sup->name, NUMBER(sup));
     add_child(sup->own->supervision, c);
     if (!adopt(sup, c)) mori_crash(site, "%s", TOO_MANY);
   }
   mori_unlock();
-  return child;
+  return mori_shared(child);
 }
 
 /* `spawn Supervisor()` makes a supervisor of nothing. */
@@ -1558,6 +1717,12 @@ static int64_t add_checked(int64_t a, int64_t b, const char *site) {
 /* A manual clock's time, which its owner moves while others read it. */
 static int64_t manual_now(const mori_manual *m) { return __atomic_load_n(&m->now, __ATOMIC_RELAXED); }
 
+static void free_sleeper(sleeper *z) {
+  mori_proc_let_go(z->p);
+  mori_drop(z->clock);
+  free(z);
+}
+
 /* Waits until the manual clock reaches `ns` past where it is now, which only another process
    can make it do. */
 void mori_manual_sleep(mv clock, int64_t ns, const char *site) {
@@ -1573,12 +1738,13 @@ void mori_manual_sleep(mv clock, int64_t ns, const char *site) {
   z->clock = mori_shared(clock);
   z->until = until;
   z->p = me;
+  mori_proc_keep(me);
   z->gen = me->gen;
   if (run.last_sleeper != NULL) run.last_sleeper->next = z;
   else run.sleepers = z;
   run.last_sleeper = z;
   mori_suspend();
-  if (run.stuck && me->pid == 0)
+  if (run.stuck && me->place == 0)
     mori_crash(site, "this sleep never ends: it waits for a manual clock to move, and every "
                      "process that could move it is waiting too");
   mori_unlock();
@@ -1618,8 +1784,7 @@ mv mori_p_manual_clock_advance(mv clock, mv step, const char *site) {
     if (x->clock == clock && x->until <= now) {
       *z = x->next;
       mori_ready(x->p, x->gen);
-      mori_drop(x->clock);
-      free(x);
+      free_sleeper(x);
     } else {
       run.last_sleeper = x;
       z = &x->next;
@@ -1633,7 +1798,7 @@ mv mori_p_manual_clock_advance(mv clock, mv step, const char *site) {
    then crashes where it sleeps. */
 bool mori_main_stuck(void) {
   for (sleeper *z = run.sleepers; z != NULL; z = z->next)
-    if (z->p->pid == 0) {
+    if (z->p->place == 0) {
       run.stuck = true;
       return true;
     }
@@ -1645,7 +1810,7 @@ bool mori_main_stuck(void) {
 _Noreturn void mori_procs_start(void) {
   mori_proc *main = new_proc("main");
   main->kind = P_MAIN;
-  main->alive = true;
+  enliven(main);
   mori_sched_start(main);
 }
 
@@ -1658,8 +1823,8 @@ bool mori_procs_finish(void) {
   mori_halt_others(true);
   mori_owner = MORI_RUNTIME;
   for (uint32_t i = 0; i < proc_count(); i++) {
-    mori_proc *p = numbered(i);
-    if (p->own == NULL) continue;
+    mori_proc *p = process_at(i);
+    if (p == NULL || p->own == NULL) continue;
     if (holds_frames(p)) abandoned_frames = p->abandoned = true;
 #ifdef MORI_ASAN
     void *from;
@@ -1667,6 +1832,7 @@ bool mori_procs_finish(void) {
     if (mori_stack_used(p, &from, &size)) __lsan_register_root_region(from, size);
 #endif
 #ifdef MORI_CHECK_LEAKS
+    mori_proc_keep(p);
     for (envelope *e = p->own->mail, *next; e != NULL; e = next) {
       next = e->next;
       free_envelope(e);
@@ -1681,6 +1847,11 @@ bool mori_procs_finish(void) {
     p->own->header = MORI_UNIT;
     p->own->behavior = 0;
     p->own->reason = 0;
+    free_links(p->own->links);
+    free_supervision(p->own->supervision);
+    p->own->links = NULL;
+    p->own->supervision = NULL;
+    mori_proc_let_go(p);
 #endif
   }
 #ifdef MORI_CHECK_LEAKS
@@ -1688,21 +1859,39 @@ bool mori_procs_finish(void) {
   while (run.sleepers != NULL) {
     sleeper *z = run.sleepers;
     run.sleepers = z->next;
-    mori_drop(z->clock);
-    free(z);
+    free_sleeper(z);
   }
   /* Last, since what the processes held may have held tasks. */
-  for (uint32_t i = 0; i < proc_count(); i++) free_orphans(numbered(i));
+  for (uint32_t i = 0; i < proc_count(); i++) {
+    mori_proc *p = process_at(i);
+    if (p != NULL) free_orphans(p);
+  }
+  for (uint32_t id = 1; id < run.next_monitor; id++) deactivate(&run.monitors[id]);
 #endif
   return abandoned_frames;
 }
 
-bool mori_proc_excused(uint32_t pid) { return pid < proc_count() && numbered(pid)->abandoned; }
+bool mori_proc_excused(uint32_t heap) {
+  mori_proc *p = heap < proc_count() ? process_at(heap) : NULL;
+  return p != NULL && p->abandoned;
+}
 
-void mori_proc_label(uint32_t pid, char *out, size_t size) {
-  if (pid == MORI_RUNTIME) snprintf(out, size, "the runtime");
-  else if (pid >= proc_count()) snprintf(out, size, "process %u", pid);
-  else if (pid == MORI_SHARED) snprintf(out, size, "the shared heap");
-  else if (pid == 0) snprintf(out, size, "the main program");
-  else snprintf(out, size, "%s#%u", numbered(pid)->name, pid);
+#ifdef MORI_CHECK_LEAKS
+int64_t mori_procs_kept(void) {
+  int64_t n = 0;
+  for (uint32_t i = 0; i < proc_count(); i++) {
+    const mori_proc *p = process_at(i);
+    n += p != NULL && p->finished;
+  }
+  return n;
+}
+#endif
+
+void mori_proc_label(uint32_t heap, char *out, size_t size) {
+  const mori_proc *p = heap < proc_count() ? process_at(heap) : NULL;
+  if (heap == MORI_RUNTIME) snprintf(out, size, "the runtime");
+  else if (heap == MORI_SHARED) snprintf(out, size, "the shared heap");
+  else if (heap == 0) snprintf(out, size, "the main program");
+  else if (p == NULL) snprintf(out, size, "a process that is gone");
+  else snprintf(out, size, "%s#%lld", p->name, NUMBER(p));
 }

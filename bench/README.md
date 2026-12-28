@@ -579,11 +579,46 @@ At `9dc4b3a`, on an AMD Ryzen AI Max+ 395 with 32 threads and 125 GiB, Fedora 44
 |                    |  50,000 |  50,006 | 65,520 |        4,753 |          8,672 |
 |                    | 100,000 | 100,006 | 131,056 |       9,214 |         13,488 |
 
-Records grow with the work done, one for each actor and each connection, whether or not a `Ref`
-is kept. That is 95 bytes for each actor and 94 for each connection, 80 of them the record and the
-rest the table, which doubles. No actor or request is left alive between batches. An idle program's
+Records grew with the work done, one for each actor and each connection, whether or not a `Ref`
+was kept. That is 95 bytes for each actor and 94 for each connection, 80 of them the record and the
+rest the table, which doubles. No actor or request was left alive between batches. An idle program's
 count does not grow: it allocates a few KiB for the threads that wake, and 80 bytes for each line it
 prints.
+
+With D0177, which frees the record of a process that nothing names, the same runs give:
+
+| Workload           |      Done | Records |   Table | malloc (KiB) | Resident (KiB) |
+| ------------------ | --------: | ------: | ------: | -----------: | -------------: |
+| `actor-churn drop` |         0 |       1 |      16 |            7 |          2,524 |
+|                    |    10,000 |       1 |     112 |          266 |          3,688 |
+|                    |    50,000 |       1 |     112 |          409 |          3,984 |
+|                    |   100,000 |       1 |     112 |          457 |          4,068 |
+|                    | 2,000,000 |       1 |     112 |        1,242 |          5,284 |
+| `actor-churn keep` |   100,000 | 100,001 | 131,056 |       10,247 |         14,140 |
+| ... refs dropped   |   100,000 |       1 | 131,056 |        2,427 |         14,268 |
+| `http-churn drop`  |         0 |       6 |      16 |           32 |          3,140 |
+|                    |    10,000 |       6 |      16 |          288 |          3,916 |
+|                    |    50,000 |       6 |      16 |          388 |          4,096 |
+|                    |   100,000 |       6 |      16 |          422 |          4,140 |
+
+Records and the table stay as large as the most processes there were at once. What malloc counts
+still rises, more and more slowly, as each thread fills the store of freed blocks it keeps (D0133):
+with `MORI_THREADS=1` it is 29 KiB after one million actors and 30 after six million, and with 2, 251
+KiB after three million and after six. Dropping the kept refs frees their records, and malloc keeps
+the pages for later. The 2,000,000 row is from `actor-churn drop 4 500000`.
+
+Counting refs has a cost, since threads share them. Best and median of 7 runs, in milliseconds, before
+and after:
+
+| Benchmark                   | Before        | After         |
+| --------------------------- | ------------- | ------------- |
+| 400,000 calls, one at a time | 91.9 / 94.8  | 100.9 / 102.8 |
+| `ring 1000 1 1000000`       | 54.7 / 55.4   | 63.1 / 67.2   |
+| `ring 1000 1000 2000`       | 22.9 / 38.8   | 30.5 / 43.9   |
+| `supervise 20000`           | 53.7 / 61.7   | 55.7 / 63.2   |
+| `monitor-churn 200000`      | 12.5 / 13.2   | 16.1 / 16.7   |
+| `actor-churn drop 1 200000` | 331.6 / 480.4 | 317.1 / 417.7 |
+| `http-churn drop 1 10000`   | 392.7 / 528.2 | 409.5 / 484.5 |
 
 ## macOS on Apple silicon
 

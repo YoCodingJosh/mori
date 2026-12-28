@@ -4338,7 +4338,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     already is restarted at once. It crashes the caller if the supervisor has ended or the child has
     another one.
   - **Memory.** Finishing frees the actor's state, header, mailbox and stack. The interpreter forgets
-    the actor. A built program keeps about 90 bytes, since any `Ref` may still point at them.
+    the actor. A built program keeps about 90 bytes, since any `Ref` may still point at them. (Only
+    while something does, since D0177.)
 - **Consequences:**
   - A `match` over `ExitReason` with no `_` arm needs an arm for `Finished`.
   - `finish` can no longer name a value, function or handler. No example, benchmark or test does. The
@@ -4622,3 +4623,42 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Alternatives:**
   - Crashing at the write would stop work that may matter more than the output, such as a server's.
   - A `Result` from `print` would make every caller handle what nearly none can do anything about.
+
+## D0177 · A built program frees the record of an actor that nothing names
+
+- **Status:** proposed. Made for R1 and R2 of the December 2026 review. It amends the memory part of
+  D0168, and does what that left for later
+- **Context:** D0168 kept about 90 bytes for each actor that had finished, since any `Ref` might still
+  point at them, and each HTTP connection left as much. A server that stays up grew without end:
+  100,000 connections left 9 MB, whether or not anything still named them (bench/README.md).
+- **Decision:**
+  - **A count.** A `Ref` is a shared block with an atomic count, as a `Task` is (D0111), and the count
+    is the process record's. Each `Ref` a program holds counts, and so does the actor's life. So does
+    all else in the runtime that can name a process after its life: a sleep on a manual clock, the
+    other end of a link, a supervisor's list, a monitor's watcher, the caller of a call, and a C call
+    on the pool. A process's timers, its place among those waiting for a reply and its place in a queue
+    of ready processes count only if its life ends first, so a message pays nothing for them.
+  - **The end.** When the count goes, on whichever thread, the record is freed. An actor that finished
+    or a request has given up the rest already. One that crashed, or that a link ended, gives it up
+    then, since only a `Ref` could have had a supervisor start it again.
+  - **Places and numbers.** The place in the table goes to the next process made, so the table is as
+    large as the most there have been at once. The number in `Session#12` is never used again, and is
+    now 64 bits, so built and interpreted programs still print the same ones.
+  - **Old names.** A `Ref` keeps its record, so it can never reach another actor. A `Monitor` holds its
+    watcher's place and number, and finds nothing once that watcher is gone.
+- **Consequences:**
+  - The memory of a server or a program that spawns actors depends on how many there are, and not on
+    how many there have been.
+  - Copying or dropping a `Ref` is an atomic step. A call takes about 9% longer (20 ns), and a hop
+    around `bench/ring.mori` about 9 ns.
+  - `mori build --check-leaks` also reports an actor that finished and is still kept at the end.
+  - What still grows: 32 bytes for each monitor made, since they are found by number; what the frames
+    of a crashed handler held (D0107), which can include a `Ref` and so a record; and an actor that is
+    idle and that nothing names, which lives on.
+- **Alternatives:**
+  - Reusing only the records of HTTP requests needs no counts in programs, but leaves each finished
+    actor's record for good.
+  - Reusing a record with a new generation in each `Ref` makes a `Ref` two words, or takes a lookup for
+    each message.
+  - Freeing records from time to time, by looking for the `Ref`s in every heap, would have to stop
+    every thread.

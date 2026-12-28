@@ -73,6 +73,7 @@ typedef struct mori_own {
   bool started;   /* its life has begun to run */
   bool inited;    /* its life has its state, so a fresh stack goes straight to its mail */
   bool idle;      /* between messages, so its stack holds nothing */
+  bool awaiting;  /* among those waiting for a call's reply */
   bool finishing; /* its life ends once its handler returns (D0168) */
   bool made;      /* a supervisor's state is made by the process that starts it (D0084) */
   /* Its stack, while it has one: from when it first runs, but for an actor between messages,
@@ -95,11 +96,18 @@ typedef struct mori_own {
   const char *start_site; /* where Supervisor.start was called, for a supervisor */
 } mori_own;
 
-/* A process. This much of it is never freed, since any Ref may point at it, and a queue, a timer
-   or a link may hold one whose life is over: so it is kept small. */
+/* A process. This much of it stays while anything can name it (D0177), so it is kept small.
+
+   Its Ref is a shared block, whose count says how many keep the record: each Ref a program has,
+   its life, and whatever of the runtime's can outlast that life: a sleeper, a link's end, a
+   supervisor's list, a monitor's watcher, a call's caller and a blocking C call. Three more come and
+   go with every message or call, so they count only once the life has ended before them, which
+   close_life sees to: its timers, its place among those waiting for a reply, and its entry in a
+   queue of ready processes. */
 struct mori_proc {
-  mori_block ref; /* its Ref, a static block */
-  uint32_t pid;
+  mori_block ref; /* its Ref, whose `n` and `cap` are its number (rt_proc.c) */
+  uint32_t place; /* in the table of processes. It names the process's heap too. Another process
+                     has it once this one's record is freed */
   uint32_t gen; /* which life it is in */
   uint32_t timers; /* timers still on the scheduler's list, under the runtime's lock */
   /* Its life sets `alive` and `gen` under this lock, so a sender holding it sees both as they
@@ -110,6 +118,8 @@ struct mori_proc {
   bool finished;  /* it ended itself, and never lives again */
   bool pinned;    /* an actor kept on the main thread, with its C calls (D0115) */
   bool abandoned; /* a life of it ended, or the run did, with frames on its stack */
+  bool queued;    /* its life is in a queue of ready processes, or was taken from one to run */
+  bool timed;     /* its timers keep it, since a life that set some has ended */
   /* Its thread is switching away from it, and no other thread may run it until that is
      done: atomic. A process sets it before anything can make it ready without the lock. */
   bool switching;
@@ -121,7 +131,7 @@ struct mori_proc {
   mori_own *own; /* NULL once it can have no other life */
 };
 
-/* About 80 bytes with malloc's own, for each actor that has finished (D0168). */
+/* About 80 bytes with malloc's own, for each actor that has finished and still has a Ref. */
 _Static_assert(sizeof(mori_proc) <= 72, "a finished process keeps a small record");
 
 #define PROC(v) ((mori_proc *)(uintptr_t)(v))
@@ -172,7 +182,7 @@ static inline void mori_begin_switch(mori_proc *p) {
 static inline void mori_end_switch(mori_proc *p) {
   __atomic_store_n(&p->switching, false, __ATOMIC_RELEASE);
 }
-/* Leaves the running process's ended life for good. */
+/* Leaves the running process's ended life for good, which no longer keeps its record. */
 _Noreturn void mori_leave_life(void);
 /* Stops every thread but this one, at its next safe point: a slice's end or a call into the
    runtime, where it waits for the lock this thread holds. Once it is stopped, no process's own
@@ -184,9 +194,9 @@ bool mori_called_from_c(const mori_proc *p);
 /* Starts a life of `p`, which gets a stack when it first runs, and with the first of them the
    other threads. */
 void mori_start_life(mori_proc *p);
-/* `p`'s life has ended, and its stack goes: now, or once another process runs if `p` is the
-   one running. */
-void mori_drop_stack(mori_proc *p);
+/* `p`'s life has ended, and its stack goes: now, or once another process runs if a thread is
+   running `p`. Says whether one is: mori_leave_life then lets go of `p` for its life. */
+bool mori_drop_stack(mori_proc *p);
 
 /* Timers on the run's clock, for the running process's life. One holds a task, which times
    out when it fires; the other makes the process ready. Cancelling one that has fired does
