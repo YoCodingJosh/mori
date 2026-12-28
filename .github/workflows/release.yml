@@ -1,0 +1,109 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds `mori` for each platform, tries each archive on machines without
+# Mori's build tools, and drafts a GitHub release for Josh to publish (docs/releasing.md). Run by
+# hand, it does all but the draft.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # A tag that is not the version in dune-project would name a release that says it is another.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - if: github.ref_type == 'tag'
+        run: grep -qxF "(version ${GITHUB_REF_NAME#v})" dune-project
+
+  linux:
+    needs: version
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f tools/release/Containerfile -t mori-release .
+      - run: docker run --rm -v "$PWD:/source:ro" -v "$RUNNER_TEMP/dist:/dist" mori-release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/dist/*.tar.gz
+          if-no-files-found: error
+
+  # The binary runs on the macOS that builds it and later ones, so this is the oldest one Mori
+  # supports.
+  macos:
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.5.2
+          opam-pin: false
+      - run: opam install . --deps-only --locked
+      # Homebrew has the static library, and not all of its licenses.
+      - run: |
+          curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o "$RUNNER_TEMP/gmp.tar.xz"
+          echo "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  $RUNNER_TEMP/gmp.tar.xz" | shasum -a 256 -c
+          tar -xJf "$RUNNER_TEMP/gmp.tar.xz" -C "$RUNNER_TEMP"
+      - run: GMP_LICENSES="$RUNNER_TEMP/gmp-6.3.0" opam exec -- tools/release/package.sh "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/dist/*.tar.gz
+          if-no-files-found: error
+
+  # The first release gate (PLAN.md).
+  check:
+    needs: [linux, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, image: "almalinux:8", install: "dnf install -y gcc git" }
+          - { os: ubuntu-latest, image: "debian:12", install: "apt-get update && apt-get install -y gcc libc6-dev git" }
+          - { os: ubuntu-latest, image: "fedora:latest", install: "dnf install -y gcc git" }
+          - { os: ubuntu-24.04-arm, image: "almalinux:8", install: "dnf install -y gcc git" }
+          - { os: ubuntu-24.04-arm, image: "debian:12", install: "apt-get update && apt-get install -y gcc libc6-dev git" }
+          - { os: macos-15 }
+          - { os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ runner.os }}-${{ runner.arch }}
+          path: dist
+      - if: runner.os == 'Linux'
+        run: >-
+          docker run --rm -v "$PWD:/mori:ro" "${{ matrix.image }}"
+          sh -c '${{ matrix.install }} && /mori/tools/release/check.sh /mori/dist/*.tar.gz'
+      - if: runner.os == 'macOS'
+        run: tools/release/check.sh "$PWD"/dist/*.tar.gz
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: sha256sum *.tar.gz | tee SHA256SUMS
+        working-directory: dist
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Mori ${GITHUB_REF_NAME#v}"
+          --notes-file tools/release/notes.md dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,35 @@
+# What builds `mori` for a release on Linux. AlmaLinux 8 has glibc 2.28, so the binary runs on
+# distributions from 2018 on. GMP is built here, since no static one is packaged; there is no shared one
+# to link instead. .github/workflows/release.yml builds this image, and so can anyone:
+#
+#   docker build -f tools/release/Containerfile -t mori-release .
+#   docker run --rm -v "$PWD:/source:ro" -v "$PWD/dist:/dist" mori-release
+
+FROM almalinux:8
+
+RUN dnf install -y gcc make git patch m4 perl-interpreter unzip bzip2 xz rsync diffutils tar gzip \
+    which findutils pkgconf-pkg-config && dnf clean all
+
+RUN curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o /tmp/gmp.tar.xz \
+  && echo "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  /tmp/gmp.tar.xz" | sha256sum -c \
+  && mkdir /tmp/gmp && tar -xJf /tmp/gmp.tar.xz -C /tmp/gmp --strip-components=1 && cd /tmp/gmp \
+  && { [ "$(uname -m)" != x86_64 ] || fat=--enable-fat; } \
+  && ./configure --disable-shared --with-pic ${fat:-} && make -j"$(nproc)" && make install \
+  && mkdir -p /licenses/gmp && cp COPYING.LESSERv3 COPYINGv3 /licenses/gmp && rm -rf /tmp/gmp*
+
+RUN case $(uname -m) in \
+      x86_64) arch=x86_64 sum=b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d ;; \
+      aarch64) arch=arm64 sum=8b24ef2f3f44a31763f54878454fb52afa1f2db7e00abed58b8d4e7ee7e290a6 ;; \
+    esac \
+  && curl -fsSL https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-$arch-linux -o /usr/local/bin/opam \
+  && echo "$sum  /usr/local/bin/opam" | sha256sum -c && chmod +x /usr/local/bin/opam
+
+# The switch depends only on the opam files, so a change to Mori's source keeps it. There is no
+# sandbox inside a container, and GMP does not come from a package.
+ENV OPAMROOTISOK=1 OPAMYES=1 OPAMNODEPEXTS=1
+RUN opam init --bare --disable-sandboxing --no-setup \
+  && opam switch create mori ocaml-base-compiler.5.5.2
+COPY mori.opam mori.opam.locked /deps/
+RUN cd /deps && opam install . --deps-only --locked && opam clean -a
+
+CMD ["sh", "-c", "cp -r /source /build && cd /build && rm -rf _build _opam && GMP_LICENSES=/licenses/gmp opam exec --switch=mori -- tools/release/package.sh /dist"]
