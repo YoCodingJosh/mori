@@ -75,6 +75,43 @@ let%expect_test "a name is completed where the editor asks, in bytes" =
     {"text":"bump","detail":"fn bump(_ n: Int) -> Int","docs":"Adds one."}
     |}]
 
+let%expect_test "a method whose only call is `()` says so" =
+  let calls marked =
+    match field "items" (at "complete" marked) with
+    | `List items ->
+        let called i = field "calls" i = `Bool true in
+        let names = List.map (fun i -> Yojson.Safe.to_string (field "text" i)) in
+        let yes, no = List.partition called items in
+        let first = List.filteri (fun i _ -> i < 6) in
+        Printf.printf "yes: %s\nno: %s\n"
+          (String.concat " " (names (first yes)))
+          (String.concat " " (names (first no)))
+    | json -> print_endline (Yojson.Safe.to_string json)
+  in
+  calls "let text = \"Mori\"\nprint(text.up^)\n";
+  calls
+    "type Leaf = { width: Int, grow: () -> Int }\n\
+     fn Leaf.area(self) -> Int { self.width }\n\
+     fn Leaf.scale(self) -> Int { 1 }\n\
+     fn Leaf.scale(self, by n: Int) -> Int { n }\n\
+     fn Leaf.wider(self, than n: Int) -> Bool { self.width > n }\n\
+     fn Leaf.make() -> Int { 1 }\n\
+     let leaf = Leaf { width: 1, grow: { 2 } }\n\
+     print(leaf.^)\n";
+  calls "actor Pen {\n  on lift() {}\n  on draw(_ n: Int) {}\n}\nlet pen = spawn Pen()\npen.^\n";
+  calls "type Leaf = { width: Int }\nfn Leaf.area(self) -> Int { self.width }\nlet f = Leaf.^\n";
+  [%expect
+    {|
+    yes: "capitalized" "chars" "is_empty" "length" "lines" "lower"
+    no: "contains" "drop" "drop_last" "ends_with" "pad_left" "pad_right"
+    yes: "area"
+    no: "grow" "width" "scale" "wider"
+    yes: "lift"
+    no: "draw"
+    yes:
+    no: "area"
+    |}]
+
 let%expect_test "an import is completed from the request's modules" =
   let greet = "module Greet\n\npub fn greeting() -> String { \"hi\" }\n" in
   let modules = [ ("lib/greet.mori", `String greet); ("main.mori", `String "") ] in
@@ -112,7 +149,7 @@ let%expect_test "asking runs no code, and an offset is in the text" =
   [%expect
     {|
     from 112, 21: "abs" "bit_and" "bit_not" "bit_or"
-    {"text":"abs","detail":"pub fn Int.abs(self) -> Int","docs":"The number without its sign. It crashes for the smallest `Int`, whose opposite does not fit.\n\n> (-3).abs()\n3"}
+    {"text":"abs","detail":"pub fn Int.abs(self) -> Int","docs":"The number without its sign. It crashes for the smallest `Int`, whose opposite does not fit.\n\n> (-3).abs()\n3","calls":true}
     {"error":"`offset` is missing or malformed"}
     |}]
 

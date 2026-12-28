@@ -92,7 +92,7 @@ and gives an object with some of these:
 | `text` | what `format` or a view made, absent when there were errors |
 | `exit` | the program's exit code, absent when it did not run |
 | `idleTests` | the number of tests when `run` finds neither statements nor a `main` function |
-| `items` | for `complete`, what could be written from `start` to `offset`: each has a `text`, a `detail` and `docs` |
+| `items` | for `complete`, what could be written from `start` to `offset`: each has a `text`, a `detail` and `docs`, and `calls` when it is a method whose only call is `()` |
 | `code`, `docs` | for `hover`, what to show about the text from `start` to `end`, absent when there is nothing |
 | `stopped` | `user`, `timeout` or `limit` (1 MB of output), when it was stopped |
 | `error`, `failed` | what went wrong when Mori itself did |

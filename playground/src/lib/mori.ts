@@ -23,6 +23,8 @@ export interface Completion {
   /** Its type or declaration. */
   detail: string;
   docs: string;
+  /** Whether it is a method whose only call is `()`. */
+  calls?: true;
 }
 
 interface Position {

@@ -177,7 +177,9 @@ let complete r : Yojson.Safe.t =
   let src = Source.make ~id:0 ~path:r.file r.source in
   let found = Complete.at ~check:(asked r) ~entries:(entries r) src ~offset:r.offset in
   let item (i : Complete.item) =
-    `Assoc [ ("text", `String i.text); ("detail", `String i.detail); ("docs", `String i.docs) ]
+    `Assoc
+      ([ ("text", `String i.text); ("detail", `String i.detail); ("docs", `String i.docs) ]
+      @ if i.calls then [ ("calls", `Bool true) ] else [])
   in
   `Assoc [ ("start", `Int found.replace.start); ("items", `List (List.map item found.items)) ]
 

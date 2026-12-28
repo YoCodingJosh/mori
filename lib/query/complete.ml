@@ -33,6 +33,9 @@ type item = {
   detail : string;  (** its type or declaration, on one line *)
   docs : string;  (** Markdown, or [""] *)
   rank : int;  (** lower comes first *)
+  calls : bool;
+      (** whether `()` after it makes the only call there is: a method of the value before the dot,
+          with no parameters and no overloads *)
 }
 
 type t = { replace : Span.t;  (** the name being written, up to the cursor *) items : item list }
@@ -95,8 +98,12 @@ let gather items =
       else
         match Hashtbl.find count i.text with
         | 1 -> Some i
-        | n -> Some { i with detail = Printf.sprintf "%s (+%d more)" i.detail (n - 1) })
+        | n ->
+            let detail = Printf.sprintf "%s (+%d more)" i.detail (n - 1) in
+            Some { i with detail; calls = false })
     items
+
+let plain ~rank kind text = { text; kind; detail = ""; docs = ""; rank; calls = false }
 
 let of_meaning ?declared c ~rank ~kind ?type_ text meaning =
   let declaration = Option.map snd (Query.declaration ?declared c meaning) in
@@ -112,14 +119,15 @@ let of_meaning ?declared c ~rank ~kind ?type_ text meaning =
     detail;
     docs = Option.fold ~none:"" ~some:(fun (d : Declaration.t) -> d.docs) declaration;
     rank;
+    calls = false;
   }
 
 let of_def ?declared (c : Pipeline.checked) ~rank (d : Def.t) =
   match d.kind with
   | Local _ ->
       let detail = Option.value (local_type c d) ~default:"" in
-      { text = d.name; kind = Variable; detail; docs = ""; rank }
-  | Module path -> { text = d.name; kind = Module; detail = Def.written_path path; docs = ""; rank }
+      { (plain ~rank Variable d.name) with detail }
+  | Module path -> { (plain ~rank Module d.name) with detail = Def.written_path path }
   | Type _ | Protocol | Actor _ | Type_param | Constructor _ | Fn _ | Const | Sigil | Field ->
       of_meaning ?declared c ~rank ~kind:(kind_of d) d.name (Definition d)
 
@@ -131,8 +139,6 @@ let of_member ~declared c (m : Members.member) =
   of_meaning ~declared c ~rank ~kind
     ?type_:(Option.map (show c) m.field_type)
     (Members.name m) m.meaning
-
-let plain ~rank kind text = { text; kind; detail = ""; docs = ""; rank }
 
 (** {1 Keywords} *)
 
@@ -255,7 +261,9 @@ let after_dot ~declared (c : Pipeline.checked) (stop, optional) =
   in
   let of_value () =
     Option.fold ~none:[] ~some:(Members.of_type c ~optional) (Members.type_ending c ~stop)
-    |> List.map (of_member ~declared c)
+    |> List.map (fun (m : Members.member) ->
+        let item = of_member ~declared c m in
+        { item with calls = item.kind = Method && m.labels = [] })
   in
   match Members.name_ending c ~stop with
   | Some (One d) -> (

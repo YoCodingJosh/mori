@@ -176,8 +176,11 @@
     }
   }
 
-  function accept({ text }: Completion) {
+  function accept({ text: name, calls }: Completion) {
     if (!list) return;
+    // Not when the call is there already, or the rest of a name.
+    const called = calls && !/^[\p{L}\p{N}_(]/u.test(area.value.slice(area.selectionEnd));
+    const text = called ? `${name}()` : name;
     area.setSelectionRange(list.start, area.selectionStart);
     closeList();
     accepting = true;

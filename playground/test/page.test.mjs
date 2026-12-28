@@ -589,6 +589,67 @@ test("a name is completed as it is typed, by the keyboard or a click", async () 
   assert.equal(seen.click, "leaf.width");
 });
 
+test("completing a method that takes nothing calls it", async () => {
+  const page = await writing('let text = "Mori"\ntype Leaf = { width: Int }\nlet leaf = Leaf { width: 1 }\n');
+  const seen = await page(`(async () => {
+    const seen = {};
+    const start = area.value;
+    const line = () => area.value.split("\\n").at(-1);
+    // Writes the text around the cursor, and then what is typed.
+    const around = (before, after, typed) => {
+      area.select();
+      document.execCommand("insertText", false, start + before + after);
+      area.setSelectionRange(start.length + before.length, start.length + before.length);
+      type(typed);
+      return listed();
+    };
+    const caret = () => area.selectionStart - start.length;
+    await around("print(", ")", "text.up");
+    press("Enter");
+    seen.enter = [line(), caret()];
+    document.execCommand("undo");
+    seen.undone = line();
+    await around("print(", ")", "text.up");
+    document.querySelector("#completions li").click();
+    seen.click = [line(), caret()];
+    $("run").click();
+    await until(() => $("status").textContent.startsWith("Finished"));
+    seen.printed = $("pane").textContent;
+    await around("print(", ")", "text.up");
+    press("Escape");
+    seen.escaped = [line(), $("completions") === null || (await drawn(), $("completions") === null)];
+    await around("print(text.", "())", "up");
+    press("Tab");
+    seen.called = line();
+    await around("print(text.", "per)", "up");
+    press("Tab");
+    seen.middle = line();
+    await around("print(", ")", "text.repea");
+    press("Tab");
+    seen.takes = line();
+    await around("print(", ")", "leaf.wi");
+    press("Tab");
+    seen.field = line();
+    // Enter still only ends the line after a whole name.
+    await around("print(", ")", "text.upper");
+    press("Enter");
+    seen.whole = area.value.slice(start.length);
+    return seen;
+  })()`);
+  assert.deepEqual(seen, {
+    enter: ["print(text.upper())", 18],
+    undone: "print(text.up)",
+    click: ["print(text.upper())", 18],
+    printed: "MORI\n",
+    escaped: ["print(text.up)", true],
+    called: "print(text.upper())",
+    middle: "print(text.upperper)",
+    takes: "print(text.repeat)",
+    field: "print(leaf.width)",
+    whole: "print(text.upper\n)",
+  });
+});
+
 test("an import is completed a directory at a time", async () => {
   const page = await writing("");
   const seen = await page(`(async () => {
