@@ -14,9 +14,9 @@ actor Counter {
   }
 }
 
-test "the middle is one of the three" {
+test "the middle is the median" {
   forall a: Int, b: Int, c: Int {
-    assert [a, b, c].contains(middle(a, b, c))
+    assert middle(a, b, c) == [a, b, c].sorted()[1]
   }
 }
 

@@ -120,7 +120,9 @@ const contents = [
         <p>
           A bug, such as dividing by zero, crashes the actor it happens in and leaves the others
           running. <code>try</code> turns the failed call into a <code>Result</code>. The supervisor
-          starts the actor again with fresh state, and <code>till</code> reaches the new one.
+          starts the actor again with fresh state: spending 20 coins left 80 to share, and after the
+          crash there are 100 again. <code>till</code> still works, since it names the actor and not
+          one of its lives.
         </p>
       </Step>
 
@@ -135,7 +137,9 @@ const contents = [
       <Step name="tests" title="Tests" mode="test">
         <p>
           Tests sit beside the code, and <code>mori test</code> runs them. An example in a
-          <code>///</code> comment is a test too. <code>forall</code> tries a hundred random cases.
+          <code>///</code> comment is a test too. <code>forall</code> tries a hundred random cases, and
+          here checks <code>middle</code> against another way to find the median. Make
+          <code>middle</code> return <code>c</code> and it shows you numbers that fail.
           <code>simulate</code> runs actors in many different orders, and when one fails it gives you a
           seed that <a href="/docs#tests">replays the race</a>.
         </p>
