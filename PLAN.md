@@ -745,8 +745,9 @@ Choices:
 - [build-linux.t](test/cram/build-linux.t) has what only Linux can test: a full disk, and file names that are not UTF-8.
 - macOS sends a client that has stopped reading a little more after 5 seconds, which starts D0163's 10 seconds again, so a server there drops it after about 15.
 
-**Step 2 done 2026-12-28.** [release.yml](.github/workflows/release.yml), run by hand on `d174b40`, built the three archives and passed [check.sh](tools/release/check.sh) with each on clean machines. [docs/releasing.md](docs/releasing.md) says how to release. Notes:
+**Step 2 done 2026-12-28.** [release.yml](.github/workflows/release.yml), run by hand on `37b0e34`, built the three archives and passed [check.sh](tools/release/check.sh) with each on clean machines. [docs/releasing.md](docs/releasing.md) says how to release. Notes:
 - Linux binaries are built on AlmaLinux 8, so they need glibc 2.28 or newer. They were tried on AlmaLinux 8, Debian 12 and Fedora. The macOS one needs macOS 15, and was tried there and on GitHub's latest macOS.
+- The Linux arm64 archive also passed on a Raspberry Pi 5, whose memory pages are 16 KB.
 - GMP is linked statically, and each archive has the licenses of what is in its binary.
 - The macOS binary is not notarized, which needs a paid Apple account, so one that a browser downloaded needs an `xattr` command that the release notes give.
 - Not tested: drafting the release, which only a version tag does.
