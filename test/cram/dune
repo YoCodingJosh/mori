@@ -32,6 +32,13 @@
  (deps
   (glob_files %{project_root}/bench/blood/*.mori)))
 
+; /dev/full stands in for a full disk, and only Linux has it.
+
+(cram
+ (applies_to build-output-full)
+ (enabled_if
+  (= %{system} linux)))
+
 ; CI runs the native suite again with AddressSanitizer and UBSan in CFLAGS, and build-stress.t,
 ; build-threads.t, build-lifetimes.t and build-retention.t with ThreadSanitizer.
 
@@ -62,6 +69,7 @@
   (alias build-math)
   (alias build-numbers)
   (alias build-output)
+  (alias build-output-full)
   (alias build-random)
   (alias build-regex)
   (alias build-release)

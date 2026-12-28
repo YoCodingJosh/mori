@@ -260,7 +260,8 @@ in each. Another module's function of that name still clashes.
   $ mori run over/main.mori
    a
   -a
-  $ sed -i '1a import lib/other.{pad}' over/main.mori
+  $ { head -1 over/main.mori; echo 'import lib/other.{pad}'; tail -n +2 over/main.mori; } > over/both.mori
+  $ mv over/both.mori over/main.mori
   $ mori check over/main.mori
   error[E0047]: `pad` is already imported from `lib/pad`
    --> over/main.mori:2:19

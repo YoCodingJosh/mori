@@ -83,6 +83,43 @@ jobs:
           sudo ldconfig
       - run: opam exec -- dune build @test/cram/game
 
+  # The other platforms a release is built for (PLAN.md, First release). What does not depend on
+  # the platform is checked once, above.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.5.2
+          opam-pin: false
+      - run: opam install . --deps-only --with-test --locked
+
+      # The tests stop what hangs with `timeout`, which macOS lacks. The rest of its commands stay
+      # its own, as on a user's machine.
+      - if: runner.os == 'macOS'
+        run: |
+          brew install coreutils
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$(brew --prefix coreutils)/libexec/gnubin/timeout" "$RUNNER_TEMP/bin/timeout"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - run: opam exec -- dune build
+      - run: opam exec -- dune runtest
+
+      # As above, on a processor that may reorder what x86-64 does not.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - if: runner.os == 'Linux'
+        run: opam exec -- dune build @test/cram/build-stress @test/cram/build-threads @test/cram/build-lifetimes @test/cram/build-retention
+        env:
+          CC: clang
+          CFLAGS: -fsanitize=thread -fno-omit-frame-pointer
+
   # The VS Code extension (D0144). The server it starts is tested with the rest of Mori.
   editor:
     runs-on: ubuntu-latest

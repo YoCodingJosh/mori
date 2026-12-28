@@ -68,7 +68,9 @@ command cannot load, and `LD_LIBRARY_PATH` finds `libdemo.so` when the library l
   > float scale(float x, float by) { return x * by; }
   > C
   $ ${CC:-cc} -c demo.c -o demo.o && ar rcs libdemo.a demo.o
-  $ mkdir shared && ${CC:-cc} -shared -fPIC demo.c -o shared/libdemo.so
+  $ mkdir shared && case $(uname) in Darwin) ext=dylib;; *) ext=so;; esac
+  $ share() { ${CC:-cc} -shared -fPIC $1.c -o shared/lib$1.$ext; }
+  $ share demo
   $ export LD_LIBRARY_PATH=shared
   $ cat > ffi.mori <<'MORI'
   > extern "C" from "demo" {
@@ -219,7 +221,7 @@ new record, which derives as any record does. Both tiers agree.
   > double area(Dot d) { return 3.0 * d.radius * d.radius; }
   > C
   $ ${CC:-cc} -c shapes.c -o shapes.o && ar rcs libshapes.a shapes.o
-  $ ${CC:-cc} -shared -fPIC shapes.c -o shared/libshapes.so
+  $ share shapes
   $ cat > structs.mori <<'MORI'
   > extern "C" from "shapes" {
   >   type Vec2 = { x: CFloat, y: CFloat }
@@ -287,7 +289,7 @@ Both tiers agree; `mori run` frees its copies as the collector finds them unused
   > int *count_ptr(void) { return &counter; }
   > C
   $ ${CC:-cc} -c ptrs.c -o ptrs.o && ar rcs libptrs.a ptrs.o
-  $ ${CC:-cc} -shared -fPIC ptrs.c -o shared/libptrs.so
+  $ share ptrs
   $ cat > ptrs.mori <<'MORI'
   > extern "C" from "ptrs" {
   >   type Vec2 = { x: CFloat, y: CFloat }
@@ -379,7 +381,7 @@ agree, but for that address: `mori run` gives C a copy.
   > }
   > C
   $ ${CC:-cc} -c fill.c -o fill.o && ar rcs libfill.a fill.o
-  $ ${CC:-cc} -shared -fPIC fill.c -o shared/libfill.so
+  $ share fill
   $ cat > var.mori <<'MORI'
   > extern "C" from "fill" {
   >   type Pt = { x: CInt, y: CInt }
@@ -476,7 +478,7 @@ an actor ready.
   > int call_kept(void) { return kept(2); }
   > C
   $ ${CC:-cc} -c calls.c -o calls.o && ar rcs libcalls.a calls.o
-  $ ${CC:-cc} -shared -fPIC calls.c -o shared/libcalls.so
+  $ share calls
   $ cat > calls.mori <<'MORI'
   > extern "C" from "calls" {
   >   type Pt = { x: CInt, y: CInt }
@@ -729,7 +731,7 @@ start by value, so Mori's copy stays where it was. Both tiers agree.
   > }
   > C
   $ ${CC:-cc} -c orbit.c -o orbit.o && ar rcs liborbit.a orbit.o
-  $ ${CC:-cc} -shared -fPIC orbit.c -o shared/liborbit.so
+  $ share orbit
   $ cat > orbit.mori <<'MORI'
   > extern "C" from "orbit" {
   >   type Vec2 = { x: CFloat, y: CFloat }
