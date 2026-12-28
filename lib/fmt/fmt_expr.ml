@@ -97,6 +97,19 @@ let huggable (e : expr) =
   | E_field _ | E_try _ | E_unary _ | E_message _ | E_within _ | E_binary _ | E_error ->
       false
 
+(* Whether [e] ends in the limit of a call, as `try w.estimate() within 1s` does. A `+` after it adds
+   to the call's result, and looks as if it added to the limit. *)
+let rec ends_in_limit (e : expr) =
+  match e.expr with
+  | E_within _ -> true
+  | E_unary { operand = last; _ } | E_message { send = last; _ } | E_binary { right = last; _ } ->
+      ends_in_limit last
+  | E_literal _ | E_string _ | E_name _ | E_constructor _ | E_self | E_todo | E_unit | E_paren _
+  | E_tuple _ | E_list _ | E_map _ | E_record _ | E_block _ | E_if _ | E_match _
+  | E_binary_literal _ | E_spawn _ | E_unsafe _ | E_call _ | E_index _ | E_field _ | E_try _
+  | E_error ->
+      false
+
 (** {1 Postfix chains} *)
 
 (* `a.b(x).c { ... }?` read from the inside out: the head `a`, then its links. *)
@@ -433,7 +446,7 @@ and collect_right lvl (op, op_span) (right : expr) =
    `assert names == [`. A comment between an operator and its operand ends the line above the
    break, and keeps it. *)
 and operator_chain ctx first rest =
-  let first_doc = expr ctx first in
+  let first_doc = operand_before ctx first rest in
   let comments_around (op_span : Mori_diag.Span.t) (operand : expr) =
     let before = L.comments_at_break ctx op_span.start in
     before ^^ L.comments_at_break ctx operand.span.start
@@ -456,12 +469,22 @@ and operator_chain ctx first rest =
         hug_alt ~normal ~hugged:(first_doc ^^ text (" " ^ binary_op_text op ^ " ") ^^ forced)
       else normal
   | _ :: _ | [] ->
-      normal
-        (List.map
-           (fun (op, op_span, operand) ->
-             let comments = comments_around op_span operand in
-             step op comments (expr ctx operand))
-           rest)
+      let rec steps = function
+        | [] -> []
+        | (op, op_span, operand) :: rest ->
+            let comments = comments_around op_span operand in
+            let operand = operand_before ctx operand rest in
+            step op comments operand :: steps rest
+      in
+      normal (steps rest)
+
+(* An operand, given the operators after it. Parentheses show that a limit ends before a `+` or `-`:
+   `(w.estimate() within 1s) + 500ms`. *)
+and operand_before ctx (operand : expr) rest =
+  let doc = expr ctx operand in
+  match rest with
+  | ((Add | Sub), _, _) :: _ when ends_in_limit operand -> text "(" ^^ doc ^^ text ")"
+  | _ :: _ | [] -> doc
 
 (** {2 Blocks and bodies} *)
 

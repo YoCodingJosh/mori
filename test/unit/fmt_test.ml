@@ -359,6 +359,48 @@ let%expect_test "a comment inside an expression moves to the end of its line" =
     })
     |}]
 
+let%expect_test "a limit on a call is set apart from what is added to the call's result" =
+  show "let a = w.estimate() within 1s + 500ms";
+  show "let b = w.estimate() within (1s + 500ms)";
+  show "let c = (w.estimate() within 1s) + 500ms";
+  show "let d = w.estimate() within 1s - 500ms";
+  show "let e = w.estimate() within 2 * 1s + 1s * 3";
+  show "let f = w.estimate() within 2 * 1s";
+  show "let g = 1s + w.estimate() within 1s + 500ms";
+  show "let h = 500ms + w.estimate() within 1s";
+  show "let i = 2 * w.count() within 1s + 1";
+  show "let j = -w.count() within 1s + 2 ** w.count() within 1s - 1";
+  show "let k = try w.estimate() within 1s + 500ms";
+  show "let l = async w.estimate() within 1s + 500ms";
+  show "let m = w.count() within 1s == 3 && w.count() within 1s < 4";
+  show "let o = w.estimate() within 1s + // why\n 500ms";
+  show "let p = w.estimate() within // why\n 1s + 500ms";
+  show
+    "let q = workers.first_available().estimate(of: \"a rather long name\") within limit * 2 + \
+     another_rather_long_name + 500ms";
+  [%expect
+    {|
+    let a = (w.estimate() within 1s) + 500ms
+    let b = w.estimate() within (1s + 500ms)
+    let c = (w.estimate() within 1s) + 500ms
+    let d = (w.estimate() within 1s) - 500ms
+    let e = (w.estimate() within 2 * 1s) + 1s * 3
+    let f = w.estimate() within 2 * 1s
+    let g = 1s + (w.estimate() within 1s) + 500ms
+    let h = 500ms + w.estimate() within 1s
+    let i = (2 * w.count() within 1s) + 1
+    let j = (-w.count() within 1s) + (2 ** w.count() within 1s) - 1
+    let k = (try w.estimate() within 1s) + 500ms
+    let l = (async w.estimate() within 1s) + 500ms
+    let m = w.count() within 1s == 3 && w.count() within 1s < 4
+    let o = (w.estimate() within 1s) + // why
+      500ms
+    let p = (w.estimate() within 1s) + 500ms // why
+    let q = (workers.first_available().estimate(of: "a rather long name") within limit * 2) +
+      another_rather_long_name +
+      500ms
+    |}]
+
 let%expect_test "a comment before a bracket or a brace moves past it" =
   show "pub // why\nfn List.append(var self, _ item: T) {}";
   show "actor Tally // why\n{\n  state n: Int = 0\n}";

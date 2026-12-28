@@ -19,8 +19,8 @@ works on the answer.
   > let store = spawn Store(clock: clock)
   > let limit = 20ms
   > print("#{store.add(1) within 1m}")
-  > print("#{store.add(1) within 1m + 5}")
-  > print("#{store.add(1) within limit * 1000 + 5}")
+  > print("#{(store.add(1) within 1m) + 5}")
+  > print("#{(store.add(1) within limit * 1000) + 5}")
   > print("#{2 * store.add(1) within 1m}")
   > print("#{try store.slow(80ms) within limit}")
   > print("#{try store.slow(1ms) within 1m}")
@@ -249,4 +249,26 @@ The formatter keeps the limit on the line where the call ends.
     second_argument_value,
   ) within base_limit * 2
   let y = store.add(1) within 1s // why
-  let z = (store.a() within 1s).foo() within 1s * 2 + 3
+  let z = ((store.a() within 1s).foo() within 1s * 2) + 3
+
+A limit is a product, so a `+` after it adds to the reply. The formatter shows that, and the program
+does what it did.
+
+  $ cat > sums.mori <<'MORI'
+  > actor Worker {
+  >   on estimate() -> Duration {
+  >     20ms
+  >   }
+  > }
+  > let worker = spawn Worker()
+  > let a = worker.estimate() within 1s + 500ms
+  > let b = worker.estimate() within (1s + 500ms)
+  > print("#{a} #{b}")
+  > MORI
+  $ mori run sums.mori
+  520ms 20ms
+  $ mori fmt sums.mori && grep within sums.mori
+  let a = (worker.estimate() within 1s) + 500ms
+  let b = worker.estimate() within (1s + 500ms)
+  $ mori fmt --check sums.mori && mori run sums.mori
+  520ms 20ms

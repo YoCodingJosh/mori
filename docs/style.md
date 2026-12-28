@@ -53,6 +53,9 @@ Imports are not sorted, and neither are the names in `.{A, B}`.
 
 - A chain of binary operators that does not fit breaks after each operator, except `|>`
   and `??`, which start the next line, as the grammar requires (D0001).
+- A call with a limit gets parentheses before a `+` or `-`, which adds to the call's result
+  and not to its limit: `w.estimate() within 1s + 500ms` becomes
+  `(w.estimate() within 1s) + 500ms`. The meaning stays the same.
 - A method chain keeps its calls on the line while they fit. A call whose block does not
   fit breaks inside the block, and a call that cannot stay starts a new line with its `.`.
 

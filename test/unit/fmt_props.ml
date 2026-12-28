@@ -1,7 +1,8 @@
 (* QCheck properties for the formatter, over corpus files changed at random:
 
    - after edits that still parse, formatting keeps the syntax tree and every comment,
-     in order, and formatting the result changes nothing;
+     in order, and formatting the result changes nothing. The parentheses it adds around a call
+     with a limit, before a `+` or `-`, are left out of the comparison;
    - spaces and newlines added between tokens, where they keep the tree, change nothing
      in the output, because the layout comes from the tree alone;
    - comments added at the ends and starts of lines, or between any two tokens, each come out
@@ -15,7 +16,28 @@ open Mori_syntax
 
 let parse text = Parser.parse (Source.make ~id:0 ~path:"prop.mori" text)
 let clean (r : Parser.result) = not (List.exists Diagnostic.is_error (Parser.diagnostics r))
-let tree (r : Parser.result) = Ast_dump.to_string r.file
+
+(* Whether the tree [t] ends in the limit of a call, where the formatter adds parentheses. *)
+let rec ends_in_limit : Sexp.t -> bool = function
+  | List (Atom "within" :: _) -> true
+  | List [ Atom ("neg" | "!" | "send" | "try" | "async"); last ]
+  | List [ Atom ("*" | "/" | "%" | "**"); _; last ] ->
+      ends_in_limit last
+  | List _ | Atom _ -> false
+
+(* The tree without such parentheses around what `+` or `-` takes. Elsewhere they count. *)
+let rec without_added : Sexp.t -> Sexp.t = function
+  | List [ Atom (("+" | "-") as op); left; right ] ->
+      let operand : Sexp.t -> Sexp.t = function
+        | List [ Atom "paren"; inner ] when ends_in_limit inner -> without_added inner
+        | (List _ | Atom _) as t -> without_added t
+      in
+      List [ Atom op; operand left; operand right ]
+  | List ts -> List (List.map without_added ts)
+  | Atom _ as t -> t
+
+let tree (r : Parser.result) =
+  String.concat "\n" (List.map (fun t -> Sexp.to_string (without_added t)) (Ast_dump.file r.file))
 
 let comments (r : Parser.result) =
   List.concat_map
@@ -49,7 +71,14 @@ let round_trips ?(may_join = false) text =
   if format out <> out then QCheck.Test.fail_reportf "formatting twice changes it:\n%s" out;
   true
 
-let corpus = Parser_props.corpus
+(* No example adds to the result of a call with a limit. *)
+let limits =
+  {|let a = w.estimate() within 1s + 500ms - try w.estimate() within 2 * 1s - 3
+let b = 2 * w.count(of: 1) within 1s + -w.count() within (1s + limit) * 2 + 1
+let c = [async w.estimate() within 1s + 500ms, w.count() within 1s ** 2 == 3]
+|}
+
+let corpus = Array.append Parser_props.corpus [| limits |]
 
 (* A corpus file and a change to it that parses cleanly to the same tree, or the file
    itself if eight tries find none. *)
