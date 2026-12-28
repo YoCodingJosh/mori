@@ -1032,7 +1032,9 @@ _Noreturn static void serve(void) {
     p->own->started = true;
     if (!p->own->inited) make_state(p, &locked);
     envelope *e = receive(p, &locked);
-    if (e != NULL) handle(p, e, &locked);
+    /* Without a message the stack is another actor's by now, and `p` may be gone. */
+    if (e == NULL) continue;
+    handle(p, e, &locked);
     if (p->finished) mori_leave_life();
   }
 }

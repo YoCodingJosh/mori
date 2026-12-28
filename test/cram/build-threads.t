@@ -408,3 +408,116 @@ after it took others that are at work.
   0
   200 starts failed
   0
+
+Actors here end in every way there is, tied together in every way there is, while other threads hold
+their Refs, call them and give up on them. Then the run ends in the middle of it.
+
+  $ cat > tangle.mori <<'MORI'
+  > import std/supervisor.{OneForOne, Supervisor}
+  > 
+  > actor Node(board: Ref[Board]) {
+  >   state held: List[Ref[Node]] = []
+  >   state sum: Int = 0
+  > 
+  >   on spin(_ k: Int) {
+  >     for i in 0..<k {
+  >       sum = (sum + i) % 1_000_003
+  >     }
+  >   }
+  > 
+  >   on sum(after k: Int) -> Int {
+  >     for i in 0..<k {
+  >       sum = (sum + i) % 1_000_003
+  >     }
+  >     sum
+  >   }
+  > 
+  >   on hold(_ other: Ref[Node]) {
+  >     held.append(other)
+  >   }
+  > 
+  >   on tie(_ other: Ref[Node]) {
+  >     link(other)
+  >   }
+  > 
+  >   on watch(_ other: Ref[Node]) {
+  >     let m = monitor(other)
+  >     if sum % 3 == 0 { demonitor(m) }
+  >   }
+  > 
+  >   on fail() {
+  >     panic("broken")
+  >   }
+  > 
+  >   on close() -> Int {
+  >     finish sum
+  >   }
+  > 
+  >   on down(_ m: Monitor, reason: ExitReason) {
+  >     sum += 1
+  >   }
+  > }
+  > 
+  > /// Keeps a few of the others' nodes, so that those who use them did not make them.
+  > actor Board {
+  >   state nodes: List[Ref[Node]] = []
+  > 
+  >   on swap(_ n: Ref[Node]) -> Ref[Node]? {
+  >     nodes.append(n)
+  >     if nodes.length() > 8 { Some(nodes.remove(at: 0)) } else { None }
+  >   }
+  > 
+  >   on clear() {
+  >     nodes = []
+  >   }
+  > }
+  > 
+  > actor Driver(board: Ref[Board], seed: Int) {
+  >   on drive(_ rounds: Int) -> Int {
+  >     for i in 0..<rounds {
+  >       let pick = (i * 7 + seed * 13) % 12
+  >       let a = spawn Node(board: board)
+  >       let b = spawn Node(board: board)
+  >       let c = spawn Node(board: board)
+  >       let _ = try a.hold(b)
+  >       let _ = try b.watch(c)
+  >       send a.spin(400)
+  >       send c.spin(400)
+  >       if pick % 2 == 0 { let _ = try a.tie(c) }
+  >       if pick % 3 == 0 {
+  >         let app = Supervisor.start(strategy: OneForOne, children: [b])
+  >         let _ = try b.fail()
+  >         let _ = app.restarts()
+  >       }
+  >       if let Some(n) = board.swap(c) {
+  >         send n.hold(a)
+  >         let _ = try n.sum(after: 2_000) within 20us
+  >         if pick % 4 == 1 { let _ = try n.fail() }
+  >         let _ = try n.close()
+  >       }
+  >       let _ = try a.close()
+  >       let _ = try b.close()
+  >     }
+  >     rounds
+  >   }
+  > }
+  > 
+  > let board = spawn Board()
+  > let drivers = (0..<6).map { spawn Driver(board: board, seed: it) }
+  > let done = drivers.map { async it.drive(150) within 1m }
+  > print("#{Task.await_all(done).sum()}")
+  > // And the run ends while they are at it.
+  > for d in drivers {
+  >   send d.drive(100_000)
+  > }
+  > env.clock.sleep(for: 30ms)
+  > print("over")
+  > MORI
+  $ mori build tangle.mori
+  $ for n in 2 8 8; do MORI_THREADS=$n timeout 60 ./tangle 2> err; grep 'Sanitizer\|internal error' err || true; done
+  900
+  over
+  900
+  over
+  900
+  over
