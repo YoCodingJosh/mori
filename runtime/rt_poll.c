@@ -306,6 +306,10 @@ void mori_poll(int64_t timeout) {
   enum { BATCH = 64 };
   open_poller();
   bool blocks = timeout != 0;
+  /* macOS refuses a wait of over three years. After a day the scheduler sees that nothing is due, and
+     waits again. */
+  const int64_t day = INT64_C(86400000000000);
+  if (timeout > day) timeout = day;
   if (blocks) {
     blocked = true;
     mori_unlock();
@@ -314,7 +318,6 @@ void mori_poll(int64_t timeout) {
   struct epoll_event events[BATCH];
   /* epoll counts milliseconds: round up, so a wait for a timer never ends just before it. */
   int ms = timeout < 0 ? -1 : (int)((timeout + 999999) / 1000000);
-  if (timeout > INT64_C(86400000000000)) ms = 86400000;
   int n = epoll_wait(poller, events, BATCH, ms);
   int error = errno;
   if (blocks) mori_lock();

@@ -366,8 +366,10 @@ let live_io (w : io_wait) = w.waiter.gen = w.waiter_gen
 
 (* Wakes each process whose socket is ready, oldest wait first, after waiting up to [timeout]
    seconds for one, or until one is when [timeout] is negative. A wait whose process has gone
-   on to another life is dropped first, as a timer is. *)
+   on to another life is dropped first, as a timer is. It may end early, since macOS refuses a wait of
+   over three years: after a day the scheduler sees that nothing is due, and waits again. *)
 let poll (s : t) timeout =
+  let timeout = Float.min timeout 86_400. in
   s.io <- List.filter live_io s.io;
   if s.io <> [] then begin
     let fds writing =

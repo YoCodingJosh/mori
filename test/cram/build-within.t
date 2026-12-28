@@ -100,3 +100,22 @@ simulate.t has the interpreter's.
   crash: the call to Slow#1's answer() timed out after 5s; `within` after a call sets another limit
     at usual.mori:4:1
   [101]
+
+A limit may be longer than the system lets a program wait at once: macOS stops at three years. Here
+nothing but that limit and the input can end the wait.
+
+  $ cat > years.mori <<'MORI'
+  > actor Slow(clock: Clock) {
+  >   on answer() -> Int {
+  >     clock.sleep(for: 2500000h)
+  >     1
+  >   }
+  > }
+  > let answer = async spawn Slow(clock: env.clock).answer() within 2500000h
+  > print("#{stdin.read_line()}")
+  > MORI
+  $ mori build years.mori
+  $ (sleep 0.3; echo hello) | mori run years.mori
+  Some("hello")
+  $ (sleep 0.3; echo hello) | ./years
+  Some("hello")

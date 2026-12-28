@@ -92,13 +92,14 @@ let now = Proc.now
     socket, and before every process waits (D0169). *)
 let send_output (s : Proc.t) = Output.send s.output
 
-(* Lets the run's clock reach [at]: real time passes, or simulated time jumps there. *)
+(* Lets the run's clock reach [at]: real time passes, a day at most before [drive] looks again, as in
+   Proc.poll, or simulated time jumps there. *)
 let wait_until (s : Proc.t) at =
   match s.mode with
   | Plain _ ->
       send_output s;
       let wait = Int64.sub at (now s) in
-      if Int64.compare wait 0L > 0 then Unix.sleepf (Int64.to_float wait /. 1e9)
+      if Int64.compare wait 0L > 0 then Unix.sleepf (Float.min 86_400. (Int64.to_float wait /. 1e9))
   | Simulated sim -> if Int64.compare at sim.now > 0 then sim.now <- at
 
 (* The process running now. *)
