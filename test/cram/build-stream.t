@@ -101,7 +101,8 @@ A closed input and a directory hold nothing.
 
 Only the process that reads waits. The clock ticks while the main process waits for a line, two that
 wait at once share what comes, and a reader that a link ends takes nothing with it. The input stays
-open to the end, and each line is sent once the program says it is ready for it.
+open to the end, and each line is sent once the program says it is ready for it. If the program dies
+first, this goes on without it, and shows how it ended.
 
   $ cat > waits.mori <<'MORI'
   > import std/fs
@@ -142,14 +143,15 @@ open to the end, and each line is sent once the program says it is ready for it.
   > MORI
   $ mori build --check-leaks waits.mori
   $ expect() { for _ in $(seq 400); do test -e $1 && return; sleep 0.05; done; echo "no $1"; }
+  $ trap : PIPE
   $ converse() {
   >   rm -f ticked both ended feed; mkfifo feed
-  >   timeout 60 "$@" < feed 2> /dev/null &
+  >   timeout 60 "$@" < feed 2> err &
   >   exec 3> feed
   >   expect ticked; echo first >&3
   >   expect both; printf 'oak\nfern\n' >&3
   >   expect ended; echo last >&3
-  >   wait $!
+  >   wait $! || { echo "[$?]"; cat err; }
   >   exec 3>&-
   > }
   $ converse mori run waits.mori
