@@ -740,6 +740,11 @@ Choices:
 - Intel Macs are left out.
 - **Windows waits** until after 0.1.0. WSL 2 runs the Linux x86-64 binary. A native port would start with what needs no runtime in C: `check`, `fmt`, `run`, `test` and `lsp`. `mori build` needs Windows versions of the runtime's stacks, overflow handler, poller, threads and file access, so it gets a plan of its own.
 
+**Step 1 done 2026-12-28.** CI passed on `d4e0bf2` on all three platforms, with ThreadSanitizer on Linux arm64 too. Notes:
+- It found two bugs. A duration too long for 64 bits became whatever the processor made of it, and is now an error (D0179, which awaits Josh). On macOS a wait of over three years, as for a call `within 2500000h`, ended the program.
+- [build-linux.t](test/cram/build-linux.t) has what only Linux can test: a full disk, and file names that are not UTF-8.
+- macOS sends a client that has stopped reading a little more after 5 seconds, which starts D0163's 10 seconds again, so a server there drops it after about 15.
+
 #### First release gate
 
 CI is green on the three platforms. On a clean machine of each, with only a C compiler and git, the released binary makes a project with `mori new`, then checks, runs, tests and builds it. In the soak, memory is level after the first hour, apart from what D0177 says still grows.
