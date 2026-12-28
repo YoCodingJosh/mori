@@ -25,19 +25,27 @@ let rec ends_in_limit : Sexp.t -> bool = function
       ends_in_limit last
   | List _ | Atom _ -> false
 
-(* The tree without such parentheses around what `+` or `-` takes. Elsewhere they count. *)
-let rec without_added : Sexp.t -> Sexp.t = function
+(* The tree without such parentheses around what `+` or `-` takes, and without the spaces around a doc
+   comment's text. Parentheses elsewhere count. *)
+let rec comparable : Sexp.t -> Sexp.t = function
   | List [ Atom (("+" | "-") as op); left; right ] ->
       let operand : Sexp.t -> Sexp.t = function
-        | List [ Atom "paren"; inner ] when ends_in_limit inner -> without_added inner
-        | (List _ | Atom _) as t -> without_added t
+        | List [ Atom "paren"; inner ] when ends_in_limit inner -> comparable inner
+        | (List _ | Atom _) as t -> comparable t
       in
       List [ Atom op; operand left; operand right ]
-  | List ts -> List (List.map without_added ts)
+  (* The formatter drops the spaces that end a comment. *)
+  | List (Atom "doc" :: lines) ->
+      let trimmed : Sexp.t -> Sexp.t = function
+        | Atom quoted -> Atom (String.trim (String.sub quoted 1 (String.length quoted - 2)))
+        | List _ as t -> t
+      in
+      List (Atom "doc" :: List.map trimmed lines)
+  | List ts -> List (List.map comparable ts)
   | Atom _ as t -> t
 
 let tree (r : Parser.result) =
-  String.concat "\n" (List.map (fun t -> Sexp.to_string (without_added t)) (Ast_dump.file r.file))
+  String.concat "\n" (List.map (fun t -> Sexp.to_string (comparable t)) (Ast_dump.file r.file))
 
 let comments (r : Parser.result) =
   List.concat_map
