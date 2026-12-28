@@ -12,7 +12,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -137,7 +136,7 @@ mori_socket *mori_socket_hold(int fd, mori_proc *holder) {
   bool took = mori_lock_once();
   /* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
      program; ignored, the write fails with EPIPE, which ends only that exchange. */
-  signal(SIGPIPE, SIG_IGN);
+  mori_ignore_sigpipe();
   int flags = fcntl(fd, F_GETFL);
   if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
   fcntl(fd, F_SETFD, FD_CLOEXEC);

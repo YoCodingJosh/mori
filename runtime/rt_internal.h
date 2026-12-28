@@ -106,6 +106,9 @@ char *mori_system_reason(int e);
    (rt_text.c). */
 bool mori_output_unsent(void);
 void mori_output_send(void);
+/* Makes a write to a closed socket fail with EPIPE, rather than end the program. One to standard
+   output still ends it, unless the program was started with SIGPIPE ignored. */
+void mori_ignore_sigpipe(void);
 /* Sends all of it at once, as before a report on standard error. */
 void mori_output_flush(void);
 /* Ends a run that would exit with `code`: gives the code to exit with, and reports output that

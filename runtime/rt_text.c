@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -515,7 +516,20 @@ bool mori_output_unsent(void) { return __atomic_load_n(&unsent, __ATOMIC_RELAXED
    not know, and its end reports it. */
 static int failure;
 
+/* Whether the runtime made the program ignore SIGPIPE, which it had not: atomic. */
+static bool ignoring_sigpipe;
+
+void mori_ignore_sigpipe(void) {
+  if (signal(SIGPIPE, SIG_IGN) == SIG_DFL)
+    __atomic_store_n(&ignoring_sigpipe, true, __ATOMIC_RELAXED);
+}
+
+/* Call it before anything else can change the `errno` of the write that failed. */
 static void note_failure(void) {
+  if (errno == EPIPE && __atomic_load_n(&ignoring_sigpipe, __ATOMIC_RELAXED)) {
+    signal(SIGPIPE, SIG_DFL);
+    raise(SIGPIPE);
+  }
   int none = 0;
   __atomic_compare_exchange_n(&failure, &none, errno, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }

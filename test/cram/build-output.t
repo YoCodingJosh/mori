@@ -171,6 +171,58 @@ A crash keeps its own code, and so does a `main` that fails.
   error: cannot write to standard output: No space left on device
   1
 
+A pipe whose reader has gone ends the program at once, with SIGPIPE, as it ends any command. Opening a
+socket makes writes to a closed one fail instead, and must not change this.
+
+  $ cat > pipe.mori <<'MORI'
+  > import std/http.{Client, Response, Server}
+  > let kind = env.args[0]
+  > if kind == "server" {
+  >   let _ = Server.start(env.net, port: 0) { Response.text("hello") }
+  > }
+  > if kind == "client" {
+  >   let _ = Client.new(env.net).get("http://localhost:1/")
+  > }
+  > for i in 0..<9_000_000_000_000 { print("line #{i}") }
+  > MORI
+  $ mori build pipe.mori
+  $ ends() { (timeout 10 "$@" 2> err; echo $? > code) | head -1; cat err code; }
+  $ for kind in neither server client; do
+  >   ends mori run pipe.mori $kind
+  >   ends ./pipe $kind
+  > done
+  line 0
+  141
+  line 0
+  141
+  line 0
+  141
+  line 0
+  141
+  line 0
+  141
+  line 0
+  141
+
+If the signal was already ignored when the program started, the program goes on, as with a full disk.
+
+  $ cat > ignored.mori <<'MORI'
+  > import std/http.{Response, Server}
+  > let _ = Server.start(env.net, port: 0) { Response.text("hello") }
+  > for i in 0..<100_000 { print("line #{i}") }
+  > env.stdio.print_error("going on")
+  > MORI
+  $ mori build ignored.mori
+  $ (trap '' PIPE; ends mori run ignored.mori; ends ./ignored)
+  line 0
+  going on
+  error: cannot write to standard output: Broken pipe
+  1
+  line 0
+  going on
+  error: cannot write to standard output: Broken pipe
+  1
+
 Output that was closed fails too, and what is printed does not go to a file the program opens instead.
 
   $ cat > closed.mori <<'MORI'

@@ -11,15 +11,13 @@ module V = Value
 type failure = Timed_out | Failed of string
 
 let reason = System_error.reason
-
-(* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
-   program; ignored, the write fails with EPIPE instead, which ends only that exchange. *)
-let ignore_sigpipe () = Sys.set_signal Sys.sigpipe Sys.Signal_ignore
 let would_block = function Unix.EAGAIN | EWOULDBLOCK | EINTR -> true | _ -> false
 
 (** A socket of [domain], non-blocking, held by [holder]. *)
 let open_socket (s : Proc.t) ~holder domain =
-  ignore_sigpipe ();
+  (* Writing to a socket whose other end has closed raises SIGPIPE, which would end the whole
+     program; ignored, the write fails with EPIPE instead, which ends only that exchange. *)
+  Output.ignore_sigpipe s.output;
   let fd = Unix.socket ~cloexec:true domain SOCK_STREAM 0 in
   Unix.set_nonblock fd;
   Sched.hold s holder fd
