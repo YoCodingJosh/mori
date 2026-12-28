@@ -47,17 +47,18 @@ jobs:
         with:
           ocaml-compiler: 5.5.2
           opam-pin: false
-      - run: opam install . --deps-only --locked
-      # Homebrew has the static library, and not all of its licenses.
+      # Use the same verified source as Linux, including for the headers Zarith reads.
       - run: |
-          curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o "$RUNNER_TEMP/gmp.tar.xz"
-          echo "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  $RUNNER_TEMP/gmp.tar.xz" | shasum -a 256 -c
-          tar -xJf "$RUNNER_TEMP/gmp.tar.xz" -C "$RUNNER_TEMP"
-      - run: GMP_LICENSES="$RUNNER_TEMP/gmp-6.3.0" opam exec -- tools/release/package.sh "$RUNNER_TEMP/dist"
+          export GMP_PREFIX="$RUNNER_TEMP/gmp"
+          tools/release/build-gmp.sh "$GMP_PREFIX"
+          export PKG_CONFIG_PATH="$GMP_PREFIX/lib/pkgconfig"
+          opam install . --deps-only --locked
+          opam exec -- tools/release/package.sh "$RUNNER_TEMP/dist"
+          cp "$GMP_PREFIX/gmp-6.3.0.tar.xz" "$RUNNER_TEMP/dist/"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ runner.os }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/dist/*.tar.gz
+          path: ${{ runner.temp }}/dist/
           if-no-files-found: error
 
   # The first release gate (PLAN.md).
@@ -100,7 +101,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: sha256sum *.tar.gz | tee SHA256SUMS
+      - run: sha256sum *.tar.gz gmp-6.3.0.tar.xz > SHA256SUMS
         working-directory: dist
       - run: >-
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Mori ${GITHUB_REF_NAME#v}"

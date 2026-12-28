@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Use only instructions guaranteed by the C compiler's target. Build with
    -DMORI_NO_SIMD to run the portable paths on the same inputs. */
 #ifndef MORI_RT_SIMD_H

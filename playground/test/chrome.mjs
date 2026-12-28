@@ -35,15 +35,15 @@ function siteHeaders(root) {
   };
 }
 
-/** Serves the files in `root` on a port the system picks, and gives the server. */
-export async function serve(root) {
+/** Serves the files in `root`, but for those under `missing`, on a port the system picks, and gives the server. */
+export async function serve(root, missing) {
   const headersFor = siteHeaders(root);
   const server = createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
     // As the site's host does, /play is play.html.
     const named = join(root, path.endsWith("/") ? path + "index.html" : path);
     const file = extname(named) === "" ? named + ".html" : named;
-    if (!existsSync(file) || !statSync(file).isFile()) {
+    if ((missing && path.startsWith(missing)) || !existsSync(file) || !statSync(file).isFile()) {
       response.writeHead(404).end();
       return;
     }

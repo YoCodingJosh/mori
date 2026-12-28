@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 #ifndef MORI_BENEATH_H
 #define MORI_BENEATH_H
 

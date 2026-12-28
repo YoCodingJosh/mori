@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* The prelude's sigils (D0024). The parsers follow lib/types/sigils.ml, and the resulting
    records have Prims_sigils' layout, so values built here and by comptime code compare
    alike. A Url or any of the three errors holds a single String. */

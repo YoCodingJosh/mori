@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* BigInts and Decimals (D0072), as the interpreter's Z and Decimal compute them.
 
    Both are a block of the layout `mori_big` (mori.h): a sign and a magnitude in 32-bit limbs,

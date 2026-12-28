@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Processes (D0041, M17, M18): the program's main process and one per actor, as the
    interpreter's Proc and Life have them, and jobs, which the runtime runs for std/http. The
    scheduler in rt_sched.c runs them, on several threads.

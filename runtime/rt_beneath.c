@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Opening a file, and listing a directory, without leaving another (D0164). It uses nothing else of the runtime, since
    the `mori` command compiles it too, for the interpreter (native/mori_files_stubs.c).
 

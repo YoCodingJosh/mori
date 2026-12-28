@@ -10,10 +10,12 @@ import { fileURLToPath } from "node:url";
 import { launch, open, serve } from "./chrome.mjs";
 import { decode, encode } from "../src/lib/share.ts";
 import { highlight, tokens } from "../src/lib/highlight.ts";
+import { binariesAvailable, downloads } from "../src/lib/site.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path) => readFileSync(root + path, "utf8");
 const { examples } = JSON.parse(read("playground/dist/examples.json"));
+const currentVersion = execFileSync(root + "_build/default/bin/main.exe", ["--version"], { encoding: "utf8" }).trim();
 
 let chrome, server;
 
@@ -80,12 +82,21 @@ test("the site links to About and runnable docs, with attribution and public pre
     const names = await page(`[...document.querySelectorAll('main a[href^="/play?"]')].map(
       (a) => new URL(a.href).searchParams.get("example"))`);
     for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
+    if (path === "/") {
+      const programs = await page(`[...document.querySelectorAll('[aria-labelledby="programs"] a')]
+        .map((a) => new URL(a.href).searchParams.get("example"))`);
+      assert.deepEqual(programs, ["job-queue", "chat-room", "rate-limiter"]);
+      const setup = await page(`document.querySelector("main section a").getAttribute("href")`);
+      assert.equal(setup, binariesAvailable ? downloads : "#install");
+      assert.ok(await page('$("install").textContent.includes("mori -- build examples/job-queue.mori")'));
+    }
     if (path === "/about") {
       assert.equal(await page('document.querySelector("main h1").textContent.trim()'), "About Mori");
       assert.ok(names.includes("chat-room") && names.includes("rate-limiter"));
     }
     if (path === "/docs") {
       assert.ok(names.includes("hello") && names.includes("counter"));
+      assert.equal(await page(`document.querySelector('main nav a[href="/docs/std"]').textContent`), "Standard library");
     }
   }
 });
@@ -166,7 +177,7 @@ test("the reference's search finds a name in another module", async () => {
 });
 
 test("the header stays at the top, and the footer is never above the window's bottom", async () => {
-  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/json", "/404"]) {
+  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/json", "/licenses", "/404"]) {
     for (const viewport of [{ width: 360, height: 700 }, { width: 1280, height: 720 }, { width: 2560, height: 2400 }]) {
       const page = await visit(path, viewport);
       const seen = await page(`(async () => {
@@ -203,7 +214,7 @@ test("a link to a place in a page stops below the header", async () => {
 });
 
 test("About and the docs fit a phone", async () => {
-  for (const path of ["/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/http", "/docs/std/prelude"]) {
+  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/http", "/docs/std/prelude", "/licenses"]) {
     const page = await visit(path, { width: 360, height: 700 });
     const over = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
     assert.equal(await page(over), 0, path);
@@ -217,7 +228,7 @@ test("each example in the reference opens in the playground as a program that ru
   const page = await visit("/play");
   for (const link of links) {
     const { source, file, mode, version } = await decode(link);
-    assert.deepEqual([file, mode, version], ["example.mori", "run", "0.1.0-dev"]);
+    assert.deepEqual([file, mode, version], ["example.mori", "run", currentVersion]);
     const ask = (op) => page(`(async () => { let printed = "";
       const answer = await mori.ask(${JSON.stringify({ op, source, file })}, { onOutput: (_, text) => { printed += text; } });
       return { ...answer, printed }; })()`);
@@ -248,28 +259,114 @@ test("each step of the tour prints in the playground what the page says", async 
   }
 });
 
-test("the front page's race fails, replays and is fixed", async () => {
-  const page = await visit("/");
+async function runRace(page, id) {
   const trees = `({ passed: document.querySelectorAll("#forest .passed").length,
     failed: document.querySelectorAll("#forest .failed").length, story: $("story").textContent,
     report: $("report").textContent })`;
-  const press = (id) =>
-    page(`(async () => { $("${id}").click();
-      // The page draws just after the click.
-      await new Promise((drawn) => setTimeout(drawn)); await until(() => !$("run").disabled); return ${trees} })()`);
-  const raced = await press("run");
+  return page(`(async () => {
+    $("${id}").focus({ preventScroll: true });
+    $("${id}").click();
+    await new Promise((drawn) => setTimeout(drawn));
+    await until(() => $("report") && document.querySelector('[aria-labelledby="race-title"] button:enabled'));
+    return ${trees};
+  })()`);
+}
+
+test("the front page's race fails, replays and is fixed", async () => {
+  const page = await visit("/", { width: 1280, height: 720 });
+  const raced = await runRace(page, "run");
   assert.equal(raced.failed, 1);
+  assert.equal(await page("document.activeElement.id"), "fix");
   assert.match(raced.story, new RegExp(`^Run ${raced.passed + 1} failed after ${raced.passed} passed`));
+  assert.equal(await page('$("client").checkVisibility()'), false);
   const seed = /seed ([0-9a-f]{16})/.exec(raced.report)[1];
-  const replayed = await press("replay");
+  const replayed = await runRace(page, "replay");
+  assert.equal(await page("document.activeElement.id"), "replay");
   assert.match(replayed.report, new RegExp(`left: {2}1\\n {2}right: 2\\n {2}in run 1 of 1 \\(seed ${seed}\\)`));
-  const fixed = await press("fix");
+  assert.equal(await page('$("replay").textContent.trim()'), `Replay run ${raced.passed + 1}`);
+  const fixed = await runRace(page, "fix");
+  assert.equal(await page("document.activeElement.id"), "original");
   assert.deepEqual([fixed.passed, fixed.failed], [100, 0]);
   assert.equal(await page('$("source").textContent'), examples["counter-fixed"].source.trimEnd());
   const changes = await page(`[...document.querySelectorAll("#source mark")].map((line) => line.textContent.trim())`);
   assert.deepEqual(changes, ["on add(_ n: Int) {", "count += n", "counter.add(1)"]);
-  assert.equal((await press("original")).failed, 1);
+  assert.ok(await page(`$("original").parentElement.querySelector('a[href="/play?example=job-queue"]') !== null`));
+  assert.equal((await runRace(page, "original")).failed, 1);
   assert.equal(await page('$("source").querySelector("mark") === null'), true);
+});
+
+test("fixing the race never offers to run it as it was", async () => {
+  const page = await visit("/", { width: 1280, height: 720 });
+  await runRace(page, "run");
+  const labels = await page(`(async () => {
+    const seen = new Set();
+    const buttons = document.querySelector('[aria-labelledby="race-title"]');
+    const look = () => buttons.querySelectorAll("button").forEach((b) => seen.add(b.textContent.trim()));
+    new MutationObserver(look).observe(buttons, { childList: true, subtree: true });
+    $("fix").click();
+    await until(() => $("original")?.disabled === false);
+    return [...seen];
+  })()`);
+  assert.deepEqual(labels, ["Run the original race"]);
+});
+
+test("a page says so when Mori cannot load", async () => {
+  const broken = await serve(root + "playground/dist", "/mori/main.bc.wasm.assets/");
+  try {
+    const address = `http://127.0.0.1:${broken.address().port}`;
+    const wait = `const until = async (holds) => {
+      for (const end = Date.now() + 5000; !holds();) {
+        if (Date.now() > end) throw new Error("waited too long for " + holds);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };`;
+    const front = await open(chrome, address + "/");
+    const said = await front(`(async () => { ${wait}
+      const run = () => document.getElementById("run");
+      await until(() => !run().disabled);
+      run().click();
+      await until(() => document.getElementById("report") && !run().disabled);
+      return [document.getElementById("story").textContent, document.getElementById("report").textContent];
+    })()`);
+    assert.match(said[0], /^The simulation couldn’t finish here/);
+    assert.match(said[1], /^Mori could not run here: ./);
+    const play = await open(chrome, address + "/play");
+    await play(`(async () => { ${wait}
+      await until(() => document.getElementById("status").textContent.startsWith("Mori could not be loaded: "));
+    })()`);
+  } finally {
+    broken.close();
+  }
+});
+
+test("the reference's first Tab stop skips to the page", async () => {
+  const page = await visit("/docs/std/json", { width: 1280, height: 720 });
+  const link = await page(`(() => {
+    const first = document.querySelector("a, button, input");
+    const hidden = first.getBoundingClientRect().width;
+    first.focus();
+    return { to: first.getAttribute("href"), hidden, shown: first.getBoundingClientRect().width };
+  })()`);
+  assert.equal(link.to, "#reference");
+  assert.ok(link.hidden <= 1 && link.shown > 50, JSON.stringify(link));
+});
+
+test("a phone shows the lost update and its fix without scrolling down to the full program", async () => {
+  const page = await visit("/", { width: 390, height: 844 });
+  const client = () => page(`(() => {
+    const box = $("client").getBoundingClientRect();
+    return {
+      visible: box.top >= document.querySelector("header").getBoundingClientRect().bottom && box.bottom <= innerHeight,
+      lines: [...$("client").children].map((line) => line.textContent.trim()),
+    };
+  })()`);
+  await runRace(page, "run");
+  assert.deepEqual(await client(), { visible: true, lines: ["let seen = counter.get()", "counter.set(seen + 1)"] });
+  await runRace(page, "fix");
+  assert.deepEqual(await client(), {
+    visible: true,
+    lines: ["− let seen = counter.get()", "− counter.set(seen + 1)", "+ counter.add(1)"],
+  });
 });
 
 test("the front page leads to the tour, the library and the commands that replay its race", async () => {
@@ -305,7 +402,7 @@ test("the gate: a shared link to M9's race replays its failure in a fresh tab", 
     .concat("\n");
   const seed = "b9c770958d86303f";
   const link = await encode({
-    version: "0.1.0-dev", file: "race.mori", source, args: ["a", "b"], input: "in\n", mode: "test", seed,
+    version: currentVersion, file: "race.mori", source, args: ["a", "b"], input: "in\n", mode: "test", seed,
   });
   const page = await visit("/play" + link);
   const restored = await page(`({ file: $("file").value, args: $("args").value, input: $("input").value,
@@ -344,6 +441,9 @@ test("the gate: a shared link to M9's race replays its failure in a fresh tab", 
 
 test("formatting an already formatted program keeps its type error and working fix", async () => {
   const page = await visit("/play?example=parse");
+  await page(`until(() => document.querySelector("#problems a"))`);
+  assert.equal(await page(`document.querySelector("#problems a").href`),
+    "https://github.com/YoCodingJosh/mori/blob/main/docs/errors/E0050.md");
   const output = await page(`(async () => {
     const fix = () => [...document.querySelectorAll("#problems button")].find((b) => b.textContent.startsWith("Fix"));
     await until(fix);
@@ -541,7 +641,7 @@ test("each view shows the compiler's, or why it cannot", async () => {
 });
 
 test("stopping an endless loop leaves the editor usable", async () => {
-  const link = await encode({ version: "0.1.0-dev", source: "for _ in 0..<9000000000 {\n}\n", mode: "run" });
+  const link = await encode({ version: currentVersion, source: "for _ in 0..<9000000000 {\n}\n", mode: "run" });
   const page = await visit("/play" + link);
   const after = await page(`(async () => {
     $("run").click();
@@ -561,7 +661,7 @@ test("stopping an endless loop leaves the editor usable", async () => {
 
 /** Opens a program in the editor, with `type` and `press`, which act as the keyboard does. */
 async function writing(source, viewport) {
-  const page = await visit("/play" + (await encode({ version: "0.1.0-dev", source, mode: "run" })), viewport);
+  const page = await visit("/play" + (await encode({ version: currentVersion, source, mode: "run" })), viewport);
   await page(`
     globalThis.area = document.querySelector("#editor textarea");
     area.focus();
@@ -823,7 +923,7 @@ test("picking an example opens it, and its link", async () => {
 
 test("a run that is replaced says nothing more", async () => {
   const source = "for _ in 0..<9000000000 {\n}\n";
-  const page = await visit("/play" + (await encode({ version: "0.1.0-dev", source, mode: "run" })));
+  const page = await visit("/play" + (await encode({ version: currentVersion, source, mode: "run" })));
   const after = await page(`(async () => {
     $("run").click();
     await until(() => $("status").textContent === "Running");

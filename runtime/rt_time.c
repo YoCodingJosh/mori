@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Time (D0042): Durations, Instants and the clocks that read them, as the interpreter's
    Prims and Sched have them.
 

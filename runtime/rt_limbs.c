@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Multiplying long magnitudes, for BigInts and Decimals (rt_big.c). A magnitude is an array of
    32-bit limbs, least significant first.
 

@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Bytes, which are laid out as a String is, with kind MK_BYTES, and never change once made. */
 
 #include "mori.h"

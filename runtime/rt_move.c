@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Moving values between processes (M17).
 
    Each counted block is in one process's heap, and only that process counts it, so counts

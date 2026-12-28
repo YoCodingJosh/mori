@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Strings and bytes, standard input and output, the capabilities a program starts with,
    and random text. A String is UTF-8, and its length counts Unicode scalar values, as
    the interpreter's does. */

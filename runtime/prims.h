@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* The primitives generated code calls, one for each entry in lib/native/prim_table.ml.
    A primitive borrows its arguments unless the table says it consumes them, and gives
    back a value of its own. One that can crash takes its call's site last. A unit test

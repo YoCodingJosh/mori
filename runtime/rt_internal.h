@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* What the runtime's files share with each other but not with generated code. */
 
 #ifndef MORI_RT_INTERNAL_H

@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Regexes and their matches (D0100, D0102).
 
    The compiler turns each regex literal into a program (lib/core/regex_prog.ml) that C

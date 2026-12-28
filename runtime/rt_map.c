@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Maps: the prelude's `Map`, kept in insertion order, as the interpreter's Vmap keeps it.
 
    A map is a block of kind MK_MAP whose `n` is its count of entries. The entries sit in

@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* std/http (D0050, D0092), as the interpreter's Http_wire, Sockets and Prims_http have it:
    HTTP/1.1 without TLS, one request per connection, over the sockets of rt_poll.c.
 

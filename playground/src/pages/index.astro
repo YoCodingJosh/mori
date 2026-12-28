@@ -7,18 +7,21 @@ import Race from "../components/Race.svelte";
 import Page from "../layouts/Page.astro";
 import { sourceOf } from "../lib/programs.ts";
 import { report } from "../lib/report.ts";
-import { repository } from "../lib/site.ts";
+import { binariesAvailable, downloads, repository } from "../lib/site.ts";
 
 const install = `git clone ${repository} && cd mori
 opam switch create . ocaml-base-compiler.5.5.2 --no-install
 opam install . --deps-only --with-test --with-dev-setup --locked
 eval "$(opam env)" && dune build
 dune exec mori -- run examples/hello.mori`;
+
+const queue = `dune exec mori -- build examples/job-queue.mori -o job-queue
+./job-queue < examples/job-queue.in`;
 ---
 
 <Page
   title="Mori 森 · A programming language for concurrent software"
-  description="Build concurrent software with Mori, a statically typed language with lightweight actors. Compile to native binaries and replay a race with a single seed."
+  description="Mori is a statically typed language for concurrent software. Build native binaries with lightweight actors and replay a failing simulation with one seed."
 >
   <Header />
 
@@ -30,15 +33,49 @@ dune exec mori -- run examples/hello.mori`;
         <div>
           <h1 class="text-hero">Meet Mori <span lang="ja" class="text-cedar">森</span></h1>
           <p class="mt-2 max-w-[36ch] text-[clamp(1.125rem,2vw,1.75rem)] leading-snug font-bold text-balance max-[22rem]:text-base/5 phone:mt-3">
-            A programming language for concurrent code you can reason about.
+            A statically typed language for concurrent software.
           </p>
         </div>
-        <p class="text-[clamp(1rem,1.5vw,1.3rem)] leading-normal">
-          Model data with algebraic types and pattern matching. Share immutable values between
-          lightweight actors. Build native binaries. Found a race in a test? Replay it with one seed.
-        </p>
+        <div>
+          <p class="text-[clamp(1rem,1.5vw,1.3rem)] leading-normal">
+            Share immutable values. Keep state inside lightweight actors. Build native
+            binaries. Replay a failing simulation with one seed.
+          </p>
+          <p class="mt-2 text-base/6 text-cedar phone:mt-4">
+            Experimental · {binariesAvailable
+              ? <a href={downloads}>Download Mori</a>
+              : <a href="#install">Build from source</a>}
+          </p>
+        </div>
       </div>
     </Race>
+
+    <section class="bg-mist px-edge py-10 wide:py-14" aria-labelledby="programs">
+      <h2 id="programs" class="text-heading">Run Mori in your browser</h2>
+      <ul class="mt-6 grid gap-x-gutter gap-y-6 wide:mt-9 wide:grid-cols-3">
+        <li>
+          <h3 class="text-xl font-bold"><a href="/play?example=job-queue">Run a job queue</a></h3>
+          <p class="mt-2">
+            Split seven jobs among three workers. <code>Task.await_all</code> returns the results
+            in the order you sent the jobs, even if the workers finish out of order.
+          </p>
+        </li>
+        <li>
+          <h3 class="text-xl font-bold"><a href="/play?example=chat-room">Test a chat room</a></h3>
+          <p class="mt-2">
+            A whisper to a missing guest crashes the room. See how a supervisor restarts it
+            with an empty guest list and the same actor reference.
+          </p>
+        </li>
+        <li>
+          <h3 class="text-xl font-bold"><a href="/play?example=rate-limiter">Try a rate limiter</a></h3>
+          <p class="mt-2">
+            Change <code>wait 1s</code> to <code>wait 1h</code> in the input. An hour passes
+            on the limiter’s clock in the time it takes to run the script.
+          </p>
+        </li>
+      </ul>
+    </section>
 
     <Point title="Share values, keep state local">
       <p>
@@ -86,22 +123,43 @@ dune exec mori -- run examples/hello.mori`;
       <Code slot="code" program="notes" />
     </Point>
 
-    <section class="mt-section bg-haze px-edge py-[clamp(3rem,6vw,5rem)] *:my-[1.1rem]">
-      <h2 class="text-heading">Build it from source</h2>
-      <p>
-        Mori is early and experimental. The language still changes, and packages come from git, as it has no registry yet.
-        Its language server works with
-        <a href={`${repository}/blob/main/editors/vscode/README.md`}>VS Code and Neovim</a>.
-        The bootstrap compiler needs <a href="https://opam.ocaml.org/">opam</a>
-        and a C compiler.
-      </p>
-      <pre class="code py-4" set:text={install} />
-      <p>
-        <code>mori run</code> interprets a program while you work on it. <code>mori build</code>
-        compiles it through C to a native binary, with reference counting instead of a garbage collector
-        and its actors spread over your cores.
-      </p>
+    <section
+      id="install"
+      class="mt-section grid items-start gap-x-gutter gap-y-6 bg-haze px-edge py-[clamp(3rem,6vw,5rem)] wide:grid-cols-[2fr_3fr]"
+    >
+      <div class="space-y-4">
+        <h2 class="text-heading">Build Mori from source</h2>
+        {binariesAvailable && <p><a href={downloads}>Download a prebuilt binary</a> for Linux or macOS.</p>}
+        <p>
+          You’ll need a C compiler. Install and initialize <a href="https://opam.ocaml.org/">opam</a>
+          2.2 or newer. On macOS, check the
+          <a href={`${repository}/blob/main/README.md#build-and-run`}>Homebrew prerequisites</a> first.
+        </p>
+        <p>
+          <code>mori run</code> and <code>mori test</code> use the interpreter. For a native
+          binary, <code>mori build</code> compiles through C. Actors can then run across
+          cores, with reference counting for memory management.
+        </p>
+        <p>
+          Mori is experimental and still changing. Packages come from local folders or git.
+          The language server works with
+          <a href={`${repository}/blob/main/editors/vscode/README.md`}>VS Code and Neovim</a>.
+        </p>
+      </div>
+      <div class="min-w-0 space-y-4">
+        <pre class="code bg-soil p-4 text-mist phone:px-6" set:text={install} />
+        <p>Now compile and run the <a href="/play?example=job-queue">job queue</a> on your machine.</p>
+        <pre class="code bg-soil p-4 text-mist phone:px-6" set:text={queue} />
+        <p><a href="/docs#explore">Explore simulated schedules with the interpreter</a></p>
+      </div>
     </section>
+
+    <aside class="space-y-4 px-edge py-10 text-center wide:py-16">
+      <p class="mx-auto max-w-[46ch] font-serif text-[clamp(1.375rem,2.4vw,2rem)] leading-snug font-bold text-balance">
+        The goal is to write Mori like Ruby, type-check it like OCaml, run it like C, and let it crash like Erlang.
+      </p>
+      <a class="inline-block" href="/about">Why Mori works this way</a>
+    </aside>
   </main>
 
   <Footer />

@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Numbers: checked integer arithmetic, Floats, equality and order, and showing numbers.
    Each mirrors the interpreter's Num, Compare and Prims, so a program prints the same
    built as run. */

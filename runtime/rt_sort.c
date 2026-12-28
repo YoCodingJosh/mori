@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Sorting a list by keys already computed, one beside each element (D0137).
 
    Almost every key has a 64-bit number that orders as the keys do: a number itself, a string's

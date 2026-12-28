@@ -45,6 +45,8 @@ export interface Fix {
 
 /** The part the site uses of what docs/diagnostics.md describes. */
 export interface Diagnostic {
+  code: string;
+  page: string;
   severity: "error" | "warning" | "hole";
   file: string;
   span: Span;
@@ -80,7 +82,9 @@ export type FromWorker =
   | { type: "output"; stream: Stream; text: string }
   | { type: "limit" }
   | { type: "answer"; answer: Answer }
-  | { type: "failed"; message: string };
+  | { type: "failed"; message: string }
+  /** The worker itself cannot go on, as when Mori did not load. */
+  | { type: "broken"; message: string };
 
 type OnOutput = (stream: Stream, text: string) => void;
 
@@ -105,11 +109,11 @@ export class Mori {
     const worker = new Worker(new URL("./worker.ts", import.meta.url));
     this.#worker = worker;
     this.#ready = new Promise((resolve, reject) => {
-      worker.onerror = (event) => {
-        const message = event.message || "Mori could not be loaded";
+      const broken = (message: string) => {
         reject(new Error(message));
         this.#end({ failed: message });
       };
+      worker.onerror = (event) => broken(event.message || "Mori could not be loaded");
       worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
         switch (data.type) {
           case "ready":
@@ -118,6 +122,8 @@ export class Mori {
             return this.#current?.onOutput(data.stream, data.text);
           case "limit":
             return this.#restart({ stopped: "limit" });
+          case "broken":
+            return broken(data.message);
           case "failed":
             return this.#restart({ failed: data.message });
           case "answer":

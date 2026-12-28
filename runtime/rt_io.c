@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Environment variables and std/fs (D0063). A directory handle is a path and a flag,
    like Prims_caps' Dir. No file is touched until create, read or write. */
 

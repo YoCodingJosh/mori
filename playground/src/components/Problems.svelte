@@ -36,10 +36,11 @@
       {#each more(problem) as text}
         <p class="whitespace-pre-wrap"><Prose {text} /></p>
       {/each}
-      <div class="flex flex-wrap gap-2 not-empty:mt-1.5">
+      <div class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
         {#each applicable(problem) as fix}
           <Button small disabled={stale} onclick={() => onfix(fix)}>Fix: <Prose text={fix.title} /></Button>
         {/each}
+        <a href={problem.page} target="_blank">Explain {problem.code}</a>
       </div>
     </li>
   {/each}

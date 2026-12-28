@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Sockets and the poller (D0092, M18). A socket is non-blocking, and held by the life of the
    process that opened or accepted it; that life's end closes it. An operation that would block
    parks only its process on a wait (rt_proc.c), which the poller settles once the socket is

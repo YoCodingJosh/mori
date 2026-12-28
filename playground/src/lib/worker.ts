@@ -47,6 +47,11 @@ onmessage = ({ data }: MessageEvent<import("./mori.ts").Request>) => {
   }
 };
 
+// The loader starts Mori in a promise, whose failure does not reach the page's `onerror` by itself.
+addEventListener("unhandledrejection", ({ reason }) => {
+  post({ type: "broken", message: reason instanceof Error ? reason.message : String(reason) });
+});
+
 // wasm_of_ocaml's loader looks for its files beside the script a page is running, which a worker
 // does not know, or else beside the worker.
 const loader = new URL("/mori/main.bc.wasm.js", location.href).href;

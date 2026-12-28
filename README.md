@@ -191,4 +191,10 @@ other influences and the trade-offs behind them.
 
 ## License
 
+Copyright © 2026 Josh Kennedy
+
 Mori is licensed under the [Apache License 2.0](LICENSE).
+
+`mori build` links the [Mori runtime](runtime/) into your native binary. When
+you distribute that binary, include a copy of [LICENSE](LICENSE) for the runtime.
+You can choose a separate license for your own code.

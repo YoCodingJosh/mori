@@ -2,14 +2,18 @@ The `mori` binary contains these libraries, whose licenses follow in this order.
 
 - The OCaml runtime and standard library: LGPL 2.1 with OCaml's linking exception
   https://github.com/ocaml/ocaml
-- Zarith: LGPL 2.1 with the same exception
+- Zarith 1.14: GNU Library GPL version 2 with Zarith's linking exception
   https://github.com/ocaml/Zarith
 - Cmdliner: ISC
   https://github.com/dbuenzli/cmdliner
 - Yojson: BSD 3-clause
   https://github.com/ocaml-community/yojson
-- GMP: LGPL 3, which adds to GPL 3
+- GNU MP (GMP) 6.3.0: this library and its use in mori are covered by the
+  GNU Lesser General Public License version 3, which supplements GPL version 3
   https://gmplib.org
 
-Mori's own source is at https://github.com/YoCodingJosh/mori, under the Apache License 2.0. To link
-`mori` with another version of one of these libraries, build it from there.
+Each published release includes the matching Mori source (Source code)
+and the exact GMP source (gmp-6.3.0.tar.xz). See the section on relinking
+with a modified GMP in docs/releasing.md in the Mori source. The compiler
+links GMP statically. Programs built by mori use Mori's own big integer
+runtime.

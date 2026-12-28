@@ -16,6 +16,7 @@ const { title, description, module } = Astro.props;
 ---
 
 <Page title={title} description={description}>
+  <a class="fixed top-2 left-2 z-30 bg-paper px-3 py-2 not-focus:sr-only" href="#reference">Skip to reference</a>
   <Header current="docs" />
   <main
     class="mx-auto grid content-start max-w-[80rem] gap-10 px-edge py-10 wide:grid-cols-[15rem_1fr] wide:gap-gutter wide:py-0"
@@ -63,7 +64,7 @@ const { title, description, module } = Astro.props;
         </ul>
       </nav>
     </div>
-    <article class="min-w-0 wide:py-12"><slot /></article>
+    <article id="reference" class="min-w-0 wide:py-12"><slot /></article>
   </main>
   <Footer />
 </Page>

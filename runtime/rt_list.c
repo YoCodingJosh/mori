@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Lists and ranges. A list is one block holding its elements, with room to grow. Updating
    or appending to a list whose count is 1 changes it in place, since no one else can see
    it; otherwise the list is copied first, so every value still never changes where it can

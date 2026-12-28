@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* The scheduler (D0111, M18): processes on several threads, as the interpreter's Sched runs
    them on one.
 

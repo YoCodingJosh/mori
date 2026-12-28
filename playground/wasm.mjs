@@ -22,6 +22,25 @@ cpSync(built + ".assets", served + "main.bc.wasm.assets", {
   filter: (path) => !path.endsWith(".map"),
 });
 
+// Ship the actual license texts with the browser build. The site links to each from /licenses.
+// Astro and its Svelte renderer share one license, as do js_of_ocaml and wasm_of_ocaml.
+// Zarith's opam package omits its license, so use the same copy as the CLI archives.
+const docs = execFileSync("opam", ["var", "doc"], { cwd: root, encoding: "utf8" }).trim();
+const npm = root + "playground/node_modules/";
+const licenses = {
+  mori: root + "LICENSE",
+  astro: npm + "astro/LICENSE",
+  svelte: npm + "svelte/LICENSE.md",
+  tailwindcss: npm + "tailwindcss/LICENSE",
+  ocaml: docs + "/ocaml/LICENSE",
+  js_of_ocaml: docs + "/js_of_ocaml/LICENSE",
+  yojson: docs + "/yojson/LICENSE.md",
+  zarith: root + "tools/release/zarith-LICENSE",
+};
+for (const [name, file] of Object.entries(licenses)) {
+  cpSync(file, served + "licenses/" + name + ".txt");
+}
+
 const generated = root + "playground/src/generated/";
 mkdirSync(generated, { recursive: true });
 writeFileSync(

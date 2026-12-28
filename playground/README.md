@@ -51,7 +51,9 @@ npm run build && npm test && npm run deploy
 
 - `api/` answers requests, with no JavaScript in it, so `dune runtest` tests it too.
 - `main.ml` makes it a function for the worker.
-- `wasm.mjs` builds that, into `public/mori/`, and what the site needs of the reference.
+- `wasm.mjs` builds that into `public/mori/`, copies the license texts and generates the reference.
+  When a dependency starts shipping in the browser, update the copies and [licenses page](src/pages/licenses.astro)
+  together. The browser uses JavaScript’s BigInt for Zarith’s primitives, so it ships no GMP.
 - `src/lib/worker.ts` runs it off the page's thread; `mori.ts` is the page's side, which stops
   programs.
 - `src/lib/session.svelte.ts` is what the playground holds and does, and `src/components/` shows

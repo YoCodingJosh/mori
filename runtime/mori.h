@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* The runtime that `mori build`'s C links against (D0093, D0094).
 
    A value is one machine word, `mv`. Its low bits say what it is:

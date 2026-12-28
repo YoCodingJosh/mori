@@ -10,12 +10,9 @@ FROM almalinux:8
 RUN dnf install -y gcc make git patch m4 perl-interpreter unzip bzip2 xz rsync diffutils tar gzip \
     which findutils pkgconf-pkg-config && dnf clean all
 
-RUN curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o /tmp/gmp.tar.xz \
-  && echo "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  /tmp/gmp.tar.xz" | sha256sum -c \
-  && mkdir /tmp/gmp && tar -xJf /tmp/gmp.tar.xz -C /tmp/gmp --strip-components=1 && cd /tmp/gmp \
-  && { [ "$(uname -m)" != x86_64 ] || fat=--enable-fat; } \
-  && ./configure --disable-shared --with-pic ${fat:-} && make -j"$(nproc)" && make install \
-  && mkdir -p /licenses/gmp && cp COPYING.LESSERv3 COPYINGv3 /licenses/gmp && rm -rf /tmp/gmp*
+ENV GMP_PREFIX=/opt/gmp PKG_CONFIG_PATH=/opt/gmp/lib/pkgconfig
+COPY tools/release/build-gmp.sh /tmp/build-gmp.sh
+RUN /tmp/build-gmp.sh "$GMP_PREFIX"
 
 RUN case $(uname -m) in \
       x86_64) arch=x86_64 sum=b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d ;; \
@@ -32,4 +29,4 @@ RUN opam init --bare --disable-sandboxing --no-setup \
 COPY mori.opam mori.opam.locked /deps/
 RUN cd /deps && opam install . --deps-only --locked && opam clean -a
 
-CMD ["sh", "-c", "cp -r /source /build && cd /build && rm -rf _build _opam && GMP_LICENSES=/licenses/gmp opam exec --switch=mori -- tools/release/package.sh /dist"]
+CMD ["sh", "-c", "cp -r /source /build && cd /build && rm -rf _build _opam && opam exec --switch=mori -- tools/release/package.sh /dist"]

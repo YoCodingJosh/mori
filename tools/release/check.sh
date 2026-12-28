@@ -4,12 +4,14 @@
 # else `mori` needs another program for.
 set -eux
 work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 tar -xzf "$1" -C "$work"
 cd "$work"
+test -s mori-*/LICENSE
+test -s mori-*/THIRD-PARTY.txt
 PATH=$(echo "$work"/mori-*):$PATH
 [ "$(command -v mori)" = "$(echo "$work"/mori-*/mori)" ]
 mori --version
-test -s mori-*/LICENSE && test -s mori-*/THIRD-PARTY.txt
 
 # Fails unless the command succeeds and prints just the text given first. A command inside `[ ]` or
 # before `&&` may fail unseen, since `set -e` looks at neither.

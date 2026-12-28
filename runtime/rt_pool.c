@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* The blocking pool (D0113, M18). Some C calls may wait for long, as a name lookup waits on the
    network: run on a scheduler thread, one would hold up every process queued there. So they
    run on threads of their own, as BEAM's dirty schedulers run its blocking calls, while the

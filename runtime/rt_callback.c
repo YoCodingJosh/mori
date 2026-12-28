@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Callbacks from C (D0121): C calls a Mori function only during the call that passed it, on
    that call's thread. Each thread keeps the frames of the C calls it is inside that took
    functions, so a trampoline finds its call's frame, or finds none when C calls it late or

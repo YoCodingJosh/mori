@@ -1,0 +1,54 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Page from "../layouts/Page.astro";
+import { repository } from "../lib/site.ts";
+---
+
+<Page title="Mori licenses" description="Licenses for Mori, its browser playground and the fonts on this site.">
+  <Header />
+  <main class="mx-auto max-w-[56rem] space-y-10 px-edge py-10 wide:py-16">
+    <section class="space-y-4">
+      <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">Licenses</h1>
+      <p>
+        Mori © 2026 Josh Kennedy. The <a href={repository}>Mori source code</a> is available under
+        the <a href="/mori/licenses/mori.txt">Apache License 2.0</a>.
+      </p>
+    </section>
+    <section class="space-y-4">
+      <h2 class="text-heading">Mori in the browser</h2>
+      <p>
+        The front page and the <a href="/play">playground</a> run Mori as WebAssembly. These are the
+        licenses for the libraries they use.
+      </p>
+      <ul class="space-y-2">
+        <li><a href="/mori/licenses/ocaml.txt">OCaml runtime and standard library</a></li>
+        <li><a href="/mori/licenses/js_of_ocaml.txt">js_of_ocaml and wasm_of_ocaml</a></li>
+        <li><a href="/mori/licenses/zarith.txt">Zarith</a></li>
+        <li><a href="/mori/licenses/yojson.txt">Yojson</a></li>
+        <li>
+          BLAKE2 reference implementation © 2012 Samuel Neves,
+          <a href="/mori/licenses/mori.txt">Apache License 2.0</a>
+        </li>
+      </ul>
+    </section>
+    <section class="space-y-4">
+      <h2 class="text-heading">Website</h2>
+      <ul class="space-y-2">
+        <li><a href="/mori/licenses/astro.txt">Astro and its Svelte renderer</a></li>
+        <li><a href="/mori/licenses/svelte.txt">Svelte</a></li>
+        <li><a href="/mori/licenses/tailwindcss.txt">Tailwind CSS</a></li>
+      </ul>
+    </section>
+    <section class="space-y-4">
+      <h2 class="text-heading">Fonts</h2>
+      <p>Each font is a subset distributed under the SIL Open Font License 1.1.</p>
+      <ul class="space-y-2">
+        <li><a href="/fonts/zenoldmincho-OFL.txt">Zen Old Mincho</a></li>
+        <li><a href="/fonts/zenkakugothicnew-OFL.txt">Zen Kaku Gothic New</a></li>
+        <li><a href="/fonts/mplus1code-OFL.txt">M PLUS 1 Code</a></li>
+      </ul>
+    </section>
+  </main>
+  <Footer />
+</Page>

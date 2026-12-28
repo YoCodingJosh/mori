@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Shared by the JSON reader and the built-in Json conversions. */
 #ifndef MORI_RT_JSON_H
 #define MORI_RT_JSON_H

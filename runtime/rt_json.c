@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* std/json and the ToJson, FromJson and JsonKey dictionaries (D0071, D0074, D0076, D0153). A
    dictionary holds a closure translating to json.Value or one translating from it, and
    JsonKey's a pair, to and from a member name. Conversions back give a Result whose error records the path to the bad field. */

@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* std/json's reader, matching the syntax and error locations of Json_rt's Yojson.
    Except for flat records, parse and decode build a json.Value. Decode can keep
    the number's text so a Decimal, BigInt or UInt64 loses no digits (D0090).

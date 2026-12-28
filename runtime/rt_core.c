@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Memory, crashes, globals and start-up.
 
    Blocks come from malloc, and each thread keeps the small ones it frees to give out again

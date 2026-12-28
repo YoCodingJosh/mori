@@ -118,19 +118,22 @@ const contents = [
 
       <Step name="crashes" title="Crashes">
         <p>
-          A bug, such as dividing by zero, crashes the actor it happens in and leaves the others
-          running. <code>try</code> turns the failed call into a <code>Result</code>. The supervisor
-          starts the actor again with fresh state: spending 20 coins left 80 to share, and after the
-          crash there are 100 again. <code>till</code> still works, since it names the actor and not
-          one of its lives.
+          Dividing by zero crashes the till. A plain call would crash the caller too.
+          Here, <code>try</code> turns the failed call into a <code>Result</code> so the caller
+          can keep going. A crash can also spread to processes linked to the actor.
+        </p>
+        <p>
+          The supervisor restarts the till with 100 coins. The same <code>till</code> reference
+          reaches it. Four people get 20 coins each before the crash and 25 each after it.
         </p>
       </Step>
 
       <Step name="capabilities" title="Capabilities">
         <p>
-          A function can’t reach the clock, the screen, a file or the network unless you hand it over.
-          A script finds them in <code>env</code>. What a function asks for tells you what it may touch,
-          and a test can pass a clock that it moves by hand.
+          A script gets its capabilities from <code>env</code>. Here it gives <code>wait</code>
+          a clock and <code>report</code> an output stream. A test can give <code>wait</code> a
+          clock it moves by hand. A function can also get access through a block that captured
+          a capability or an actor that holds one.
         </p>
       </Step>
 

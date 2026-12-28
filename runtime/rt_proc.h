@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* What a process is, shared by the actors (rt_proc.c) and the scheduler that runs them
    (rt_sched.c). Generated code sees neither. */
 

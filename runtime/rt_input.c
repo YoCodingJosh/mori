@@ -1,3 +1,6 @@
+/* Copyright 2026 Josh Kennedy
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* Standard input (D0169), as the interpreter's Input keeps it. What has been read and not yet
    taken waits here, so each line is given once, whichever process asks and whether it takes a line
    or all the rest. Only the process that asks waits for more. */

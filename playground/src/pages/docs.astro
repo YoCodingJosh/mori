@@ -5,7 +5,7 @@ import Header from "../components/Header.astro";
 import Page from "../layouts/Page.astro";
 import { highlight } from "../lib/highlight.ts";
 import { sourceOf } from "../lib/programs.ts";
-import { repository } from "../lib/site.ts";
+import { binariesAvailable, downloads, repository } from "../lib/site.ts";
 
 const files = `${repository}/blob/main`;
 const hello = sourceOf("hello").replace(/^(?:\/\/.*\n)+/, "").trim();
@@ -22,11 +22,12 @@ counter.set(seen + 1)`;
     class="mx-auto grid content-start max-w-[72rem] gap-10 px-edge py-10 wide:grid-cols-[1fr_2.5fr] wide:gap-gutter wide:py-16"
   >
     <div>
-      <nav aria-label="On this page" class="wide:sticky wide:top-[calc(var(--spacing-header)+2rem)]">
+      <nav aria-label="Documentation" class="wide:sticky wide:top-[calc(var(--spacing-header)+2rem)]">
         <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">Mori docs</h1>
         <ul class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-base wide:flex-col wide:gap-y-3 wide:text-lg">
           <li><a href="#start">Run a script</a></li>
           <li><a href="/docs/tour">Tour the language</a></li>
+          <li><a href="/docs/std">Standard library</a></li>
           <li><a href="#actors">Send a message</a></li>
           <li><a href="#tests">Replay a race</a></li>
           <li><a href="#local">Build locally</a></li>
@@ -85,9 +86,10 @@ counter.set(seen + 1)`;
         </p>
         <pre class="code bg-mist p-4 phone:px-6" set:html={highlight(bump)} />
         <p>
-          If both clients read zero before either writes, both write one. <code>simulate</code>
-          tries different schedules until it finds that failure. Choose <strong>Replay this run</strong>
-          to repeat the schedule with the same seed.
+          If both clients read zero before either writes, both write one. A <em>schedule</em>
+          determines which actor runs next and how long its turn lasts. <code>simulate</code>
+          tries different schedules until it finds the failure. Choose <strong>Replay this run</strong>
+          to repeat that schedule with the same seed.
         </p>
         <p>
           Now test <a href="/play?example=counter-fixed">the fixed counter</a>. The actor handles
@@ -97,9 +99,10 @@ counter.set(seen + 1)`;
 
       <section id="local">
         <h2 class="text-heading">Build locally</h2>
+        {binariesAvailable && <p><a href={downloads}>Download Mori for Linux or macOS</a> to start a project with <code>mori new</code>.</p>}
         <p>
-          Follow the <a href={`${files}/README.md#build-and-run`}>build instructions</a> to compile
-          Mori. Then run Hello from the repository root.
+          For the examples below, follow the <a href={`${files}/README.md#build-and-run`}>build instructions</a>
+          to compile Mori from source. Then run Hello from the repository root.
         </p>
         <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- run examples/hello.mori</pre>
         <p>
@@ -111,9 +114,10 @@ counter.set(seen + 1)`;
       <section id="explore">
         <h2 class="text-heading">Explore schedules</h2>
         <p>
-          <code>mori test</code> tries the same schedules every time, as the playground does, so a test
-          that passes keeps passing until the code changes. With a <a href="#local">local build</a>, the
-          counter race fails at the same run as in your browser:
+          The playground and <code>mori test</code> both run simulations in the interpreter.
+          By default they use the same sequence of seeds. A seed controls scheduling.
+          To reproduce a failure, keep the test’s inputs the same too. Try the counter with
+          a <a href="#local">local build</a> and compare the failing run with the one in your browser.
         </p>
         <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- test playground/src/samples/counter.mori</pre>
         <p>
