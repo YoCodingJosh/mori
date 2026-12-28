@@ -531,6 +531,60 @@ nothing takes 0.007 s, so the second column is mostly start-up.
   it, through the plugin's root process, its actors and an outer plugin's members. The
   caller now takes the result, and the records keep only that it was taken.
 
+### What finished work leaves behind
+
+Two programs measure memory rather than time: what a built program still holds of the actors and
+the connections it is done with. Each prints a line at the start and after every batch, once
+everything in the batch has ended, from one process that goes on running.
+
+- `actor-churn.mori MODE BATCHES SIZE`: spawns actors 100 at a time, calls each once, and each
+  finishes with its reply. `drop` keeps no `Ref`, `keep` keeps them all and drops them at the end,
+  and `idle` only waits, `SIZE` milliseconds for each batch.
+- `http-churn.mori MODE BATCHES SIZE`: 4 clients send requests to one server in the same program
+  and check each answer. Every request has a connection of its own. `drop` sends them and `idle`
+  only waits.
+
+The columns are the operations done, the process records the runtime holds, how many of those are
+alive, the places in its table of them, the bytes malloc has given out, the bytes resident (not the
+peak), and milliseconds since the start. The counts come from the runtime, in a build that asks for
+them with `MORI_COUNT_PROCS`:
+
+```sh
+export CFLAGS=-DMORI_COUNT_PROCS
+for b in actor-churn http-churn; do
+  ./_build/default/bin/main.exe build "bench/$b.mori" -o "$out/$b"
+done
+"$out/actor-churn" drop 10 10000
+"$out/actor-churn" keep 10 10000
+"$out/actor-churn" idle 10 100
+"$out/http-churn" drop 10 10000
+"$out/http-churn" idle 10 100
+```
+
+`test/cram/build-retention.t` runs both on small batches and checks the counts, never sizes or times.
+
+At `9dc4b3a`, on an AMD Ryzen AI Max+ 395 with 32 threads and 125 GiB, Fedora 44, Linux 7.3.6, GCC
+16.2.1 and `mori build`'s own flags, one thread for each core:
+
+| Workload           |    Done | Records |  Table | malloc (KiB) | Resident (KiB) |
+| ------------------ | ------: | ------: | -----: | -----------: | -------------: |
+| `actor-churn drop` |       0 |       1 |     16 |            7 |          2,520 |
+|                    |  10,000 |  10,001 | 16,368 |        1,130 |          4,500 |
+|                    |  50,000 |  50,001 | 65,520 |        4,792 |          8,568 |
+|                    | 100,000 | 100,001 | 131,056 |       9,290 |         13,452 |
+| `actor-churn keep` | 100,000 | 100,001 | 131,056 |      10,283 |         14,164 |
+| ... refs dropped   | 100,000 | 100,001 | 131,056 |       9,255 |         13,380 |
+| `http-churn drop`  |       0 |       6 |     16 |           34 |          3,148 |
+|                    |  10,000 |  10,006 | 16,368 |        1,201 |          4,868 |
+|                    |  50,000 |  50,006 | 65,520 |        4,753 |          8,672 |
+|                    | 100,000 | 100,006 | 131,056 |       9,214 |         13,488 |
+
+Records grow with the work done, one for each actor and each connection, whether or not a `Ref`
+is kept. That is 95 bytes for each actor and 94 for each connection, 80 of them the record and the
+rest the table, which doubles. No actor or request is left alive between batches. An idle program's
+count does not grow: it allocates a few KiB for the threads that wake, and 80 bytes for each line it
+prints.
+
 ## macOS on Apple silicon
 
 These runs used an Apple M4 Pro with 24 GiB of memory on macOS 27.2.1. All Mori

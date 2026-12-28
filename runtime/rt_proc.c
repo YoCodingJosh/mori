@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(MORI_COUNT_PROCS) && defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #ifdef MORI_ASAN
 void __lsan_register_root_region(const void *p, size_t size);
@@ -143,6 +146,43 @@ static mori_proc *new_proc(const char *name) {
 }
 
 uint32_t mori_proc_pid(const mori_proc *p) { return p->pid; }
+
+/* Test builds can ask what the runtime keeps, through a C function that a program declares
+   (bench/http-churn.mori). */
+#ifdef MORI_COUNT_PROCS
+enum { COUNT_RECORDS, COUNT_LIVE, COUNT_TABLE, COUNT_HEAP, COUNT_RSS };
+
+/* The process records there are, those of them alive, or the places in the table; or in bytes, what
+   malloc has given out and the memory the system says is in use, each -1 where it cannot tell. */
+long mori_count(int what);
+long mori_count(int what) {
+  bool took = mori_lock_once();
+  uint32_t records = proc_count();
+  long n = -1;
+  if (what == COUNT_RECORDS) n = records;
+  else if (what == COUNT_LIVE) {
+    n = 0;
+    for (uint32_t i = 0; i < records; i++) n += numbered(i)->alive;
+  } else if (what == COUNT_TABLE) {
+    n = 0;
+    for (int i = 0; i < 28 && procs.chunks[i] != NULL; i++) n += (long)FIRST_CHUNK << i;
+  } else if (what == COUNT_HEAP) {
+#ifdef __GLIBC__
+    struct mallinfo2 m = mallinfo2();
+    n = (long)(m.uordblks + m.hblkhd);
+#endif
+  } else if (what == COUNT_RSS) {
+    FILE *f = fopen("/proc/self/statm", "r");
+    long pages;
+    if (f != NULL) {
+      if (fscanf(f, "%*d %ld", &pages) == 1) n = pages * sysconf(_SC_PAGESIZE);
+      fclose(f);
+    }
+  }
+  mori_unlock_if(took);
+  return n;
+}
+#endif
 
 mori_socket **mori_proc_sockets(mori_proc *p) { return &p->own->sockets; }
 

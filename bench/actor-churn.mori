@@ -1,0 +1,77 @@
+// Memory, not time: actors that are spawned, finish and are dropped, a few at a time. Each line comes
+// once those before it have finished, so it shows what they left behind. The counts need a build
+// with `CFLAGS=-DMORI_COUNT_PROCS` (bench/README.md).
+//
+// `actor-churn MODE BATCHES SIZE` prints a line after each of `BATCHES` batches of `SIZE` actors.
+// `MODE` is `drop`, or `keep`, which keeps every `Ref` and drops them at the end, or `idle`, which
+// spawns none and waits as many milliseconds as `SIZE` says.
+
+module ActorChurn
+
+extern "C" {
+  /// The runtime's count of process records, of those alive, of places in their table, of bytes
+  /// from malloc or of bytes in memory: 0 to 4.
+  fn count(what: CInt) -> CLong = "mori_count"
+}
+
+fn counted(_ what: Int) -> Int {
+  let n = unsafe { count(CInt.from(what)) }
+  n.to_int()
+}
+
+/// Prints a line of counts once only `alive` processes are left.
+fn sample(_ env: Env, done: Int, alive: Int, since start: Instant) {
+  for _ in 0..<2_000 {
+    break if counted(1) <= alive
+    env.clock.sleep(for: 5ms)
+  }
+  let counts = (0..<5).map { counted(it) }.map { "#{it}" }.join("\t")
+  env.stdio.print("#{done}\t#{counts}\t#{(env.clock.now() - start) / 1ms}")
+}
+
+const header: String = "done\trecords\talive\ttable\theap\trss\tms"
+
+actor Session {
+  state visits: Int = 0
+
+  on close() -> Int {
+    finish visits + 1
+  }
+}
+
+/// How many are alive at once.
+const together: Int = 100
+
+pub fn main(env: Env) -> Result[(), String] {
+  let usage = "give `drop`, `keep` or `idle`, the number of batches and their size"
+  let Some(mode) = env.args.get(0) else { return Err(usage) }
+  let Some(batches) = env.args.get(1)?.to_int() else { return Err(usage) }
+  let Some(size) = env.args.get(2)?.to_int() else { return Err(usage) }
+  let start = env.clock.now()
+  env.stdio.print(header)
+  var done = 0
+  var kept: List[Ref[Session]] = []
+  sample(env, done: done, alive: 1, since: start)
+  for _ in 0..<batches {
+    if mode == "idle" {
+      env.clock.sleep(for: 1ms * size)
+    } else {
+      for _ in 0..<(size / together) {
+        let sessions = (0..<together).map { _ -> spawn Session() }
+        done += Task.await_all(sessions.map { async it.close() }).sum()
+        if mode == "keep" {
+          for s in sessions {
+            kept.append(s)
+          }
+        }
+      }
+    }
+    sample(env, done: done, alive: 1, since: start)
+  }
+  if mode == "keep" {
+    env.stdio.print("dropping #{kept.length()} refs")
+    kept = []
+    sample(env, done: done, alive: 1, since: start)
+  }
+  Ok(())
+}

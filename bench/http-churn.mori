@@ -1,0 +1,76 @@
+// Memory, not time: a server that stays up while clients open connection after connection. Each
+// line comes once the connections before it are done, so it shows what they left behind. The counts
+// need a build with `CFLAGS=-DMORI_COUNT_PROCS` (bench/README.md).
+//
+// `http-churn MODE BATCHES SIZE` prints a line after each of `BATCHES` batches of `SIZE` requests
+// from 4 clients. `MODE` is `drop`, or `idle`, which sends none and waits as many
+// milliseconds as `SIZE` says.
+
+module HttpChurn
+
+import std/http.{Client, Response, Server}
+
+extern "C" {
+  /// The runtime's count of process records, of those alive, of places in their table, of bytes
+  /// from malloc or of bytes in memory: 0 to 4.
+  fn count(what: CInt) -> CLong = "mori_count"
+}
+
+fn counted(_ what: Int) -> Int {
+  let n = unsafe { count(CInt.from(what)) }
+  n.to_int()
+}
+
+/// Prints a line of counts once only `alive` processes are left.
+fn sample(_ env: Env, done: Int, alive: Int, since start: Instant) {
+  for _ in 0..<2_000 {
+    break if counted(1) <= alive
+    env.clock.sleep(for: 5ms)
+  }
+  let counts = (0..<5).map { counted(it) }.map { "#{it}" }.join("\t")
+  env.stdio.print("#{done}\t#{counts}\t#{(env.clock.now() - start) / 1ms}")
+}
+
+const header: String = "done\trecords\talive\ttable\theap\trss\tms"
+
+actor Asker(client: Client, url: String) {
+  on ask(_ n: Int) -> Int {
+    var answered = 0
+    for _ in 0..<n {
+      match client.get(url) {
+        Ok(r)  -> { if r.body_text() == "leaf" { answered += 1 } }
+        Err(_) -> ()
+      }
+    }
+    answered
+  }
+}
+
+pub fn main(env: Env) -> Result[(), String] {
+  let usage = "give `drop` or `idle`, the number of batches and their size"
+  let Some(mode) = env.args.get(0) else { return Err(usage) }
+  let Some(batches) = env.args.get(1)?.to_int() else { return Err(usage) }
+  let Some(size) = env.args.get(2)?.to_int() else { return Err(usage) }
+  let server = Server.start(env.net, port: 0) { _ -> Response.text("leaf") }.map_err { "#{it}" }?
+  let client = Client.new(env.net)
+  let url = "http://localhost:#{server.port()}/"
+  let askers = (0..<4).map { _ -> spawn Asker(client: client, url: url) }
+  let start = env.clock.now()
+  // The main program, the server and the clients.
+  let alive = 2 + askers.length()
+  env.stdio.print(header)
+  var done = 0
+  sample(env, done: done, alive: alive, since: start)
+  for _ in 0..<batches {
+    if mode == "idle" {
+      env.clock.sleep(for: 1ms * size)
+    } else {
+      let answered = Task.await_all(askers.map { async it.ask(size / 4) within 10m }).sum()
+      return Err("only #{answered} of #{size} were answered") if answered != size / 4 * 4
+      done += answered
+    }
+    sample(env, done: done, alive: alive, since: start)
+  }
+  server.stop()
+  Ok(())
+}
