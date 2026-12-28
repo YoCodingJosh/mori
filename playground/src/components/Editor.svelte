@@ -87,10 +87,16 @@
   export function rewrite(text: string) {
     if (text === value) return;
     const at = area.selectionStart;
+    // Only what differs is replaced: redoing the whole text loses its first line in Chrome.
+    let start = 0;
+    while (start < text.length && text[start] === value[start]) start++;
+    let [end, stop] = [value.length, text.length];
+    while (end > start && stop > start && value[end - 1] === text[stop - 1]) [end, stop] = [end - 1, stop - 1];
+    const piece = text.slice(start, stop);
     area.focus();
-    area.select();
+    area.setSelectionRange(start, end);
     // Deprecated, but nothing else keeps a textarea's undo history.
-    if (!document.execCommand("insertText", false, text)) {
+    if (!document.execCommand(piece === "" ? "delete" : "insertText", false, piece)) {
       value = text;
       onedit();
     }

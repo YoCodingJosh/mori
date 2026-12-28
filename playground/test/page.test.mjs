@@ -332,6 +332,30 @@ test("formatting an already formatted program keeps its type error and working f
   assert.equal(output, "ada\n");
 });
 
+test("a fix and formatting can be undone and redone", async () => {
+  const source = 'let total = 10\n  - 4\nprint( "#{total}" )\n\n\n\n';
+  const page = await writing(source);
+  const seen = await page(`(async () => {
+    const seen = [area.value];
+    const fix = () => document.querySelector("#problems li > div button");
+    await until(fix);
+    fix().click();
+    seen.push(area.value);
+    await until(() => $("problems").children.length === 0);
+    $("format").click();
+    await until(() => $("status").textContent === "Formatted");
+    seen.push(area.value);
+    for (const command of ["undo", "undo", "redo", "redo"]) {
+      document.execCommand(command);
+      seen.push(area.value);
+    }
+    return seen;
+  })()`);
+  const fixed = 'let total = 10 -\n  4\nprint( "#{total}" )\n\n\n\n';
+  const formatted = 'let total = 10 - 4\nprint("#{total}")\n';
+  assert.deepEqual(seen, [source, fixed, formatted, fixed, source, fixed, formatted]);
+});
+
 test("the default example explains which button runs a test, even after choosing Run", async () => {
   const page = await visit("/play", { width: 375, height: 667 });
   assert.match(await page('$("guide").textContent'), /Test.*race/);
