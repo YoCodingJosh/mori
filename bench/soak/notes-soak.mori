@@ -1,0 +1,97 @@
+// The notes service of examples/notes-service.mori, for the soak before a release (bench/soak/soak.py).
+// It keeps a fixed number of people and notes, so that memory which grows is the runtime's. It also has
+// routes that crash, and one that makes an actor for each request.
+//
+// `notes-soak PORT` serves until it is stopped.
+
+module NotesSoak
+
+import std/http
+import std/http.{Get, Post, Request, Response, Server}
+import std/random.{Random, UrlSafe}
+
+const most_people: Int = 100
+const most_notes: Int = 20
+
+type Person = { name: String, notes: List[String] }
+
+actor Notebook {
+  state people: Map[String, Person] = %{}
+
+  /// Forgets whoever joined first once there are too many.
+  on join(name: String, token: String) {
+    people[token] = Person { name, notes: [] }
+    if people.length() > most_people {
+      if let Some(oldest) = people.keys().first() { people.remove(oldest) }
+    }
+  }
+
+  on read(token: String) -> Person? {
+    people.get(token)
+  }
+
+  on add(token: String, note: String) -> Int? {
+    let person = people.get(token)?
+    let all = person.notes.appended(note)
+    let notes = all.drop(max(0, all.length() - most_notes))
+    people[token] = { ..person, notes }
+    Some(notes.length())
+  }
+}
+
+/// Lives for one request.
+actor Counter {
+  on count(text: String) -> Int {
+    finish text.split(" ").length()
+  }
+
+  on fail() -> Int {
+    panic("the counter broke")
+  }
+}
+
+fn signed_in(req: Request, notebook: Ref[Notebook], token: String) -> Response {
+  let refused = Response.text("sign up first", status: 401)
+  match (req.method, req.path) {
+    (Get, "/notes") -> {
+      let Some(person) = notebook.read(token) else { return refused }
+      Response.text("#{person.name}: #{person.notes.join("; ")}")
+    }
+    (Post, "/notes") -> {
+      let Some(count) = notebook.add(token, note: req.body_text()) else { return refused }
+      Response.text("#{count}", status: 201)
+    }
+    // The handler crashes with what it read in its hands.
+    (Get, "/crash") -> {
+      let Some(person) = notebook.read(token) else { return refused }
+      panic("#{person.name} asked for a crash")
+    }
+    // An actor it called crashes, and it goes on.
+    (Get, "/broken") -> match try spawn Counter().fail() {
+      Ok(_)  -> Response.text("it did not break")
+      Err(_) -> Response.text("broke")
+    }
+    _ -> Response.not_found()
+  }
+}
+
+fn route(req: Request, notebook: Ref[Notebook], rng: Random) -> Response {
+  match (req.method, req.path) {
+    (Post, "/people") -> {
+      let token = rng.string(length: 24, from: UrlSafe)
+      notebook.join(req.body_text(), token)
+      Response.text(token, status: 201)
+    }
+    (Post, "/count") -> Response.text("#{spawn Counter().count(req.body_text())}")
+    _                -> match req.header("Authorization") {
+      Some(token) -> signed_in(req, notebook, token)
+      None        -> Response.text("sign up first", status: 401)
+    }
+  }
+}
+
+pub fn main(env: Env) -> Result[(), http.Error] {
+  let Some(port) = env.args.first()?.to_int() else { panic("give a port") }
+  let notebook = spawn Notebook()
+  Server.listen(env.net, port: port) { req -> route(req, notebook, rng: env.random) }
+}
