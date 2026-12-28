@@ -164,13 +164,13 @@ let handle (rt : Rt.t) handler rq (r : W.request) =
       (wire_of_plain 500, V.Crashed c.message)
   | Ok v -> (
       match wire_of_response v with
-      | Ok w -> (w, Stopped)
+      | Ok w -> (w, Finished)
       | Error why ->
           report why;
-          (wire_of_plain 500, Stopped))
+          (wire_of_plain 500, Finished))
 
-(* A request's process: reads the request on [socket] and answers it. A client that goes away gets
-   nothing. *)
+(* A request's process: reads the request on [socket] and answers it, and has then finished, so it
+   leaves alive what its handler linked to (D0178). A client that goes away gets nothing. *)
 let answer (rt : Rt.t) handler rq socket =
   let s = rt.st.sched in
   let complete text ~ended:_ =
@@ -186,13 +186,13 @@ let answer (rt : Rt.t) handler rq socket =
   match Sockets.receive s socket ~deadline ~complete with
   | Error Timed_out ->
       send (wire_of_plain 408);
-      V.Stopped
+      V.Finished
   | Error (Failed _) ->
       rq.answering <- true;
-      Stopped
+      Finished
   | Ok (`Refuse code) ->
       send (wire_of_plain code);
-      Stopped
+      Finished
   | Ok (`Request r) ->
       rq.asked <- Some r;
       let w, reason = handle rt handler rq r in
@@ -251,7 +251,7 @@ let start (rt : Rt.t) ~at net port handler =
         { heading = (fun () -> "crash serving"); over = ignore }
         (fun () ->
           Option.iter (fun sv -> serve rt sv handler) !server;
-          Stopped)
+          Finished)
     in
     let listening =
       match rt.st.offline with

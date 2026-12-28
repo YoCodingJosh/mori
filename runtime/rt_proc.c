@@ -1198,21 +1198,21 @@ _Noreturn static void serve(void) {
   }
 }
 
-/* Whether a life's end can end others, through a link or a supervisor. */
+/* Whether the end of a life that crashed can end others, through a link or a supervisor. */
 static bool has_ties(const mori_proc *p) {
   return p->own->links != NULL || supervised(p) || p->own->supervision != NULL;
 }
 
-/* A job's process: it runs the job, and its life ends when the job does. The lives it is tied to
-   may be running on the other threads, which stop first. */
+/* A job's process: it runs the job, and has finished when the job is done (D0178). No other life ends
+   with this one, so the other threads go on. */
 _Noreturn static void run_job(mori_proc *p) {
   mori_unlock();
   p->own->job->run(p->own->job_data);
   mori_lock();
   p->own->idle = true;
   if (p->alive) {
-    if (has_ties(p)) mori_halt_others(false);
-    end_life(p, stopped());
+    p->finished = true;
+    end_life(p, finished());
   }
   mori_leave_life();
 }

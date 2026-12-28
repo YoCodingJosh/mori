@@ -295,8 +295,8 @@ Keep a loopback socket waiting while a ring passes messages.
   $ MORI_THREADS=4 ./ring 4 2 10 listen
   2 tokens made 20 hops around 4 actors
 
-A life's end may take others with it that are running on other threads, which have to stop first. Here
-each request links to an actor that is still at work when the request has been answered.
+A request that has been answered leaves alone what it linked to (D0178), which may be at work on another
+thread, or be finishing there itself.
 
   $ cat > busy.mori <<'MORI'
   > import std/http.{Client, Response, Server}
@@ -306,6 +306,7 @@ each request links to an actor that is still at work when the request has been a
   >   on spin(_ k: Int) {
   >     for i in 0..<k { n = (n + i) % 1_000_003 }
   >   }
+  >   on leave() { finish }
   > }
   > 
   > actor Asker(net: Net, port: Int) {
@@ -326,6 +327,7 @@ each request links to an actor that is still at work when the request has been a
   >   let busy = spawn Busy()
   >   link(busy)
   >   for _ in 0..<20 { send busy.spin(300) }
+  >   send busy.leave()
   >   Response.text("ok")
   > } else { panic("no server") }
   > let askers = (0..<6).map { _ -> spawn Asker(net: env.net, port: server.port()) }
@@ -338,8 +340,9 @@ each request links to an actor that is still at work when the request has been a
   [80, 80, 80, 80, 80, 80]
   [80, 80, 80, 80, 80, 80]
 
-And here a supervisor gives up as it starts, because more of its children had crashed than it may restart,
-after it took others that are at work.
+A life's end may take others with it that are running on other threads, which have to stop first. Here a
+supervisor gives up as it starts, because more of its children had crashed than it may restart, after it
+took others that are at work.
 
   $ cat > gives-up.mori <<'MORI'
   > import std/supervisor.{OneForOne, Supervisor}

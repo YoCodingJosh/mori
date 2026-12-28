@@ -1741,8 +1741,9 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     reason, `Crashed` or `Stopped`. D0047 names crashes; a supervisor stopping a sibling is
     the one other way a life ends, and the sibling's linked helpers should end with it, as
     chat-room's history ends with its room. The end of a run stops every actor without
-    signals. A request's process ends as an actor does, so what its handler linked to ends with it:
-    with `Stopped` once it has answered.
+    signals. A request's process ends as an actor does, so what its handler linked to ends with it
+    when it crashes or a link ends it. Once it has answered it has finished, and they go on
+    (D0178).
   - Links, monitors and supervisors act when the crash happens, in the process that
     crashed, not when another process next runs. So a supervised child is never seen
     ended: a message sent to it after its crash waits in its mailbox for its next life.
@@ -4626,7 +4627,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0177 · A built program frees the record of an actor that nothing names
 
-- **Status:** proposed. Made for R1 and R2 of the December 2026 review. It amends the memory part of
+- **Status:** accepted; Josh approved it. Made for R1 and R2 of the December 2026 review. It amends the memory part of
   D0168, and does what that left for later
 - **Context:** D0168 kept about 90 bytes for each actor that had finished, since any `Ref` might still
   point at them, and each HTTP connection left as much. A server that stays up grew without end:
@@ -4662,3 +4663,20 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     each message.
   - Freeing records from time to time, by looking for the `Ref`s in every heap, would have to stop
     every thread.
+
+## D0178 · An answered HTTP request has finished
+
+- **Status:** accepted; Josh chose it. Made for finding 20 of the Phase 4 review. It amends D0084
+- **Context:** A request's process ended with `Stopped` once it had answered, and `Stopped` travels along
+  links (D0084). So a handler that linked to an actor the whole server shares ended it with the first
+  answer, even a 200. D0168 has since given a normal end a reason of its own, which does not travel.
+- **Decision:** A request that has been answered ends with `Finished`, whatever the answer was: the
+  handler's, or the server's own to a request it refuses or one that comes too slowly. So does one whose
+  client went away, and the server's own process when it stops. A request whose handler crashes, or that a
+  link ends, still ends what it linked to.
+- **Consequences:**
+  - A handler can link to a shared actor.
+  - A worker that a handler spawned and linked to no longer ends with the answer. It lives until it calls
+    `finish`, so one that never does stays for as long as the server runs. The docs of `link` say so.
+- **Alternatives:** Keeping `Stopped` and telling handlers not to link to shared actors tidies up such
+  workers, but the mistake then stops the server from answering, where now it costs memory.

@@ -1701,7 +1701,8 @@ pub fn Task.await_all[T](_ tasks: List[Task[T]]) -> List[T]
 pub fn Task.await(self) -> T
 
 /// Ties the caller's life to `ref`'s, and returns `ref`: when either crashes, so does the other.
-/// When either finishes, the other goes on. Linking to an actor that has crashed or been stopped
+/// When either finishes, the other goes on. An HTTP request finishes once it is answered, so an actor
+/// that its handler spawned should `finish` when its work is done. Linking to an actor that has crashed or been stopped
 /// crashes the caller.
 pub fn link[T](_ ref: Ref[T]) -> Ref[T]
 

@@ -72,8 +72,8 @@ the descriptors it may have when built. The first one's reports say what happene
     at linked.mori:5:5 in Worker.work()
   250
 
-A request's links carry its own end too, as an actor's do (D0084), whether it was answered or crashed. A
-supervisor that restarts one actor beside another ends whatever is linked to it with `stopped`, which is
+A request that has been answered has finished, so what its handler linked to goes on (D0178). One that
+crashed, or that a link ended, takes it along, as an actor does (D0084). A supervisor that restarts one actor beside another ends whatever is linked to it with `stopped`, which is
 no crash, so nothing is reported, but the client has no answer other than 500.
 
   $ cat > ends.mori <<'MORI'
@@ -132,7 +132,7 @@ no crash, so nothing is reported, but the client has no answer other than 500.
   > server.stop()
   > MORI
   $ mori run ends.mori 2> run.err; sort run.err
-  ok: Ok(200 OK), then its worker: Err(stopped)
+  ok: Ok(200 OK), then its worker: Ok(1)
   crash: Ok(500 Internal Server Error), then its worker: Err(stopped)
   sibling: Ok(500 Internal Server Error), then its worker: Err(stopped)
     at ends.mori:24:5 in Child.break_down()
@@ -146,7 +146,7 @@ no crash, so nothing is reported, but the client has no answer other than 500.
   >   MORI_THREADS=$threads ./ends 2> built.err
   >   sort built.err
   > done
-  ok: Ok(200 OK), then its worker: Err(stopped)
+  ok: Ok(200 OK), then its worker: Ok(1)
   crash: Ok(500 Internal Server Error), then its worker: Err(stopped)
   sibling: Ok(500 Internal Server Error), then its worker: Err(stopped)
     at ends.mori:24:5 in Child.break_down()
@@ -155,7 +155,7 @@ no crash, so nothing is reported, but the client has no answer other than 500.
   crash handling GET /crash: handler broke
   crash in Child#2 handling break_down(): child broke
   crash in Worker#9: linked to request#8, which crashed: handler broke
-  ok: Ok(200 OK), then its worker: Err(stopped)
+  ok: Ok(200 OK), then its worker: Ok(1)
   crash: Ok(500 Internal Server Error), then its worker: Err(stopped)
   sibling: Ok(500 Internal Server Error), then its worker: Err(stopped)
     at ends.mori:24:5 in Child.break_down()
@@ -164,3 +164,41 @@ no crash, so nothing is reported, but the client has no answer other than 500.
   crash handling GET /crash: handler broke
   crash in Child#2 handling break_down(): child broke
   crash in Worker#9: linked to request#8, which crashed: handler broke
+
+So a handler can link to an actor that every request shares.
+  $ cat > shared.mori <<'MORI'
+  > import std/http.{Client, Response, Server}
+  > 
+  > actor Store {
+  >   state reads: Int = 0
+  >   on read() -> Int {
+  >     reads += 1
+  >     reads
+  >   }
+  > }
+  > 
+  > let store = spawn Store()
+  > let Ok(server) = Server.start(env.net, port: 0) { _ ->
+  >   link(store)
+  >   Response.text("read #{store.read()}")
+  > } else { panic("no server") }
+  > let client = Client.new(env.net)
+  > for i in 1..=2 {
+  >   let answer = client.get("http://localhost:#{server.port()}/").map { "#{it.status}, #{it.body_text()}" }
+  >   print("request #{i}: #{answer}")
+  > }
+  > print("store: #{try store.read()}")
+  > server.stop()
+  > MORI
+  $ mori run shared.mori
+  request 1: Ok("200 OK, read 1")
+  request 2: Ok("200 OK, read 2")
+  store: Ok(3)
+  $ mori build --check-leaks shared.mori
+  $ for threads in 1 4; do MORI_THREADS=$threads ./shared; done
+  request 1: Ok("200 OK, read 1")
+  request 2: Ok("200 OK, read 2")
+  store: Ok(3)
+  request 1: Ok("200 OK, read 1")
+  request 2: Ok("200 OK, read 2")
+  store: Ok(3)
