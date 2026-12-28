@@ -95,6 +95,18 @@ type punct =
 
 type time_unit = Ns | Us | Ms | S | M | H
 
+(** [amount] of [unit] in nanoseconds, or [None] past what 64 bits hold (D0179). The range is
+    checked before the conversion, whose result outside it depends on the processor. *)
+let nanoseconds amount unit =
+  let scale =
+    match unit with Ns -> 1. | Us -> 1e3 | Ms -> 1e6 | S -> 1e9 | M -> 60e9 | H -> 3600e9
+  in
+  match Int64.of_string_opt amount with
+  | Some n when unit = Ns -> Some n
+  | Some _ | None ->
+      let ns = Float.round (float_of_string amount *. scale) in
+      if ns >= -0x1p63 && ns < 0x1p63 then Some (Int64.of_float ns) else None
+
 (** Which delimiters a string used. Raw strings are their own token. *)
 type quote = Quoted | Triple
 

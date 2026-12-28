@@ -51,13 +51,12 @@ let int_literal (ctx : L.t) ty text : Ir.lit =
       match sized k d with Some s -> Sized (s, parse text) | None -> Int (parse text))
   | Con _ | Tuple _ | Fn _ | Var _ | Param _ | Error -> Int (parse text)
 
-let nanoseconds amount (unit : Token.time_unit) =
-  let scale =
-    match unit with Ns -> 1. | Us -> 1e3 | Ms -> 1e6 | S -> 1e9 | M -> 60e9 | H -> 3600e9
-  in
-  match Int64.of_string_opt amount with
-  | Some n when unit = Ns -> n
-  | Some _ | None -> Int64.of_float (Float.round (float_of_string amount *. scale))
+(* The checker refused a duration that does not fit (D0179). *)
+let nanoseconds amount unit =
+  match Token.nanoseconds amount unit with
+  | Some ns -> ns
+  | None ->
+      Ice.fail "Lbasic.nanoseconds: `%s%s` does not fit 64 bits" amount (Token.time_unit_text unit)
 
 (* A regex literal is compiled once, as a global (design: Text, regex and binaries). *)
 let regex (ctx : L.t) span pattern flags =

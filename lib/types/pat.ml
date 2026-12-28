@@ -34,7 +34,7 @@ let literal (ctx : Ctx.t) ~bind (p : pattern) (lit : literal) =
       Known.con (Ctx.known ctx).string
   | L_sigil { sigil; text } -> Lit.sigil ctx p.span ~sigil ~text
   | L_float _ | L_decimal _ | L_duration _ | L_bool _ | L_string _ | L_raw_string _ ->
-      Lit.simple ctx lit
+      Lit.simple ctx p.span lit
 
 (** The fields and type a constructor pattern's name stands for, fresh for this use. *)
 let constructor_type (ctx : Ctx.t) (q : qualified) =

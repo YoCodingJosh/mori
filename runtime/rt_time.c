@@ -58,18 +58,22 @@ mv mori_duration_show(int64_t ns) {
 /* {1 Reading a Duration} */
 
 /* An amount in a unit as Lbasic.nanoseconds converts a literal's: exactly when it is a whole
-   number of nanoseconds, else through a Float, rounded half away from zero. A Float too
-   large for an Int gives Int's smallest, as OCaml's conversion does on x86-64. */
-static int64_t nanoseconds(const char *amount, double scale, bool whole_ns) {
+   number of nanoseconds, else through a Float, rounded half away from zero. False when
+   it does not fit (D0179). */
+static bool nanoseconds(const char *amount, double scale, bool whole_ns, int64_t *ns) {
   if (whole_ns) {
     errno = 0;
     char *end;
     long long n = strtoll(amount, &end, 10);
-    if (errno == 0 && *end == '\0') return (int64_t)n;
+    if (errno == 0 && *end == '\0') {
+      *ns = (int64_t)n;
+      return true;
+    }
   }
   double r = round(strtod(amount, NULL) * scale);
-  if (!(r >= -9223372036854775808.0 && r < 9223372036854775808.0)) return INT64_MIN;
-  return (int64_t)r;
+  if (!(r >= -9223372036854775808.0 && r < 9223372036854775808.0)) return false;
+  *ns = (int64_t)r;
+  return true;
 }
 
 static bool digit(char c) { return c >= '0' && c <= '9'; }
@@ -101,8 +105,11 @@ mv mori_p_string_to_duration(mv s) {
   };
   for (size_t u = 0; u < sizeof units / sizeof units[0]; u++) {
     size_t ulen = strlen(units[u].name);
-    if (len - i == ulen && memcmp(text + i, units[u].name, ulen) == 0)
-      return mori_duration(nanoseconds(amount, units[u].scale, u == 0 && !point));
+    if (len - i == ulen && memcmp(text + i, units[u].name, ulen) == 0) {
+      int64_t ns;
+      bool fits = nanoseconds(amount, units[u].scale, u == 0 && !point, &ns);
+      return fits ? mori_duration(ns) : MORI_NOTHING;
+    }
   }
   return MORI_NOTHING;
 }

@@ -96,7 +96,7 @@ let read_duration ~charge text =
       let unit : Mori_syntax.Token.time_unit =
         match group 2 with "ns" -> Ns | "us" -> Us | "ms" -> Ms | "s" -> S | "m" -> M | _ -> H
       in
-      Some (Mori_core.Lbasic.nanoseconds amount unit)
+      Mori_syntax.Token.nanoseconds amount unit
   | Some _ | None -> None
 
 (* 64 random bits, from the source [rng]. A program that cannot get them stops, rather than go on with a token that someone

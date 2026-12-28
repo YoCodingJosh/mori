@@ -83,7 +83,7 @@ and infer_kind ctx (e : expr) : Ty.t =
       Comptime.sigil ctx e;
       Lit.sigil ctx e.span ~sigil ~text
   | E_literal (L_regex { pattern; _ }) -> Captures.literal ctx e.span pattern
-  | E_literal lit -> Lit.simple ctx lit
+  | E_literal lit -> Lit.simple ctx e.span lit
   | E_string { parts; _ } ->
       List.iter
         (function

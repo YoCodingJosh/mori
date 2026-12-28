@@ -837,7 +837,8 @@ pub fn String.to_float(self) -> Float?
 /// Some(2)
 pub fn String.to_decimal(self) -> Decimal?
 
-/// The duration that a literal such as `2500ms` reads as, or `None` if the text is not one.
+/// The duration that a literal such as `2500ms` reads as, or `None` if the text is not one or is
+/// longer than a `Duration` holds, about 292 years.
 ///
 /// > "2500ms".to_duration()
 /// Some(2500ms)

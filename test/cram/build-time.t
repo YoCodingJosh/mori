@@ -53,3 +53,18 @@ clock counts from the start of the run, and a sleep on it waits.
   crash: integer overflow
     at time.mori:19:10
   $ diff run.txt built.txt
+
+Text for a duration past what 64 bits of nanoseconds hold is not one, on every processor (D0179).
+
+  $ cat > long.mori <<'MORI'
+  > for text in ["9223372036854775807ns", "9223372036854775808ns", "2562047h", "2562048h", "99999999999h"] {
+  >   print("#{text}: #{text.to_duration()}")
+  > }
+  > MORI
+  $ mori run long.mori
+  9223372036854775807ns: Some(9223372036854775807ns)
+  9223372036854775808ns: None
+  2562047h: Some(2562047h)
+  2562048h: None
+  99999999999h: None
+  $ mori run long.mori > run.txt && mori build --check-leaks long.mori && ./long | diff run.txt -

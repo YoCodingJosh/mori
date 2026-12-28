@@ -31,6 +31,36 @@ never becomes a Float or a Decimal (D0031).
   
   [1]
 
+So is a duration past what 64 bits of nanoseconds hold (D0179).
+
+  $ cat > long.mori <<'MORI'
+  > let longest = 9223372036854775807ns
+  > let hours = 2562047h
+  > let past = 9223372036854775808ns
+  > let forever = 99999999999h
+  > comptime fn limit() -> Duration { 2562048h }
+  > MORI
+  $ mori check long.mori
+  error[E0060]: `9223372036854775808ns` does not fit in `Duration`
+   --> long.mori:3:12
+    |
+  3 | let past = 9223372036854775808ns
+    |            ^^^^^^^^^^^^^^^^^^^^^ `Duration` holds up to 9223372036854775807ns, about 292 years
+  
+  error[E0060]: `99999999999h` does not fit in `Duration`
+   --> long.mori:4:15
+    |
+  4 | let forever = 99999999999h
+    |               ^^^^^^^^^^^^ `Duration` holds up to 9223372036854775807ns, about 292 years
+  
+  error[E0060]: `2562048h` does not fit in `Duration`
+   --> long.mori:5:35
+    |
+  5 | comptime fn limit() -> Duration { 2562048h }
+    |                                   ^^^^^^^^ `Duration` holds up to 9223372036854775807ns, about 292 years
+  
+  [1]
+
 `**` takes a number and an `Int` (D0045). Either the context or a later use can give a
 base its type. Time arithmetic only admits the operations in D0042.
 

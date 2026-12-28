@@ -12,12 +12,18 @@ let integer (ctx : Ctx.t) (span : Span.t) text =
   t
 
 (** The type of a literal other than an integer, regex or sigil. *)
-let simple (ctx : Ctx.t) (lit : Ast.literal) =
+let simple (ctx : Ctx.t) (span : Span.t) (lit : Ast.literal) =
   let k = Ctx.known ctx in
   match lit with
   | L_float _ -> Known.con k.float
   | L_decimal _ -> Known.con k.decimal
-  | L_duration _ -> Known.con k.duration
+  | L_duration { amount; unit } ->
+      if Token.nanoseconds amount unit = None then
+        Ctx.report ctx
+          (Diagnostic.error Codes.literal_range span
+             (Printf.sprintf "`%s%s` does not fit in `Duration`" amount (Token.time_unit_text unit))
+             ~label:"`Duration` holds up to 9223372036854775807ns, about 292 years");
+      Known.con k.duration
   | L_bool _ -> Known.con k.bool
   | L_string _ | L_raw_string _ -> Known.con k.string
   | L_regex _ -> Ty.Con (k.regex, [ Ty.Error ])
@@ -119,7 +125,7 @@ let finish (ctx : Ctx.t) literals =
           match range_of k d with
           | Some range when not (fits range text) ->
               Ctx.report ctx
-                (Diagnostic.error Codes.integer_range span
+                (Diagnostic.error Codes.literal_range span
                    (Printf.sprintf "`%s` does not fit in `%s`" text d.name)
                    ~label:(Printf.sprintf "`%s` holds %s" d.name (describe range)))
           | Some _ | None -> ())

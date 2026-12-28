@@ -85,7 +85,7 @@ let module_header = { id = "E0056"; title = "module header that does not match i
 let mismatched_types = { id = "E0057"; title = "mismatched types" }
 let type_arity = { id = "E0058"; title = "wrong number of type arguments" }
 let call_type = { id = "E0059"; title = "call that does not fit the callee's type" }
-let integer_range = { id = "E0060"; title = "integer literal out of range" }
+let literal_range = { id = "E0060"; title = "literal out of range" }
 let not_var = { id = "E0061"; title = "assignment to a binding that is not `var`" }
 let captured_assignment = { id = "E0062"; title = "assignment to a captured binding" }
 let jump_outside_loop = { id = "E0063"; title = "`break` or `continue` outside a loop" }
@@ -293,7 +293,7 @@ let all =
     mismatched_types;
     type_arity;
     call_type;
-    integer_range;
+    literal_range;
     not_var;
     captured_assignment;
     jump_outside_loop;
