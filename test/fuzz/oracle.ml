@@ -35,7 +35,10 @@ let briefly ~seconds f =
       Sys.set_signal Sys.sigalrm before)
     (fun () ->
       timer seconds;
-      match f () with v -> Some v | exception Stopped -> None)
+      match f () with
+      | v -> Some v
+      (* The second when time ran out while the program was cleaning up. *)
+      | exception (Stopped | Fun.Finally_raised Stopped) -> None)
 
 let sandboxed go =
   let rt =
