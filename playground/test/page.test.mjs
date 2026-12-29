@@ -985,8 +985,8 @@ test("coloring loses nothing of any program", () => {
     assert.equal(tokens(source).map(([, piece]) => piece).join(""), source);
   }
   assert.equal(
-    highlight('let a = "x#{b}" // c'),
-    '<span class="t-keyword">let</span> a = <span class="t-string">"x</span>#{b<span class="t-string">}"</span> <span class="t-comment">// c</span>',
+    highlight('let a = "x#{b}#{c}!" // c'),
+    '<span class="t-keyword">let</span> a = <span class="t-string">"x</span>#{b}#{c}<span class="t-string">!"</span> <span class="t-comment">// c</span>',
   );
   // `within` is a keyword only after a call.
   assert.equal(

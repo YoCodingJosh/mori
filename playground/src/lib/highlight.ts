@@ -31,13 +31,15 @@ export function tokens(text: string) {
     if (piece !== "") found.push([kind, piece]);
   };
 
-  // Reads code from `i`, to the end or to the `}` that closes an interpolation, and gives where
-  // it stopped.
+  // Reads code from `i` and returns the position after the closing `}` or at the end of the text.
   function code(i: number, nested: boolean): number {
     let depth = 0;
     while (i < text.length) {
       const c = text.charAt(i);
-      if (nested && c === "}" && depth === 0) return i;
+      if (nested && c === "}" && depth === 0) {
+        add("", c);
+        return i + 1;
+      }
       if (c === "{") depth++;
       if (c === "}") depth--;
       if (c === '"') {
