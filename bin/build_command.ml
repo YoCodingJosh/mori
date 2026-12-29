@@ -81,6 +81,48 @@ let compiler_identity ~in_dir compiler =
         :: List.map (fun v -> Option.value ~default:"" (Sys.getenv_opt v)) paths)
   | _ -> None
 
+(* The one of [sources] that [output] is, however either is spelled. A source that is not on disk, as
+   the standard library's are not, is never it. *)
+let source_at output (sources : Mori_diag.Source.t list) =
+  let identity path =
+    match Unix.stat path with
+    | { st_dev; st_ino; _ } -> Some (st_dev, st_ino)
+    | exception Unix.Unix_error _ -> None
+  in
+  Option.bind (identity output) (fun target ->
+      List.find_opt (fun (s : Mori_diag.Source.t) -> identity s.path = Some target) sources)
+
+(* [link] of a path to make the binary at, which then takes [output]'s place, so that a link that
+   fails leaves what was there: linkers remove it first. The path is in a directory beside [output],
+   to be renamed on one file system, and has its name, which macOS signs into the binary. What is no
+   file, as `/dev/null`, is written to as it is. *)
+let replacing output link =
+  let special =
+    match (Unix.stat output).st_kind with
+    | S_REG -> false
+    | S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK -> true
+    | exception Unix.Unix_error _ -> false
+  in
+  if special then link output
+  else
+    let beside =
+      Filename.concat (Filename.dirname output) (Printf.sprintf ".mori-build-%d" (Unix.getpid ()))
+    in
+    match Unix.mkdir beside 0o700 with
+    (* The linker says why nothing can be made there. *)
+    | exception Unix.Unix_error _ -> link output
+    | () ->
+        Fun.protect
+          ~finally:(fun () -> Directory.remove beside)
+          (fun () ->
+            let made = Filename.concat beside (Filename.basename output) in
+            let status = link made in
+            if status <> 0 then status
+            else
+              match Unix.rename made output with
+              | () -> 0
+              | exception Unix.Unix_error _ -> link output)
+
 (* Runs the C compiler on the runtime and [program]'s C, making [output] and linking
    [libraries]. Each file is compiled by a compiler of its own, several at once, since the
    runtime's twenty files take ten times as long one after another, and the runtime's objects
@@ -147,11 +189,12 @@ let compile_c ~options ~output ~libraries ~actors c =
             | None -> Ok ()
           in
           let link ~runtime_in =
+            replacing output @@ fun made ->
             command ~log:"link.log"
               (base @ linking @ cflags
               @ in_dir (obj "program.c")
                 :: List.map (fun name -> Filename.concat runtime_in (obj name)) runtime
-              @ [ "-o"; output ]
+              @ [ "-o"; made ]
               @ List.map (fun l -> "-l" ^ l) libraries
               @ [ "-lm" ])
             |> Sys.command
@@ -213,20 +256,22 @@ let build options ~name path =
       | Ok text when options.dump || options.emit_c || options.explain_loops ->
           print_string text;
           0
-      | Ok c ->
+      | Ok c -> (
           let output = match options.output with Some o -> o | None -> name in
           if Sys.file_exists output && Sys.is_directory output then begin
             Printf.eprintf "mori build: %s is a directory; name the binary with -o\n%!" output;
             1
           end
-          else if output = path then begin
-            Printf.eprintf "mori build: the binary would replace %s; name it with -o\n%!" path;
-            1
-          end
           else
-            compile_c ~options ~output
-              ~libraries:(Mori_core.C_abi.libraries program.externs)
-              ~actors:(program.actors <> []) c)
+            match source_at output sources with
+            | Some source ->
+                Printf.eprintf "mori build: the binary would replace %s; name it with -o\n%!"
+                  source.path;
+                1
+            | None ->
+                compile_c ~options ~output
+                  ~libraries:(Mori_core.C_abi.libraries program.externs)
+                  ~actors:(program.actors <> []) c))
 
 (** Builds the program at [path], or with none the project here, whose name the binary has. *)
 let run options = function

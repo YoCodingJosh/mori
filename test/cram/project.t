@@ -171,6 +171,59 @@ A directory in the binary's way is left alone.
   mori build: forest is a directory; name the binary with -o
   [1]
 
+Nor does the binary replace a source, the program's or a module's, however its path is written.
+
+  $ cat > uses_a.mori <<'MORI'
+  > import lib/a
+  > 
+  > print("#{a.four()}")
+  > MORI
+  $ ln -s src/lib/a.mori alias
+  $ cp -r src saved-src
+  $ cp uses_a.mori saved-uses
+  $ mori build uses_a.mori -o uses_a.mori
+  mori build: the binary would replace uses_a.mori; name it with -o
+  [1]
+  $ mori build uses_a.mori -o ./uses_a.mori
+  mori build: the binary would replace uses_a.mori; name it with -o
+  [1]
+  $ mori build ./uses_a.mori -o "$PWD/uses_a.mori"
+  mori build: the binary would replace ./uses_a.mori; name it with -o
+  [1]
+  $ mori build uses_a.mori -o src/../src/lib/a.mori
+  mori build: the binary would replace src/lib/a.mori; name it with -o
+  [1]
+  $ mori build uses_a.mori -o alias
+  mori build: the binary would replace src/lib/a.mori; name it with -o
+  [1]
+  $ mori build -o ./src/main.mori
+  mori build: the binary would replace src/main.mori; name it with -o
+  [1]
+  $ diff -r src saved-src && diff uses_a.mori saved-uses
+
+A build that fails to link leaves the binary that was there, and nothing beside it.
+
+  $ mori build uses_a.mori -o four && ./four
+  4
+  $ cat > missing.mori <<'MORI'
+  > extern "C" {
+  >   fn mori_test_no_such_function() -> Int32
+  > }
+  > 
+  > print("#{unsafe { mori_test_no_such_function() }}")
+  > MORI
+  $ mv mori.toml kept.toml
+  $ mori build missing.mori -o four > failed.txt 2>&1
+  [1]
+  $ mv kept.toml mori.toml
+  $ grep -c "failed with status" failed.txt
+  1
+  $ ./four
+  4
+  $ ls -A | grep mori-build
+  [1]
+  $ rm -r alias saved-src saved-uses uses_a.mori missing.mori failed.txt four
+
 Mistakes in `mori.toml` are reported by the commands that read it, not by those given a file.
 
   $ cp mori.toml saved.toml
