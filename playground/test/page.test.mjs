@@ -677,6 +677,30 @@ async function writing(source, viewport) {
   return page;
 }
 
+test("stopping while Mori loads again, or switching examples then, leaves the page usable", async () => {
+  const link = await encode({ version: currentVersion, source: "for _ in 0..<9000000000 {\n}\n", mode: "run" });
+  const page = await visit("/play" + link);
+  const seen = await page(`(async () => {
+    // Each stop starts a new worker, so the next request waits for it to load.
+    for (let i = 0; i < 3; i++) {
+      $("run").click();
+      await until(() => $("status").textContent === "Running");
+      $("stop").click();
+      await until(() => $("stop").hidden);
+    }
+    $("run").click();
+    for (const name of ["hello", "counter", "hello"]) {
+      pick(name);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    $("run").click();
+    await ended();
+    return { status: $("status").textContent, stop: $("stop").hidden };
+  })()`);
+  assert.match(seen.status, /^Finished/);
+  assert.equal(seen.stop, true);
+});
+
 test("a name is completed as it is typed, by the keyboard or a click", async () => {
   const page = await writing("// 森\ntype Leaf = { width: Int, height: Int }\nlet leaf = Leaf { width: 1, height: 2 }\n");
   const seen = await page(`(async () => {

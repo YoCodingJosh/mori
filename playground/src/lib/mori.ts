@@ -99,6 +99,7 @@ const TIMEOUT_MS = 10_000;
 export class Mori {
   #worker!: Worker;
   #ready!: Promise<void>;
+  #settleReady!: (next: Promise<void>) => void;
   #current: Asked | null = null;
 
   constructor() {
@@ -109,6 +110,7 @@ export class Mori {
     const worker = new Worker(new URL("./worker.ts", import.meta.url));
     this.#worker = worker;
     this.#ready = new Promise((resolve, reject) => {
+      this.#settleReady = resolve;
       const broken = (message: string) => {
         reject(new Error(message));
         this.#end({ failed: message });
@@ -145,7 +147,10 @@ export class Mori {
   // A worker busy with a program hears nothing, so only ending it stops the program.
   #restart(answer: Answer) {
     this.#worker.terminate();
+    // A worker ended while it loads never says it is ready, so who waits for it waits for the next.
+    const settle = this.#settleReady;
     this.#start();
+    settle(this.#ready);
     this.#end(answer);
   }
 
@@ -163,7 +168,7 @@ export class Mori {
    * Sends `request` and gives its answer. A program's output goes to `onOutput` as it is
    * written. One request runs at a time: a new one stops the last.
    */
-  async ask(
+  ask(
     request: Request,
     { onOutput = () => {}, timeout = TIMEOUT_MS }: { onOutput?: OnOutput; timeout?: number } = {},
   ): Promise<Answer> {
@@ -171,16 +176,18 @@ export class Mori {
     const { promise, resolve } = Promise.withResolvers<Answer>();
     const mine: Asked = { resolve, onOutput };
     this.#current = mine;
-    try {
-      await this.#ready;
-    } catch (error) {
-      if (this.#current === mine) this.#end({ failed: (error as Error).message });
-      return promise;
-    }
-    // Stopped, or replaced, while Mori was still loading.
-    if (this.#current !== mine) return promise;
-    mine.timer = setTimeout(() => this.#restart({ stopped: "timeout" }), timeout);
-    this.#worker.postMessage(request);
+    // Not awaited: one that is stopped while Mori loads has its answer at once.
+    this.#ready.then(
+      () => {
+        // Stopped, or replaced, while Mori was still loading.
+        if (this.#current !== mine) return;
+        mine.timer = setTimeout(() => this.#restart({ stopped: "timeout" }), timeout);
+        this.#worker.postMessage(request);
+      },
+      (error: Error) => {
+        if (this.#current === mine) this.#end({ failed: error.message });
+      },
+    );
     return promise;
   }
 
