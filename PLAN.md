@@ -756,6 +756,35 @@ Choices:
 
 CI is green on the three platforms. On a clean machine of each, with only a C compiler and git, the released binary makes a project with `mori new`, then checks, runs, tests and builds it. In the soak, memory is level after the first hour, apart from what D0177 says still grows.
 
+### Developer experience
+
+Mori can replay a simulated run exactly. This plan builds on that, and removes some daily friction. Josh approved the ideas on 2026-12-29. Their records are proposed, and a step starts once Josh has accepted the records it names. Work starts after 0.1.0 is published. Stop after each step.
+
+1. **Small tools.** A crash says when the calls it waited for wait for each other (D0180). `mori fix` applies the fixes that are certain (D0181). `mori check` and `mori test` take `--watch` (D0182).
+2. **The race trace.** A `simulate` that fails is shrunk to a simpler run that still fails, and the report shows the messages around the moment that matters (D0183).
+3. **Tests in the editor.** `mori test --json` and `--only`, VS Code's test view with **Replay**, and inlay hints. The playground draws a race from the same data, and the front page can show it (D0184).
+4. **What a program can reach, and the whole language in one file.** `mori query authority`, and what a package asks for when `mori add` installs it (D0185). `mori spec --compact`, as the design has it.
+5. **Stepping through a race.** `mori debug` moves forward and back through a failing simulated run, and shows each actor's state and mailbox (D0186).
+6. **Live development.** `mori dev` puts new code into a running program and keeps its actors' state (D0187). Then `mori attach` shows a running program's actors and supervisors.
+
+Choices:
+- These are tools. The language does not change.
+- The trace comes before the debugger and the pictures, since both show the same simpler run.
+- All of this is for the interpreter. Built programs report crashes as they do now.
+- `mori spec --compact` counts four bytes as a token, so CI keeps it under 160 KB.
+- `mori attach` gets its record once `mori dev` is in use: how it connects, who may, and whether it can change anything.
+- `mori repl` waits. Scripts, the playground and `--watch` do most of what it would.
+
+#### Developer experience gate
+
+These pass in CI:
+
+- The race in [simulate.t](test/cram/simulate.t) shows both clients reading before either writes, with the same report on every platform.
+- Two actors that call each other get a report that names both calls.
+- For each kind of certain fix, `mori fix` leaves a program without that diagnostic.
+- A scripted debugger session goes to a message, back to an earlier one and forward again, and sees the same state the second time.
+- A scripted `mori dev` session changes a handler while an actor keeps its count. An edit with an error changes nothing.
+
 ## Testing strategy
 
 Golden tests carry most of the weight, because a compiler's behavior is its output. `dune runtest` runs every layer below, and CI runs it on every push.

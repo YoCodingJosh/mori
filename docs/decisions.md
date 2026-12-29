@@ -4694,3 +4694,267 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 - **Consequences:** A program with such a literal no longer compiles. It had a duration that no one
   asked for.
 - **Alternatives:** Giving the longest duration instead would hide a slip such as `h` for `s`.
+
+## D0180 · A crash says when calls wait for each other
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `Ping.go()` calls `Pong.ask()`, which calls `Ping.value()`. Ping handles one message at a
+  time, so it cannot answer. After 5 s each call fails with a crash of its own, which says that it timed
+  out and that `within` sets another limit. Nothing says that the calls wait for each other, and a longer
+  limit would not help.
+- **Decision:**
+  - When a process of an interpreted run starts to wait for a reply, the scheduler follows the waits: from
+    the actor it called to the one that actor waits for, and so on. If they lead back to the process,
+    these calls are a cycle. None can be answered until one of them times out or one of the actors ends.
+  - The calls fail when they would have, with `Timeout`. Nothing a program can see changes.
+  - The report of a crash from such a timeout adds a line after its message:
+
+    ```text
+    crash in Pong#2 handling ask(): the call to Ping#1's value() timed out after 5s; `within` after a call sets another limit
+      these calls wait for each other, so a longer limit would not help:
+        Ping#1's go() waits for Pong#2's ask()
+        Pong#2's ask() waits for Ping#1's value()
+      at dead.mori:14:21 in Pong.ask()
+    ```
+
+    A caller outside the cycle that waited for an actor in it gets the same line.
+  - The line is not part of the crash's message, since a program can read that in `ExitReason.Crashed`,
+    and it must be the same built as run.
+- **Consequences:**
+  - A wait costs one lookup more, since most actors that are called wait for nothing.
+  - Built programs report what they do now. Following waits there would take locks that D0117 removed.
+    The design lets the depth of crash reports differ.
+- **Alternatives:**
+  - Failing the calls at once would save the 5 s, but a `try` would then see a failure in `mori run` that
+    a built program gives later.
+  - A warning from the checker would have to guess which actor a `Ref` names, and two actors of the same
+    types often call each other without harm.
+
+## D0181 · `mori fix` applies the fixes that are certain
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** The design plans `mori fix`. Diagnostics carry their fixes as edits, made in some 75 places
+  in the compiler, but only the editor applies them, one at a time. They are not all alike. Removing a `;`
+  is always right. `..<` and `..=` are offered together for the reader to choose. "Did you mean" is a
+  guess, "add the handlers" writes stubs, and `let _ =` drops an error on purpose.
+- **Decision:**
+  - A fix says whether it is certain: whether it only writes what the code already says in the way Mori
+    wants. One that guesses a name, offers a choice, writes a hole or a stub, drops a value, removes code
+    or changes a signature is not. A new fix is not certain until its author says so.
+  - `mori fix [FILE]...` applies the certain fix of each error and warning that has exactly one. With no
+    file it fixes the project's. Then it checks again, since fixing a syntax error can show others, until
+    there is nothing more to apply or it has gone round 10 times. If two fixes overlap, the second waits
+    for the next round.
+  - It prints each fix it made with its place and title, then what is left, as `mori check` does, and
+    exits as `mori check` does. `--check` writes nothing, lists the fixes, and exits with 1 if there are
+    any.
+  - It writes only to the files given or the project's `src/`, never to an installed package.
+  - `mori check --json` gives each fix `"certain": true` or `false`. The editor offers "Fix all", which
+    applies the certain ones.
+- **Consequences:**
+  - Each kind of certain fix needs a test that applies it and finds its diagnostic gone.
+  - A command that says it fixes will leave most mistakes about names and types alone. Their fixes are
+    still in the diagnostics.
+- **Alternatives:** Applying a fix whenever it is the only one would rename `usr` to `user` where another
+  field was meant, and the program might still check.
+
+## D0182 · `--watch` checks or tests again when a file changes
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** Checking `examples/url-shortener.mori` takes 10 ms, so the wait is in going back to the
+  terminal to ask.
+- **Decision:**
+  - `mori check --watch` and `mori test --watch` run the command, wait for a change, and run it again until
+    Ctrl-C. `--seed` goes with it. `--json` and `--explore` do not.
+  - They watch each `.mori` file in the project's `src/`, its `mori.toml` and its `mori.lock`. Outside a
+    project they watch the directories of the files given, which is where imports are read from.
+  - They look at the files' times and sizes four times a second, and run again only if some content has
+    changed.
+  - Each run is a process of its own. A change that comes during one ends it and starts the next, so a test
+    that never ends does not have to be stopped by hand.
+  - On a terminal, each run starts on a cleared screen. Its last line says what is being watched.
+- **Consequences:**
+  - A large project is looked at even when nothing happens. A thousand files are a few thousand system
+    calls each second.
+  - `mori run` has no `--watch`, since `mori dev` is for that (D0187).
+- **Left for later:** running only the tests that a change can reach.
+- **Alternatives:** The system's own notices of changes are quicker, but need C for Linux and other C for
+  macOS, and are not sent for some network drives.
+
+## D0183 · A failing simulation shows a simpler run that fails
+
+- **Status:** proposed (awaiting Josh). It would amend D0083's report
+- **Context:** When a `simulate` fails, the report has the values that differ and a seed. The reader then
+  has to find out which actor ran when. The seed's run has the answer, but it is a random one: a test with
+  8 tellers that move money between 3 accounts took 64 turns, in which the seed made 51 choices that
+  the baseline below would not. A prototype tried what follows, and the numbers here are its.
+- **Decision:**
+  - **A baseline.** A run without surprises goes depth first. When a process stops, those it made ready run
+    next, in the order they became ready, before any that were ready already. So one call and all it causes
+    ends before the next begins.
+  - **Exceptions.** Any other run is the baseline with exceptions, each saying that at some turn another
+    process ran, or that a slice ended after so many steps. A turn is named by how many messages had been
+    handled and how many turns there were since the last one, so that dropping one exception seldom moves
+    the others.
+  - **Shrinking.** When a run made by `mori test` fails, it runs again with its seed to note its choices,
+    and again as the baseline with its exceptions. Then exceptions are dropped, half of them at first and
+    at last one by one, for as long as the run still crashes at the same place in the code. Passing runs
+    are not recorded, so they cost what they do now.
+  - **Limits.** Shrinking stops after 200 tries or 20 million calls, loop steps and turns, and one try
+    after 10 times what the failing run took and 10,000 more. These are counts and not times, so one seed
+    gives one report on every machine.
+  - **The report.** The values, the calls and the trace are those of the simpler run, so that they agree.
+    The seed is the one that failed. `--seed` with it shrinks in the same way and shows the same report, so
+    the simpler run needs no name of its own.
+  - **The trace.** It has one line for each message handled, in the order that handlers ended: who sent it
+    to whom, the message, the reply and what it changed in the actor's state, by the fields' names. This
+    says all that matters, since only handling a message changes an actor. Handlers still at work when the
+    run failed come last, with what they wait for.
+  - **What is shown.** A trace of up to 20 lines is shown whole. From a longer one come the lines around
+    each exception: from the message before it until the process that was passed over next sends or
+    answers one, or 20 lines. For the tellers, one exception is left:
+
+    ```text
+    test "money is kept" ... FAILED
+      assertion failed: bank.total() == 300
+      left:  295
+      right: 300
+      in run 2 of 500 (seed ef31b48a48e89ae1); `mori test --seed ef31b48a48e89ae1 bank.mori` replays it
+      at bank.mori:33:12 in a block
+      a simpler run that fails here handles 57 messages, among them:
+        11  Teller#4 -> Bank#1    balance("oak") = 100
+            here Teller#7 ran before Teller#4 went on
+        12  Teller#7 -> Audit#2   note("start")                seen: 3 -> 4
+        13  Teller#7 -> Bank#1    balance("moss") = 99
+        14  Teller#7 -> Bank#1    put("moss", 94)              accounts["moss"]: 99 -> 94
+        15  Teller#7 -> Bank#1    balance("oak") = 100
+        16  Teller#7 -> Bank#1    put("oak", 105)              accounts["oak"]: 100 -> 105
+        17  main -> Teller#7      move("moss", to: "oak", 5) = true
+        18  Teller#7 -> Audit#2   note("end")                  seen: 4 -> 5
+        19  Teller#4 -> Bank#1    put("oak", 102)              accounts["oak"]: 105 -> 102
+    ```
+
+  - A run with no exceptions left fails even when each call ends before the next begins, and the report says
+    so: it is not a race.
+  - If the run does not fail in the same way again, the report is as it is now, and says that something
+    outside the run changed, such as a `ManualClock` made before `simulate`.
+  - What `dbg` writes during the tries is not shown.
+- **Consequences:**
+  - Seeds mean what they did, since the runs that look for a failure choose as before.
+  - In the prototype, 40 seeds of each of three programs gave 83 failures. All of them came back, with 1
+    to 4 exceptions left. The largest run, of 607 messages, took 12 tries and 95 ms to shrink.
+  - The run is simpler, but not the simplest. Another seed may give a shorter one.
+  - A test has no capabilities, so running it more often does no harm. A `simulate` in a script can reach
+    files, so `mori run --seed` does not shrink.
+  - An actor's Core has to keep the names of its state's fields.
+- **Left for later:** leaving out actors that nothing in the failure depends on, such as `Audit` here, and
+  shrinking a `forall`'s case together with its schedule.
+- **Alternatives:**
+  - With the plain scheduler as the baseline, or one that always runs the newest process, the tellers
+    failed with no exceptions at all: both start every teller at once. The trace showed eight of them
+    interleaved.
+  - A trace of each call, start and reply had 2,024 lines where this has 607.
+
+## D0184 · Tests as data, one test by name, and tests in the editor
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** `mori test` prints for people, and runs all of a file's tests. An editor that shows a test's
+  result beside it, an agent, and a picture of a race on the web all need the same facts as data. The VS
+  Code extension has one command, which restarts the language server.
+- **Decision:**
+  - `mori test --json` prints one JSON object on a line of its own as each test ends: its `file`, `name`,
+    `span`, `outcome`, `cases` and `runs`. One that failed also has its `message`, the `calls` it was in,
+    and from a `simulate` its `seed` and `trace` (D0183), whose messages are all there. A file that does
+    not check gives an object with its `diagnostics`, as `mori check --json` prints them. As there, fields
+    may be added but never change.
+  - `mori test --only NAME` runs only the tests with that name, and can be given more than once. It goes
+    with `--seed`, `--explore` and `--watch`. No test with that name is an error. A failing `simulate`
+    suggests its command with `--only` when the file has other tests.
+  - In VS Code, tests are in the editor's own test view and margin, where each can be run, or explored for
+    a minute. A failure is shown at its place, with **Replay**, which runs its seed. The language server
+    lists the tests in a file, so the extension does not parse Mori.
+  - The language server gives inlay hints: the type of a `let`, a `var`, a `for`'s name or a block's
+    parameter that has none written, unless the value shows it, as a literal, a constructor or a `spawn`
+    does.
+  - The playground draws a race from the same trace, with a column for each actor.
+- **Consequences:** The trace's shape becomes a promise, so D0183 is used for a while before this is
+  accepted.
+- **Alternatives:** Buttons above each test, as code lenses, work in more editors, but show no results and
+  no list of what failed. They can come later from the same data.
+
+## D0185 · `mori query authority` says who asks for a capability and who is given one
+
+- **Status:** proposed (awaiting Josh)
+- **Context:** A signature shows where a function gets authority (D0103), but seeing it for a whole program
+  means reading every signature. For a dependency the question is what this program hands to it.
+- **Decision:**
+  - `mori query authority [PATH]...` prints two lists for the files here, or those given. The first has
+    each function, handler and actor header with a parameter that is a capability or a type that holds one,
+    as `Env` does. The second has each call that passes one to another package, by package, with its place.
+  - Capabilities are the types a program can get only from `env`: `Fs`, `Dir`, `Net`, `Clock`, `Random`,
+    `Stdio`, `Vars`, and `Client`, which is made from a `Net`. A `ManualClock` or a seeded `Random` has
+    their type, so it is listed too.
+  - Its help says what it cannot see: a block or a `Ref` can carry a capability that its type does not
+    show. It is a place to start reading and not a proof.
+  - `mori add` prints the public functions of a package that ask for a capability, and for a new version
+    those that did not before. It does not ask for approval: only the caller can pass a capability, and a
+    function that newly wants one no longer checks where it is called.
+- **Consequences:** The dangerous case is still a package that was given a `Net` for one thing and uses it
+  for another. The second list says which packages those could be.
+- **Alternatives:** Following blocks and `Ref`s through the program would find more, but would need an
+  analysis of the whole program, and would still have to guess at values held in state.
+
+## D0186 · `mori debug` steps back by running again
+
+- **Status:** proposed (awaiting Josh). It depends on D0183
+- **Context:** A simulated run is the same each time, so a debugger can go back in it. The interpreter's
+  processes are fibers, whose continuations OCaml can resume only once, so a run cannot be saved in the
+  middle and gone back to.
+- **Decision:**
+  - `mori debug FILE --only NAME` runs the test until a `simulate` fails, or with `--seed` makes that run.
+    It shrinks it as `mori test` does, and opens the simpler run.
+  - A position in the run is how many messages have been handled, which are the numbers in the trace. Going
+    to message `n`, forward or back, runs the same schedule from the start and stops after `n`.
+  - At a position it shows each actor: its header, its state by field, the messages in its mailbox, the one
+    it is handling, and what it waits for.
+  - A breakpoint on a handler stops each time that handler ends.
+  - It speaks the Debug Adapter Protocol on standard input and output, in which each actor is a thread, and
+    which has stepping back. VS Code and other editors can then show it without a debugger's interface of
+    our own.
+- **Consequences:**
+  - A step back costs as much as the run up to there: about 8 ms in D0183's largest example.
+  - Only simulated runs can be debugged. An ordinary run reads real clocks, files and sockets.
+- **Left for later:** stepping by line inside a handler and seeing its local names, and a position slider
+  with the trace beside it.
+- **Alternatives:** Saving each actor's state after each message makes a step back free, and values are
+  immutable, so it would be cheap. It cannot go on from there, but could be added to make showing faster.
+
+## D0187 · `mori dev` changes code between messages
+
+- **Status:** proposed (awaiting Josh). It would amend D0053
+- **Context:** D0053 says what happens to an actor's state when `mori dev` reloads its code, for a VM that
+  D0103 has since dropped. It covers a change to the actor's own fields. It does not say what else may
+  change under a running program. The interpreter's records and variants hold their fields by position, so
+  an old value read by code for a new type would give the wrong field.
+- **Decision:**
+  - `mori dev [FILE]` runs a program as `mori run` does, in the interpreter, and watches its files as
+    `--watch` does (D0182). A change that has errors shows them, and the program goes on as it was.
+  - A change is reloaded in place when it is to the body of a function, a handler or a constant, to an
+    actor's `state` fields, or adds something new. It takes effect between messages. A handler at work
+    ends as it began, and the next message gets the new code.
+  - Whoever calls a function by its name gets its new code, also from a block made before the reload. So a
+    server whose handler is `{ req -> route(req, store) }` uses the new `route` for its next request. The
+    text of a block that is already made, a function held as a value, and `main` or a script's statements
+    stay as they were, and `mori dev` says so when one of them has changed.
+  - An actor whose `state` fields changed is treated as D0053 says.
+  - Any other change starts the program again from the beginning, and `mori dev` says which one it was: to
+    a type the program declares, to a function's or a message's signature, to an actor's header, or the
+    removal of any of them.
+- **Consequences:**
+  - No value of an old type ever meets code for a new one, and no message arrives that its actor cannot
+    handle.
+  - Changing a record that an actor's state holds loses all state, though `on upgrade` could have moved it.
+    That can be allowed later without breaking this rule for the rest.
+  - traffic-light's `on upgrade` runs at last.
+- **Alternatives:** Erlang keeps the old and new code side by side and lets each process change over by
+  itself. There a value carries its shape with it. Here the checker knows it, and nothing at run time does.
