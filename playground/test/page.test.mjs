@@ -78,7 +78,11 @@ test("the site links to About and runnable docs, with attribution and public pre
     assert.match(await page('document.querySelector("footer").textContent'), /© 2026 Josh Kennedy/);
     assert.equal(await page('document.querySelector("link[rel=canonical]").href'), "https://mori-lang.org" + path);
     const preview = await page(`document.querySelector('meta[property="og:image"]').content`);
-    assert.equal(preview, "https://mori-lang.org/social.png");
+    assert.equal(preview, "https://mori-lang.org/social.png?v=2");
+    assert.equal(await page(`document.querySelector('meta[name="twitter:image"]').content`), preview);
+    const alt = await page(`document.querySelector('meta[property="og:image:alt"]').content`);
+    assert.ok(alt.startsWith("Mori 森. Race conditions have seeds. A statically typed language for concurrent software."));
+    assert.equal(await page(`document.querySelector('meta[name="twitter:image:alt"]').content`), alt);
     const names = await page(`[...document.querySelectorAll('main a[href^="/play?"]')].map(
       (a) => new URL(a.href).searchParams.get("example"))`);
     for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
