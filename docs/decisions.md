@@ -4689,7 +4689,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   x86-64, and the longest one on arm64. `to_duration()` did the same, and the C runtime copied
   x86-64's answer.
 - **Decision:** A duration literal that does not fit is E0060, as an integer's is (D0031), and
-  `"99999999999h".to_duration()` is `None`, in both tiers and on every processor.
+  `"99999999999h".to_duration()` is `None`, in both tiers and on every processor. A whole number of a
+  unit is scaled as an integer, so it is exact; only a fraction goes through a Float.
 - **Consequences:** A program with such a literal no longer compiles. It had a duration that no one
   asked for.
 - **Alternatives:** Giving the longest duration instead would hide a slip such as `h` for `s`.

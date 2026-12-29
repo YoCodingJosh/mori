@@ -95,16 +95,23 @@ type punct =
 
 type time_unit = Ns | Us | Ms | S | M | H
 
-(** [amount] of [unit] in nanoseconds, or [None] past what 64 bits hold (D0179). The range is
-    checked before the conversion, whose result outside it depends on the processor. *)
+(** [amount] of [unit] in nanoseconds, or [None] past what 64 bits hold (D0179). A whole amount is
+    scaled as an integer, since a Float would round it. For a fraction, the range is checked before
+    the conversion, whose result outside it depends on the processor. *)
 let nanoseconds amount unit =
-  let scale =
-    match unit with Ns -> 1. | Us -> 1e3 | Ms -> 1e6 | S -> 1e9 | M -> 60e9 | H -> 3600e9
+  let size =
+    match unit with
+    | Ns -> 1L
+    | Us -> 1_000L
+    | Ms -> 1_000_000L
+    | S -> 1_000_000_000L
+    | M -> 60_000_000_000L
+    | H -> 3_600_000_000_000L
   in
   match Int64.of_string_opt amount with
-  | Some n when unit = Ns -> Some n
-  | Some _ | None ->
-      let ns = Float.round (float_of_string amount *. scale) in
+  | Some n -> if n <= Int64.div Int64.max_int size then Some (Int64.mul n size) else None
+  | None ->
+      let ns = Float.round (float_of_string amount *. Int64.to_float size) in
       if ns >= -0x1p63 && ns < 0x1p63 then Some (Int64.of_float ns) else None
 
 (** Which delimiters a string used. Raw strings are their own token. *)

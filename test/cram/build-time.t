@@ -68,3 +68,26 @@ Text for a duration past what 64 bits of nanoseconds hold is not one, on every p
   2562048h: None
   99999999999h: None
   $ mori run long.mori > run.txt && mori build --check-leaks long.mori && ./long | diff run.txt -
+
+A whole number of any unit is exact, up to the most that fits, so a duration's text gives it back.
+
+  $ cat > exact.mori <<'MORI'
+  > for text in ["9223372036854775us", "9223372036854776us", "9223372036854ms", "9223372036855ms", "9223372036s", "9223372037s", "153722867m", "153722868m", "100000000000001us"] {
+  >   print("#{text}: #{text.to_duration()}")
+  > }
+  > print("#{100000000000001us - 100000000000000us} #{9223372036854775us}")
+  > print("#{100000000000001us == 100000000000001000ns}")
+  > MORI
+  $ mori run exact.mori
+  9223372036854775us: Some(9223372036854775us)
+  9223372036854776us: None
+  9223372036854ms: Some(9223372036854ms)
+  9223372036855ms: None
+  9223372036s: Some(9223372036s)
+  9223372037s: None
+  153722867m: Some(153722867m)
+  153722868m: None
+  100000000000001us: Some(100000000000001us)
+  1us 9223372036854775us
+  true
+  $ mori run exact.mori > run.txt && mori build --check-leaks exact.mori && ./exact | diff run.txt -
