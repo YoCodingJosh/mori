@@ -37,6 +37,9 @@ jobs:
       # The pages of `mori doc`, in the runner's Chrome (D0158).
       - run: node --test test/doc/pages.test.mjs
 
+      # The soak before a release fails when its servers or its clients do.
+      - run: python3 bench/soak/test_soak.py
+
       # The tree-sitter grammar reads every program as the compiler does (D0157).
       - run: npm ci && npm test
         working-directory: editors/tree-sitter-mori

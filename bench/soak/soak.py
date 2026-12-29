@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The soak before a release (PLAN.md): two servers of notes-soak.mori under the same steady traffic,
-of which one also gets requests that crash. A server that dies, or answers wrongly, fails it.
+of which one also gets requests that crash. A server that dies or answers wrongly, or a client
+that stops asking, fails it.
 
   python3 soak.py --server ./notes-soak --hours 72 --out results
 
@@ -12,7 +13,7 @@ Memory grows at first while each of a server's threads fills its store of small 
 (KEPT_BYTES, runtime/rt_core.c). At 200 requests a second that takes about an hour.
 """
 
-import argparse, csv, http.client, os, signal, subprocess, sys, threading, time
+import argparse, csv, http.client, os, signal, subprocess, sys, threading, time, traceback
 
 FIELDS = ["seconds", "server", "right", "wrong", "crashes", "p50_ms", "p99_ms", "max_ms", "rss_kb", "threads", "fds"]
 
@@ -39,7 +40,7 @@ class Soaked:
             answer = c.getresponse()
             status, text = answer.status, answer.read().decode()
             c.close()
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, http.client.HTTPException, UnicodeDecodeError) as e:
             text = repr(e)
         took = (time.monotonic() - start) * 1000
         ok = status == want and (says is None or says == text)
@@ -100,6 +101,19 @@ def client(server, number, stop, args):
             server.ask("GET", "/broken", None, token, 200, "broke")
 
 
+def watched(server, number, stop, args, ended):
+    """Runs a client. One that ends before it is told to ends the run, and says why in `ended`."""
+    try:
+        client(server, number, stop, args)
+        why = "returned"
+    except Exception as e:
+        traceback.print_exc()
+        why = repr(e)
+    if not stop.is_set():
+        ended.append(f"client {number} of the {server.name} server ended: {why}")
+        stop.set()
+
+
 def summarize(args, seconds, problem):
     rows = list(csv.DictReader(open(os.path.join(args.out, "samples.csv"))))
     lines = [f"ran {seconds / 3600:.2f} hours" + (f"; {problem}" if problem else "")]
@@ -132,15 +146,17 @@ def main():
     p.add_argument("--rate", type=float, default=200, help="requests a second for each server")
     p.add_argument("--clients", type=int, default=4, help="for each server")
     p.add_argument("--sample", type=float, default=60, help="seconds between samples")
+    p.add_argument("--port", type=int, default=8801, help="the first of the two ports the servers take")
     args = p.parse_args()
     os.makedirs(args.out)
     stop = threading.Event()
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
-    servers = [Soaked("steady", 8801, False, args), Soaked("crashing", 8802, True, args)]
+    servers = [Soaked("steady", args.port, False, args), Soaked("crashing", args.port + 1, True, args)]
     time.sleep(1)
-    start, problem = time.monotonic(), None
-    threads = [threading.Thread(target=client, args=(s, n, stop, args)) for s in servers for n in range(args.clients)]
+    start, problem, ended = time.monotonic(), None, []
+    answered = dict.fromkeys(servers, 0)
+    threads = [threading.Thread(target=watched, args=(s, n, stop, args, ended)) for s in servers for n in range(args.clients)]
     for t in threads:
         t.start()
     with open(os.path.join(args.out, "samples.csv"), "w", newline="") as f:
@@ -154,10 +170,15 @@ def main():
                 if s.process.poll() is not None:
                     problem = f"the {s.name} server ended with {s.process.returncode}"
                 else:
-                    out.writerow(s.sample(time.monotonic() - start))
+                    row = s.sample(time.monotonic() - start)
+                    answered[s] += row[FIELDS.index("right")]
+                    out.writerow(row)
             f.flush()
     if stop.is_set():
-        problem = problem or "stopped early"
+        problem = problem or (ended[0] if ended else "stopped early")
+    for s in servers:
+        if not answered[s]:
+            problem = problem or f"the {s.name} server gave no right answer"
     stop.set()
     for t in threads:
         t.join()
