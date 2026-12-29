@@ -90,6 +90,9 @@ let new_ name =
          (match Manifest.similar_name name with
          | Some s -> Printf.sprintf "; try `mori new %s`" s
          | None -> ""))
+  else if name = "src" then
+    (* `.gitignore` would hide the code too. *)
+    refuse "`src` is the directory a project's code is in, so its binary cannot have that name"
   else if Sys.file_exists name then refuse (Printf.sprintf "%s is already here" name)
   else
     match

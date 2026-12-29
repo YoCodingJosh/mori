@@ -36,8 +36,13 @@ A name is one that an import could start with, and nothing already there is writ
   mori new: `std` cannot name a package: a package's name starts with a lowercase letter, has only lowercase letters, digits and `_`, and is no keyword
   [1]
   $ mori new src
-  mori new: src is already here
+  mori new: `src` is the directory a project's code is in, so its binary cannot have that name
   [1]
+  $ mori new saved_already && mori new saved_already
+  made saved_already; `cd saved_already`, then `mori run`
+  mori new: saved_already is already here
+  [1]
+  $ rm -r saved_already
 
 Every file reads its imports from `src/`, wherever it is and wherever the command runs.
 
