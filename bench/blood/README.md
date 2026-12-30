@@ -6,6 +6,13 @@ Mori took 12.201 ms for 200,000 joins and their byte checksums, down
 from 24.227 ms. Blood took 12.463 ms. Mori led in 96 of 101 rounds
 and in all 41 rounds of a separate test that checked only the lengths.
 
+## x86-64 Linux baseline
+
+**[x86-64 Linux baseline against Blood 0.0.28](ryzen-0.0.28.md)** · [Raw samples](ryzen-0.0.28.json)
+
+On a Ryzen AI MAX+ 395, Mori led on 20 of 22 native programs and Blood on 8 of 13
+BVR rows. Blood's biggest leads were on pushing to a vector and on particles.
+
 ## Nonlinear integer writes
 
 **[Nonlinear integer writes against Blood 0.0.28](nonlinear-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-nonlinear.json)

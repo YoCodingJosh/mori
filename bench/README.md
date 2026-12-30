@@ -91,6 +91,7 @@ The [vector](blood/vectors-0.0.28.md), [integer map](blood/integers-0.0.28.md),
 [repeated key](blood/repeated-0.0.28.md), [changing write order](blood/changing-0.0.28.md),
 [nonlinear and shuffled write](blood/nonlinear-0.0.28.md) and [string join](blood/join-0.0.28.md)
 comparisons run successive Mori builds with Blood in the same rounds.
+The [x86-64 Linux baseline](blood/ryzen-0.0.28.md) has both suites on a Ryzen AI MAX+ 395.
 
 With [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on PATH,
 add `--blood` to either command. Use `--blood-bin /path/to/blood` for a local compiler.
