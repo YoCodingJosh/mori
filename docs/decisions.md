@@ -4697,7 +4697,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0180 · A crash says when calls wait for each other
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it
 - **Context:** `Ping.go()` calls `Pong.ask()`, which calls `Ping.value()`. Ping handles one message at a
   time, so it cannot answer. After 5 s each call fails with a crash of its own, which says that it timed
   out and that `within` sets another limit. Nothing says that the calls wait for each other, and a longer
@@ -4732,7 +4732,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0181 · `mori fix` applies the fixes that are certain
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it
 - **Context:** The design plans `mori fix`. Diagnostics carry their fixes as edits, made in some 75 places
   in the compiler, but only the editor applies them, one at a time. They are not all alike. Removing a `;`
   is always right. `..<` and `..=` are offered together for the reader to choose. "Did you mean" is a
@@ -4760,7 +4760,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0182 · `--watch` checks or tests again when a file changes
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it
 - **Context:** Checking `examples/url-shortener.mori` takes 10 ms, so the wait is in going back to the
   terminal to ask.
 - **Decision:**
@@ -4783,7 +4783,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0183 · A failing simulation shows a simpler run that fails
 
-- **Status:** proposed (awaiting Josh). It would amend D0083's report
+- **Status:** accepted; Josh approved it. It amends D0083's report
 - **Context:** When a `simulate` fails, the report has the values that differ and a seed. The reader then
   has to find out which actor ran when. The seed's run has the answer, but it is a random one: a test with
   8 tellers that move money between 3 accounts took 64 turns, in which the seed made 51 choices that
@@ -4857,7 +4857,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0184 · Tests as data, one test by name, and tests in the editor
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it
 - **Context:** `mori test` prints for people, and runs all of a file's tests. An editor that shows a test's
   result beside it, an agent, and a picture of a race on the web all need the same facts as data. The VS
   Code extension has one command, which restarts the language server.
@@ -4877,14 +4877,14 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
     parameter that has none written, unless the value shows it, as a literal, a constructor or a `spawn`
     does.
   - The playground draws a race from the same trace, with a column for each actor.
-- **Consequences:** The trace's shape becomes a promise, so D0183 is used for a while before this is
-  accepted.
+- **Consequences:** The trace's shape becomes a promise once `--json` prints it, so D0183 is used for a
+  while first.
 - **Alternatives:** Buttons above each test, as code lenses, work in more editors, but show no results and
   no list of what failed. They can come later from the same data.
 
 ## D0185 · `mori query authority` says who asks for a capability and who is given one
 
-- **Status:** proposed (awaiting Josh)
+- **Status:** accepted; Josh approved it
 - **Context:** A signature shows where a function gets authority (D0103), but seeing it for a whole program
   means reading every signature. For a dependency the question is what this program hands to it.
 - **Decision:**
@@ -4906,7 +4906,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0186 · `mori debug` steps back by running again
 
-- **Status:** proposed (awaiting Josh). It depends on D0183
+- **Status:** accepted; Josh approved it. It depends on D0183
 - **Context:** A simulated run is the same each time, so a debugger can go back in it. The interpreter's
   processes are fibers, whose continuations OCaml can resume only once, so a run cannot be saved in the
   middle and gone back to.
@@ -4931,7 +4931,7 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
 
 ## D0187 · `mori dev` changes code between messages
 
-- **Status:** proposed (awaiting Josh). It would amend D0053
+- **Status:** accepted; Josh approved it. It amends D0053
 - **Context:** D0053 says what happens to an actor's state when `mori dev` reloads its code, for a VM that
   D0103 has since dropped. It covers a change to the actor's own fields. It does not say what else may
   change under a running program. The interpreter's records and variants hold their fields by position, so

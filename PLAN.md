@@ -758,7 +758,7 @@ CI is green on the three platforms. On a clean machine of each, with only a C co
 
 ### Developer experience
 
-Mori can replay a simulated run exactly. This plan builds on that, and removes some daily friction. Josh approved the ideas on 2026-12-29. Their records are proposed, and a step starts once Josh has accepted the records it names. Work starts after 0.1.0 is published. Stop after each step.
+Mori can replay a simulated run exactly. This plan builds on that, and removes some daily friction. Josh approved the ideas and their records, D0180 to D0187, on 2026-12-29. Work starts after 0.1.0 is published. Stop after each step.
 
 1. **Small tools.** A crash says when the calls it waited for wait for each other (D0180). `mori fix` applies the fixes that are certain (D0181). `mori check` and `mori test` take `--watch` (D0182).
 2. **The race trace.** A `simulate` that fails is shrunk to a simpler run that still fails, and the report shows the messages around the moment that matters (D0183).
