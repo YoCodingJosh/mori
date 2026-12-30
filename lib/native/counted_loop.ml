@@ -47,6 +47,36 @@ let append reps label params handler =
       | _ -> None)
   | _ -> None
 
+(* A straight-line loop ending in one integer-key assignment. The key must
+   depend on the counter, but it need not be distinct on every iteration.
+   Keep the ordinary body, including checked arithmetic and its exit. *)
+let map_insert reps label params first handler =
+  match (params, first) with
+  | counter :: carried, Jump { label = start; args = lo :: initial }
+    when start = label
+         && rep_of reps counter = Int
+         && rep_of reps lo = Int
+         && List.length carried = List.length initial -> (
+      match find label counter handler with
+      | Some (next, _, last, _, body) when rep_of reps last = Int && not (List.mem last params) ->
+          let rec scan varying = function
+            | Let (out, Prim { prim; args = [ m; key; _ ]; _ }, Jump j)
+              when prim.name = "Map.set" && j.label = next && List.mem m carried
+                   && rep_of reps m = Boxed
+                   && Vars.mem key.id varying
+                   && j.args = List.map (fun p -> if p = m then out else p) carried ->
+                let input = List.assoc m (List.combine carried initial) in
+                if rep_of reps input = Boxed then Some (input, lo, last) else None
+            | Let (_, Lit _, rest) -> scan varying rest
+            | Let (x, Prim { args; _ }, rest) when rep_of reps x = Int ->
+                let depends = List.exists (fun v -> Vars.mem v.id varying) args in
+                scan (if depends then Vars.add x.id varying else varying) rest
+            | _ -> None
+          in
+          scan (Vars.singleton counter.id) body
+      | _ -> None)
+  | _ -> None
+
 (* A scatter of the counter to [xs[(i * stride) & mask]]. Bounds guards the
    list and the mask. Require a single write, with no other work, reads or
    scheduler ticks. The index can also be the unscaled counter masked directly. *)

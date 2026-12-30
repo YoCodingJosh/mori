@@ -251,7 +251,7 @@ mv mori_p_string_replace_matches(mv text, mv r, mv f);
 typedef struct {
   mori_block h;      /* n: the entries; cap: room for entries before the arrays grow */
   mv *pairs;         /* 2 * cap values: each key, then its value */
-  uint64_t *hashes;  /* cap hashes, one for each key */
+  uint64_t *hashes;  /* cap hashes, omitted while all keys are small Ints */
   uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
   union {
     uint32_t nslots; /* with slots, a power of two at least twice cap */
@@ -271,6 +271,8 @@ typedef struct {
 mv mori_p_map_of(uint32_t n, const mv *kvs);
 mv mori_p_map_index(mv m, mv k, const char *site);
 mv mori_p_map_set(mv m, mv k, mv x);
+
+void mori_map_reserve_loop(mv v, int64_t first, int64_t last);
 
 /* Append an owned pair once the caller has checked capacity and uniqueness. */
 static inline uint32_t mori_map_append(mori_map *m, mv k, mv x) {
@@ -301,14 +303,17 @@ static inline bool mori_map_extends(const mori_map *m, int64_t key) {
   return m->ordered.descending ? key < last : key > last;
 }
 
-/* Only a key extending the sequence can append without a lookup. Updates, growth,
-   shared maps and keys that need a block all use the ordinary insertion path. */
+/* Only a key extending the sequence can append without a lookup. Indexed
+   maps can update a small key in place even when the array is full. */
+mv mori_map_put_i(mv v, int64_t key, mv x);
 static inline mv mori_map_set_i(mv v, int64_t key, mv x) {
   mori_map *m = (mori_map *)(uintptr_t)v;
-  if (!m->slots && mori_fits(key) && mori_map_extends(m, key) &&
-      m->used < m->h.cap && mori_unique(v)) {
-    mori_map_append(m, mori_small(key), x);
-    return v;
+  if (mori_fits(key) && mori_unique(v)) {
+    if (m->slots) return mori_map_put_i(v, key, x);
+    if (m->used < m->h.cap && mori_map_extends(m, key)) {
+      mori_map_append(m, mori_small(key), x);
+      return v;
+    }
   }
   return mori_p_map_set(v, mori_box_int(key), x);
 }
@@ -393,6 +398,7 @@ static inline mv mori_map_remove_at(mori_map *m, uint32_t at) {
   if (!mori_unique(MORI_VALUE(m))) mori_crash(NULL, "internal error: removing from a shared map");
 #endif
   mv removed = m->pairs[2 * at + 1];
+  m->h.tag = 0;
   if (m->slots) mori_drop(m->pairs[2 * at]); /* direct keys are immediate */
   if (at == m->head) m->head++;
   else {

@@ -8,8 +8,9 @@
    small Int keys, the first key and the stride give the position directly, even with gaps.
    If the spacing changes but the direction holds, entries can still append in order.
    A few binary searches cost less than building an index for a short-lived map.
-   Otherwise a parallel array holds each key's hash and an open-addressed table of
-   slots finds its entry. Each slot holds a position plus one, or 0 when empty.
+   Otherwise an open-addressed table of slots finds each entry. Each slot holds a
+   position plus one, or 0 when empty. A parallel array caches hashes starting
+   with the first key that isn't a small Int.
 
    Removing the pair at head advances it. The map no longer owns the words before
    head, so even a shallow copy must skip them. Other removals leave a gap. A probe
@@ -215,7 +216,7 @@ static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
 static void index_entries(mori_map *m) {
   memset(m->slots, 0, m->nslots * sizeof *m->slots);
   for (uint32_t i = m->head; i < m->used; i++)
-    if (live(m, i)) m->slots[empty_slot(m, m->hashes[i])] = i + 1;
+    if (live(m, i)) m->slots[empty_slot(m, key_hash(m, i))] = i + 1;
 }
 
 /* The entry holding k, or -1. On a miss, tell put where to insert. The first
@@ -232,7 +233,7 @@ static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
     if (!live(m, i)) {
       if (gap == UINT32_MAX) gap = s;
     } else if (m->pairs[2 * i] == k ||
-               (m->hashes[i] == h && mori_compare(m->pairs[2 * i], k) == 0)) return i;
+               (m->hashes && m->hashes[i] == h && mori_compare(m->pairs[2 * i], k) == 0)) return i;
   }
 }
 
@@ -249,15 +250,14 @@ static inline __attribute__((always_inline)) int64_t find(mori_map *m, mv k) {
   return mori_is_small(k) ? mori_map_find_i(m, mori_small_value(k)) : -1;
 }
 
-static void resize_index(mori_map *m) {
+static void resize_index(mori_map *m, bool cache) {
   uint32_t cap = m->h.cap;
-  m->hashes = mori_grow(m->hashes, (size_t)cap * sizeof *m->hashes);
+  if (cache) m->hashes = mori_grow(m->hashes, (size_t)cap * sizeof *m->hashes);
   uint32_t slots = 8;
   while (slots < 2 * cap) slots *= 2;
-  /* When a doubling takes the pair capacity up to the slot count, reserve
-     enough slots for the following doubling too. This way we rebuild half
-     as often and never allocate more than four slots per pair. */
-  if (m->slots && m->nslots == cap) slots *= 2;
+  /* When growth reaches or passes the old slot count, leave room for the
+     next doubling if that takes no more than four slots per pair. */
+  if (m->slots && m->nslots <= cap && slots == 2 * cap) slots *= 2;
   if (!m->slots || slots != m->nslots) {
     m->nslots = slots;
     m->slots = mori_grow(m->slots, slots * sizeof *m->slots);
@@ -267,10 +267,16 @@ static void resize_index(mori_map *m) {
 /* Switch once, without changing entry positions or ownership. All live
    keys up to this point are small Ints. */
 static void make_index(mori_map *m) {
-  resize_index(m);
+  resize_index(m, false);
+  index_entries(m);
+}
+
+/* A small Int compares by its word and its hash is cheap to recompute
+   on growth. Start caching only at the first other key, including wide Ints. */
+static void cache_hashes(mori_map *m) {
+  m->hashes = mori_grow(NULL, (size_t)m->h.cap * sizeof *m->hashes);
   for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) m->hashes[i] = hash_int(mori_small_value(m->pairs[2 * i]));
-  index_entries(m);
 }
 
 /* The sign of the old step still tells us which end has the smallest key. */
@@ -310,7 +316,28 @@ static void resize(mori_map *m, uint32_t cap) {
   if (cap > UINT32_MAX / 4) mori_crash(NULL, "map is too large");
   m->h.cap = cap;
   m->pairs = mori_grow(m->pairs, (size_t)cap * 2 * sizeof *m->pairs);
-  if (m->slots) resize_index(m);
+  if (m->slots) resize_index(m, m->hashes != NULL);
+}
+
+/* Remember a bounded upper estimate on a fresh map. A range can span all
+   of Int, so subtract as unsigned and bound the distance before adding one. */
+void mori_map_reserve_loop(mv v, int64_t first, int64_t last) {
+  mori_map *m = MAP(v);
+  uint64_t span = (uint64_t)last - (uint64_t)first;
+  if (span >= 64 && span < UINT16_MAX && span >= m->h.cap &&
+      !m->used && !m->slots && mori_unique(v))
+    m->h.tag = (uint16_t)(span + 1);
+}
+
+/* Trust the hint only after at least an eighth of the predicted entries
+   have arrived without a duplicate. An update or removal cancels it. */
+static void grow(mori_map *m) {
+  uint32_t cap = 2 * m->h.cap;
+  if (m->h.tag && m->h.cap >= (m->h.tag + 7u) / 8) {
+    if (m->h.tag > cap) cap = m->h.tag;
+    m->h.tag = 0;
+  }
+  resize(m, cap);
 }
 
 static mv map_alloc(uint32_t cap) {
@@ -361,37 +388,53 @@ static mv copy_shared(mv v) {
   return c;
 }
 
+static inline uint32_t append_indexed(mori_map *m, mv k, mv x, uint64_t h, uint32_t slot) {
+  uint32_t i = mori_map_append(m, k, x);
+  if (m->hashes) m->hashes[i] = h;
+  m->slots[slot] = i + 1;
+  return i;
+}
+
 /* An immediate Int compares by its word. With no deletions, an empty home
    or an empty slot immediately after a different key settles insertion.
    Position zero is safe to read even on an empty home because this path
    requires at least one live entry. */
-static inline int64_t insertion_slot(const mori_map *m, mv k, uint64_t h, uint32_t *slot) {
-  if (mori_is_small(k) && m->used && m->used == m->h.n) {
+mv mori_map_put_i(mv v, int64_t key, mv x) {
+  mori_map *m = MAP(v);
+  mv k = mori_small(key);
+  uint64_t h = hash_int(key);
+  if (m->used && m->used == m->h.n) {
     uint32_t pos = home(m, h), entry = m->slots[pos];
     COUNT_PROBE();
     uint32_t i = entry ? entry - 1 : 0;
-    if (m->pairs[2 * i] == k) return i;
+    if (m->pairs[2 * i] == k && !mori_is_ptr(m->pairs[2 * i + 1])) {
+      m->h.tag = 0;
+      m->pairs[2 * i + 1] = x;
+      return v;
+    }
     uint32_t next = (pos + (entry != 0)) & (m->nslots - 1);
     if (entry) COUNT_PROBE();
-    if (!m->slots[next]) {
-      *slot = next;
-      return -1;
+    if (!m->slots[next] && m->pairs[2 * i] != k && m->used < m->h.cap) {
+      append_indexed(m, k, x, h, next);
+      return v;
     }
   }
-  return probe(m, k, h, slot);
+  return mori_p_map_set(v, k, x);
 }
 
 static inline __attribute__((always_inline)) uint32_t put_indexed(mori_map *m, mv k, mv x) {
   if (!m->slots) {
     /* The new key needs a fresh position. Grow before building the index
        so a full map doesn't build it twice. */
-    if (m->used == m->h.cap) resize(m, 2 * m->h.cap);
+    if (m->used == m->h.cap) grow(m);
     make_index(m);
   }
+  if (!m->hashes && !mori_is_small(k)) cache_hashes(m);
   uint64_t h = lookup_hash(k);
   uint32_t slot;
-  int64_t at = insertion_slot(m, k, h, &slot);
+  int64_t at = probe(m, k, h, &slot);
   if (at >= 0) {
+    m->h.tag = 0;
     mori_drop(m->pairs[2 * at]);
     mori_drop(m->pairs[2 * at + 1]);
     m->pairs[2 * at] = k;
@@ -400,17 +443,14 @@ static inline __attribute__((always_inline)) uint32_t put_indexed(mori_map *m, m
   }
   if (m->used == m->h.cap) {
     uint32_t old_slots = m->nslots;
-    resize(m, 2 * m->h.cap);
+    grow(m);
     /* Positions and the vacant slot survive a move of just the pairs and hashes. */
     if (m->nslots != old_slots) {
       index_entries(m);
       slot = empty_slot(m, h);
     }
   }
-  uint32_t i = mori_map_append(m, k, x);
-  m->hashes[i] = h;
-  m->slots[slot] = i + 1;
-  return i;
+  return append_indexed(m, k, x, h, slot);
 }
 
 mv mori_map_put_s(mv v, mv k, mv x) {
@@ -438,12 +478,13 @@ static inline __attribute__((always_inline)) void put(mv v, mv k, mv x) {
       if (append) use_order(m);
     }
     if (append) {
-      if (m->used == m->h.cap) resize(m, 2 * m->h.cap);
+      if (m->used == m->h.cap) grow(m);
       mori_map_append(m, k, x);
       return;
     }
     int64_t i = mori_map_find_i(m, key);
     if (i >= 0) {
+      m->h.tag = 0;
       mori_drop(m->pairs[2 * i + 1]);
       m->pairs[2 * i + 1] = x;
       return;
@@ -484,8 +525,8 @@ mv mori_map_clone(mv v) {
   n->used = words / 2;
   n->h.n = m->h.n;
   if (m->slots) {
-    resize_index(n);
-    memcpy(n->hashes, m->hashes + m->head, n->used * sizeof(uint64_t));
+    resize_index(n, m->hashes != NULL);
+    if (m->hashes) memcpy(n->hashes, m->hashes + m->head, n->used * sizeof(uint64_t));
     index_entries(n);
   } else if (!m->stride) {
     n->stride = 0;

@@ -185,3 +185,45 @@ lookups must not race to build an index on different threads.
   $ mori build --check-leaks frozen.mori
   $ MORI_THREADS=4 ./frozen
   96000
+
+A counted loop can reserve space for its writes. Its bounds can be empty,
+and repeated keys still keep their original positions. Check every key of a
+permutation, then update a shared map and grow it past the reserved space.
+
+  $ cat > capacity.mori <<'MORI'
+  > fn fill(_ start: Int, _ stop: Int, _ width: Int) -> Map[Int, Int] {
+  >   var m: Map[Int, Int] = %{}
+  >   for i in start..<stop { m[(i * 73) % width] = i }
+  >   m
+  > }
+  > print("#{fill(9, 9, 0)} #{fill(7, -3, 0)} #{fill(5, 1029, 3)}")
+  > var m = fill(17, 274, 257)
+  > for i in 17..<274 {
+  >   if m[(i * 73) % 257] != i { panic("wrong value for #{i}") }
+  > }
+  > let saved = m
+  > for i in 200..<600 { m[i] = -i }
+  > print("#{saved.length()} #{saved[201]} #{m.length()} #{m[201]} #{m[599]}")
+  > m.remove(15)
+  > m[9223372036854775807] = 123
+  > let promoted = m
+  > m[201] = 33
+  > for i in 600..<1600 { m[i] = -i }
+  > print("#{m.get(15)} #{m[201]} #{promoted[201]} #{m.remove(9223372036854775807)}")
+  > print("#{m[599]} #{m[1599]} #{promoted[9223372036854775807]} #{promoted.get(600)}")
+  > var wide: Map[Int, Int] = %{}
+  > for i in 9223372036854775802..=9223372036854775807 { wide[i] = i }
+  > print("#{wide.keys()} #{wide[9223372036854775807]}")
+  > var partial: Map[Int, Int] = %{}
+  > for i in -5..=9223372036854775807 {
+  >   break if i == 4
+  >   continue if i == 0
+  >   partial[i] = i * i
+  > }
+  > print("#{partial}")
+  > MORI
+  $ mori build --emit-c capacity.mori | grep -c 'mori_map_reserve_loop('
+  3
+  $ mori run capacity.mori > expected
+  $ mori build --check-leaks capacity.mori && ./capacity > actual
+  $ diff expected actual

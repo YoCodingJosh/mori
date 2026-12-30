@@ -68,7 +68,7 @@ typedef struct mori_block {
   int32_t rc;   /* references to it, or 0 for a static block */
   uint8_t kind; /* enum mori_kind */
   uint8_t aux;
-  uint16_t tag; /* on a String, a possible map entry index plus one (prims.h) */
+  uint16_t tag; /* on a String, a possible map index plus one; on a Map, a capacity hint */
   uint32_t n;   /* how many values follow, for the kinds made of values */
   uint32_t cap; /* a list's capacity, or a string's in bytes once it has grown (rt_text.c) */
 } mori_block;

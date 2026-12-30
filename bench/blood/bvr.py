@@ -25,12 +25,14 @@ UNITS_NS = {
 }
 
 
-def irregular_keys(source, target, permuted=False):
-    """Vary the step, keeping 4,096 distinct keys and reading back value 5."""
+def irregular_keys(source, target, permuted=False, width=4096):
+    """Vary the gap between keys while preserving the length + lookup checksum."""
     text = source.read_text()
-    # Multiplication by an odd number permutes the positions modulo 4,096.
-    index = "((i * 2053) % 4096)" if permuted else "i"
-    lookup_index = (5 * 2053) % 4096 if permuted else 5
+    # An odd multiplier permutes each power-of-two block. With 16 blocks
+    # the last write to the key from iteration 5 is 3845, so 256 + 3845
+    # still gives 4096 + 5. The two programs do the same 4096 writes.
+    index = f"((i * 2053) % {width})" if permuted else "i"
+    lookup_index = (5 * 2053) % width if permuted else 5
     for old, new in (("(i + p)", f"({index} * {index} + p)"),
                      ("(p + 5)", f"(p + {lookup_index**2})")):
         expression = old + " * 2654435761"
@@ -54,11 +56,12 @@ def build(tmp, source, blood, baseline, control=None):
     )
     rows = HERE.parent / "rows.mori"
     if control:
-        permuted = control == "permuted_insert_control"
-        irregular_keys(rows, tmp / "rows.mori", permuted)
+        permuted = control != "irregular_insert_control"
+        width = 256 if control == "repeated_insert_control" else 4096
+        irregular_keys(rows, tmp / "rows.mori", permuted, width)
         rows = tmp / "rows.mori"
         suite = tmp / "bench/bvr/suite.blood"
-        irregular_keys(suite, suite, permuted)
+        irregular_keys(suite, suite, permuted, width)
     for compiler, name in ((MORI, "rows"), (baseline, "baseline")):
         if compiler:
             subprocess.run(
@@ -107,6 +110,8 @@ def main():
                            const="irregular_insert_control", help="insert quadratic keys in order")
     selection.add_argument("--permuted-insert", dest="control", action="store_const",
                            const="permuted_insert_control", help="insert the same keys out of order")
+    selection.add_argument("--repeated-insert", dest="control", action="store_const",
+                           const="repeated_insert_control", help="write 256 permuted keys 16 times")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()

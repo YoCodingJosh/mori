@@ -1331,6 +1331,10 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       | Plain -> traced_expr ctx f x e);
       recur rest
   | Join { label; body = first; handler; params } -> (
+      Option.iter
+        (fun (m, lo, last) ->
+          pr ctx "  mori_map_reserve_loop(%s, %s, %s);\n" (var m) (var lo) (var last))
+        (Counted_loop.map_insert ctx.reps label params first handler);
       recur first;
       match (copy, Hashtbl.find_opt ctx.plans label) with
       | Plain, Some p ->
