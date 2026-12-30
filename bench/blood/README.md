@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[Nonlinear integer writes against Blood 0.0.28](nonlinear-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-nonlinear.json)
+
+Mori took 11.658 ms for 4,194,304 nonlinear writes against Blood's
+16.452 ms. With the keys shuffled each pass, Mori took 13.727 ms
+against Blood's 15.949 ms. Mori led in all 101 rounds of each test.
+
+## Changing the order of integer writes
+
 **[Changing the order of integer writes against Blood 0.0.28](changing-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-changing.json)
 
 With a different step on each pass over 256 keys, Mori finished first

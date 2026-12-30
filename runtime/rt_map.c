@@ -203,10 +203,23 @@ static uint32_t home(const mori_map *m, uint64_t hash) {
   return (uint32_t)(hash >> m->shift);
 }
 
+static inline uint32_t slot_at(const mori_map *m, uint32_t s) {
+  return m->narrow ? ((const uint16_t *)m->slots)[s] : ((const uint32_t *)m->slots)[s];
+}
+
+static inline void set_slot(mori_map *m, uint32_t s, uint32_t entry) {
+  if (m->narrow) ((uint16_t *)m->slots)[s] = (uint16_t)entry;
+  else ((uint32_t *)m->slots)[s] = entry;
+}
+
+static size_t index_bytes(const mori_map *m) {
+  return (size_t)m->nslots * (m->narrow ? sizeof(uint16_t) : sizeof(uint32_t));
+}
+
 static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
   uint32_t mask = m->nslots - 1, s = home(m, hash);
   COUNT_PROBE();
-  while (m->slots[s] != 0) {
+  while (slot_at(m, s) != 0) {
     COUNT_PROBE();
     s = (s + 1) & mask;
   }
@@ -216,9 +229,10 @@ static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
 static void index_entries(mori_map *m) {
   m->last_update = 0;
   m->update_step = 0;
-  memset(m->slots, 0, m->nslots * sizeof *m->slots);
+  m->step_change = 0;
+  memset(m->slots, 0, index_bytes(m));
   for (uint32_t i = m->head; i < m->used; i++)
-    if (live(m, i)) m->slots[empty_slot(m, key_hash(m, i))] = i + 1;
+    if (live(m, i)) set_slot(m, empty_slot(m, key_hash(m, i)), i + 1);
 }
 
 /* The entry holding k, or -1. On a miss, tell put where to insert. The first
@@ -227,11 +241,12 @@ static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
   uint32_t mask = m->nslots - 1, gap = UINT32_MAX;
   for (uint32_t s = home(m, h);; s = (s + 1) & mask) {
     COUNT_PROBE();
-    if (m->slots[s] == 0) {
+    uint32_t entry = slot_at(m, s);
+    if (!entry) {
       if (vacant) *vacant = gap == UINT32_MAX ? s : gap;
       return -1;
     }
-    uint32_t i = m->slots[s] - 1;
+    uint32_t i = entry - 1;
     if (!live(m, i)) {
       if (gap == UINT32_MAX) gap = s;
     } else if (m->pairs[2 * i] == k ||
@@ -255,15 +270,21 @@ static inline __attribute__((always_inline)) int64_t find(mori_map *m, mv k) {
 static void resize_index(mori_map *m, bool cache) {
   uint32_t cap = m->h.cap;
   if (cache) m->hashes = mori_grow(m->hashes, (size_t)cap * sizeof *m->hashes);
-  uint32_t slots = 8;
-  while (slots < 2 * cap) slots *= 2;
-  /* When growth reaches or passes the old slot count, leave room for the
-     next doubling if that takes no more than four slots per pair. */
-  if (m->slots && m->nslots <= cap && slots == 2 * cap) slots *= 2;
-  if (!m->slots || slots != m->nslots) {
+  /* Budget two to four 32-bit words per pair, leaving room for the next
+     doubling when growth catches up to the old allocation. If every
+     position plus one fits in 16 bits, get twice the slots for those bytes. */
+  uint32_t words = 8;
+  while (words < 2 * cap) words *= 2;
+  if (m->slots && (m->nslots >> m->narrow) <= cap && words == 2 * cap) words *= 2;
+  /* Choose the width for the largest capacity this allocation can serve.
+     Growing just the pairs can then never force a second index rebuild. */
+  bool narrow = words / 2 <= UINT16_MAX;
+  uint32_t slots = words << narrow;
+  if (!m->slots || slots != m->nslots || narrow != m->narrow) {
+    m->narrow = narrow;
     m->nslots = slots;
     m->shift = 64 - __builtin_ctz(slots);
-    m->slots = mori_grow(m->slots, slots * sizeof *m->slots);
+    m->slots = mori_grow(m->slots, index_bytes(m));
   }
 }
 
@@ -394,25 +415,40 @@ static mv copy_shared(mv v) {
 static inline uint32_t append_indexed(mori_map *m, mv k, mv x, uint64_t h, uint32_t slot) {
   uint32_t i = mori_map_append(m, k, x);
   if (m->hashes) m->hashes[i] = h;
-  m->slots[slot] = i + 1;
+  set_slot(m, slot, i + 1);
   return i;
 }
 
-/* Learn the distance between two updates found by probing. If the predicted
-   key missed, wait 32 updates before trying again to limit the cost for
-   irregular writes. Positions and distances fit because cap < 2^30. */
+/* Add two distances around the occupied positions. Each is less than
+   used, and cap < 2^30, so the sum fits and wraps at most once. */
+static inline uint32_t advance_by(uint32_t pos, uint32_t step, uint32_t used) {
+  uint32_t next = pos + step;
+  return next >= used ? next - used : next;
+}
+
+/* Learn the distance between updates. If that prediction misses, narrow
+   maps have room to remember how much the distance changed as well.
+   Back off for 32 updates when the pattern fails. */
 static inline void record_update(mori_map *m, int32_t previous, uint32_t i) {
   if (previous < 0) {
     m->last_update = previous + 1;
     return;
   }
-  if (!previous) m->update_step = 0;
-  else if (m->update_step) {
+  if (!previous) {
+    m->update_step = 0;
+    m->step_change = 0;
+  } else if (m->step_change || (m->update_step && !m->narrow)) {
     m->last_update = -32;
     return;
   } else {
     uint32_t from = (uint32_t)previous - 1;
-    m->update_step = i >= from ? i - from : m->used - from + i;
+    uint32_t step = i >= from ? i - from : m->used - from + i;
+    if (m->update_step) {
+      uint32_t old = m->update_step;
+      m->step_change = (uint16_t)(step >= old ? step - old : m->used - old + step);
+      step = advance_by(step, m->step_change, m->used);
+    }
+    m->update_step = step;
   }
   m->last_update = i + 1;
 }
@@ -441,18 +477,19 @@ mv mori_map_put_i(mv v, int64_t key, mv x) {
         return v;
       }
       if (m->update_step) {
-        uint32_t at = last - 1 + m->update_step;
-        if (at >= m->used) at -= m->used;
+        uint32_t at = advance_by(last - 1, m->update_step, m->used);
         if (m->pairs[2 * at] == k && !mori_is_ptr(m->pairs[2 * at + 1])) {
           m->pairs[2 * at + 1] = x;
           m->last_update = at + 1;
+          if (m->step_change)
+            m->update_step = advance_by(m->update_step, m->step_change, m->used);
           return v;
         }
       }
       m->last_update = 0;
     }
     uint64_t h = hash_int(key);
-    uint32_t mask = m->nslots - 1, pos = home(m, h), entry = m->slots[pos];
+    uint32_t mask = m->nslots - 1, pos = home(m, h), entry = slot_at(m, pos);
     COUNT_PROBE();
     /* Skip a different key at home without branching on occupancy.
        Position zero is safe to inspect even when the home slot is empty. */
@@ -460,8 +497,8 @@ mv mori_map_put_i(mv v, int64_t key, mv x) {
     uint32_t advance = (uint32_t)(entry != 0) & (m->pairs[2 * i] != k);
     pos = (pos + advance) & mask;
     if (advance) COUNT_PROBE();
-    while (m->slots[pos]) {
-      i = m->slots[pos] - 1;
+    while ((entry = slot_at(m, pos)) != 0) {
+      i = entry - 1;
       if (m->pairs[2 * i] == k) {
         if (mori_is_ptr(m->pairs[2 * i + 1])) return mori_p_map_set(v, k, x);
         m->h.tag = 0;
@@ -501,9 +538,10 @@ static inline __attribute__((always_inline)) uint32_t put_indexed(mori_map *m, m
   }
   if (m->used == m->h.cap) {
     uint32_t old_slots = m->nslots;
+    bool old_narrow = m->narrow;
     grow(m);
-    /* Positions and the vacant slot survive a move of just the pairs and hashes. */
-    if (m->nslots != old_slots) {
+    /* The slot count can stay the same while the positions widen. */
+    if (m->nslots != old_slots || m->narrow != old_narrow) {
       index_entries(m);
       slot = empty_slot(m, h);
     }

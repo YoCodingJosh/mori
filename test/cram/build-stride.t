@@ -265,6 +265,25 @@ Replacing heap values must release only the updated copy's values.
   > shuffled.remove(7)
   > shuffled[256] = -1
   > print("#{frozen[7]} #{frozen.get(256)} #{shuffled.get(7)} #{shuffled[256]} #{shuffled.length()}")
+  > // With even a, i + a*i*i visits every key once modulo a power of two.
+  > for n in [16, 512] {
+  >   var table: Map[Int, Int] = %{}
+  >   for i in 0..<n { table[(3 * i) % n] = -1 }
+  >   for a in [2, 6, 10] {
+  >     for i in 0..<n {
+  >       let k = (i + a * i * i) % n
+  >       table[k] = a * n + k
+  >     }
+  >     for k in 0..<n {
+  >       if table[k] != a * n + k { panic("wrong quadratic update at #{k}") }
+  >     }
+  >   }
+  >   for k in [n + 3, -7, 3 * n, -1] {
+  >     if table.get(k) != None { panic("false hit at #{k}") }
+  >     table[k] = k
+  >   }
+  >   print("#{table.length()} #{table.keys().drop(n)} #{table[-7]} #{table[n + 3]}")
+  > }
   > var words: Map[Int, String] = %{}
   > for i in 0..<32 { words[(i * 13) % 32] = "before #{i}" }
   > let original = words
@@ -274,3 +293,54 @@ Replacing heap values must release only the updated copy's values.
   $ mori run cycles.mori > expected
   $ mori build --check-leaks cycles.mori && ./cycles > actual
   $ diff expected actual
+
+The update positions advance by 3, 27, 19, 11, then repeat modulo 32.
+The step changes by the same amount each time. Count probes to check
+that most writes bypass the index, allowing for construction and collisions.
+
+  $ cat > steps.mori <<'MORI'
+  > var m: Map[Int, Int] = %{}
+  > for i in 0..<32 { m[(3 * i) % 32] = 0 }
+  > for i in 0..<8192 { m[(5 * i + 4 * i * i) % 32] = i }
+  > print("#{m.length()} #{m[31]}")
+  > MORI
+  $ CFLAGS="$CFLAGS -DMORI_COUNT_PROBES" mori build --check-leaks steps.mori
+  $ ./steps 2> probes.txt
+  32 8191
+  $ test "$(sed 's/probes: //' probes.txt)" -lt 4096
+
+Cloning 32,767 entries gives 131,072 narrow slots. Doubling the pair
+capacity needs the same number of wide slots. Keep both snapshots while
+removing enough entries to shrink the index again. Copy a wide index
+with a removed prefix and cached hashes back into 32,768 positions.
+
+  $ cat > positions.mori <<'MORI'
+  > var m: Map[Int, Int] = %{}
+  > for i in 0..<32767 { m[i.bit_xor(1)] = i }
+  > let narrow = m
+  > m[32766] = 32767
+  > m[32769] = 32768
+  > let wide = m
+  > for i in 0..<32769 {
+  >   let k = i.bit_xor(1)
+  >   if i < 32767 && narrow[k] != i { panic("lost narrow position #{i}") }
+  >   if wide[k] != i { panic("lost wide position #{i}") }
+  >   if i < 30000 && m.remove(k) != Some(i) { panic("lost key during shrink") }
+  > }
+  > for i in 30000..<32769 {
+  >   if m[i.bit_xor(1)] != i { panic("lost survivor #{i}") }
+  > }
+  > m[1] = -1
+  > print("#{narrow.get(32766)} #{wide[1]} #{m[1]} #{m.length()} #{m.keys().take(2)}")
+  > let hi = 9223372036854775807
+  > var mixed = wide
+  > mixed[hi] = 33
+  > mixed.remove(1)
+  > mixed.remove(0)
+  > let saved = mixed
+  > mixed[hi] = -33
+  > print("#{saved[hi]} #{mixed[hi]} #{mixed.length()} #{mixed[32766]} #{mixed.get(0)}")
+  > MORI
+  $ mori build --check-leaks positions.mori && ./positions
+  None 0 -1 2770 [30001, 30000]
+  33 -33 32768 32767 None

@@ -45,6 +45,59 @@ def nonlinear_keys(source, target):
     rewrite_keys(source, target, index, (5 * 2053 + 2 * 15 * 5 * 5) % 256)
 
 
+def shuffled_keys(source, target):
+    """Shuffle each pass once per timed call, reusing the order across maps."""
+    # Both ports use the same wrapping 64-bit LCG and Fisher–Yates swaps.
+    # Read offset 5 of the final pass to keep the length + lookup checksum.
+    if source.suffix == ".mori":
+        start = "fn map_insert(_ n: Int) -> UInt64 {\n"
+        total = "  var total = 0\n"
+        setup = """  var order = (0..<4096).map { i -> i % 256 }
+  var seed: UInt64 = 912
+  for block in 0..<16 {
+    for j in 0..<255 {
+      seed = lcg(seed)
+      let a = block * 256 + 255 - j
+      let b = block * 256 + seed.shr(32).to_int() % (256 - j)
+      let tmp = order[a]
+      order[a] = order[b]
+      order[b] = tmp
+    }
+  }
+"""
+        check = "  let check = order[3845]\n"
+        write = "      m[(i + p) * 2654435761] = i"
+        read = "      let j = order[i]\n"
+    else:
+        start = "pub fn row_std_map_insert_u64(n: u64) -> u64 {\n"
+        total = "    let sum: u64 = 0;\n"
+        setup = """    let order: std.Vec<u64> = std.Vec.with_capacity<u64>(4096);
+    for i: u64 in 0..4096 { order.push(i % 256) };
+    let seed: u64 = 912;
+    for block: u64 in 0..16 {
+        for j: u64 in 0..255 {
+            let r: u64 = lcg_raw(mut seed);
+            let a: u64 = block * 256 + 255 - j;
+            let b: u64 = block * 256 + (r >> 32) % (256 - j);
+            let tmp: u64 = order[a];
+            order[a] = order[b];
+            order[b] = tmp
+        }
+    };
+"""
+        check = "    let check: u64 = order[3845];\n"
+        write = "            m.insert((i + p) * 2654435761, i)"
+        read = "            let j: u64 = order[i];\n"
+    text = source.read_text()
+    for old, new in ((start + total, start + setup + total + check),
+                     (write, read + write.replace("i + p", "j * j + p")),
+                     ("(p + 5) * 2654435761", "(p + check * check) * 2654435761")):
+        if text.count(old) != 1:
+            raise ValueError(f"expected one {old!r} in {source}")
+        text = text.replace(old, new)
+    target.write_text(text)
+
+
 def rewrite_keys(source, target, index, lookup_index):
     text = source.read_text()
     for old, new in (("(i + p)", f"({index} * {index} + p)"),
@@ -77,6 +130,8 @@ def build(tmp, source, blood, baseline, control=None):
         for original, copy in ((rows, tmp / "rows.mori"), (suite, suite)):
             if control == "nonlinear_insert_control":
                 nonlinear_keys(original, copy)
+            elif control == "shuffled_insert_control":
+                shuffled_keys(original, copy)
             else:
                 irregular_keys(original, copy, permuted, width, changing)
         rows = tmp / "rows.mori"
@@ -134,6 +189,8 @@ def main():
                            const="changing_insert_control", help="change key order on each of 16 passes")
     selection.add_argument("--nonlinear-insert", dest="control", action="store_const",
                            const="nonlinear_insert_control", help="vary the step within each pass")
+    selection.add_argument("--shuffled-insert", dest="control", action="store_const",
+                           const="shuffled_insert_control", help="shuffle each of 16 passes over 256 keys")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()

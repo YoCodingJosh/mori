@@ -252,11 +252,13 @@ typedef struct {
   mori_block h;      /* n: the entries; cap: room for entries before the arrays grow */
   mv *pairs;         /* 2 * cap values: each key, then its value */
   uint64_t *hashes;  /* cap hashes, omitted while all keys are small Ints */
-  uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
+  void *slots;       /* nslots positions plus one, 0 for an empty slot */
   union {
     struct {
       uint32_t nslots; /* with slots, a power of two at least twice cap */
-      uint32_t shift;  /* how far to shift a hash to get its home slot */
+      uint8_t shift;   /* how far to shift a hash to get its home slot */
+      bool narrow;     /* slots hold uint16_t instead of uint32_t */
+      uint16_t step_change; /* change in update_step, only for narrow slots */
     };
     int64_t stride;  /* without slots, zero for ordered keys with varying steps */
   };
