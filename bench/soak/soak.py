@@ -9,8 +9,10 @@ Each minute adds a line for each server to OUT/samples.csv. OUT/NAME.err has wha
 to standard error, and OUT/failures.txt each answer that was wrong. At the end, OUT/summary.txt has the
 totals and how much memory each server had as time went on.
 
-Memory grows at first while each of a server's threads fills its store of small blocks, up to 1 MB each
-(KEPT_BYTES, runtime/rt_core.c). At 200 requests a second that takes about an hour.
+Memory grows quickly for some hours and then ever more slowly, for days. Each of a server's threads
+keeps the small blocks it frees (KEPT_BYTES, runtime/rt_core.c). Blocks move between threads, so these
+stores rise and fall, and the process keeps the memory of their highest points. A leak would grow at a
+steady rate, as what is kept of each crash does (D0107).
 """
 
 import argparse, csv, http.client, os, signal, subprocess, sys, threading, time, traceback

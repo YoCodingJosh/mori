@@ -754,7 +754,7 @@ Choices:
 
 #### First release gate
 
-CI is green on the three platforms. On a clean machine of each, with only a C compiler and git, the released binary makes a project with `mori new`, then checks, runs, tests and builds it. In the soak, memory is level after the first hour, apart from what D0177 says still grows.
+CI is green on the three platforms. On a clean machine of each, with only a C compiler and git, the released binary makes a project with `mori new`, then checks, runs, tests and builds it. In the soak, no answer is wrong. After its first 24 hours the steady server grows by less than 1 MB, and the crashing one by no more than 500 bytes a crash (D0107).
 
 ### Developer experience
 
