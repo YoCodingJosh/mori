@@ -68,7 +68,7 @@ typedef struct mori_block {
   int32_t rc;   /* references to it, or 0 for a static block */
   uint8_t kind; /* enum mori_kind */
   uint8_t aux;
-  uint16_t tag;
+  uint16_t tag; /* on a String, a possible map entry index plus one (prims.h) */
   uint32_t n;   /* how many values follow, for the kinds made of values */
   uint32_t cap; /* a list's capacity, or a string's in bytes once it has grown (rt_text.c) */
 } mori_block;
@@ -1030,6 +1030,8 @@ static inline mv mori_list_take_room(mv xs, int64_t k) {
 /* `xs` with `x` at its end, consuming both: in place when nothing else holds `xs`, which grows
    by doubling. */
 mv mori_list_push(mv xs, mv x);
+/* A counted loop that appends its counter, up to the ordinary final iteration. */
+mv mori_list_append_range(mv xs, int64_t *counter, int64_t last);
 /* The same of what a raw list with this [aux] holds. */
 mv mori_list_push_raw(mv xs, uint8_t aux, mv bits);
 

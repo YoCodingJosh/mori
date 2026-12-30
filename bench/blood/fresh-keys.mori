@@ -1,0 +1,11 @@
+// 512,000 word-count updates, each with a fresh copy of the key from split.
+let input = (0..<256).map { i -> "word#{i + 100}" }.join(",")
+var counts: Map[String, Int] = %{}
+for i in 0..<2000 {
+  let words = input.split(",")
+  for j in 0..<256 {
+    let key = words[(j * 7).bit_and(255)]
+    counts[key] = (counts.get(key) ?? 0) + 1
+  }
+}
+print("#{counts.length()} #{counts["word103"]}")

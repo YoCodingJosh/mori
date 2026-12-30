@@ -146,3 +146,41 @@ is called for each element in order, as its crash's trace shows.
   $ mori dump native keys.mori | grep -E 'sorted|appended' | sed -E 's#/[0-9]+##g'
         let out = (%List.appended(_:) out p)
       let p = (%List.sorted_by_keys xs keys)
+
+The identity block can use the input itself as its keys. The trace stays, and the input
+is still available afterwards. Compare every word on both sides of the prefix sort's
+size limits, with up to 16 words per prefix in reverse order, then 17 forcing a fallback.
+
+  $ cat > prefixes.mori <<'MORI'
+  > fn ordered(xs: List[UInt64]) -> List[UInt64] { xs.sorted_by { x -> x } }
+  > for (n, groups) in [(1023, 1024), (1024, 1024), (4095, 256), (4096, 256), (4097, 256),
+  >                     (8192, 4096), (8193, 4096), (2048, 1)] {
+  >   let xs = (0..<n).map { i ->
+  >     let prefix = UInt64.from((997 * i) % groups)
+  >     let low = if groups == 1 { i % 31 } else { n - i }
+  >     prefix.shl(52).bit_or(UInt64.from(low))
+  >   }
+  >   let sorted = ordered(xs)
+  >   print("#{sorted} #{xs[0]} #{xs[n - 1]}")
+  > }
+  > MORI
+  $ mori dump native prefixes.mori | sed -n '/^f[0-9]* ordered(/,/^$/p' | grep -E 'trace|sorted|appended' | sed -E 's#/[0-9]+##g'
+    let depth:int = (%trace.enter)
+      let left = (%trace.leave depth)
+      let p = (%List.sorted_by_keys xs keys)
+  $ mori run prefixes.mori > run.txt
+  $ mori build --check-leaks prefixes.mori && ./prefixes > built.txt
+  $ diff -q run.txt built.txt
+
+In a program with actors the block has to count a call per element.
+
+  $ cat > ticking.mori <<'MORI'
+  > actor Worker {
+  >   on ordered(xs: List[UInt64]) -> List[UInt64] { xs.sorted_by { x -> x } }
+  > }
+  > let worker = spawn Worker()
+  > print("#{worker.ordered([3, 2, 1])}")
+  > MORI
+  $ mori dump native ticking.mori | grep -E 'sorted|appended' | sed -E 's#/[0-9]+##g'
+        let out = (%List.appended(_:) out x)
+      let p = (%List.sorted_by_keys xs keys)

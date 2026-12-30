@@ -234,6 +234,14 @@ static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
   }
 }
 
+/* Only a process-local string has a writable tag. The hint needs no extra
+   storage and the table still indexes every key by the full keyed hash. */
+static inline void remember(mv k, uint32_t i) {
+  if (i < UINT16_MAX && mori_is_ptr(k) && MORI_BLOCK(k)->kind == MK_STRING &&
+      MORI_RC(MORI_BLOCK(k)) > 0)
+    MORI_BLOCK(k)->tag = (uint16_t)(i + 1);
+}
+
 static inline __attribute__((always_inline)) int64_t find(const mori_map *m, mv k) {
   if (m->slots) return probe(m, k, lookup_hash(k), NULL);
   return mori_is_small(k) ? mori_map_find_i(m, mori_small_value(k)) : -1;
@@ -312,7 +320,7 @@ static mv copy_shared(mv v) {
   return c;
 }
 
-static void put_indexed(mori_map *m, mv k, mv x) {
+static uint32_t put_indexed(mori_map *m, mv k, mv x) {
   if (!m->slots) {
     /* The new key needs a fresh position. Grow before building the index
        so a full map doesn't build it twice. */
@@ -327,7 +335,7 @@ static void put_indexed(mori_map *m, mv k, mv x) {
     mori_drop(m->pairs[2 * at + 1]);
     m->pairs[2 * at] = k;
     m->pairs[2 * at + 1] = x;
-    return;
+    return (uint32_t)at;
   }
   if (m->used == m->h.cap) {
     resize(m, 2 * m->h.cap);
@@ -337,6 +345,14 @@ static void put_indexed(mori_map *m, mv k, mv x) {
   uint32_t i = mori_map_append(m, k, x);
   m->hashes[i] = h;
   m->slots[slot] = i + 1;
+  return i;
+}
+
+mv mori_map_put_s(mv v, mv k, mv x) {
+  if (!mori_unique(v)) v = copy_shared(v);
+  uint32_t i = put_indexed(MAP(v), k, x);
+  remember(k, i);
+  return v;
 }
 
 /* Maps [k] to [x] in [v], which nothing else holds. Inline the direct
@@ -410,7 +426,9 @@ const mv *mori_map_next(mv v, uint32_t *cursor) {
 /* The value under [k], borrowed, or 0. */
 mv mori_map_find(mv v, mv k) {
   int64_t at = find(MAP(v), k);
-  return at < 0 ? 0 : MAP(v)->pairs[2 * at + 1];
+  if (at < 0) return 0;
+  remember(k, (uint32_t)at);
+  return MAP(v)->pairs[2 * at + 1];
 }
 
 /* {1 The prelude's methods} */

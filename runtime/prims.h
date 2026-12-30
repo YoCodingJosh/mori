@@ -287,6 +287,40 @@ static inline mv mori_map_set_i(mv v, int64_t key, mv x) {
 mv mori_p_map_from_list(mv dict, mv pairs);
 mv mori_p_map_length(mv m);
 mv mori_p_map_get(mv m, mv k);
+
+/* A hint can come from another map or predate removal or compaction.
+   Validate the live range and the key itself. A zero tag (no hint) becomes
+   UINT32_MAX, outside every map. */
+static inline mv *mori_map_string_entry(mv v, mv k) {
+  mori_map *m = (mori_map *)(uintptr_t)v;
+  uint32_t i = (uint32_t)MORI_BLOCK(k)->tag - 1;
+  if (i < m->head || i >= m->used) return NULL;
+  mv *pair = &m->pairs[2 * i];
+  if (pair[0] == k) return pair;
+  return pair[0] != MORI_MAP_GAP && mori_strings_equal(pair[0], k) ? pair : NULL;
+}
+
+static inline mv mori_map_get_s(mv v, mv k) {
+  mv *pair = mori_map_string_entry(v, k);
+  return pair ? mori_shared(pair[1]) : mori_p_map_get(v, k);
+}
+
+static inline mv mori_map_index_s(mv v, mv k, const char *site) {
+  mv *pair = mori_map_string_entry(v, k);
+  return pair ? mori_shared(pair[1]) : mori_p_map_index(v, k, site);
+}
+
+mv mori_map_put_s(mv v, mv k, mv x);
+static inline mv mori_map_set_s(mv v, mv k, mv x) {
+  mv *pair = mori_map_string_entry(v, k);
+  if (!pair || !mori_unique(v)) return mori_map_put_s(v, k, x);
+  mori_drop(pair[0]);
+  mori_drop(pair[1]);
+  pair[0] = k;
+  pair[1] = x;
+  return v;
+}
+
 mv mori_p_map_keys(mv m);
 mv mori_p_map_values(mv m);
 mv mori_p_map_entries(mv m);

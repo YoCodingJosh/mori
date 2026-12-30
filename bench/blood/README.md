@@ -1,6 +1,14 @@
 # Mori and Blood on Apple silicon
 
-**[Blood 0.0.28 results and reproduction steps](0.0.28.md)** · [Raw samples](m4-pro-0.0.28.json)
+**[Collection optimizations and Blood 0.0.28](collections-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-collections.json)
+
+Mori now leads on word counting with reused string keys and appending a range.
+In direct comparisons with the previous Mori build, masked writes took 46% less
+time and sorting 4,096 unsigned integers took 52% less time.
+
+## Baseline with Blood 0.0.28
+
+[Original results and reproduction steps](0.0.28.md) · [Raw samples](m4-pro-0.0.28.json)
 
 Mori recorded lower medians on 21 of 22 native workloads and all four CLI tasks
 in this directory's suite. Blood recorded lower medians on all 13 workloads

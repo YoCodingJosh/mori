@@ -3,8 +3,8 @@
    gcc keeps a value that a loop writes and reads back, as levenshtein's `curr[j - 1]`, in a
    register only when nothing between the read and the write can leave the loop, and every
    bounds check can. So an innermost loop that steps a counter `i` from `first` to `last`,
-   as Lower makes each `for`, and reads or writes lists at `i + c` or at a place fixed before
-   the loop, gets a precondition checked once as the loop starts: each such index is inside
+   as Lower makes each `for`, and reads or writes lists at `i + c`, at a place fixed before
+   the loop or at a masked index, gets one check as it starts: each such index is inside
    its list, each list the loop writes is unique and holds no block, and each it reads `Int`s
    from holds no block. A list of `Float`s must hold them as doubles (D0126), and one of sized
    integers as their bits (D0131), which are no blocks either. Emit writes such a loop twice: the general copy, as before, and a
@@ -298,13 +298,27 @@ let accesses l counter handler =
         Hashtbl.add cache v.id at;
         at
   in
+  (* [x.bit_and(m)] is between zero and a nonnegative constant [m], so it suffices to
+     check that [m] is in the list. Keep this bound out of [term], which needs exact
+     values: [x.bit_and(m) - 1] can be negative even when [m - 1] is in bounds. *)
+  let bound index =
+    match Option.bind (def l index) prim_of with
+    | Some ("Int.bit_and(_:)", args) ->
+        List.find_map
+          (fun v ->
+            match term v with
+            | Some (Zero, m) when m >= 0L -> Some (Zero, m)
+            | Some _ | None -> None)
+          args
+    | Some _ | None -> term index
+  in
   let rec walk (b : Nir.body) =
     match b with
     | Let (x, e, rest) ->
         (match prim_of e with
         | Some (name, list :: index :: _) when is_access name ->
             (* A write at a boxed index can also put a block in an otherwise flat list. *)
-            let at = if is_int l index then term index else None in
+            let at = if is_int l index then bound index else None in
             found := { x; name; list; at } :: !found
         | Some _ | None -> ());
         walk rest

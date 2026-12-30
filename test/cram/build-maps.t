@@ -64,6 +64,93 @@ sees the map as it was. A missing key crashes as `mori run` does.
     at maps.mori:37:10
   $ diff run.txt built.txt
 
+A String's remembered position can point into a different map, a removed prefix, a gap
+or an entry that moved. Separately allocated equal keys can use the same entry. Keep
+the old map alive through a write and share a long key with another process.
+
+  $ cat > text-keys.mori <<'MORI'
+  > fn key(_ i: Int) -> String { "key\u{0}森#{i}" }
+  > let keys = (0..<128).map { i -> key(i) }
+  > var a: Map[String, Int] = %{}
+  > var b: Map[String, Int] = %{}
+  > for i in 0..<128 { a[keys[i]] = i }
+  > for i in 0..<128 { b[keys[127 - i]] = i }
+  > for i in 0..<128 {
+  >   if a[keys[i]] != i || b.get(keys[i]) != Some(127 - i) { panic("wrong map") }
+  > }
+  > let old = a
+  > for i in 0..<128 {
+  >   let k = key(i)
+  >   a[k] = (a.get(k) ?? 0) + 1
+  > }
+  > print("#{old[keys[3]]} #{a[keys[3]]} #{a.keys() == keys}")
+  > for i in [0, 2] {
+  >   let k = keys[i]
+  >   let value = a[k]
+  >   a.remove(k)
+  >   if a.get(k) != None { panic("deleted") }
+  >   a[k] = value
+  > }
+  > let last = keys[127]
+  > print("#{a[last]} #{a.keys().last() == Some(keys[2])}")
+  > for i in 3..<120 { a.remove(keys[i]) }
+  > a[last] = a[last] + 1
+  > print("#{a.length()} #{a[last]} #{old[last]}")
+  > actor Reader {
+  >   on read(_ k: String, _ items: Map[String, String]) -> String {
+  >     var copy = items
+  >     copy[k] = "#{items[k]}!"
+  >     copy[k]
+  >   }
+  > }
+  > let reader = spawn Reader()
+  > let long = "森".repeat(128)
+  > var labels = %{long => key(1)}
+  > let changed = reader.read(long, labels)
+  > labels[long] = labels[long]
+  > print("#{changed == "#{key(1)}!"} #{labels[long] == key(1)}")
+  > MORI
+  $ mori run text-keys.mori > run.txt
+  $ mori build --check-leaks text-keys.mori && ./text-keys > built.txt && cat built.txt
+  3 4 true
+  128 true
+  11 129 127
+  true true
+  $ diff run.txt built.txt
+
+Repeated reads and writes of a dynamic string should only probe the table at insertion.
+
+  $ cat > word.mori <<'MORI'
+  > let key = "key-#{env.args[0]}"
+  > var counts: Map[String, Int] = %{}
+  > for i in 0..<1000 { counts[key] = (counts.get(key) ?? 0) + 1 }
+  > print("#{counts[key]}")
+  > MORI
+  $ CFLAGS="$CFLAGS -DMORI_COUNT_PROBES" mori build --check-leaks word.mori && ./word Mori 2> probes.txt
+  1000
+  $ cat probes.txt
+  probes: 1
+
+Positions past the end of the 16-bit hint still use the full table. A key from
+a small map can keep a hint pointing at a different entry in the large one.
+Keep this large native fixture out of the interpreter's mutation corpus.
+
+  $ cat > many-keys.mori <<'NATIVE'
+  > let keys = (0..<65538).map { i -> "key-#{i}" }
+  > var small: Map[String, Int] = %{}
+  > var large: Map[String, Int] = %{}
+  > small[keys[65536]] = 42
+  > for i in 0..<keys.length() { large[keys[i]] = i }
+  > for i in 65534..<keys.length() {
+  >   let k = keys[i]
+  >   large[k] = (large.get(k) ?? 0) + 1
+  >   if large[k] != i + 1 { panic("wrong position") }
+  > }
+  > print("#{large.length()} #{large[keys[0]]} #{small[keys[65536]]}")
+  > NATIVE
+  $ mori build --check-leaks many-keys.mori && ./many-keys
+  65538 0 42
+
 Removing an entry leaves the others in order. These Int keys hash to the last slot of
 the initial table, so the probe chain wraps around. After deleting the head, updating
 the next key must look past the gap. Then share the map and delete from the middle.

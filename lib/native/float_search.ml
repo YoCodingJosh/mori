@@ -44,34 +44,8 @@ let tick = function
       (true, rest)
   | b -> (false, b)
 
-(* Lower.loop gives each counted loop a continuation. Its parameters
-   carry the new state to the exit or to the next iteration. *)
-let loop ~why label counter = function
-  | Join
-      {
-        label = next;
-        params;
-        body;
-        handler =
-          Let
-            ( at_end,
-              Prim { prim; args = [ i; last ]; _ },
-              If
-                {
-                  cond;
-                  then_ = Jump { label = exit; _ };
-                  else_ =
-                    Let
-                      ( succ,
-                        Prim { prim = step; args = [ j ]; _ },
-                        Jump { label = back; args = first :: carried } );
-                } );
-      }
-    when prim.name = "==" && i = counter && cond = at_end && step == Prim_table.iter_succ
-         && j = counter && succ = first && label = back && params = carried
-         && not (List.mem last params) ->
-      (next, params, last, exit, body)
-  | _ -> refuse why
+let loop ~why label counter handler =
+  match Counted_loop.find label counter handler with Some l -> l | None -> refuse why
 
 (* Conversions are allowed in the caller's argument preparation. The running
    sum must never be read there, since the preceding lanes haven't added yet. *)

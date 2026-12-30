@@ -80,6 +80,30 @@ mv mori_list_push(mv xs, mv x) {
   return xs;
 }
 
+/* The list has room and every element of the range fits in a tagged Int.
+   Keep the prefix's flag: it may still own blocks for wide Ints. */
+static void fill_range(mv xs, int64_t first, uint32_t count) {
+  uint32_t n = mori_length(xs);
+  if (n == 0) MORI_BLOCK(xs)->aux = MORI_FLAT;
+  mv *tail = MORI_FIELDS(xs) + n;
+  for (uint32_t i = 0; i < count; i++) tail[i] = mori_small(first + i);
+  MORI_BLOCK(xs)->n = n + count;
+}
+
+/* Reserve once, including the final iteration. Leave that iteration and
+   the loop's exit to the original code, as well as ranges needing blocks
+   or exceeding the limit on list length. */
+mv mori_list_append_range(mv xs, int64_t *counter, int64_t last) {
+  int64_t first = *counter;
+  uint64_t count = (uint64_t)last - (uint64_t)first;
+  if (!mori_fits(first) || !mori_fits(last) || count == 0 || count >= UINT32_MAX - mori_length(xs))
+    return xs;
+  xs = reserve(xs, mori_length(xs) + (uint32_t)count + 1);
+  fill_range(xs, first, (uint32_t)count);
+  *counter = last;
+  return xs;
+}
+
 /* {1 Indexing} */
 
 /* The element's position, or -1 when `i` is outside the list. */
@@ -295,6 +319,10 @@ static mv range_list(mv r, mv f, const char *site) {
   mv out = mori_list_room_for(r, site);
   if (!mori_range_ends(r, &first, &last)) return out;
   uint32_t count = MORI_BLOCK(out)->cap;
+  if (f == MORI_UNIT && mori_fits(first) && mori_fits(last)) {
+    fill_range(out, first, count);
+    return out;
+  }
   mv flat = 1;
   for (uint32_t i = 0; i < count; i++) {
     mv x = mori_int(first + i);

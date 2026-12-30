@@ -6,8 +6,8 @@
    Almost every key has a 64-bit number that orders as the keys do: a number itself, a string's
    first eight bytes, a tuple's first element. So the keys are read once, into numbers that sit
    beside the elements' positions, and the sort reads no other memory. Long lists are sorted by
-   the numbers' bytes, which has no comparison for the processor to guess wrong, and short ones
-   by merging. Keys that differ but have one number are then sorted among themselves, by
+   the numbers' bytes, or by a high prefix when that leaves only small groups to finish. Short
+   lists are merged. Keys that differ but have one number are then sorted among themselves, by
    mori_compare. Every sort here keeps the order of equal keys, as the interpreter's
    List.stable_sort does. */
 
@@ -163,9 +163,51 @@ MERGE_SORT(merge_sort_numbers, NUMBERS)
 MERGE_SORT(merge_sort_keyed, KEYED)
 MERGE_SORT(merge_sort_keys, KEYS)
 
+/* For words spread across their range, one pass by the high bits puts almost all of them
+   in place. Counting 12-bit prefixes takes as much space as the eight byte counts below. For
+   shorter lists clearing the counts costs too much, and for longer ones too many words
+   share a prefix. All offsets fit in 16 bits. */
+#define PREFIX_BITS 12
+#define PREFIXES (1u << PREFIX_BITS)
+static bool sort_by_prefix(uint64_t *restrict xs, uint64_t *restrict tmp, uint32_t n) {
+  if (n < PREFIXES / 4 || n > PREFIXES * 2) return false;
+  /* Avoid even clearing the counts for the common case of small positive numbers. */
+  uint64_t changes = (xs[0] ^ xs[1]) | (xs[0] ^ xs[2]) | (xs[0] ^ xs[3]);
+  if ((changes >> (64 - PREFIX_BITS)) == 0) return false;
+
+  uint16_t start[PREFIXES] = {0};
+  for (uint32_t i = 0; i < n; i++)
+    if (++start[xs[i] >> (64 - PREFIX_BITS)] > 16) return false;
+  uint32_t sum = 0;
+  for (uint32_t i = 0; i < PREFIXES; i++) {
+    uint32_t count = start[i];
+    start[i] = sum;
+    sum += count;
+  }
+  for (uint32_t i = 0; i < n; i++) tmp[start[xs[i] >> (64 - PREFIX_BITS)]++] = xs[i];
+
+  /* Insert in order, keeping the greatest word aside so a pair out of order needs only
+     a comparison and a swap. No insertion can cross a prefix boundary, so at most 16
+     words need looking at even on skewed input. */
+  uint64_t high = tmp[0];
+  for (uint32_t i = 1; i < n; i++) {
+    uint64_t x = tmp[i], low = x < high ? x : high;
+    high = x < high ? high : x;
+    uint32_t j = i - 1;
+    while (j > 0 && xs[j - 1] > low) {
+      xs[j] = xs[j - 1];
+      j--;
+    }
+    xs[j] = low;
+  }
+  xs[n - 1] = high;
+  return true;
+}
+
 /* Sorts by each byte of the numbers in turn, the lowest first. A byte that is the same in all of
    them takes no pass, so numbers below 65,536 take two. */
 INLINE void sort_by_bytes(void *xs, void *tmp, uint32_t n, enum items what) {
+  if (what == NUMBERS && sort_by_prefix(xs, tmp, n)) return;
   uint32_t starts[8][256];
   memset(starts, 0, sizeof starts);
   for (uint32_t i = 0; i < n; i++) {
@@ -252,12 +294,16 @@ static mv sorted_words(mv xs, uint32_t n) {
   uint64_t *numbers = (uint64_t *)MORI_FIELDS(out), room[ROOM];
   uint64_t *tmp = n <= ROOM ? room : mori_grow(NULL, n * sizeof *tmp);
   bool signed_zero = false;
-  for (uint32_t i = 0; i < n; i++) {
-    numbers[i] = word_number(aux, MORI_FIELDS(xs)[i]);
-    signed_zero |= MORI_FIELDS(xs)[i] == SIGN;
+  if (aux == MORI_SIZED_LIST(MS_U64)) memcpy(numbers, MORI_FIELDS(xs), n * sizeof *numbers);
+  else {
+    for (uint32_t i = 0; i < n; i++) {
+      numbers[i] = word_number(aux, MORI_FIELDS(xs)[i]);
+      signed_zero |= MORI_FIELDS(xs)[i] == SIGN;
+    }
   }
   sort_numbers(numbers, tmp, n, NUMBERS);
-  for (uint32_t i = 0; i < n; i++) numbers[i] = number_word(aux, numbers[i]);
+  if (aux != MORI_SIZED_LIST(MS_U64))
+    for (uint32_t i = 0; i < n; i++) numbers[i] = number_word(aux, numbers[i]);
   if (aux == MORI_DOUBLES && signed_zero) restore_zeros(numbers, MORI_FIELDS(xs), n);
   if (tmp != room) free(tmp);
   MORI_BLOCK(out)->aux = aux;
@@ -269,7 +315,7 @@ mv mori_p_list_sorted_by_keys(mv xs, mv keys) {
   if (n < 2) return mori_shared(xs);
   uint8_t aux = MORI_BLOCK(keys)->aux;
   if (aux != 0 && aux == MORI_BLOCK(xs)->aux &&
-      memcmp(MORI_FIELDS(xs), MORI_FIELDS(keys), n * sizeof(mv)) == 0)
+      (xs == keys || memcmp(MORI_FIELDS(xs), MORI_FIELDS(keys), n * sizeof(mv)) == 0))
     return sorted_words(xs, n);
 
   keyed room[2 * ROOM];

@@ -436,6 +436,47 @@ once.
   $ mori build --emit-c index.mori > index.c
   $ grep -q 'mori_span(' index.c
 
+A nonnegative mask bounds both the read and the write. A short list or a shared
+one still takes the checked path, as does a write that stores a wide Int. Subtracting
+from a masked index can take it below zero.
+
+  $ cat > masked.mori <<'MORI'
+  > fn writes(_ xs: List[Int], _ n: Int) -> List[Int] {
+  >   var ys = xs
+  >   for i in 0..<n {
+  >     let j = (i * 7).bit_and(3)
+  >     ys[j] = ys[j] + i
+  >   }
+  >   ys
+  > }
+  > if env.args.length() == 0 {
+  >   let old = [1, 2, 3, 4]
+  >   print("#{writes([0, 0, 0, 0], 8)} #{writes(old, 2)} #{old}")
+  >   print("#{writes([0, 0, 0, 4611686018427387903], 6)}")
+  > } else if env.args.get(0) == Some("short") {
+  >   print("#{writes([0, 0, 0], 4)}")
+  > } else {
+  >   let xs = [10, 20, 30, 40]
+  >   for i in 0..<4 { print("#{xs[i.bit_and(3) - 1]}") }
+  > }
+  > MORI
+  $ mori build --emit-c masked.mori | grep -c 'mori_span(0, 0, 3, '
+  1
+  $ mori run masked.mori > run.txt
+  $ mori build --check-leaks masked.mori && ./masked > built.txt && cat built.txt
+  [4, 10, 8, 6] [1, 2, 3, 5] [1, 2, 3, 4]
+  [4, 3, 2, 4611686018427387909]
+  $ diff run.txt built.txt
+  $ ./masked short
+  crash: index 3 is out of bounds for a list of length 3
+    at masked.mori:5:13 in writes(_:_:)
+    at masked.mori:14:12
+  [101]
+  $ ./masked subtract
+  crash: index -1 is out of bounds for a list of length 4
+    at masked.mori:17:29
+  [101]
+
 A match that takes apart a value nothing else holds builds its result in the same memory
 (Reuse, D0096). `bump` reads the fields of `c` without counting them, and resets `c`: if
 nothing else holds it, its other fields are dropped and the new link is built in its cell; if

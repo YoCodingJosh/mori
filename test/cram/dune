@@ -47,6 +47,7 @@
  (deps
   (alias build)
   (alias build-actors)
+  (alias build-append)
   (alias build-binary)
   (alias build-corpus)
   (alias build-cpu)

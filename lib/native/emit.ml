@@ -709,6 +709,12 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "List.length()", [ xs ] -> Some (i64 (sprintf "(int64_t)mori_length(%s)" (var xs)))
   | "Map.set", [ m; k; v ] when is_int ctx k ->
       Some (Owned (sprintf "mori_map_set_i(%s, %s, %s)" (var m) (var k) (boxed ctx v)))
+  | "Map.set", [ m; k; v ] when is_string k ->
+      Some (Owned (sprintf "mori_map_set_s(%s, %s, %s)" (var m) (var k) (boxed ctx v)))
+  | "Map.get(_:)", [ m; k ] when is_string k ->
+      Some (Option (sprintf "mori_map_get_s(%s, %s)" (var m) (var k)))
+  | "Map.index", [ m; k ] when is_string k ->
+      Some (Owned (sprintf "mori_map_index_s(%s, %s, %s)" (var m) (var k) (site ())))
   | "Map.prepare", [ m; k ] when is_int ctx k ->
       Some (Owned (sprintf "mori_map_prepare_i(%s, %s)" (var m) (var k)))
   | "Map.take", [ m; k ] when is_int ctx k ->
@@ -1326,6 +1332,11 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           body ctx f targets (Fast p) handler
       | (Plain | General _ | Fast _), _ ->
           pr ctx " %s:;\n" (label_name copy label);
+          Option.iter
+            (fun (xs, i, last) ->
+              pr ctx "  %s = mori_list_append_range(%s, &%s, %s);\n" (var xs) (var xs) (var i)
+                (var last))
+            (Counted_loop.append ctx.reps label params handler);
           let blocked =
             match copy with
             | General _ | Fast _ -> Some "it is in a loop that goes through a list by position"

@@ -58,6 +58,12 @@ type code =
   | Moved of { fn : Nir.fn; captured : Nir.var list }  (** a block's code, which goes in the loop *)
   | Named of int  (** a function *)
 
+(* Only a bare return can skip the loop. In an actor program Lower puts a tick before
+   that return, so each call of the block still counts towards the process's slice. *)
+let identity = function
+  | Moved { fn = { params = [ x ]; body = Return y; _ }; captured = [] } -> x.id = y.id
+  | Moved _ | Named _ -> false
+
 type ctx = {
   fns : (int, Nir.fn) Hashtbl.t;
   codes : (int, code) Hashtbl.t;  (** by the variable that holds the block or function *)
@@ -350,6 +356,9 @@ and walk ctx m ~range ~args ~code ~site x rest =
       in
       let start =
         match m with
+        | Sorted_by when identity code ->
+            (* Borrow the list itself as its keys, inside the usual trace entry and exit. *)
+            leave over
         | Map | Sorted_by ->
             into_list ~room:true (fun out x ~next ->
                 element [ x ] (fun ~made:_ y -> append out y ~next))
