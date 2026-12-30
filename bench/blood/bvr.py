@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from statistics import median
 
-from compare import HERE, MORI, measure
+from compare import HERE, MORI, collect
 
 ROWS = (
     "vec_sum_i64", "vec_push", "vec_index_write", "vec_sort_u64", "heapsort",
@@ -24,7 +25,7 @@ UNITS_NS = {
 }
 
 
-def build(tmp, source, blood):
+def build(tmp, source, blood, baseline):
     # BVR is outside Blood's default workspace. Supply just its manifest and
     # local dependencies, leaving both the checkout and the kernels untouched.
     for member in ("bench/bvr", "pkg/tls", "pkg/verify"):
@@ -36,10 +37,12 @@ def build(tmp, source, blood):
         'Package {\n    name: "bench.bvr"\n    ffi: Ffi {}\n'
         '    entry: "bench.bvr.suite.main"\n    deps: [Dep { name: "tls", caps: [.Fs] }]\n}\n'
     )
-    subprocess.run(
-        [MORI, "build", "--release", HERE.parent / "rows.mori", "-o", tmp / "rows"],
-        env={**os.environ, "MORI_CACHE_DIR": str(tmp / "cache")}, check=True,
-    )
+    for compiler, name in ((MORI, "rows"), (baseline, "baseline")):
+        if compiler:
+            subprocess.run(
+                [compiler, "build", "--release", HERE.parent / "rows.mori", "-o", tmp / name],
+                env={**os.environ, "MORI_CACHE_DIR": str(tmp / (name + "-cache"))}, check=True,
+            )
     subprocess.run(
         [blood, "build", "--release", "bench.bvr.suite.main", "-o", tmp / "bvr"],
         cwd=tmp, check=True,
@@ -53,11 +56,14 @@ def trial_for(tmp, name, checksum):
     }
 
     def trial(lang, _):
-        # Both programs report the median of five runs inside the process.
-        cmd = [tmp / "rows", name] if lang == "Mori" else [tmp / "bvr", "--only", name]
+        # All programs report the median of five runs inside the process.
+        if lang == "Blood":
+            cmd = [tmp / "bvr", "--only", name]
+        else:
+            cmd = [tmp / ("baseline" if lang == "Baseline" else "rows"), name]
         out = subprocess.check_output(cmd, cwd=tmp, env=env, text=True, timeout=120)
         fields = out.split()
-        if lang == "Mori" and len(fields) == 3 and fields[:2] == [name, checksum]:
+        if lang != "Blood" and len(fields) == 3 and fields[:2] == [name, checksum]:
             duration = re.fullmatch(r"(\d+)(ns|us|ms|s|m|h)", fields[2])
             if duration:
                 return int(duration[1]) * UNITS_NS[duration[2]] / 1e6
@@ -72,13 +78,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="root of the matching Blood source tree")
     parser.add_argument("--blood", default="blood", help="Blood executable")
-    parser.add_argument("--row", choices=ROWS, help="run just this row")
-    parser.add_argument("--runs", type=int, default=21, help="pairs after one warm-up pair")
+    parser.add_argument("--baseline", type=Path, help="also build with this earlier Mori compiler")
+    parser.add_argument("--row", choices=ROWS, action="append", help="select a row (repeatable)")
+    parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    rows = (args.row,) if args.row else ROWS
+    rows = tuple(dict.fromkeys(args.row)) if args.row else ROWS
     binary = shutil.which(args.blood)
     if not binary:
         parser.error(f"cannot find Blood executable {args.blood!r}")
@@ -87,7 +94,11 @@ def main():
         "Mori": subprocess.check_output([MORI, "version"], text=True).strip(),
         "Blood": subprocess.check_output([blood, "--version"], text=True).strip(),
     }
-    print(*versions.values(), sep="\n", flush=True)
+    if args.baseline:
+        args.baseline = args.baseline.resolve()
+        versions["Baseline"] = subprocess.check_output([args.baseline, "version"], text=True).strip()
+    for label, version in versions.items():
+        print(label, version, flush=True)
     sums = (args.source / "bench/bvr/sums.tsv").read_text().splitlines()
     expected = dict(line.split("\t") for line in sums if line and not line.startswith("#"))
     if not set(rows).issubset(expected):
@@ -96,10 +107,16 @@ def main():
     results = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        build(tmp, args.source, blood)
-        print(f"{'Median in-process time (ms)':<32} {'Mori':>9} {'Blood':>9} {'M/B':>9}")
+        build(tmp, args.source, blood, args.baseline)
+        columns = " ".join(f"{label:>9}" for label in versions)
+        print(f"{'Median in-process time (ms)':<32} {columns} {'M/B':>9}")
         for name in rows:
-            results[name] = measure(name, args.runs, rng, trial_for(tmp, name, expected[name]))
+            trial = trial_for(tmp, name, expected[name])
+            samples = collect(versions, args.runs, rng, trial)
+            results[name] = samples
+            times = {k: median(v) for k, v in samples.items()}
+            columns = " ".join(f"{time:9.3f}" for time in times.values())
+            print(f"{name:<32} {columns} {times['Mori']/times['Blood']:9.3f}", flush=True)
     if args.samples:
         report = {
             "versions": versions, "checksums": {k: expected[k] for k in rows},

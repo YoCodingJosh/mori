@@ -20,12 +20,14 @@ let has text part =
 exception Stopped
 exception Too_big
 
+let max_words = 128 * 1024 * 1024
+
 (* Runs [f] for up to [seconds] and a gigabyte. Gives [None] if it was out of time; a program that
    needs more memory is left alone. *)
 let briefly ~seconds f =
   let stop _ = raise Stopped in
   let before = Sys.signal Sys.sigalrm (Signal_handle stop) in
-  let too_big () = if (Gc.quick_stat ()).heap_words > 128 * 1024 * 1024 then raise Too_big in
+  let too_big () = if (Gc.quick_stat ()).heap_words > max_words then raise Too_big in
   let alarm = Gc.create_alarm too_big in
   let timer every = ignore (Unix.setitimer ITIMER_REAL { it_interval = every; it_value = every }) in
   Fun.protect
@@ -45,6 +47,18 @@ let sandboxed go =
     Rt.create ~call_timeout:0.05 ~files:(Mori_interp.Files.in_memory ()) ~offline:"no network"
       ~input:"one\n2\n" ~args:[] ()
   in
+  (* A changed range can ask for a huge list in a single allocation, before the
+     GC alarm can run. Apply the same limit to primitives' advance reservations. *)
+  rt.st.allowance <-
+    Some
+      {
+        from = Span.point ~file:0 0;
+        left = max_int;
+        until = infinity;
+        bytes = max_words * (Sys.word_size / 8);
+        samples = 0;
+        ran_out = None;
+      };
   match Rt.catching rt (fun () -> go rt) with
   | Ok _ | Error _ -> ()
   | exception Mori_interp.Value.Ended _ -> ()

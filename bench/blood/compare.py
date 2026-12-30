@@ -165,8 +165,9 @@ def timed(cmd, **kwargs):
     return (time.perf_counter_ns() - start) / 1e6, stdout
 
 
-def measure(label, runs, rng, trial):
-    samples = {"Mori": [], "Blood": []}
+def collect(languages, runs, rng, trial):
+    """Shuffle the programs within each round and discard the first round."""
+    samples = {lang: [] for lang in languages}
     if not runs:
         # Exercise both the first invocation and a subsequent edit or cache hit.
         for lang in samples:
@@ -180,6 +181,13 @@ def measure(label, runs, rng, trial):
             elapsed = trial(lang, i)
             if i > 0:
                 samples[lang].append(elapsed)
+    return samples
+
+
+def measure(label, runs, rng, trial):
+    samples = collect(("Mori", "Blood"), runs, rng, trial)
+    if not runs:
+        return
     m, b = map(median, samples.values())
     print(f"{label:<32} {m:9.2f} {b:9.2f} {m/b:9.2f}", flush=True)
     return samples

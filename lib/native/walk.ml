@@ -328,9 +328,9 @@ and walk ctx m ~range ~args ~code ~site x rest =
   let element f = run ctx code f ~site in
   let bool b f = bind ctx "lit" (Nir.Lit (Bool b)) f in
   let kept_list = function Some out -> out | None -> Ice.fail "Walk.walk: no list so far" in
-  let append kept item ~next =
+  let append ?(op = Prim_table.appended) kept item ~next =
     bind ctx "out"
-      (prim Prim_table.appended [ kept_list kept; item ])
+      (prim op [ kept_list kept; item ])
       (fun out ->
         note ctx out (static ctx (kept_list kept));
         next (Some out))
@@ -361,7 +361,7 @@ and walk ctx m ~range ~args ~code ~site x rest =
             leave over
         | Map | Sorted_by ->
             into_list ~room:true (fun out x ~next ->
-                element [ x ] (fun ~made:_ y -> append out y ~next))
+                element [ x ] (fun ~made:_ y -> append ~op:Prim_table.fill out y ~next))
         | Filter ->
             into_list ~room:false (fun out x ~next ->
                 element [ x ] (fun ~made:_ keep ->

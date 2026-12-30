@@ -152,7 +152,7 @@ and drops `ys` once it has been shown. An `Int`, such as the length, is a plain 
         let lit/5 = "!"
         let p/6 = (%String.concat x/24 lit/5)
         dec lit/5
-        let out/25 = (%List.appended(_:) out/19 p/6)
+        let out/25 = (%List.fill out/19 p/6)
         jump L3(out/25)
         join L3(out/20):
           let at_end/26:imm = (%== i/18 last/23)
@@ -359,7 +359,7 @@ the loop in the checked copy, and an index past the end crashes where it did.
         && MORI_BLOCK(v0_xs)->aux == MORI_FLAT
         && mori_span(v12_i, v11_last, 0, v0_xs)
         && mori_span(v12_i, v11_last, -1, v13_out)
-        && mori_span(v12_i, v11_last, 0, v13_out)))
+        && mori_span(v12_i, v11_last, 0, v13_out))) {
   $ mori run bounds.mori > run.txt
   crash: index 3 is out of bounds for a list of length 3
     at bounds.mori:30:14
@@ -475,6 +475,52 @@ from a masked index can take it below zero.
   $ ./masked subtract
   crash: index -1 is out of bounds for a list of length 4
     at masked.mori:17:29
+  [101]
+
+A single masked store can run four steps together, including repeated indices.
+Check each possible tail length, a shared list, negative counters and both limits
+of the tagged representation. The first multiplication that overflows and the
+first invalid index must still report their original sites.
+
+  $ cat > scatter.mori <<'MORI'
+  > fn scatter(_ input: List[Int], _ start: Int, _ end: Int) -> List[Int] {
+  >   var xs = input
+  >   for i in start..=end { xs[(i * 3).bit_and(7)] = i }
+  >   xs
+  > }
+  > fn repeat(_ start: Int, _ end: Int) -> List[Int] {
+  >   var xs = [0, 1, 2, 3]
+  >   for i in start..=end { xs[i.bit_and(2)] = i }
+  >   xs
+  > }
+  > if env.args.get(0) == Some("overflow") {
+  >   print("#{scatter([0,1,2,3,4,5,6,7], 3074457345618258597, 3074457345618258613)}")
+  > } else if env.args.get(0) == Some("short") {
+  >   print("#{scatter([0,1,2], 0, 30)}")
+  > } else {
+  >   let old = [0,1,2,3,4,5,6,7]
+  >   print("#{scatter(old, -4, 15)} #{old}")
+  >   for n in 0..=19 {
+  >     print("#{scatter([0,1,2,3,4,5,6,7], -7, n - 8)} #{repeat(-7, n - 8)}")
+  >   }
+  >   print("#{repeat(4611686018427387896, 4611686018427387907)}")
+  >   print("#{repeat(-4611686018427387908, -4611686018427387890)}")
+  > }
+  > MORI
+  $ mori build --emit-c scatter.mori | grep -c 'mori_list_store_masked('
+  2
+  $ mori run scatter.mori > expected
+  $ mori build --check-leaks scatter.mori && ./scatter > built
+  $ diff expected built
+  $ ./scatter overflow
+  crash: integer overflow
+    at scatter.mori:3:30 in scatter(_:_:_:)
+    at scatter.mori:12:12
+  [101]
+  $ ./scatter short
+  crash: index 3 is out of bounds for a list of length 3
+    at scatter.mori:3:26 in scatter(_:_:_:)
+    at scatter.mori:14:12
   [101]
 
 A match that takes apart a value nothing else holds builds its result in the same memory

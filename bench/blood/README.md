@@ -1,8 +1,16 @@
 # Mori and Blood on Apple silicon
 
-**[Collection optimizations and Blood 0.0.28](collections-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-collections.json)
+**[Vector sorting and indexed writes against Blood 0.0.28](vectors-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-vectors.json)
 
-Mori now leads on word counting with reused string keys and appending a range.
+On an Apple M4 Pro, Mori took 46% less time than Blood on four million masked
+writes and 3.5% less time on the UInt64 sorting workload. Each of the 101
+shuffled rounds included both Mori builds and Blood.
+
+## First collection optimizations
+
+[Collection optimizations and Blood 0.0.28](collections-0.0.28.md) · [Raw samples](m4-pro-0.0.28-collections.json)
+
+Mori took the lead on word counting with reused string keys and appending a range.
 In direct comparisons with the previous Mori build, masked writes took 46% less
 time and sorting 4,096 unsigned integers took 52% less time.
 

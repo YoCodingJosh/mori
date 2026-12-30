@@ -51,14 +51,36 @@ An early exit, a changed element or a scheduler tick still needs each step.
   >   on count(_ n: Int) -> Int {
   >     var xs: List[Int] = []
   >     for i in 0..<n { xs.append(i) }
+  >     for i in 0..<n { xs[(i * 3).bit_and(7)] = i }
   >     xs.length()
   >   }
   > }
   > let w = spawn Worker()
   > print("#{w.count(20000)}")
   > MORI
-  $ mori build --emit-c scheduled.mori | grep -c 'mori_list_append_range('
+  $ mori build --emit-c scheduled.mori | grep -Ec 'mori_list_(append_range|store_masked)\('
   0
   [1]
   $ mori build --check-leaks scheduled.mori && ./scheduled
   20000
+
+A map or sort key loop can fill its own reserved space. An Int list must still
+own every wide integer, including one followed by more tagged integers. Compare
+a named function, raw floats and sized integers, an empty range and a filter.
+
+  $ cat > fill.mori <<'MORI'
+  > fn number(_ n: Int) -> Int { if n == 2 { 9223372036854775807 } else { n } }
+  > let wide = [0,1,2,3].map(number)
+  > let floats = [1.0, 0.0, -2.0].map { x -> -x }
+  > let sized = (1..=5).map { i -> UInt64.from(i).bit_not() }
+  > let sparse = sized.filter { x -> x != sized[2] }
+  > let empty = (5..<5).map { x -> UInt64.from(x) }
+  > print("#{wide} #{wide[2]} #{wide.sorted_by { x -> x }}")
+  > print("#{floats} #{sized} #{sparse} #{empty}")
+  > print("#{wide.sorted_by { x -> if x == 1 { 9223372036854775807 } else { 0 } }}")
+  > MORI
+  $ mori build --emit-c fill.mori | grep -c 'mori_list_fill_number('
+  6
+  $ mori run fill.mori > expected
+  $ mori build --check-leaks fill.mori && ./fill > actual
+  $ diff expected actual

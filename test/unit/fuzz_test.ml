@@ -3,6 +3,14 @@
 
 open Mori_fuzz
 
+let%expect_test "a single large reservation stops before allocating" =
+  Oracle.sandboxed (fun rt ->
+      Mori_interp.Rt.reserve rt.st 64.;
+      print_endline "small reservation";
+      Mori_interp.Rt.reserve rt.st 2e9;
+      print_endline "large reservation");
+  [%expect {| small reservation |}]
+
 let%expect_test "changed programs are rejected or run, and never raise" =
   let seeds = Seeds.all ~root:"../.." in
   (* What the programs print would be the test's output, so it goes elsewhere. *)

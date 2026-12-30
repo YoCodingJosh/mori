@@ -698,6 +698,18 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
         (Owned
            (sprintf "mori_list_of_sized(%s, %d, (const int64_t[]){%s})" (which s) (List.length vs)
               items))
+  | "List.fill", [ xs; v ] when is_int ctx v ->
+      Some (Owned (sprintf "mori_list_fill_number(%s, MORI_FLAT, %s)" (var xs) (boxed ctx v)))
+  | "List.fill", [ xs; v ] when is_float ctx v ->
+      Some
+        (Owned
+           (sprintf "mori_list_fill_number(%s, MORI_DOUBLES, mori_double_bits(%s))" (var xs) (var v)))
+  | "List.fill", [ xs; v ] when Option.is_some (sized_rep ctx v) ->
+      let s = Option.get (sized_rep ctx v) in
+      Some
+        (Owned
+           (sprintf "mori_list_fill_number(%s, MORI_SIZED_LIST(%s), (mv)%s)" (var xs) (which s)
+              (var v)))
   | "List.appended(_:)", [ xs; v ] when is_float ctx v ->
       Some (Owned (sprintf "mori_list_appended_float(%s, %s)" (var xs) (var v)))
   | "List.appended(_:)", [ xs; v ] when Option.is_some (sized_rep ctx v) ->
@@ -1325,8 +1337,13 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           (* gcc guesses each `&&` of the precondition even odds, so without the hint it can
              judge the fast copy cold and skip the optimizations it exists for, such as
              keeping the last cell written in a register. *)
-          pr ctx " L%d:;\n  if (MORI_LIKELY(%s))\n    goto L%df;\n L%ds:;\n" label
-            (precondition ctx p) label label;
+          pr ctx " L%d:;\n  if (MORI_LIKELY(%s)) {\n" label (precondition ctx p);
+          Option.iter
+            (fun (xs, stride, mask) ->
+              pr ctx "    %s = mori_list_store_masked(%s, %s, %s, %s, %s);\n" (var p.counter)
+                (var xs) (var p.counter) (var p.last) (int64_decimal stride) (int64_decimal mask))
+            (Counted_loop.masked_store p params handler);
+          pr ctx "    goto L%df;\n  }\n L%ds:;\n" label label;
           body ctx f targets (General p) handler;
           pr ctx " L%df:;\n" label;
           body ctx f targets (Fast p) handler

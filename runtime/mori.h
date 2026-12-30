@@ -1035,6 +1035,24 @@ mv mori_list_append_range(mv xs, int64_t *counter, int64_t last);
 /* The same of what a raw list with this [aux] holds. */
 mv mori_list_push_raw(mv xs, uint8_t aux, mv bits);
 
+/* Walk gives map and sorted_by a private output with one slot per input.
+   Only the caller's loop can see it until all the slots are filled. */
+static inline mv mori_list_fill_number(mv xs, uint8_t aux, mv bits) {
+  mori_block *b = MORI_BLOCK(xs);
+#ifdef MORI_CHECK_LEAKS
+  if (!mori_unique(xs) || b->n >= b->cap ||
+      (b->n && b->aux != aux && !(aux == MORI_FLAT && !b->aux)))
+    mori_crash(NULL, "internal error: invalid preallocated list");
+#endif
+  if (aux == MORI_FLAT) {
+    /* An Int list stays flat only up to its first wide integer. */
+    if (!b->n) b->aux = MORI_FLAT;
+    mori_list_wrote(xs, bits);
+  } else b->aux = aux;
+  MORI_FIELDS(xs)[b->n++] = bits;
+  return xs;
+}
+
 /* The same for generated code, which mostly appends in a loop to a list with room: only its
    length and the new place are then written. A list with an element already knows what it is:
    a raw one is never given anything but a number of its type, which is a block. */
@@ -1207,6 +1225,25 @@ static inline mv mori_list_at(mv xs, int64_t k) {
 }
 /* Whether an Int fits in a tagged word. */
 static inline bool mori_fits(int64_t n) { return n >= MORI_SMALL_MIN && n <= MORI_SMALL_MAX; }
+
+/* Bounds has checked that xs is unique and flat, and that mask fits it.
+   A constant stride makes the products monotone, so checking both endpoints
+   suffices. On overflow leave the original loop to report the first bad step.
+   Issue four independent stores at a time, in order even if indices repeat.
+   The original loop handles the last one to four steps and the exit. */
+static inline int64_t mori_list_store_masked(mv xs, int64_t i, int64_t last,
+                                              int64_t stride, uint64_t mask) {
+  int64_t product;
+  if (!mori_fits(i) || !mori_fits(last) ||
+      __builtin_mul_overflow(i, stride, &product) ||
+      __builtin_mul_overflow(last, stride, &product)) return i;
+  uint64_t step = (uint64_t)stride, pos = (uint64_t)i * step, value = mori_small(i);
+  for (; last - i >= 4; i += 4, pos += 4 * step, value += 8)
+    for (uint64_t j = 0; j < 4; j++)
+      MORI_FIELDS(xs)[(pos + j * step) & mask] = value + 2 * j;
+  return i;
+}
+
 /* Whether two strings of one length longer than a byte are equal. `const` tells gcc that it
    reads no memory, so a loop that calls it can still keep its values in registers. What it
    reads never changes while the strings are held, as no string is changed once it is made;

@@ -149,6 +149,10 @@ let appended = prim "List.appended(_:)" ~consumes:(Positions [ 0; 1 ]) "mori_lis
    for [trace_leave] to go back to. *)
 let sorted_by_keys = prim "List.sorted_by_keys" "mori_p_list_sorted_by_keys"
 let room_for = prim ~site:true "List.room_for" "mori_list_room_for"
+
+(* An append to the private output of [room_for]. Keep the same ownership and boxed
+   fallback as an ordinary append. Emit can store raw numbers directly. *)
+let fill = { appended with name = "List.fill" }
 let trace_enter = prim ~site:true "trace.enter" "mori_enter"
 let trace_leave = prim "trace.leave" "mori_leave"
 

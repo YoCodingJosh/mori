@@ -176,30 +176,52 @@ static bool sort_by_prefix(uint64_t *restrict xs, uint64_t *restrict tmp, uint32
   if ((changes >> (64 - PREFIX_BITS)) == 0) return false;
 
   uint16_t start[PREFIXES] = {0};
-  for (uint32_t i = 0; i < n; i++)
-    if (++start[xs[i] >> (64 - PREFIX_BITS)] > 16) return false;
-  uint32_t sum = 0;
-  for (uint32_t i = 0; i < PREFIXES; i++) {
-    uint32_t count = start[i];
-    start[i] = sum;
-    sum += count;
+  /* Test four old counts together. Each is below 16 exactly when their
+     bitwise OR is, even if several of the words share a prefix. */
+  uint32_t at = 0;
+  for (; at + 4 <= n; at += 4) {
+    uint32_t seen = 0;
+    for (unsigned j = 0; j < 4; j++) seen |= start[xs[at + j] >> (64 - PREFIX_BITS)]++;
+    if (seen >= 16) return false;
+  }
+  for (; at < n; at++)
+    if (start[xs[at] >> (64 - PREFIX_BITS)]++ >= 16) return false;
+
+  /* Add four counts at once. Multiplication by 1 + 2^16 + 2^32 + 2^48 puts the
+     four running sums in the four 16-bit fields. Even the whole list fits in a
+     field, so no sum carries into the next one. Shift to get the starting offsets. */
+  const uint64_t ones = UINT64_C(0x0001000100010001);
+  uint64_t sum = 0;
+  for (uint32_t i = 0; i < PREFIXES; i += 4) {
+    uint64_t counts = 0;
+    for (unsigned j = 0; j < 4; j++) counts |= (uint64_t)start[i + j] << (16 * j);
+    uint64_t sums = counts * ones;
+    uint64_t offsets = (sums << 16) + sum * ones;
+    sum += sums >> 48;
+    uint16_t group[4];
+    for (unsigned j = 0; j < 4; j++) group[j] = (uint16_t)(offsets >> (16 * j));
+    memcpy(start + i, group, sizeof group);
   }
   for (uint32_t i = 0; i < n; i++) tmp[start[xs[i] >> (64 - PREFIX_BITS)]++] = xs[i];
 
-  /* Insert in order, keeping the greatest word aside so a pair out of order needs only
-     a comparison and a swap. No insertion can cross a prefix boundary, so at most 16
-     words need looking at even on skewed input. */
-  uint64_t high = tmp[0];
-  for (uint32_t i = 1; i < n; i++) {
-    uint64_t x = tmp[i], low = x < high ? x : high;
+  /* Keep the two greatest words aside. Together with the next word, two comparisons
+     give the word to insert and the new greatest two. Prefixes of up to three words
+     need no shifts. No insertion can cross a prefix boundary. */
+  uint64_t high = tmp[0] > tmp[1] ? tmp[0] : tmp[1];
+  uint64_t mid = tmp[0] > tmp[1] ? tmp[1] : tmp[0];
+  for (uint32_t i = 2; i < n; i++) {
+    uint64_t x = tmp[i], smaller = x < high ? x : high;
     high = x < high ? high : x;
-    uint32_t j = i - 1;
+    uint64_t low = smaller < mid ? smaller : mid;
+    mid = smaller < mid ? mid : smaller;
+    uint32_t j = i - 2;
     while (j > 0 && xs[j - 1] > low) {
       xs[j] = xs[j - 1];
       j--;
     }
     xs[j] = low;
   }
+  xs[n - 2] = mid;
   xs[n - 1] = high;
   return true;
 }

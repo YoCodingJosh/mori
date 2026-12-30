@@ -143,18 +143,19 @@ is called for each element in order, as its crash's trace shows.
   > fn ranked(xs: List[Float]) -> List[Float] { xs.sorted_by { x -> -x } }
   > print("#{ranked([1.5, 3.5, 2.5])}")
   > MORI
-  $ mori dump native keys.mori | grep -E 'sorted|appended' | sed -E 's#/[0-9]+##g'
-        let out = (%List.appended(_:) out p)
+  $ mori dump native keys.mori | grep -E 'sorted|fill' | sed -E 's#/[0-9]+##g'
+        let out = (%List.fill out p)
       let p = (%List.sorted_by_keys xs keys)
 
 The identity block can use the input itself as its keys. The trace stays, and the input
 is still available afterwards. Compare every word on both sides of the prefix sort's
-size limits, with up to 16 words per prefix in reverse order, then 17 forcing a fallback.
+size limits. Three words per prefix fit the two held back plus the next one. A fourth
+can require a shift, and a seventeenth forces a fallback to sorting by bytes.
 
   $ cat > prefixes.mori <<'MORI'
   > fn ordered(xs: List[UInt64]) -> List[UInt64] { xs.sorted_by { x -> x } }
   > for (n, groups) in [(1023, 1024), (1024, 1024), (4095, 256), (4096, 256), (4097, 256),
-  >                     (8192, 4096), (8193, 4096), (2048, 1)] {
+  >                     (6144, 2048), (6145, 2048), (8192, 4096), (8193, 4096), (2048, 1)] {
   >   let xs = (0..<n).map { i ->
   >     let prefix = UInt64.from((997 * i) % groups)
   >     let low = if groups == 1 { i % 31 } else { n - i }
@@ -164,7 +165,7 @@ size limits, with up to 16 words per prefix in reverse order, then 17 forcing a 
   >   print("#{sorted} #{xs[0]} #{xs[n - 1]}")
   > }
   > MORI
-  $ mori dump native prefixes.mori | sed -n '/^f[0-9]* ordered(/,/^$/p' | grep -E 'trace|sorted|appended' | sed -E 's#/[0-9]+##g'
+  $ mori dump native prefixes.mori | sed -n '/^f[0-9]* ordered(/,/^$/p' | grep -E 'trace|sorted|fill' | sed -E 's#/[0-9]+##g'
     let depth:int = (%trace.enter)
       let left = (%trace.leave depth)
       let p = (%List.sorted_by_keys xs keys)
@@ -181,6 +182,6 @@ In a program with actors the block has to count a call per element.
   > let worker = spawn Worker()
   > print("#{worker.ordered([3, 2, 1])}")
   > MORI
-  $ mori dump native ticking.mori | grep -E 'sorted|appended' | sed -E 's#/[0-9]+##g'
-        let out = (%List.appended(_:) out x)
+  $ mori dump native ticking.mori | grep -E 'sorted|fill' | sed -E 's#/[0-9]+##g'
+        let out = (%List.fill out x)
       let p = (%List.sorted_by_keys xs keys)
