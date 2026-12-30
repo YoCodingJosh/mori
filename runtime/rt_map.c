@@ -491,16 +491,12 @@ __attribute__((aligned(64))) mv mori_map_put_i(mv v, int64_t key, mv x) {
       m->last_update = 0;
     }
     uint64_t h = hash_int(key);
-    uint32_t mask = m->nslots - 1, pos = home(m, h), entry = slot_at(m, pos);
+    uint32_t mask = m->nslots - 1, pos = home(m, h), entry;
     COUNT_PROBE();
-    /* Skip a different key at home without branching on occupancy.
-       Position zero is safe to inspect even when the home slot is empty. */
-    uint32_t i = entry ? entry - 1 : 0;
-    uint32_t advance = (uint32_t)(entry != 0) & (m->pairs[2 * i] != k);
-    pos = (pos + advance) & mask;
-    if (advance) COUNT_PROBE();
+    /* Branch on each key. Computing the next slot from the comparison instead
+       makes every probe wait for a pair, which a large map seldom has in cache. */
     while ((entry = slot_at(m, pos)) != 0) {
-      i = entry - 1;
+      uint32_t i = entry - 1;
       if (m->pairs[2 * i] == k) {
         if (mori_is_ptr(m->pairs[2 * i + 1])) return mori_p_map_set(v, k, x);
         m->h.tag = 0;
