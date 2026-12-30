@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[Integer map insertion against Blood 0.0.28](integers-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-integers.json)
+
+Mori took 7.332 ms for 4,194,304 evenly spaced integer inserts on the M4 Pro,
+against Blood's 16.577 ms. With uneven key spacing, Mori cut its time by 31%
+and Blood still finished first in all 41 rounds.
+
+## Vector sorting and indexed writes
+
 **[Vector sorting and indexed writes against Blood 0.0.28](vectors-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-vectors.json)
 
 On an Apple M4 Pro, Mori took 46% less time than Blood on four million masked

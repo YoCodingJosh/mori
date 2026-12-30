@@ -253,7 +253,10 @@ typedef struct {
   mv *pairs;         /* 2 * cap values: each key, then its value */
   uint64_t *hashes;  /* cap hashes, one for each key */
   uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
-  uint32_t nslots;   /* a power of two, at least twice cap */
+  union {
+    uint32_t nslots; /* with slots, a power of two at least twice cap */
+    int64_t stride;  /* without slots, the nonzero step between small Int keys */
+  };
   uint32_t used;     /* positions including gaps; h.n counts only live entries */
   uint32_t head;     /* words before pairs[2 * head] no longer belong to the map */
   int64_t first;     /* with no slots, the key at position zero, even if removed */
@@ -272,11 +275,18 @@ static inline uint32_t mori_map_append(mori_map *m, mv k, mv x) {
   return i;
 }
 
-/* Only a fresh consecutive key can append without a lookup. Updates, growth,
+/* i is an existing position or one past the last. Use unsigned arithmetic
+   because the next key can overflow. It cannot wrap to another small Int:
+   the distance between any two small Ints and the stride both fit in int64_t. */
+static inline bool mori_map_key_at(const mori_map *m, uint32_t i, int64_t key) {
+  return (uint64_t)key == (uint64_t)m->first + i * (uint64_t)m->stride;
+}
+
+/* Only the next key in the sequence can append without a lookup. Updates, growth,
    shared maps and keys that need a block all use the ordinary insertion path. */
 static inline mv mori_map_set_i(mv v, int64_t key, mv x) {
   mori_map *m = (mori_map *)(uintptr_t)v;
-  if (!m->slots && key == m->first + m->used && mori_fits(key) &&
+  if (!m->slots && mori_fits(key) && mori_map_key_at(m, m->used, key) &&
       m->used < m->h.cap && mori_unique(v)) {
     mori_map_append(m, mori_small(key), x);
     return v;
@@ -340,11 +350,16 @@ static inline mv mori_map_prepare_i(mv m, int64_t key) {
   return v;
 }
 
-/* Subtract as unsigned so a wide key at either end of Int cannot overflow.
-   The whole distance must fit the live window before narrowing the index. */
+/* A wide key cannot occur in a direct map. For other steps than one,
+   check the stored key to reject an inexact quotient as well as a gap. */
 static inline int64_t mori_map_find_i(const mori_map *m, int64_t key) {
-  uint64_t i = (uint64_t)key - (uint64_t)m->first;
-  return i >= m->head && i < m->used && m->pairs[2 * i] != MORI_MAP_GAP ? (int64_t)i : -1;
+  if (m->stride == 1) {
+    uint64_t i = (uint64_t)key - (uint64_t)m->first;
+    return i >= m->head && i < m->used && m->pairs[2 * i] != MORI_MAP_GAP ? (int64_t)i : -1;
+  }
+  if (!mori_fits(key)) return -1;
+  uint64_t i = (uint64_t)((key - m->first) / m->stride);
+  return i >= m->head && i < m->used && m->pairs[2 * i] == mori_small(key) ? (int64_t)i : -1;
 }
 
 void mori_map_compact(mori_map *m);
@@ -360,14 +375,19 @@ static inline mv mori_map_remove_at(mori_map *m, uint32_t at) {
   if (at == m->head) m->head++;
   else m->pairs[2 * at] = m->pairs[2 * at + 1] = MORI_MAP_GAP;
   m->h.n--;
-  if (!m->h.n && !m->slots) m->head = m->used = 0;
-  else if (m->used > 2 * m->h.n + 32) mori_map_compact(m);
+  if (!m->h.n && !m->slots) {
+    m->head = m->used = 0;
+    m->stride = 1;
+  } else if (m->used > 2 * m->h.n + 32) mori_map_compact(m);
   return removed;
 }
 
 static inline mv mori_map_take_i(mv v, int64_t key) {
   mori_map *m = (mori_map *)(uintptr_t)v;
   if (!m->slots) {
+    /* Draining in insertion order needs no division, whatever the stride. */
+    if (m->head < m->used && mori_fits(key) && m->pairs[2 * m->head] == mori_small(key))
+      return mori_map_remove_at(m, m->head);
     int64_t at = mori_map_find_i(m, key);
     return at < 0 ? MORI_NOTHING : mori_map_remove_at(m, (uint32_t)at);
   }

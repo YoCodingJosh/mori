@@ -25,9 +25,20 @@ UNITS_NS = {
 }
 
 
-def build(tmp, source, blood, baseline):
+def irregular_keys(source, target):
+    """Vary the step, keeping 4,096 distinct keys and reading back value 5."""
+    text = source.read_text()
+    for old, new in (("(i + p)", "(i * i + p)"), ("(p + 5)", "(p + 25)")):
+        expression = old + " * 2654435761"
+        if text.count(expression) != 1:
+            raise ValueError(f"expected one {expression!r} in {source}")
+        text = text.replace(expression, new + " * 2654435761")
+    target.write_text(text)
+
+
+def build(tmp, source, blood, baseline, irregular=False):
     # BVR is outside Blood's default workspace. Supply just its manifest and
-    # local dependencies, leaving both the checkout and the kernels untouched.
+    # local dependencies. The optional control changes only temporary copies.
     for member in ("bench/bvr", "pkg/tls", "pkg/verify"):
         shutil.copytree(source / member, tmp / member)
     (tmp / "workspace.blood").write_text(
@@ -37,10 +48,16 @@ def build(tmp, source, blood, baseline):
         'Package {\n    name: "bench.bvr"\n    ffi: Ffi {}\n'
         '    entry: "bench.bvr.suite.main"\n    deps: [Dep { name: "tls", caps: [.Fs] }]\n}\n'
     )
+    rows = HERE.parent / "rows.mori"
+    if irregular:
+        irregular_keys(rows, tmp / "rows.mori")
+        rows = tmp / "rows.mori"
+        suite = tmp / "bench/bvr/suite.blood"
+        irregular_keys(suite, suite)
     for compiler, name in ((MORI, "rows"), (baseline, "baseline")):
         if compiler:
             subprocess.run(
-                [compiler, "build", "--release", HERE.parent / "rows.mori", "-o", tmp / name],
+                [compiler, "build", "--release", rows, "-o", tmp / name],
                 env={**os.environ, "MORI_CACHE_DIR": str(tmp / (name + "-cache"))}, check=True,
             )
     subprocess.run(
@@ -79,13 +96,18 @@ def main():
     parser.add_argument("source", type=Path, help="root of the matching Blood source tree")
     parser.add_argument("--blood", default="blood", help="Blood executable")
     parser.add_argument("--baseline", type=Path, help="also build with this earlier Mori compiler")
-    parser.add_argument("--row", choices=ROWS, action="append", help="select a row (repeatable)")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--row", choices=ROWS, action="append", help="select a row (repeatable)")
+    selection.add_argument("--irregular-insert", action="store_true",
+                           help="run a separate control with quadratic keys in both languages")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
     rows = tuple(dict.fromkeys(args.row)) if args.row else ROWS
+    if args.irregular_insert:
+        rows = ("map_insert_u64",)
     binary = shutil.which(args.blood)
     if not binary:
         parser.error(f"cannot find Blood executable {args.blood!r}")
@@ -105,21 +127,24 @@ def main():
         parser.error("missing rows in bench/bvr/sums.tsv")
     rng = random.Random(912)
     results = {}
+    checksums = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        build(tmp, args.source, blood, args.baseline)
+        build(tmp, args.source, blood, args.baseline, args.irregular_insert)
         columns = " ".join(f"{label:>9}" for label in versions)
         print(f"{'Median in-process time (ms)':<32} {columns} {'M/B':>9}")
         for name in rows:
             trial = trial_for(tmp, name, expected[name])
             samples = collect(versions, args.runs, rng, trial)
-            results[name] = samples
+            label = "irregular_insert_control" if args.irregular_insert else name
+            results[label] = samples
+            checksums[label] = expected[name]
             times = {k: median(v) for k, v in samples.items()}
             columns = " ".join(f"{time:9.3f}" for time in times.values())
-            print(f"{name:<32} {columns} {times['Mori']/times['Blood']:9.3f}", flush=True)
+            print(f"{label:<32} {columns} {times['Mori']/times['Blood']:9.3f}", flush=True)
     if args.samples:
         report = {
-            "versions": versions, "checksums": {k: expected[k] for k in rows},
+            "versions": versions, "checksums": checksums,
             "medians_of_five_ms": results,
         }
         args.samples.write_text(json.dumps(report, indent=2) + "\n")

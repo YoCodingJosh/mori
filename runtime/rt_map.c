@@ -4,8 +4,8 @@
 /* Maps: the prelude's `Map`, kept in insertion order, as the interpreter's Vmap keeps it.
 
    A map is a block of kind MK_MAP whose `n` is its count of entries. The entries sit in
-   insertion order in an array of their own, a key then its value. For consecutive small
-   Int keys the key minus the first key gives the position directly, even with gaps.
+   insertion order in an array of their own, a key then its value. For evenly spaced
+   small Int keys, the first key and the stride give the position directly, even with gaps.
    Otherwise a parallel array holds each key's hash and an open-addressed table of slots
    finds its entry. Each slot holds a position plus one, or 0 when empty.
 
@@ -250,9 +250,16 @@ static inline __attribute__((always_inline)) int64_t find(const mori_map *m, mv 
 static void resize_index(mori_map *m) {
   uint32_t cap = m->h.cap;
   m->hashes = mori_grow(m->hashes, (size_t)cap * sizeof *m->hashes);
-  m->nslots = 8;
-  while (m->nslots < 2 * cap) m->nslots *= 2;
-  m->slots = mori_grow(m->slots, m->nslots * sizeof *m->slots);
+  uint32_t slots = 8;
+  while (slots < 2 * cap) slots *= 2;
+  /* When a doubling takes the pair capacity up to the slot count, reserve
+     enough slots for the following doubling too. This way we rebuild half
+     as often and never allocate more than four slots per pair. */
+  if (m->slots && m->nslots == cap) slots *= 2;
+  if (!m->slots || slots != m->nslots) {
+    m->nslots = slots;
+    m->slots = mori_grow(m->slots, slots * sizeof *m->slots);
+  }
 }
 
 /* Switch once, without changing entry positions or ownership. All live
@@ -274,7 +281,7 @@ static void resize(mori_map *m, uint32_t cap) {
 
 static mv map_alloc(uint32_t cap) {
   mori_map *m = mori_alloc(sizeof *m);
-  *m = (mori_map){.h = {1, MK_MAP, 0, 0, 0, 0}};
+  *m = (mori_map){.h = {1, MK_MAP, 0, 0, 0, 0}, .stride = 1};
   resize(m, cap);
   return MORI_VALUE(m);
 }
@@ -304,10 +311,10 @@ void mori_map_compact(mori_map *m) {
   if (next < m->h.cap / 4) resize(m, 2 * next);
   if (m->slots) index_entries(m);
   else if (next != 0) {
-    /* The survivors are strictly increasing. Their span reveals whether
-       packing closed an interior gap or only removed a prefix and suffix. */
+    /* Steps all have the same sign. The span still matches the old stride
+       exactly when packing removed no gap between survivors. */
     m->first = mori_small_value(m->pairs[0]);
-    if (mori_small_value(m->pairs[2 * (next - 1)]) - m->first != next - 1) make_index(m);
+    if (!mori_map_key_at(m, next - 1, mori_small_value(m->pairs[2 * (next - 1)]))) make_index(m);
   }
 }
 
@@ -338,9 +345,13 @@ static uint32_t put_indexed(mori_map *m, mv k, mv x) {
     return (uint32_t)at;
   }
   if (m->used == m->h.cap) {
+    uint32_t old_slots = m->nslots;
     resize(m, 2 * m->h.cap);
-    index_entries(m);
-    slot = empty_slot(m, h);
+    /* Positions and the vacant slot survive a move of just the pairs and hashes. */
+    if (m->nslots != old_slots) {
+      index_entries(m);
+      slot = empty_slot(m, h);
+    }
   }
   uint32_t i = mori_map_append(m, k, x);
   m->hashes[i] = h;
@@ -363,13 +374,16 @@ static inline __attribute__((always_inline)) void put(mv v, mv k, mv x) {
   if (!m->slots && mori_is_small(k)) {
     int64_t key = mori_small_value(k);
     if (!m->used) m->first = key;
-    uint64_t i = (uint64_t)(key - m->first);
-    if (i == m->used) {
+    /* Only the second distinct key establishes the stride. A map with
+       one survivor can still have gaps that keep their original positions. */
+    else if (m->used == 1 && key != m->first) m->stride = key - m->first;
+    if (mori_map_key_at(m, m->used, key)) {
       if (m->used == m->h.cap) resize(m, 2 * m->h.cap);
       mori_map_append(m, k, x);
       return;
     }
-    if (i < m->used && live(m, (uint32_t)i)) {
+    int64_t i = mori_map_find_i(m, key);
+    if (i >= 0) {
       mori_drop(m->pairs[2 * i + 1]);
       m->pairs[2 * i + 1] = x;
       return;
@@ -378,10 +392,11 @@ static inline __attribute__((always_inline)) void put(mv v, mv k, mv x) {
   put_indexed(m, k, x);
 }
 
-/* Freeing a map drops its keys and values through [drop], which the caller gives. */
+/* Only blocks own references. Avoid an indirect call per immediate key or value. */
 void mori_map_release(mori_block *b, void (*drop)(mv)) {
   mori_map *m = (mori_map *)b;
-  for (uint32_t i = 2 * m->head; i < 2 * m->used; i++) drop(m->pairs[i]);
+  for (uint32_t i = 2 * m->head; i < 2 * m->used; i++)
+    if (mori_is_ptr(m->pairs[i])) drop(m->pairs[i]);
   free(m->pairs);
   free(m->hashes);
   free(m->slots);
@@ -407,7 +422,12 @@ mv mori_map_clone(mv v) {
     resize_index(n);
     memcpy(n->hashes, m->hashes + m->head, n->used * sizeof(uint64_t));
     index_entries(n);
-  } else n->first = m->first + m->head;
+  } else {
+    /* The new position zero may itself be a gap. Rebase by the removed
+       prefix, which was part of the original sequence of small keys. */
+    n->stride = m->stride;
+    n->first = m->first + m->head * m->stride;
+  }
   return c;
 }
 
