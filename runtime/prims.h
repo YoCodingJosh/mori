@@ -255,11 +255,17 @@ typedef struct {
   uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
   union {
     uint32_t nslots; /* with slots, a power of two at least twice cap */
-    int64_t stride;  /* without slots, the nonzero step between small Int keys */
+    int64_t stride;  /* without slots, zero for ordered keys with varying steps */
   };
   uint32_t used;     /* positions including gaps; h.n counts only live entries */
   uint32_t head;     /* words before pairs[2 * head] no longer belong to the map */
-  int64_t first;     /* with no slots, the key at position zero, even if removed */
+  union {
+    int64_t first;   /* with a fixed stride, the key at position zero, even if removed */
+    struct {
+      bool descending;
+      uint8_t searches;
+    } ordered;
+  };
 } mori_map;
 
 mv mori_p_map_of(uint32_t n, const mv *kvs);
@@ -282,11 +288,24 @@ static inline bool mori_map_key_at(const mori_map *m, uint32_t i, int64_t key) {
   return (uint64_t)key == (uint64_t)m->first + i * (uint64_t)m->stride;
 }
 
-/* Only the next key in the sequence can append without a lookup. Updates, growth,
+/* An immediate key can stay in the unused value word of a gap. This keeps
+   the original sort order searchable without keeping a reference alive. */
+static inline int64_t mori_map_order_key(const mori_map *m, uint32_t i) {
+  const mv *pair = m->pairs + 2 * i;
+  return mori_small_value(pair[0] == MORI_MAP_GAP ? pair[1] : pair[0]);
+}
+
+static inline bool mori_map_extends(const mori_map *m, int64_t key) {
+  if (m->stride) return mori_map_key_at(m, m->used, key);
+  int64_t last = mori_map_order_key(m, m->used - 1);
+  return m->ordered.descending ? key < last : key > last;
+}
+
+/* Only a key extending the sequence can append without a lookup. Updates, growth,
    shared maps and keys that need a block all use the ordinary insertion path. */
 static inline mv mori_map_set_i(mv v, int64_t key, mv x) {
   mori_map *m = (mori_map *)(uintptr_t)v;
-  if (!m->slots && mori_fits(key) && mori_map_key_at(m, m->used, key) &&
+  if (!m->slots && mori_fits(key) && mori_map_extends(m, key) &&
       m->used < m->h.cap && mori_unique(v)) {
     mori_map_append(m, mori_small(key), x);
     return v;
@@ -350,22 +369,25 @@ static inline mv mori_map_prepare_i(mv m, int64_t key) {
   return v;
 }
 
+int64_t mori_map_find_ordered(mori_map *m, int64_t key);
+
 /* A wide key cannot occur in a direct map. For other steps than one,
    check the stored key to reject an inexact quotient as well as a gap. */
-static inline int64_t mori_map_find_i(const mori_map *m, int64_t key) {
+static inline int64_t mori_map_find_i(mori_map *m, int64_t key) {
   if (m->stride == 1) {
     uint64_t i = (uint64_t)key - (uint64_t)m->first;
     return i >= m->head && i < m->used && m->pairs[2 * i] != MORI_MAP_GAP ? (int64_t)i : -1;
   }
   if (!mori_fits(key)) return -1;
+  if (!m->stride) return mori_map_find_ordered(m, key);
   uint64_t i = (uint64_t)((key - m->first) / m->stride);
   return i >= m->head && i < m->used && m->pairs[2 * i] == mori_small(key) ? (int64_t)i : -1;
 }
 
 void mori_map_compact(mori_map *m);
 
-/* Transfer the value out. Clear interior gaps so the actor copier and the
-   reference counter skip them. Neither visits the removed prefix. */
+/* Transfer the value out. Leave no references in a gap. Keep an immediate
+   key there for ordered searches, including after a change of stride. */
 static inline mv mori_map_remove_at(mori_map *m, uint32_t at) {
 #ifdef MORI_CHECK_LEAKS
   if (!mori_unique(MORI_VALUE(m))) mori_crash(NULL, "internal error: removing from a shared map");
@@ -373,11 +395,15 @@ static inline mv mori_map_remove_at(mori_map *m, uint32_t at) {
   mv removed = m->pairs[2 * at + 1];
   if (m->slots) mori_drop(m->pairs[2 * at]); /* direct keys are immediate */
   if (at == m->head) m->head++;
-  else m->pairs[2 * at] = m->pairs[2 * at + 1] = MORI_MAP_GAP;
+  else {
+    m->pairs[2 * at + 1] = m->slots ? MORI_MAP_GAP : m->pairs[2 * at];
+    m->pairs[2 * at] = MORI_MAP_GAP;
+  }
   m->h.n--;
   if (!m->h.n && !m->slots) {
     m->head = m->used = 0;
     m->stride = 1;
+    m->first = 0;
   } else if (m->used > 2 * m->h.n + 32) mori_map_compact(m);
   return removed;
 }

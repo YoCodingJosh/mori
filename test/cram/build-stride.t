@@ -82,3 +82,106 @@ The next position would overflow, and a wide key must still be distinct.
   $ mori run irregular.mori > expected
   $ mori build --check-leaks irregular.mori && ./irregular > actual
   $ diff expected actual
+
+Keys in order can change their spacing at every step. Updating existing
+entries and looking up a key in the middle still need no hash probes.
+
+  $ cat > ordered.mori <<'MORI'
+  > for direction in [1, -1] {
+  >   var m: Map[Int, Int] = %{}
+  >   for i in 0..<256 { m[direction * (i * i - 8192)] = i }
+  >   for i in [7, 65, 200] { m[direction * (i * i - 8192)] = -i }
+  >   print("#{m.length()} #{m[direction * (65 * 65 - 8192)]}")
+  > }
+  > MORI
+  $ mori run ordered.mori > expected
+  $ CFLAGS="$CFLAGS -DMORI_COUNT_PROBES" mori build --check-leaks ordered.mori
+  $ ./ordered > actual
+  probes: 0
+  $ diff expected actual
+
+Keep a snapshot after removing the first key, then change an interior value.
+Insert a missing key between neighbors, reinsert a deleted key and add wide
+keys on separate copies. Each copy must keep its own insertion order.
+
+  $ cat > pivot.mori <<'MORI'
+  > let lo = -4611686018427387904
+  > let hi = 4611686018427387903
+  > let up = [lo, -300, -7, -4, 0, 1, 2, 25, hi]
+  > for keys in [up, up.reversed()] {
+  >   var m: Map[Int, String] = %{}
+  >   for k in keys { m[k] = "v#{k}" }
+  >   for k in [lo, 0, hi] { if m[k] != "v#{k}" { panic("wrong value") } }
+  >   for k in [lo - 1, -8, -1, 3, hi + 1] {
+  >     if m.get(k) != None || m.remove(k) != None { panic("false hit") }
+  >   }
+  >   let first = m.remove(keys[0])
+  >   let saved = m
+  >   m[0] = "changed"
+  >   m[3] = "between"
+  >   print("#{first} #{saved[0]} #{saved.get(3)} #{m[0]} #{m[3]} #{m.keys()}")
+  >   var holes = saved
+  >   holes.remove(-7)
+  >   holes.remove(2)
+  >   holes[-7] = "back"
+  >   print("#{holes.keys()} #{holes[-7]} #{holes.get(2)} #{saved[2]}")
+  >   var wide = saved
+  >   wide[hi + 1] = "high"
+  >   wide[lo - 1] = "low"
+  >   print("#{wide[lo - 1]} #{wide[hi + 1]} #{wide.keys()} #{saved.keys()}")
+  > }
+  > var spaced = %{0 => 1, 4 => 2, 8 => 3, 12 => 4}
+  > spaced.remove(8)
+  > spaced[19] = 5
+  > print("#{spaced.get(8)} #{spaced[4]} #{spaced[12]} #{spaced[19]}")
+  > actor Reader {
+  >   on read(_ m: Map[Int, String]) -> String {
+  >     "#{m.get(4)} #{m[9]} #{m.keys().take(4)}"
+  >   }
+  > }
+  > var squares: Map[Int, String] = %{}
+  > for i in 0..<128 { squares[i * i] = "v#{i}" }
+  > squares.remove(4)
+  > squares.remove(127 * 127)
+  > squares[128 * 128] = "last"
+  > let reader = spawn Reader()
+  > print(reader.read(squares))
+  > let frozen = squares
+  > for i in 0..<127 {
+  >   if i != 2 && squares[i * i] != "v#{i}" { panic("lost entry after indexing") }
+  > }
+  > squares[4] = "back"
+  > print("#{squares[4]} #{frozen.get(4)} #{frozen.get(127 * 127)} #{frozen[128 * 128]}")
+  > var mixed: Map[Int, String] = %{}
+  > for i in 0..<512 { mixed[(i * 89) % 256] = "v#{i}" }
+  > for i in 256..<512 {
+  >   if mixed[(i * 89) % 256] != "v#{i}" { panic("lost update") }
+  > }
+  > print("#{mixed.length()} #{mixed.keys().take(4)}")
+  > MORI
+  $ mori run pivot.mori > expected
+  $ mori build --check-leaks pivot.mori && ./pivot > actual
+  $ diff expected actual
+
+A constant with uneven key spacing is shared by all readers. Its first
+lookups must not race to build an index on different threads.
+
+  $ cat > frozen.mori <<'MORI'
+  > const squares: Map[Int, Int] = %{0 => 10, 1 => 11, 4 => 12, 9 => 13, 16 => 14}
+  > actor Counter {
+  >   on run(_ n: Int) -> Int {
+  >     var total = 0
+  >     for i in 0..<n {
+  >       let j = i % 5
+  >       total += squares[j * j]
+  >     }
+  >     total
+  >   }
+  > }
+  > let workers = (0..<8).map { _ -> spawn Counter() }
+  > let tasks = workers.map { async it.run(1000) }
+  > print("#{Task.await_all(tasks).sum()}")
+  > MORI
+  $ mori build --check-leaks frozen.mori
+  $ MORI_THREADS=4 ./frozen
+  96000

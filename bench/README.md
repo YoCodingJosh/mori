@@ -86,9 +86,9 @@ converts the products to `float64` explicitly to round each step as Mori does (D
 The [collection optimizations](blood/collections-0.0.28.md) follow up on the
 [Blood 0.0.28 baseline on Apple silicon](blood/0.0.28.md). Both cover the paired
 suite and the 13 [BVR workloads](#rows-from-bloods-suite) that Mori implements.
-The [vector follow-up](blood/vectors-0.0.28.md) and
-[integer map results](blood/integers-0.0.28.md) compare successive Mori
-builds with Blood in the same rounds.
+The [vector](blood/vectors-0.0.28.md), [integer map](blood/integers-0.0.28.md)
+and [irregular key](blood/irregular-0.0.28.md) comparisons run successive
+Mori builds with Blood in the same rounds.
 
 With [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on PATH,
 add `--blood` to either command. Use `--blood-bin /path/to/blood` for a local compiler.
@@ -413,7 +413,7 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
 
 ## Rows from Blood's suite
 
-The [Apple M4 Pro comparison](blood/integers-0.0.28.md) runs these rows
+The [Apple M4 Pro comparison](blood/irregular-0.0.28.md) runs these rows
 against Blood 0.0.28. The earlier Xeon measurements below compare Mori with Rust.
 
 `rows.mori [ROW...]` is thirteen rows of the `bvr` suite in

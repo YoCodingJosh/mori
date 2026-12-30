@@ -343,6 +343,7 @@ const mv *mori_map_next(mv m, uint32_t *cursor);
 mv mori_map_find(mv m, mv k);
 bool mori_map_equal(mv a, mv b);
 int mori_map_compare(mv a, mv b);
+void mori_map_freeze(mori_map *m);
 void mori_map_release(mori_block *b, void (*drop)(mv));
 
 /* r = a * b, for magnitudes of [an] and [bn] 32-bit limbs, least significant first (rt_limbs.c).

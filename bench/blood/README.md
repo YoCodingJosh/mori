@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[Irregular integer keys against Blood 0.0.28](irregular-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-irregular.json)
+
+With uneven gaps between increasing keys, Mori took 9.241 ms and Blood
+took 19.873 ms. Inserting the same keys out of order took 29.460 ms in
+Mori and 20.963 ms in Blood. Both results cover 41 shuffled rounds.
+
+## Fixed steps and index growth
+
 **[Integer map insertion against Blood 0.0.28](integers-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-integers.json)
 
 Mori took 7.332 ms for 4,194,304 evenly spaced integer inserts on the M4 Pro,

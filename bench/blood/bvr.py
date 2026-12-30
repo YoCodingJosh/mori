@@ -25,10 +25,14 @@ UNITS_NS = {
 }
 
 
-def irregular_keys(source, target):
+def irregular_keys(source, target, permuted=False):
     """Vary the step, keeping 4,096 distinct keys and reading back value 5."""
     text = source.read_text()
-    for old, new in (("(i + p)", "(i * i + p)"), ("(p + 5)", "(p + 25)")):
+    # Multiplication by an odd number permutes the positions modulo 4,096.
+    index = "((i * 2053) % 4096)" if permuted else "i"
+    lookup_index = (5 * 2053) % 4096 if permuted else 5
+    for old, new in (("(i + p)", f"({index} * {index} + p)"),
+                     ("(p + 5)", f"(p + {lookup_index**2})")):
         expression = old + " * 2654435761"
         if text.count(expression) != 1:
             raise ValueError(f"expected one {expression!r} in {source}")
@@ -36,7 +40,7 @@ def irregular_keys(source, target):
     target.write_text(text)
 
 
-def build(tmp, source, blood, baseline, irregular=False):
+def build(tmp, source, blood, baseline, control=None):
     # BVR is outside Blood's default workspace. Supply just its manifest and
     # local dependencies. The optional control changes only temporary copies.
     for member in ("bench/bvr", "pkg/tls", "pkg/verify"):
@@ -49,11 +53,12 @@ def build(tmp, source, blood, baseline, irregular=False):
         '    entry: "bench.bvr.suite.main"\n    deps: [Dep { name: "tls", caps: [.Fs] }]\n}\n'
     )
     rows = HERE.parent / "rows.mori"
-    if irregular:
-        irregular_keys(rows, tmp / "rows.mori")
+    if control:
+        permuted = control == "permuted_insert_control"
+        irregular_keys(rows, tmp / "rows.mori", permuted)
         rows = tmp / "rows.mori"
         suite = tmp / "bench/bvr/suite.blood"
-        irregular_keys(suite, suite)
+        irregular_keys(suite, suite, permuted)
     for compiler, name in ((MORI, "rows"), (baseline, "baseline")):
         if compiler:
             subprocess.run(
@@ -98,15 +103,17 @@ def main():
     parser.add_argument("--baseline", type=Path, help="also build with this earlier Mori compiler")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--row", choices=ROWS, action="append", help="select a row (repeatable)")
-    selection.add_argument("--irregular-insert", action="store_true",
-                           help="run a separate control with quadratic keys in both languages")
+    selection.add_argument("--irregular-insert", dest="control", action="store_const",
+                           const="irregular_insert_control", help="insert quadratic keys in order")
+    selection.add_argument("--permuted-insert", dest="control", action="store_const",
+                           const="permuted_insert_control", help="insert the same keys out of order")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
     rows = tuple(dict.fromkeys(args.row)) if args.row else ROWS
-    if args.irregular_insert:
+    if args.control:
         rows = ("map_insert_u64",)
     binary = shutil.which(args.blood)
     if not binary:
@@ -130,13 +137,13 @@ def main():
     checksums = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        build(tmp, args.source, blood, args.baseline, args.irregular_insert)
+        build(tmp, args.source, blood, args.baseline, args.control)
         columns = " ".join(f"{label:>9}" for label in versions)
         print(f"{'Median in-process time (ms)':<32} {columns} {'M/B':>9}")
         for name in rows:
             trial = trial_for(tmp, name, expected[name])
             samples = collect(versions, args.runs, rng, trial)
-            label = "irregular_insert_control" if args.irregular_insert else name
+            label = args.control or name
             results[label] = samples
             checksums[label] = expected[name]
             times = {k: median(v) for k, v in samples.items()}

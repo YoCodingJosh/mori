@@ -254,6 +254,7 @@ void mori_freeze(mv v) {
     mv x = pending[--len];
     if (!counted(x)) continue;
     mori_block *b = MORI_BLOCK(x);
+    if (b->kind == MK_MAP) mori_map_freeze((mori_map *)b);
     mori_uncount(b);
     mv *values;
     uint32_t n;
