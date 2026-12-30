@@ -25,14 +25,16 @@ UNITS_NS = {
 }
 
 
-def irregular_keys(source, target, permuted=False, width=4096):
+def irregular_keys(source, target, permuted=False, width=4096, changing=False):
     """Vary the gap between keys while preserving the length + lookup checksum."""
     text = source.read_text()
-    # An odd multiplier permutes each power-of-two block. With 16 blocks
-    # the last write to the key from iteration 5 is 3845, so 256 + 3845
-    # still gives 4096 + 5. The two programs do the same 4096 writes.
-    index = f"((i * 2053) % {width})" if permuted else "i"
-    lookup_index = (5 * 2053) % width if permuted else 5
+    # An odd multiplier permutes each power-of-two block. Varying it changes
+    # the order without changing the key set. Read the key written at offset
+    # 5 of the last block, so 256 + 3845 still gives 4096 + 5.
+    factor = f"(2053 + 2 * (i / {width}))" if changing else "2053"
+    last_factor = 2053 + 2 * (4096 // width - 1) if changing else 2053
+    index = f"((i * {factor}) % {width})" if permuted else "i"
+    lookup_index = (5 * last_factor) % width if permuted else 5
     for old, new in (("(i + p)", f"({index} * {index} + p)"),
                      ("(p + 5)", f"(p + {lookup_index**2})")):
         expression = old + " * 2654435761"
@@ -57,11 +59,12 @@ def build(tmp, source, blood, baseline, control=None):
     rows = HERE.parent / "rows.mori"
     if control:
         permuted = control != "irregular_insert_control"
-        width = 256 if control == "repeated_insert_control" else 4096
-        irregular_keys(rows, tmp / "rows.mori", permuted, width)
+        changing = control == "changing_insert_control"
+        width = 256 if changing or control == "repeated_insert_control" else 4096
+        irregular_keys(rows, tmp / "rows.mori", permuted, width, changing)
         rows = tmp / "rows.mori"
         suite = tmp / "bench/bvr/suite.blood"
-        irregular_keys(suite, suite, permuted, width)
+        irregular_keys(suite, suite, permuted, width, changing)
     for compiler, name in ((MORI, "rows"), (baseline, "baseline")):
         if compiler:
             subprocess.run(
@@ -112,6 +115,8 @@ def main():
                            const="permuted_insert_control", help="insert the same keys out of order")
     selection.add_argument("--repeated-insert", dest="control", action="store_const",
                            const="repeated_insert_control", help="write 256 permuted keys 16 times")
+    selection.add_argument("--changing-insert", dest="control", action="store_const",
+                           const="changing_insert_control", help="change key order on each of 16 passes")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()

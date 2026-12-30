@@ -254,13 +254,17 @@ typedef struct {
   uint64_t *hashes;  /* cap hashes, omitted while all keys are small Ints */
   uint32_t *slots;   /* nslots positions plus one, 0 for an empty slot */
   union {
-    uint32_t nslots; /* with slots, a power of two at least twice cap */
+    struct {
+      uint32_t nslots; /* with slots, a power of two at least twice cap */
+      uint32_t shift;  /* how far to shift a hash to get its home slot */
+    };
     int64_t stride;  /* without slots, zero for ordered keys with varying steps */
   };
   uint32_t used;     /* positions including gaps; h.n counts only live entries */
   uint32_t head;     /* words before pairs[2 * head] no longer belong to the map */
   union {
     int64_t first;   /* with a fixed stride, the key at position zero, even if removed */
+    uint32_t last_update; /* with slots, last updated position plus one, or zero */
     struct {
       bool descending;
       uint8_t searches;

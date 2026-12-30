@@ -227,3 +227,35 @@ permutation, then update a shared map and grow it past the reserved space.
   $ mori run capacity.mori > expected
   $ mori build --check-leaks capacity.mori && ./capacity > actual
   $ diff expected actual
+
+Cycle through a full indexed map in insertion order, then change the order
+on a shared copy. A miss must grow the map and a removed key must return
+at the end. Replacing heap values must release only the updated copy's values.
+
+  $ cat > cycles.mori <<'MORI'
+  > var m: Map[Int, Int] = %{}
+  > for i in 0..<128 { m[(i * 53) % 128] = i }
+  > for i in 128..<640 { m[(i * 53) % 128] = i }
+  > let saved = m
+  > for i in 0..<256 { m[(i * 31) % 128] = -i }
+  > for i in 0..<128 { m[53] = i }
+  > m[107] = 9223372036854775807
+  > m[107] = 13
+  > m[-1] = 999
+  > print("#{saved} #{m} #{saved.get(-1)}")
+  > let removed = m.remove(53)
+  > print("#{removed} #{m.get(53)}")
+  > for i in 0..<256 { m[(i * 53) % 128] = i }
+  > print("#{m} #{m[53]} #{m[-1]}")
+  > for i in 0..<100 { m.remove(i) }
+  > m[107] = 42
+  > print("#{m}")
+  > var words: Map[Int, String] = %{}
+  > for i in 0..<32 { words[(i * 13) % 32] = "before #{i}" }
+  > let original = words
+  > for i in 0..<96 { words[(i * 13) % 32] = "after #{i}" }
+  > print("#{original} #{words}")
+  > MORI
+  $ mori run cycles.mori > expected
+  $ mori build --check-leaks cycles.mori && ./cycles > actual
+  $ diff expected actual

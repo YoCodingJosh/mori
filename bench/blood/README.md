@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[Repeated integer keys against Blood 0.0.28](repeated-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-repeated.json)
+
+On 16 passes over the same 256 keys, Mori took 7.945 ms against Blood's
+13.902 ms and finished first in all 101 rounds. Changing the order on
+every pass cut Mori's improvement from 49.9% to 28.9%. Blood led there.
+
+## Map capacity and permuted integer keys
+
 **[Map capacity and permuted integer keys against Blood 0.0.28](capacity-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-capacity.json)
 
 Mori finished first in all 101 rounds of permuted integer insertion.

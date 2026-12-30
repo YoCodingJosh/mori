@@ -200,7 +200,7 @@ static inline uint64_t lookup_hash(mv k) {
 
 /* The top log2(nslots) bits. nslots is a nonzero power of two. */
 static uint32_t home(const mori_map *m, uint64_t hash) {
-  return (uint32_t)(hash >> (64 - __builtin_ctz(m->nslots)));
+  return (uint32_t)(hash >> m->shift);
 }
 
 static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
@@ -214,6 +214,7 @@ static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
 }
 
 static void index_entries(mori_map *m) {
+  m->last_update = 0;
   memset(m->slots, 0, m->nslots * sizeof *m->slots);
   for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) m->slots[empty_slot(m, key_hash(m, i))] = i + 1;
@@ -260,6 +261,7 @@ static void resize_index(mori_map *m, bool cache) {
   if (m->slots && m->nslots <= cap && slots == 2 * cap) slots *= 2;
   if (!m->slots || slots != m->nslots) {
     m->nslots = slots;
+    m->shift = 64 - __builtin_ctz(slots);
     m->slots = mori_grow(m->slots, slots * sizeof *m->slots);
   }
 }
@@ -395,27 +397,53 @@ static inline uint32_t append_indexed(mori_map *m, mv k, mv x, uint64_t h, uint3
   return i;
 }
 
-/* An immediate Int compares by its word. With no deletions, an empty home
-   or an empty slot immediately after a different key settles insertion.
-   Position zero is safe to read even on an empty home because this path
-   requires at least one live entry. */
+/* An immediate Int compares by its word. Without deletions we can follow
+   collisions to the first match or empty slot without tracking gaps or
+   restarting the search. Leave dropping an old block to the general path. */
 mv mori_map_put_i(mv v, int64_t key, mv x) {
   mori_map *m = MAP(v);
   mv k = mori_small(key);
-  uint64_t h = hash_int(key);
   if (m->used && m->used == m->h.n) {
-    uint32_t pos = home(m, h), entry = m->slots[pos];
-    COUNT_PROBE();
-    uint32_t i = entry ? entry - 1 : 0;
-    if (m->pairs[2 * i] == k && !mori_is_ptr(m->pairs[2 * i + 1])) {
-      m->h.tag = 0;
-      m->pairs[2 * i + 1] = x;
-      return v;
+    /* Writes often revisit one key or follow insertion order. Check both
+       keys directly. Deletion disables this path until compaction, which
+       clears the saved position along with every other index rebuild. */
+    uint32_t last = m->last_update;
+    if (last) {
+      mv *pair = m->pairs + 2 * (last - 1);
+      if (pair[0] == k && !mori_is_ptr(pair[1])) {
+        pair[1] = x;
+        return v;
+      }
+      if (last < m->used && pair[2] == k && !mori_is_ptr(pair[3])) {
+        pair[3] = x;
+        m->last_update = last + 1;
+        return v;
+      }
+      m->last_update = 0;
     }
-    uint32_t next = (pos + (entry != 0)) & (m->nslots - 1);
-    if (entry) COUNT_PROBE();
-    if (!m->slots[next] && m->pairs[2 * i] != k && m->used < m->h.cap) {
-      append_indexed(m, k, x, h, next);
+    uint64_t h = hash_int(key);
+    uint32_t mask = m->nslots - 1, pos = home(m, h), entry = m->slots[pos];
+    COUNT_PROBE();
+    /* Skip a different key at home without branching on occupancy.
+       Position zero is safe to inspect even when the home slot is empty. */
+    uint32_t i = entry ? entry - 1 : 0;
+    uint32_t advance = (uint32_t)(entry != 0) & (m->pairs[2 * i] != k);
+    pos = (pos + advance) & mask;
+    if (advance) COUNT_PROBE();
+    while (m->slots[pos]) {
+      i = m->slots[pos] - 1;
+      if (m->pairs[2 * i] == k) {
+        if (mori_is_ptr(m->pairs[2 * i + 1])) return mori_p_map_set(v, k, x);
+        m->h.tag = 0;
+        m->last_update = i + 1;
+        m->pairs[2 * i + 1] = x;
+        return v;
+      }
+      pos = (pos + 1) & mask;
+      COUNT_PROBE();
+    }
+    if (m->used < m->h.cap) {
+      append_indexed(m, k, x, h, pos);
       return v;
     }
   }
