@@ -643,6 +643,10 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
   | "iter.last", [ c ] when is_list c -> Some (i64 (sprintf "(int64_t)mori_length(%s) - 1" (var c)))
   | "iter.at", [ c; i ] when is_list c -> Some (element ctx (rep ctx x) c (as_int ctx i))
   | "iter.succ", [ i ] when is_int ctx i -> Some (i64 (sprintf "%s + 1" (var i)))
+  | "Bytes.length()", [ s ] -> Some (i64 (sprintf "(int64_t)MORI_STRING(%s)->len" (var s)))
+  | "byte.last", [ s ] -> Some (i64 (sprintf "mori_byte_last(%s)" (var s)))
+  | "byte.at", [ s; i ] ->
+      Some (Number (Whole_sized U8, sprintf "mori_byte_at(%s, %s)" (var s) (as_int ctx i)))
   | "List.index", [ xs; i ] when is_int ctx x ->
       Some (i64 (sprintf "mori_list_index_int(%s, %s, %s)" (var xs) (as_int ctx i) (site ())))
   | "List.index", [ xs; i ] when is_float ctx x ->
@@ -774,6 +778,8 @@ let generic ctx (x : Nir.var) (p : Prim_table.entry) vs at =
         ("mori_json_encode_local", given @ [ "&text_space" ])
     | "Bytes.to_hex()" when ctx.local_text = Some x.id ->
         ("mori_bytes_to_hex_local", given @ [ "&text_space" ])
+    | "List[String].join(_:)" when ctx.local_text = Some x.id ->
+        ("mori_list_join_local", given @ [ "&text_space" ])
     | "json.decode(_:)" when ctx.local_json = Some x.id ->
         ("mori_json_decode_local", given @ [ "&json_space" ])
     | _ -> (p.c, given)

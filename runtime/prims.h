@@ -154,6 +154,19 @@ mv mori_p_date_from_json(mv value);
 
 /* A temporary string that stays within one call frame. */
 typedef struct { mori_block h; size_t len; char data[128]; } mori_short_string;
+mv mori_list_join_local(mv xs, mv sep, mori_short_string *local);
+
+/* A loop over Bytes.to_list() has the same size limit as a materialized
+   list. Its index is in bounds, even when reading the original UTF-8. */
+static inline int64_t mori_byte_last(mv bytes) {
+  size_t len = MORI_STRING(bytes)->len;
+  if (MORI_UNLIKELY(len > UINT32_MAX)) mori_crash(NULL, "out of memory");
+  return (int64_t)len - 1;
+}
+
+static inline int64_t mori_byte_at(mv bytes, int64_t i) {
+  return (unsigned char)MORI_STRING(bytes)->data[i];
+}
 
 /* Bytes and sized integers (rt_bytes.c). */
 mv mori_p_bytes_build(uint32_t n, const mv *args, const char *site);

@@ -297,13 +297,14 @@ let updates (e : Ir.expr) =
   in
   go [] e
 
-(* A collection written directly in a for loop can be traversed without
-   building the range or the list of lines. *)
+(* Traverse a range, lines or bytes written directly in a for loop
+   without building the intermediate collection. *)
 let iteration (e : Ir.expr) =
   match e.e with
   | Prim { prim = "Range.exclusive"; args = [ a; b ] } -> `Range (false, a, b)
   | Prim { prim = "Range.inclusive"; args = [ a; b ] } -> `Range (true, a, b)
   | Prim { prim = "String.lines()"; args = [ source ] } -> `Lines source
+  | Prim { prim = "Bytes.to_list()"; args = [ source ] } -> `Bytes source
   | Prim _ | Lit _ | Var _ | Global _ | Lam _ | App _ | Let _ | Let_rec _ | Let_mut _ | Assign _
   | Seq _ | If _ | Construct _ | Record _ | Tuple _ | Field _ | Update _ | Proj _ | Switch _
   | Join _ | Jump _ | For _ | Break | Continue | Return _ | Panic _ | Spawn _ | Send _ ->
@@ -703,7 +704,7 @@ and loop ctx env ~var ~collection ~body k =
                       (with_last (fun last ->
                            run env ~first:a ~last ~element:(fun env i _ f -> f env i))) )
             | _ -> Ice.fail "Lower.loop: a range has two ends")
-    | `Lines source ->
+    | (`Lines source | `Bytes source) as traversal ->
         conv ctx env source
           (K
              (fun env text ->
@@ -711,20 +712,29 @@ and loop ctx env ~var ~collection ~body k =
                and last = fresh ctx "last"
                and empty = fresh ctx "empty" in
                note ctx last S_int;
+               let lines, end_at, read =
+                 match traversal with
+                 | `Lines _ ->
+                     ( Some text,
+                       Prim_table.line_last,
+                       fun i stop -> prim Prim_table.line_at [ text; i; stop ] )
+                 | `Bytes _ ->
+                     (None, Prim_table.byte_last, fun i _ -> prim Prim_table.byte_at [ text; i ])
+               in
                let element env i stop f =
                  let x = fresh ctx var.name in
-                 Nir.Let (x, prim Prim_table.line_at [ text; i; stop ], f env x)
+                 Nir.Let (x, read i stop, f env x)
                in
                Let
                  ( first,
                    Lit (Int 0L),
                    Let
                      ( last,
-                       prim Prim_table.line_last [ text ],
+                       prim end_at [ text ],
                        Let
                          ( empty,
                            prim (named "<") [ last; first ],
-                           unless_empty env empty (run ~lines:text env ~first ~last ~element) ) ) )))
+                           unless_empty env empty (run ?lines env ~first ~last ~element) ) ) )))
     | `Collection ->
         conv ctx env collection
           (K

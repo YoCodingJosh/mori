@@ -153,6 +153,7 @@ let counts =
     "iter.succ";
     "iter.first";
     "iter.last";
+    "byte.last";
   ]
   @ ("Float.to_int()" :: sized_to ".to_int()")
 
@@ -194,6 +195,7 @@ let prim ctx guess (p : Prim_table.entry) (args : Nir.var list) =
       | Some (None, _) | None -> Known Int)
   | None, _ when List.mem name comparisons || name = "iter.empty" -> Known Immediate
   | None, _ when List.mem name counts -> Known Int
+  | None, _ when p == Prim_table.byte_at -> Known (Sized U8)
   | None, _ when List.mem name floats -> Known Float
   | None, xs :: _ when name = "List.index" || name = "List.index (borrowed)" || name = "iter.at" ->
       element (static ctx xs)

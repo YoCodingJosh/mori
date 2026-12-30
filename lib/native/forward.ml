@@ -15,9 +15,23 @@ module Ints = Nir.Ints
 type known = {
   made : Nir.var list Ints.t;  (** what went into each record or tuple made so far *)
   same : Nir.var Ints.t;  (** each field read, as the variable that it is *)
+  utf8 : Nir.var Ints.t;  (** the original string behind a to_utf8 result *)
 }
 
 let rename known (v : Nir.var) = Option.value ~default:v (Ints.find_opt v.id known.same)
+
+(* A String already holds its UTF-8 bytes. Only these reads ignore the
+   block's kind. Other uses, including passing Bytes to C, keep the copy.
+   Forward before Rc so it keeps the original alive through the last read. *)
+let byte_reads known (e : Nir.expr) =
+  match e with
+  | Prim ({ prim; args = b :: rest; _ } as call) when Prim_table.reads_bytes prim -> (
+      match Ints.find_opt b.id known.utf8 with
+      | Some s -> Nir.Prim { call with args = s :: rest }
+      | None -> e)
+  | Lit _ | Make _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
+  | Global _ | Captured _ | Vacate _ | Reset _ | Reuse _ ->
+      e
 
 (* The variable that [e] reads out of something in [known]. *)
 let field known (e : Nir.expr) =
@@ -68,24 +82,28 @@ let program (p : Nir.program) =
     in
     match b with
     | Let (x, e, rest) -> (
-        let e = constant literals (Nir.rename_expr (rename known) e) in
+        let e = Nir.rename_expr (rename known) e |> constant literals |> byte_reads known in
         match field known e with
         | Some y ->
             note x y;
             body { known with same = Ints.add x.id y known.same } rest
         | None ->
-            let made =
+            let known =
               match e with
-              | Make { shape = Record _ | Tuple; args } -> Ints.add x.id args known.made
+              | Make { shape = Record _ | Tuple; args } ->
+                  { known with made = Ints.add x.id args known.made }
+              | Prim { prim; args = [ s ]; _ } when prim.name = "String.to_utf8()" ->
+                  { known with utf8 = Ints.add x.id s known.utf8 }
               | Make { shape = Con _; _ }
               | Lit _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
               | Global _ | Captured _ | Vacate _ | Reset _ | Reuse _ ->
-                  known.made
+                  known
             in
-            let rest = body { known with made } rest in
+            let rest = body known rest in
             let unread_block =
               match e with
               | Make _ -> not (Hashtbl.mem read x.id)
+              | Prim { prim; _ } when prim.name = "String.to_utf8()" -> not (Hashtbl.mem read x.id)
               | Lit _ | Proj _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _
               | Global _ | Captured _ | Vacate _ | Reset _ | Reuse _ ->
                   false
@@ -109,9 +127,6 @@ let program (p : Nir.program) =
     | Panic p -> Panic { p with message = v p.message }
     | Inc _ | Dec _ -> Mori_diag.Ice.fail "Forward.body: the body already counts references"
   in
-  let fns =
-    List.map
-      (fun (f : Nir.fn) -> { f with body = body { made = Ints.empty; same = Ints.empty } f.body })
-      p.fns
-  in
+  let empty = { made = Ints.empty; same = Ints.empty; utf8 = Ints.empty } in
+  let fns = List.map (fun (f : Nir.fn) -> { f with body = body empty f.body }) p.fns in
   { p with fns; statics = !statics }

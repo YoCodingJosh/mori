@@ -88,8 +88,8 @@ The [collection optimizations](blood/collections-0.0.28.md) follow up on the
 suite and the 13 [BVR workloads](#rows-from-bloods-suite) that Mori implements.
 The [vector](blood/vectors-0.0.28.md), [integer map](blood/integers-0.0.28.md),
 [irregular key](blood/irregular-0.0.28.md), [map capacity](blood/capacity-0.0.28.md),
-[repeated key](blood/repeated-0.0.28.md), [changing write order](blood/changing-0.0.28.md)
-and [nonlinear and shuffled write](blood/nonlinear-0.0.28.md)
+[repeated key](blood/repeated-0.0.28.md), [changing write order](blood/changing-0.0.28.md),
+[nonlinear and shuffled write](blood/nonlinear-0.0.28.md) and [string join](blood/join-0.0.28.md)
 comparisons run successive Mori builds with Blood in the same rounds.
 
 With [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on PATH,
@@ -415,7 +415,7 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
 
 ## Rows from Blood's suite
 
-The [Apple M4 Pro comparison](blood/nonlinear-0.0.28.md) runs these rows
+The [Apple M4 Pro comparison](blood/join-0.0.28.md) runs these rows
 against Blood 0.0.28. The earlier Xeon measurements below compare Mori with Rust.
 
 `rows.mori [ROW...]` is thirteen rows of the `bvr` suite in

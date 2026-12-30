@@ -435,7 +435,12 @@ let iter_succ = prim "iter.succ" "mori_iter_succ"
 let line_last = prim "line.last" "mori_line_last"
 let line_stop = prim "line.stop" "mori_line_stop"
 let line_at = prim "line.at" "mori_line_at"
+let byte_last = prim "byte.last" "mori_byte_last"
+let byte_at = prim "byte.at" "mori_byte_at"
 let equal = prim "==" "mori_eq"
+
+(** These operations only read the length or data common to Bytes and String. *)
+let reads_bytes p = p.name = "Bytes.length()" || p == byte_last || p == byte_at
 
 (** The two results of Map.remove. Prepare consumes the map. Take transfers the removed value out of
     the prepared map, as an Option that is held as its fields unless a block is needed (D0135). *)

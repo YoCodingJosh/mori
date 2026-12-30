@@ -423,6 +423,14 @@ agree, but for that address: `mori run` gives C a copy.
   >   hits = hits + unsafe { same(scratch) }.to_int()
   > }
   > print("#{hits} #{scratch.to_list().get(0)}")
+  > // The loop must keep reading the original bytes when C writes to the variable.
+  > var data = "abc".to_utf8()
+  > var seen: List[UInt8] = []
+  > for byte in data.to_list() {
+  >   seen.append(byte)
+  >   unsafe { fill(data, n: CSize.from(3)) }
+  > }
+  > print("#{seen} #{data.to_list()}")
   > MORI
   $ CFLAGS="-L. $CFLAGS" mori build --check-leaks var.mori && ./var
   [104, 101, 108, 108, 111, 32, 119, 111] [0, 0, 0, 0, 0, 0, 0, 0]
@@ -432,6 +440,7 @@ agree, but for that address: `mori run` gives C a copy.
   4.5 45.0
   [122, 122, 122] 3 1
   5 Some(6)
+  [97, 98, 99] [104, 101, 108]
   $ CFLAGS=-Lshared mori run var.mori
   [104, 101, 108, 108, 111, 32, 119, 111] [0, 0, 0, 0, 0, 0, 0, 0]
   2 1
@@ -440,6 +449,7 @@ agree, but for that address: `mori run` gives C a copy.
   4.5 45.0
   [122, 122, 122] 3 1
   0 Some(6)
+  [97, 98, 99] [104, 101, 108]
 
 A C function's parameter may be a Mori function, closures included, which C calls back
 through a pointer during the call (D0121). C may call it as often as it likes, from inside

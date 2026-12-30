@@ -490,23 +490,44 @@ mv mori_p_bytes_to_list(mv b) {
   return xs;
 }
 
-mv mori_p_list_join(mv xs, mv sep) {
+/* Short parts and separators are common. Copy their ends with fixed-size
+   loads and stores. Where the two copies overlap they write the same bytes. */
+static inline void join_copy(char *dst, const char *src, size_t n) {
+  if (n >= 8) memcpy(dst, src, n);
+  else if (n >= 4) {
+    memcpy(dst, src, 4);
+    memcpy(dst + n - 4, src + n - 4, 4);
+  } else if (n >= 2) {
+    memcpy(dst, src, 2);
+    memcpy(dst + n - 2, src + n - 2, 2);
+  } else if (n) *dst = *src;
+}
+
+mv mori_list_join_local(mv xs, mv sep, mori_short_string *local) {
   uint32_t n = mori_length(xs);
-  size_t len = 0, gap = mori_text_len(sep);
-  for (uint32_t i = 0; i < n; i++) len += mori_text_len(MORI_FIELDS(xs)[i]) + (i ? gap : 0);
-  mv s = mori_string_alloc(len);
+  if (!n) return mori_text_alloc(0, local);
+  if (n == 1) return mori_shared(MORI_FIELDS(xs)[0]);
+  size_t gap = mori_text_len(sep), len;
+  if (__builtin_mul_overflow(n - 1, gap, &len)) mori_crash(NULL, "out of memory");
+  for (uint32_t i = 0; i < n; i++)
+    if (__builtin_add_overflow(len, mori_text_len(MORI_FIELDS(xs)[i]), &len))
+      mori_crash(NULL, "out of memory");
+  if (len > PTRDIFF_MAX - sizeof(mori_string) - 1) mori_crash(NULL, "out of memory");
+  mv s = mori_text_alloc(len, local);
   char *at = MORI_STRING(s)->data;
   for (uint32_t i = 0; i < n; i++) {
     if (i) {
-      memcpy(at, mori_text(sep), gap);
+      join_copy(at, mori_text(sep), gap);
       at += gap;
     }
     mv part = MORI_FIELDS(xs)[i];
-    memcpy(at, mori_text(part), mori_text_len(part));
+    join_copy(at, mori_text(part), mori_text_len(part));
     at += mori_text_len(part);
   }
   return s;
 }
+
+mv mori_p_list_join(mv xs, mv sep) { return mori_list_join_local(xs, sep, NULL); }
 
 /* {1 Standard output} */
 

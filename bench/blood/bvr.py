@@ -109,6 +109,35 @@ def rewrite_keys(source, target, index, lookup_index):
     target.write_text(text)
 
 
+def join_lengths(rows, suite, target):
+    """Keep str_join's joins and length fold, omitting the per-byte fold in both copies."""
+    for source, output, loop in (
+        (rows, target, """    for b in joined.to_list() {
+      h = fold(h, UInt64.from(b.to_int()))
+    }
+"""),
+        (suite, suite, """        for bi: u64 in 0..joined.len {
+            h = fold(h, joined.byte(bi).to_u64())
+        }
+"""),
+    ):
+        text = source.read_text()
+        if text.count(loop) != 1:
+            raise ValueError(f"expected one str_join byte loop in {source}")
+        output.write_text(text.replace(loop, ""))
+
+    # Compute the new checksum independently. Blood checks a private copy of sums.tsv.
+    lengths = [len(f",{k}".join(f"part{i}" for i in range(8))) for k in range(64)]
+    h = 0xcbf29ce484222325
+    for i in range(200000):
+        h = ((h ^ lengths[i & 63] ^ i) * 0x100000001b3) & 0xffffffffffffffff
+    sums = suite.with_name("sums.tsv")
+    updated, count = re.subn(r"^str_join\t\d+$", f"str_join\t{h}", sums.read_text(), flags=re.M)
+    if count != 1:
+        raise ValueError("expected one str_join checksum")
+    sums.write_text(updated)
+
+
 def build(tmp, source, blood, baseline, control=None):
     # BVR is outside Blood's default workspace. Supply just its manifest and
     # local dependencies. The optional control changes only temporary copies.
@@ -122,7 +151,10 @@ def build(tmp, source, blood, baseline, control=None):
         '    entry: "bench.bvr.suite.main"\n    deps: [Dep { name: "tls", caps: [.Fs] }]\n}\n'
     )
     rows = HERE.parent / "rows.mori"
-    if control:
+    if control == "join_length_control":
+        join_lengths(rows, tmp / "bench/bvr/suite.blood", tmp / "rows.mori")
+        rows = tmp / "rows.mori"
+    elif control:
         permuted = control != "irregular_insert_control"
         changing = control == "changing_insert_control"
         width = 256 if changing or control == "repeated_insert_control" else 4096
@@ -179,6 +211,8 @@ def main():
     parser.add_argument("--baseline", type=Path, help="also build with this earlier Mori compiler")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--row", choices=ROWS, action="append", help="select a row (repeatable)")
+    selection.add_argument("--join-length", dest="control", action="store_const",
+                           const="join_length_control", help="join strings and fold only the lengths")
     selection.add_argument("--irregular-insert", dest="control", action="store_const",
                            const="irregular_insert_control", help="insert quadratic keys in order")
     selection.add_argument("--permuted-insert", dest="control", action="store_const",
@@ -198,7 +232,7 @@ def main():
         parser.error("--runs must be positive")
     rows = tuple(dict.fromkeys(args.row)) if args.row else ROWS
     if args.control:
-        rows = ("map_insert_u64",)
+        rows = ("str_join",) if args.control == "join_length_control" else ("map_insert_u64",)
     binary = shutil.which(args.blood)
     if not binary:
         parser.error(f"cannot find Blood executable {args.blood!r}")
@@ -212,16 +246,16 @@ def main():
         versions["Baseline"] = subprocess.check_output([args.baseline, "version"], text=True).strip()
     for label, version in versions.items():
         print(label, version, flush=True)
-    sums = (args.source / "bench/bvr/sums.tsv").read_text().splitlines()
-    expected = dict(line.split("\t") for line in sums if line and not line.startswith("#"))
-    if not set(rows).issubset(expected):
-        parser.error("missing rows in bench/bvr/sums.tsv")
     rng = random.Random(912)
     results = {}
     checksums = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         build(tmp, args.source, blood, args.baseline, args.control)
+        sums = (tmp / "bench/bvr/sums.tsv").read_text().splitlines()
+        expected = dict(line.split("\t") for line in sums if line and not line.startswith("#"))
+        if not set(rows).issubset(expected):
+            parser.error("missing rows in bench/bvr/sums.tsv")
         columns = " ".join(f"{label:>9}" for label in versions)
         print(f"{'Median in-process time (ms)':<32} {columns} {'M/B':>9}")
         for name in rows:

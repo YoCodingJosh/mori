@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[String joining against Blood 0.0.28](join-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-join.json)
+
+Mori took 12.201 ms for 200,000 joins and their byte checksums, down
+from 24.227 ms. Blood took 12.463 ms. Mori led in 96 of 101 rounds
+and in all 41 rounds of a separate test that checked only the lengths.
+
+## Nonlinear integer writes
+
 **[Nonlinear integer writes against Blood 0.0.28](nonlinear-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-nonlinear.json)
 
 Mori took 11.658 ms for 4,194,304 nonlinear writes against Blood's

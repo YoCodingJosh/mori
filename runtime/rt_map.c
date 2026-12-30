@@ -455,8 +455,10 @@ static inline void record_update(mori_map *m, int32_t previous, uint32_t i) {
 
 /* An immediate Int compares by its word. Without deletions we can follow
    collisions to the first match or empty slot without tracking gaps or
-   restarting the search. Leave dropping an old block to the general path. */
-mv mori_map_put_i(mv v, int64_t key, mv x) {
+   restarting the search. Leave dropping an old block to the general path.
+   Align the hot entry so changes in unrelated generated code don't shift
+   the first checks across a fetch boundary on Apple silicon. */
+__attribute__((aligned(64))) mv mori_map_put_i(mv v, int64_t key, mv x) {
   mori_map *m = MAP(v);
   mv k = mori_small(key);
   if (m->used && m->used == m->h.n) {

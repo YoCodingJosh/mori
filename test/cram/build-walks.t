@@ -271,3 +271,42 @@ through any other. A constant that is only a literal is read as that literal.
   Lrow
   270 9007199254740993000 true 200 3
   3.0
+
+Walking bytes directly evaluates the source once and reads unsigned values.
+Reassigning the source leaves the walk intact, and a byte can escape into a map.
+
+  $ cat > byte_walk.mori <<'MORI'
+  > fn observed(_ env: Env, _ data: Bytes) -> Bytes {
+  >   env.stdio.print("source")
+  >   data
+  > }
+  > fn first_high(_ data: Bytes) -> UInt8? {
+  >   for b in data.to_list() {
+  >     if b.to_int() >= 128 { return Some(b) }
+  >   }
+  >   None
+  > }
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   var source = <<0, 1, 0x80, 0xff, 2, 3>>
+  >   var saved: Map[Int, UInt8] = %{}
+  >   for b in observed(env, source).to_list() {
+  >     source = <<7>>
+  >     continue if b.to_int() == 1
+  >     break if b.to_int() == 2
+  >     saved[b.to_int()] = b
+  >   }
+  >   env.stdio.print("#{source.to_hex()} #{saved} #{first_high(<<>>)} #{first_high(<<0, 0xff, 3>>)}")
+  >   Ok(())
+  > }
+  > MORI
+  $ mori run byte_walk.mori > expected
+  $ mori build --check-leaks byte_walk.mori && ./byte_walk > actual
+  $ diff expected actual
+
+  $ cat > byte_sum.mori <<'MORI'
+  > var total = 0
+  > for b in <<0, 0x80, 0xff>>.to_list() { total += b.to_int() }
+  > print("#{total}")
+  > MORI
+  $ mori build --emit-c byte_sum.mori | grep -oE 'mori_(byte_at|p_bytes_to_list)\(' | sort -u
+  mori_byte_at(

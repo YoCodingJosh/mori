@@ -19,7 +19,7 @@ let select ~reps ~const_comparisons body =
         match e with
         | Proj { target; _ } -> if retained then keep target
         | Reset _ -> ()
-        | Prim { prim; _ } when prim.name = "String.length()" -> ()
+        | Prim { prim; _ } when prim.name = "String.length()" || Prim_table.reads_bytes prim -> ()
         (* The fast loop's const comparison assumes the bytes at a given
            address never change. A frame buffer may be filled again. *)
         | Prim { prim; _ }
@@ -31,7 +31,8 @@ let select ~reps ~const_comparisons body =
             if not retained then json := Some x.id
         | Prim { prim; args; _ }
           when prim == Prim_table.line_at || prim.name = "Bytes.to_hex()"
-               || prim.name = "json.encode(_:)" ->
+               || prim.name = "json.encode(_:)"
+               || prim.name = "List[String].join(_:)" ->
             List.iter keep args;
             if not retained then text := Some x.id
         | Lit _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _ | Prim _ | Global _

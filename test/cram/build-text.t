@@ -110,6 +110,48 @@ range, then grow unique and shared hex strings with Unicode text.
   ab00é森😀 7 ffab00é森😀 9 ff 2
   512 true
 
+Joining a temporary singleton keeps its string alive. Reuse the separator
+and parts after joining, including empty fields at both ends and in the middle.
+
+  $ cat > join.mori <<'MORI'
+  > let empty: List[String] = []
+  > let sep = "\u{0}😀".repeat(2)
+  > let word = ["é\u{0}森".repeat(2)].join(sep)
+  > let parts = ["", word, "", word, ""]
+  > let joined = parts.join(sep)
+  > let bytes = joined.to_utf8()
+  > print("#{empty.join(sep).length()} #{word.to_utf8().to_hex()} #{joined.length()} #{bytes.length()}")
+  > print("#{String.from_utf8(bytes) == Some(joined)} #{joined.split(sep) == parts} #{parts.join("") == word.repeat(2)}")
+  > MORI
+  $ mori run join.mori > run.txt
+  $ mori build --check-leaks join.mori && ./join > built.txt && cat built.txt
+  0 c3a900e6a3aec3a900e6a3ae 28 64
+  true true true
+  $ diff run.txt built.txt
+
+Read the UTF-8 bytes of a join on both sides of the frame buffer limit.
+Preserve other joined bytes beyond the loop, including the embedded zero.
+
+  $ cat > join_bytes.mori <<'MORI'
+  > var kept: List[Bytes] = []
+  > for n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 123, 124, 125, 126, 127, 128, 1024, 1] {
+  >   let parts = ["x".repeat(n), "é"]
+  >   let bytes = parts.join("\u{0}").to_utf8()
+  >   var sum = 0
+  >   for b in bytes.to_list() { sum += b.to_int() }
+  >   if sum != n * 120 + 364 || bytes.length() != n + 3 { panic("bad join at #{n}") }
+  >   kept.append(parts.join("\u{0}").to_utf8())
+  > }
+  > print("#{kept.map { it.length() }} #{kept[1].to_hex()}")
+  > MORI
+  $ mori run join_bytes.mori > expected
+  $ mori build --check-leaks join_bytes.mori && ./join_bytes > actual
+  $ diff expected actual
+  $ mori build --emit-c join_bytes.mori | grep -oE 'mori_(list_join_local|p_list_join|p_string_to_utf8|p_bytes_to_list)\('
+  mori_list_join_local(
+  mori_p_list_join(
+  mori_p_string_to_utf8(
+
 Hex used only for length and comparison can use temporary storage. Cross the
 64-byte input boundary in both directions and keep other results past the loop.
 
