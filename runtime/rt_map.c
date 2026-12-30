@@ -215,6 +215,7 @@ static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
 
 static void index_entries(mori_map *m) {
   m->last_update = 0;
+  m->update_step = 0;
   memset(m->slots, 0, m->nslots * sizeof *m->slots);
   for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) m->slots[empty_slot(m, key_hash(m, i))] = i + 1;
@@ -397,6 +398,25 @@ static inline uint32_t append_indexed(mori_map *m, mv k, mv x, uint64_t h, uint3
   return i;
 }
 
+/* Learn the distance between two updates found by probing. If the predicted
+   key missed, wait 32 updates before trying again to limit the cost for
+   irregular writes. Positions and distances fit because cap < 2^30. */
+static inline void record_update(mori_map *m, int32_t previous, uint32_t i) {
+  if (previous < 0) {
+    m->last_update = previous + 1;
+    return;
+  }
+  if (!previous) m->update_step = 0;
+  else if (m->update_step) {
+    m->last_update = -32;
+    return;
+  } else {
+    uint32_t from = (uint32_t)previous - 1;
+    m->update_step = i >= from ? i - from : m->used - from + i;
+  }
+  m->last_update = i + 1;
+}
+
 /* An immediate Int compares by its word. Without deletions we can follow
    collisions to the first match or empty slot without tracking gaps or
    restarting the search. Leave dropping an old block to the general path. */
@@ -404,11 +424,12 @@ mv mori_map_put_i(mv v, int64_t key, mv x) {
   mori_map *m = MAP(v);
   mv k = mori_small(key);
   if (m->used && m->used == m->h.n) {
-    /* Writes often revisit one key or follow insertion order. Check both
-       keys directly. Deletion disables this path until compaction, which
-       clears the saved position along with every other index rebuild. */
-    uint32_t last = m->last_update;
-    if (last) {
+    /* Try the last key and its neighbor before a more general step.
+       Deletions disable prediction until compaction. Every index rebuild
+       clears the history, so a saved position stays in bounds. */
+    int32_t previous = m->last_update;
+    if (previous > 0) {
+      uint32_t last = (uint32_t)previous;
       mv *pair = m->pairs + 2 * (last - 1);
       if (pair[0] == k && !mori_is_ptr(pair[1])) {
         pair[1] = x;
@@ -418,6 +439,15 @@ mv mori_map_put_i(mv v, int64_t key, mv x) {
         pair[3] = x;
         m->last_update = last + 1;
         return v;
+      }
+      if (m->update_step) {
+        uint32_t at = last - 1 + m->update_step;
+        if (at >= m->used) at -= m->used;
+        if (m->pairs[2 * at] == k && !mori_is_ptr(m->pairs[2 * at + 1])) {
+          m->pairs[2 * at + 1] = x;
+          m->last_update = at + 1;
+          return v;
+        }
       }
       m->last_update = 0;
     }
@@ -435,7 +465,7 @@ mv mori_map_put_i(mv v, int64_t key, mv x) {
       if (m->pairs[2 * i] == k) {
         if (mori_is_ptr(m->pairs[2 * i + 1])) return mori_p_map_set(v, k, x);
         m->h.tag = 0;
-        m->last_update = i + 1;
+        record_update(m, previous, i);
         m->pairs[2 * i + 1] = x;
         return v;
       }

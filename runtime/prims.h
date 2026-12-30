@@ -264,7 +264,10 @@ typedef struct {
   uint32_t head;     /* words before pairs[2 * head] no longer belong to the map */
   union {
     int64_t first;   /* with a fixed stride, the key at position zero, even if removed */
-    uint32_t last_update; /* with slots, last updated position plus one, or zero */
+    struct {
+      int32_t last_update;  /* with slots, position plus one, 0 to start, negative to wait */
+      uint32_t update_step; /* distance between updated positions, wrapping at used */
+    };
     struct {
       bool descending;
       uint8_t searches;

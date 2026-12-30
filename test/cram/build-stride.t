@@ -230,7 +230,8 @@ permutation, then update a shared map and grow it past the reserved space.
 
 Cycle through a full indexed map in insertion order, then change the order
 on a shared copy. A miss must grow the map and a removed key must return
-at the end. Replacing heap values must release only the updated copy's values.
+at the end. Check every value after each new permutation of the keys.
+Replacing heap values must release only the updated copy's values.
 
   $ cat > cycles.mori <<'MORI'
   > var m: Map[Int, Int] = %{}
@@ -250,6 +251,20 @@ at the end. Replacing heap values must release only the updated copy's values.
   > for i in 0..<100 { m.remove(i) }
   > m[107] = 42
   > print("#{m}")
+  > var shuffled: Map[Int, Int] = %{}
+  > for step in [53, 17, 127, 91, 255] {
+  >   for i in 0..<256 {
+  >     let k = (i * step + step) % 256
+  >     shuffled[k] = step * 256 + k
+  >   }
+  >   for k in 0..<256 {
+  >     if shuffled[k] != step * 256 + k { panic("wrong value for #{k} after step #{step}") }
+  >   }
+  > }
+  > let frozen = shuffled
+  > shuffled.remove(7)
+  > shuffled[256] = -1
+  > print("#{frozen[7]} #{frozen.get(256)} #{shuffled.get(7)} #{shuffled[256]} #{shuffled.length()}")
   > var words: Map[Int, String] = %{}
   > for i in 0..<32 { words[(i * 13) % 32] = "before #{i}" }
   > let original = words

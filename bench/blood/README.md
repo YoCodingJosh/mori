@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[Changing the order of integer writes against Blood 0.0.28](changing-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-changing.json)
+
+With a different step on each pass over 256 keys, Mori finished first
+in all 101 rounds. It took 12.782 ms against Blood's 16.605 ms. When
+the step also changed within a pass, Blood led by 8.070 ms.
+
+## Repeated integer keys
+
 **[Repeated integer keys against Blood 0.0.28](repeated-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-repeated.json)
 
 On 16 passes over the same 256 keys, Mori took 7.945 ms against Blood's

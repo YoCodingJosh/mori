@@ -27,7 +27,6 @@ UNITS_NS = {
 
 def irregular_keys(source, target, permuted=False, width=4096, changing=False):
     """Vary the gap between keys while preserving the length + lookup checksum."""
-    text = source.read_text()
     # An odd multiplier permutes each power-of-two block. Varying it changes
     # the order without changing the key set. Read the key written at offset
     # 5 of the last block, so 256 + 3845 still gives 4096 + 5.
@@ -35,6 +34,19 @@ def irregular_keys(source, target, permuted=False, width=4096, changing=False):
     last_factor = 2053 + 2 * (4096 // width - 1) if changing else 2053
     index = f"((i * {factor}) % {width})" if permuted else "i"
     lookup_index = (5 * last_factor) % width if permuted else 5
+    rewrite_keys(source, target, index, lookup_index)
+
+
+def nonlinear_keys(source, target):
+    """Change the distance between successive positions within each pass."""
+    # For pass t, f(i) = 2053*i + 2*t*i*i permutes the residues mod 256.
+    # f(i)-f(j) is i-j times an odd number. Use offset 5 of pass 15.
+    index = "((i * 2053 + 2 * (i / 256) * i * i) % 256)"
+    rewrite_keys(source, target, index, (5 * 2053 + 2 * 15 * 5 * 5) % 256)
+
+
+def rewrite_keys(source, target, index, lookup_index):
+    text = source.read_text()
     for old, new in (("(i + p)", f"({index} * {index} + p)"),
                      ("(p + 5)", f"(p + {lookup_index**2})")):
         expression = old + " * 2654435761"
@@ -61,10 +73,13 @@ def build(tmp, source, blood, baseline, control=None):
         permuted = control != "irregular_insert_control"
         changing = control == "changing_insert_control"
         width = 256 if changing or control == "repeated_insert_control" else 4096
-        irregular_keys(rows, tmp / "rows.mori", permuted, width, changing)
-        rows = tmp / "rows.mori"
         suite = tmp / "bench/bvr/suite.blood"
-        irregular_keys(suite, suite, permuted, width, changing)
+        for original, copy in ((rows, tmp / "rows.mori"), (suite, suite)):
+            if control == "nonlinear_insert_control":
+                nonlinear_keys(original, copy)
+            else:
+                irregular_keys(original, copy, permuted, width, changing)
+        rows = tmp / "rows.mori"
     for compiler, name in ((MORI, "rows"), (baseline, "baseline")):
         if compiler:
             subprocess.run(
@@ -117,6 +132,8 @@ def main():
                            const="repeated_insert_control", help="write 256 permuted keys 16 times")
     selection.add_argument("--changing-insert", dest="control", action="store_const",
                            const="changing_insert_control", help="change key order on each of 16 passes")
+    selection.add_argument("--nonlinear-insert", dest="control", action="store_const",
+                           const="nonlinear_insert_control", help="vary the step within each pass")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()
