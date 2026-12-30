@@ -83,7 +83,10 @@ converts the products to `float64` explicitly to round each step as Mori does (D
 
 ### Including Blood
 
-With [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) on PATH,
+See the [Blood 0.0.28 results on Apple silicon](blood/0.0.28.md) for the paired
+suite and the 13 [BVR workloads](#rows-from-bloods-suite) that Mori implements.
+
+With [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on PATH,
 add `--blood` to either command. Use `--blood-bin /path/to/blood` for a local compiler.
 The default comparison has no Blood dependency.
 
@@ -405,6 +408,9 @@ fibonacci, loops, levenshtein and ring ran within 2% of before.
   0.07 s.
 
 ## Rows from Blood's suite
+
+The [Apple M4 Pro comparison](blood/0.0.28.md#bloods-bvr-suite) runs these rows
+against Blood 0.0.28. The earlier Xeon measurements below compare Mori with Rust.
 
 `rows.mori [ROW...]` is thirteen rows of the `bvr` suite in
 [Blood](https://github.com/anomalyco/blood), a systems language that compiles through LLVM.

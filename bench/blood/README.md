@@ -1,5 +1,13 @@
 # Mori and Blood on Apple silicon
 
+**[Blood 0.0.28 results and reproduction steps](0.0.28.md)** · [Raw samples](m4-pro-0.0.28.json)
+
+Mori recorded lower medians on 21 of 22 native workloads and all four CLI tasks
+in this directory's suite. Blood recorded lower medians on all 13 workloads
+ported from its BVR suite. The two suites time different work.
+
+## Earlier comparison with Blood 0.0.19
+
 **Give developers the shortest path from a failing concurrent program to a verified fix.**
 Mori already has fast checks, typed holes, supervised actors and reproducible schedules.
 Blood makes a larger system easier to explore from a terminal. The opportunity is to put
