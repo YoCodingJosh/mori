@@ -7,6 +7,28 @@
 [standard library's reference](https://mori-lang.org/docs/std) and a
 [playground](https://mori-lang.org/play). Mori runs in the browser as WebAssembly (D0142).
 
+On the homepage, **Run 100 schedules** tests a counter until an update is lost or all runs pass.
+Each tree represents one schedule. Select **Why did it fall?** on the fallen tree to choose
+the order of Ada’s and Grace’s messages in an interactive example. This leaves the real test
+and its failing seed intact. **Copy link to this run** shares that test and seed. Open the link
+and press **Test** in the playground to replay the failure. **Fix the race** runs all 100
+schedules with the new handler.
+
+Three more examples follow the forest. Crash the chat room and join it again to see what
+survives a restart. Send requests to the rate limiter and advance its clock by a second or
+an hour. **Open in playground** carries the whole sequence over as standard input. In the
+diagnostics example, apply or undo Mori’s suggested edit and open either version in the
+playground.
+
+The header’s sun and moon switch between light and dark mode across the site, including
+the editor. Mori follows the device theme until you pick one. Use the pause button above
+the trees to stop the scenery, including the ripples under the bridge. This leaves the race
+controls working. The site remembers both preferences in the browser when storage is
+available and respects the device’s reduced motion setting.
+
+Each set of commands under **Build Mori from source** has its own **Copy** button. If the
+browser blocks clipboard access, the page selects the commands for you to copy.
+
 Switching examples keeps drafts in the current tab until you reset them or reload the page.
 **Copy link** shares the current editor contents. **Copy link to this run** shares the code,
 inputs and seed that produced the failure, even after you edit the program.
@@ -62,11 +84,15 @@ npm run build && npm test && npm run deploy
   as [JSON](../docs/reference-json.md), for the pages under `/docs/std` (D0158). Each example's
   link holds a script that prints what it gives.
 - `src/lib/place.ts` finds where the editor's text is on the screen, for what it shows beside it.
-- `src/samples/` is the front page's programs. Their colors and errors are made when the site is
-  built, the errors by the compiler, so what the page shows is what Mori does.
+- `src/samples/` holds the short programs on the front page. At build time, `src/lib/demos.ts`
+  runs the chat room test and the rate limiter in `../examples/`, checks the typo in
+  `src/samples/parse.mori` and runs the corrected program. The controls use these results
+  without starting another WebAssembly worker.
 - `src/samples/tour/` is the language tour's programs, which `src/lib/tour.ts` runs when the site is built,
   so the output on the page is Mori's.
 - `src/styles/site.css` names the site's colors, type and spaces for Tailwind.
+- `src/lib/appearance.js` sets the theme and motion before the page is drawn. `Page.astro`
+  includes this script and its hash in the page’s content security policy.
 - `public/` is served as it is. `public/fonts/` holds subsets of open fonts, each with its
   license, and `public/_headers` what Cloudflare sends with each file.
 - `bigint/` and `system/` are the C primitives that WebAssembly lacks.

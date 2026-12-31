@@ -13,7 +13,7 @@ import {
 } from "./mori.ts";
 import type { Example, Examples, Program } from "./programs.ts";
 import { decode, encode, type Shared } from "./share.ts";
-import { lines, offsetOf, positions } from "./text.ts";
+import { applyFix, lines, offsetOf, positions } from "./text.ts";
 
 export type View = "output" | CompilerView;
 
@@ -284,14 +284,7 @@ export class Session {
 
   apply(fix: Fix) {
     if (this.stale) return;
-    const at = positions(this.source);
-    // Every edit is to the text as it was checked, so the last goes first.
-    const edits = fix.edits.toSorted((a, b) => b.span.start.offset - a.span.start.offset);
-    let text = this.source;
-    for (const { span, replacement } of edits) {
-      text = text.slice(0, at(span.start.offset)) + replacement + text.slice(at(span.end.offset));
-    }
-    this.rewrite(text);
+    this.rewrite(applyFix(this.source, fix));
   }
 
   async format() {

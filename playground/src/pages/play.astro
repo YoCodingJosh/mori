@@ -1,6 +1,7 @@
 ---
 import Logo from "../components/Logo.astro";
 import Playground from "../components/Playground.svelte";
+import ThemeToggle from "../components/ThemeToggle.astro";
 import Page from "../layouts/Page.astro";
 ---
 
@@ -9,7 +10,11 @@ import Page from "../layouts/Page.astro";
   description="Write, run and test Mori in your browser."
   bodyClass="text-base/[1.65]"
 >
-  <Playground client:load><Logo /></Playground>
+  <Playground client:load>
+    <Logo />
+    <h1 class="text-xl">Playground</h1>
+    <ThemeToggle />
+  </Playground>
 </Page>
 
 <style>

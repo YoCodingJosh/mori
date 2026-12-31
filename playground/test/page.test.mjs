@@ -64,7 +64,74 @@ test("the race can be started without scrolling on a phone or laptop", async () 
     const page = await visit("/", { width, height });
     const bottom = await page('document.fonts.ready.then(() => $("run").getBoundingClientRect().bottom)');
     assert.ok(bottom <= height, `button ends at ${bottom} on ${width}×${height}`);
+    assert.ok(await page('$("forest").getBoundingClientRect().top >= $("run").getBoundingClientRect().bottom'));
   }
+});
+
+test("the forest follows the device and switching theme keeps the failed run and editor", async () => {
+  const page = await visit("/", {
+    width: 390, height: 844,
+    media: { "prefers-color-scheme": "dark", "prefers-reduced-motion": "reduce" },
+  });
+  const appearance = `[getComputedStyle(document.documentElement).colorScheme, $("toggle-theme").ariaPressed]`;
+  try {
+    assert.deepEqual(await page(appearance), ["dark", "true"]);
+    assert.equal(await page('$("toggle-motion").checkVisibility()'), false);
+    assert.equal(await page('document.getAnimations().length'), 0);
+    const { report } = await runRace(page, "run");
+    assert.ok(report.includes("seed"));
+    await page('$("toggle-theme").click()');
+    assert.deepEqual(await page(appearance), ["light", "false"]);
+    assert.equal(await page('$("report").textContent'), report);
+    const play = await visit("/play", {
+      width: 320, height: 640, media: { "prefers-color-scheme": "dark" },
+    });
+    assert.deepEqual(await play(appearance), ["light", "false"]);
+    const source = await play('document.querySelector("#editor textarea").value');
+    assert.ok(source.includes("actor Counter"));
+    await play('$("toggle-theme").click()');
+    assert.equal(await play('document.querySelector("#editor textarea").value'), source);
+    assert.deepEqual(await play(appearance), ["dark", "true"]);
+    const docs = await visit("/docs/std", {
+      width: 960, height: 720, media: { "prefers-color-scheme": "light" },
+    });
+    assert.deepEqual(await docs(appearance), ["dark", "true"]);
+    await page('until(() => $("toggle-theme").ariaPressed === "true")');
+  } finally {
+    await page('localStorage.removeItem("mori-theme")');
+  }
+});
+
+test("the scenery can be paused, remembered and resumed independently of the race", async () => {
+  const screen = { width: 960, height: 720, media: { "prefers-reduced-motion": "no-preference" } };
+  const page = await visit("/", screen);
+  const motion = `[...new Set(document.getAnimations().filter((a) =>
+    a.effect.target.closest("#forest, .riverside")).map((a) => a.playState))]`;
+  try {
+    assert.deepEqual(await page(motion), ["running"]);
+    await page('$("toggle-motion").click()');
+    assert.deepEqual(await page(motion), ["paused"]);
+    const again = await visit("/", screen);
+    assert.equal(await again('$("toggle-motion").ariaPressed'), "true");
+    assert.deepEqual(await again(motion), ["paused"]);
+    await again('$("toggle-motion").click()');
+    assert.deepEqual(await again(motion), ["running"]);
+    await page('until(() => $("toggle-motion").ariaPressed === "false")');
+  } finally {
+    await page('localStorage.removeItem("mori-motion")');
+  }
+});
+
+test("mobile navigation and playground actions fit on one row", async () => {
+  for (const width of [320, 360, 384, 416, 480, 560]) {
+    const page = await visit("/", { width, height: 640 });
+    const height = await page('document.fonts.ready.then(() => document.querySelector("header").offsetHeight)');
+    assert.ok(height <= 70, `header at ${width}px wraps to ${height}px`);
+    assert.equal(await page("document.documentElement.scrollWidth"), width);
+  }
+  const play = await visit("/play", { width: 320, height: 640 });
+  assert.equal(await play('document.fonts.ready.then(() => $("run").offsetTop === $("share").offsetTop)'), true);
+  assert.equal(await play("document.documentElement.scrollWidth"), 320);
 });
 
 test("the site links to About and runnable docs, with attribution and public preview URLs", async () => {
@@ -87,10 +154,13 @@ test("the site links to About and runnable docs, with attribution and public pre
       (a) => new URL(a.href).searchParams.get("example"))`);
     for (const name of names) assert.ok(Object.hasOwn(examples, name), name);
     if (path === "/") {
-      const programs = await page(`[...document.querySelectorAll('[aria-labelledby="programs"] a')]
-        .map((a) => new URL(a.href).searchParams.get("example"))`);
-      assert.deepEqual(programs, ["job-queue", "chat-room", "rate-limiter"]);
-      const setup = await page(`document.querySelector("main section a").getAttribute("href")`);
+      const sections = await page(`[...document.querySelectorAll('#programs nav a[href^="#"]')]
+        .map((a) => document.querySelector(a.hash)?.id)`);
+      assert.deepEqual(sections, ["supervision", "simulated-time", "diagnostics"]);
+      for (const name of ["job-queue", "chat-room", "rate-limiter", "parse"]) assert.ok(names.includes(name), name);
+      const intro = await page(`[...document.querySelectorAll("main h1 + p a")].map((link) => link.hash)`);
+      assert.deepEqual(intro, ["#diagnostics", "#supervision"]);
+      const setup = await page(`document.querySelector("main h1 + p + p a").getAttribute("href")`);
       assert.equal(setup, binariesAvailable ? downloads : "#install");
       assert.ok(await page('$("install").textContent.includes("mori -- build examples/job-queue.mori")'));
     }
@@ -263,6 +333,79 @@ test("each step of the tour prints in the playground what the page says", async 
   }
 });
 
+// Astro loads each demo's controls when it comes into view.
+async function demo(id) {
+  const page = await visit("/", { width: 320, height: 640 });
+  await page(`(async () => {
+    document.querySelector('a[href="#${id}"]').click();
+    await until(() => !$("${id}").closest("astro-island").hasAttribute("ssr"));
+  })()`);
+  assert.equal(await page("document.documentElement.scrollWidth"), 320);
+  return page;
+}
+
+test("a supervised room restarts empty and accepts a new guest through the same reference", async () => {
+  const page = await demo("supervision");
+  const state = () => page(`[$("room-guests").textContent, $("room-restarts").textContent]`);
+  assert.deepEqual(await state(), ["ada", "0"]);
+  assert.match(await page('$("room-code").textContent'), /Supervisor.start/);
+  await page('$("room-action").click()');
+  assert.deepEqual(await state(), ["Empty", "1"]);
+  assert.match(await page('$("room-code").textContent'), /room.whisper[^]*assert room.names\(\) == \[\]/);
+  await page('$("room-action").click()');
+  assert.deepEqual(await state(), ["late", "1"]);
+  assert.match(await page('$("room-code").textContent'), /assert room.join\(late,[^]*\* late joined/);
+  const room = await page('$("supervision").textContent');
+  assert.ok(room.includes('test "a crashed room restarts empty" ... ok (200 runs)'));
+  await page('$("room-action").click()');
+  assert.deepEqual(await state(), ["ada", "0"]);
+});
+
+test("the manual clock spends and refills tokens, and the playground reproduces those requests", async () => {
+  const page = await demo("simulated-time");
+  const press = (id) => page(`(async () => {
+    $("clock-${id}").click();
+    await Promise.resolve();
+    return [$("clock-time").textContent, $("clock-tokens").textContent, $("clock-marks")?.textContent ?? ""];
+  })()`);
+  assert.deepEqual(await press("send"), ["00:00:00", "0 of 3 tokens", "+++--"]);
+  assert.deepEqual(await press("send"), ["00:00:00", "0 of 3 tokens", "-----"]);
+  assert.deepEqual(await press("second"), ["00:00:01", "1 of 3 tokens", ""]);
+  assert.deepEqual(await press("send"), ["00:00:01", "0 of 3 tokens", "+----"]);
+  assert.deepEqual(await press("hour"), ["01:00:01", "3 of 3 tokens", ""]);
+  assert.deepEqual(await press("send"), ["01:00:01", "0 of 3 tokens", "+++--"]);
+  await page(`until(() => $("clock-play")?.hash.startsWith("#p="))`);
+  const hash = await page('$("clock-play").hash');
+  const { input, source } = await decode(hash);
+  assert.equal(source, examples["rate-limiter"].source);
+  assert.equal(input, "try 5\ntry 5\nwait 1s\ntry 5\nwait 1h\ntry 5\n");
+  assert.deepEqual(await press("reset"), ["00:00:00", "3 of 3 tokens", ""]);
+  assert.equal(await page('$("clock-play").search'), "?example=rate-limiter");
+  const play = await visit("/play" + hash);
+  const printed = await play(`(async () => { $("run").click(); await ended(); return $("pane").textContent; })()`);
+  assert.match(printed, /\[3601s\] try 5: \+\+\+--\n0 of 3 tokens left, 13 refused/);
+});
+
+test("the typo demo applies the compiler edit, opens the repaired program and can undo it", async () => {
+  const page = await demo("diagnostics");
+  const code = () => page('$("diagnostic-source").textContent');
+  const original = examples.parse.source.trimEnd();
+  assert.equal(await code(), original);
+  assert.match(await page('$("diagnostic-result").textContent'), /E0050.*usr.*did you mean.*user/s);
+  await page('$("diagnostic-fix").click()');
+  const fixed = original.replace("m.usr", "m.user");
+  assert.equal(await code(), fixed);
+  assert.equal(await page('$("diagnostic-output").textContent'), "ada");
+  const hash = await page('$("diagnostic-play").hash');
+  assert.equal((await decode(hash)).source.trimEnd(), fixed);
+  await page('$("diagnostic-fix").click()');
+  assert.equal(await code(), original);
+  assert.equal(await page('$("diagnostic-play").search'), "?example=parse");
+  const play = await visit("/play" + hash);
+  const output = await play(`(async () => { $("run").click(); await ended(); return $("pane").textContent; })()`);
+  assert.equal(output.trim(), "ada");
+});
+
 async function runRace(page, id) {
   const trees = `({ passed: document.querySelectorAll("#forest .passed").length,
     failed: document.querySelectorAll("#forest .failed").length, story: $("story").textContent,
@@ -282,21 +425,93 @@ test("the front page's race fails, replays and is fixed", async () => {
   assert.equal(raced.failed, 1);
   assert.equal(await page("document.activeElement.id"), "fix");
   assert.match(raced.story, new RegExp(`^Run ${raced.passed + 1} failed after ${raced.passed} passed`));
-  assert.equal(await page('$("client").checkVisibility()'), false);
+  assert.equal(await page('$("client").checkVisibility()'), true);
+  assert.equal(await page('$("source").checkVisibility()'), false);
+  assert.equal(await page('$("why").getAttribute("aria-expanded")'), "false");
+  await page('$("source").closest("details").querySelector("summary").click()');
+  assert.ok(await page('$("source").checkVisibility() && $("report").checkVisibility()'));
   const seed = /seed ([0-9a-f]{16})/.exec(raced.report)[1];
   const replayed = await runRace(page, "replay");
   assert.equal(await page("document.activeElement.id"), "replay");
+  assert.deepEqual([replayed.passed, replayed.failed], [raced.passed, 1]);
   assert.match(replayed.report, new RegExp(`left: {2}1\\n {2}right: 2\\n {2}in run 1 of 1 \\(seed ${seed}\\)`));
   assert.equal(await page('$("replay").textContent.trim()'), `Replay run ${raced.passed + 1}`);
   const fixed = await runRace(page, "fix");
   assert.equal(await page("document.activeElement.id"), "original");
   assert.deepEqual([fixed.passed, fixed.failed], [100, 0]);
+  assert.ok(await page('!$("why") && !$("share-run") && !$("scheduler")'));
   assert.equal(await page('$("source").textContent'), examples["counter-fixed"].source.trimEnd());
   const changes = await page(`[...document.querySelectorAll("#source mark")].map((line) => line.textContent.trim())`);
   assert.deepEqual(changes, ["on add(_ n: Int) {", "count += n", "counter.add(1)"]);
   assert.ok(await page(`$("original").parentElement.querySelector('a[href="/play?example=job-queue"]') !== null`));
   assert.equal((await runRace(page, "original")).failed, 1);
   assert.equal(await page('$("source").querySelector("mark") === null'), true);
+});
+
+test("the fallen tree lets a reader choose the message order without changing the original failure", async () => {
+  const page = await visit("/", { width: 320, height: 568 });
+  const { report } = await runRace(page, "run");
+  const opened = await page(`(async () => {
+    $("why").click();
+    await until(() => document.activeElement.id === "scheduler-title");
+    return [$("why").getAttribute("aria-expanded"), $("count").textContent, document.body.scrollWidth];
+  })()`);
+  assert.deepEqual(opened, ["true", "0", 320]);
+  const play = (order) => page(`(async () => {
+    $("start-over").click();
+    for (const actor of "${order}") {
+      await Promise.resolve();
+      $(actor === "a" ? "ada" : "grace").click();
+    }
+    await until(() => $("ada").disabled && $("grace").disabled && document.activeElement === $("toggle-add"));
+    return [$("count").textContent, $("schedule-story").textContent.split(".")[0]];
+  })()`);
+  const both = ["2", "Both updates counted"];
+  const lost = ["1", "One update lost"];
+  for (const order of ["aagg", "ggaa"]) assert.deepEqual(await play(order), both, order);
+  for (const order of ["agag", "agga", "gaga", "gaag"]) assert.deepEqual(await play(order), lost, order);
+  await page('$("toggle-add").click()');
+  for (const order of ["ag", "ga"]) assert.deepEqual(await play(order), both, order);
+  assert.equal(await page('$("report").textContent'), report);
+  assert.equal(await page('$("source").textContent'), examples.counter.source.trimEnd());
+  await page('$("why").click()');
+  assert.ok(await page('$("race-explanation").hidden && !$("scheduler")'));
+  await page('$("why").click()');
+  const fixed = await runRace(page, "fix-all");
+  assert.deepEqual([fixed.passed, fixed.failed], [100, 0]);
+  assert.ok(await page('!$("why") && !$("scheduler")'));
+});
+
+test("the homepage shares the failed test and seed, including when the clipboard is unavailable", async () => {
+  const page = await visit("/");
+  const { report } = await runRace(page, "run");
+  const seed = /seed ([0-9a-f]{16})/.exec(report)[1];
+  const [link, copied, fallback] = await page(`(async () => {
+    await until(() => $("open-run"));
+    let copied;
+    navigator.clipboard.writeText = async (value) => { copied = value; };
+    $("share-run").click();
+    await until(() => $("share-run").textContent.includes("Link copied"));
+    navigator.clipboard.writeText = async () => { throw new Error("Permission denied"); };
+    $("share-run").click();
+    await until(() => document.activeElement.matches("input[readonly]"));
+    return [$("open-run").href, copied, document.activeElement.value];
+  })()`);
+  assert.equal(copied, link);
+  assert.equal(fallback, link);
+  const { pathname, hash } = new URL(link);
+  assert.equal(pathname, "/play");
+  assert.deepEqual(await decode(hash), {
+    version: currentVersion, file: "counter.mori", source: examples.counter.source, args: [], input: "", mode: "test", seed,
+  });
+  const shared = await visit(pathname + hash);
+  assert.equal(await shared('$("seed-text").textContent'), `Replaying seed ${seed}`);
+  const output = await shared(`(async () => {
+    $("test").click();
+    await ended();
+    return $("pane").textContent;
+  })()`);
+  assert.ok(output.includes(`in run 1 of 1 (seed ${seed})`));
 });
 
 test("fixing the race never offers to run it as it was", async () => {
@@ -312,6 +527,19 @@ test("fixing the race never offers to run it as it was", async () => {
     return [...seen];
   })()`);
   assert.deepEqual(labels, ["Run the original race"]);
+});
+
+test("a failed retest cannot leave the old tree and its actions on the fixed program", async () => {
+  const page = await visit("/");
+  await runRace(page, "run");
+  // Simulate a worker failure after the first batch of schedules completed.
+  await page(`Worker.prototype.postMessage = function () {
+    this.dispatchEvent(new MessageEvent("message", { data: { type: "failed", message: "Test interrupted" } }));
+  }; undefined`);
+  const result = await runRace(page, "fix");
+  assert.match(result.report, /Test interrupted/);
+  assert.deepEqual([result.passed, result.failed], [0, 0]);
+  assert.ok(await page('!$("why") && !$("share-run") && $("report").checkVisibility()'));
 });
 
 test("a page says so when Mori cannot load", async () => {
@@ -969,6 +1197,29 @@ test("links keep what they carry", async () => {
     version: "1", file: "森.mori", source: 'print("森 🌲")\n', args: ["ä"], input: "", mode: "run", seed: "",
   };
   assert.deepEqual(await decode(await encode(state)), state);
+});
+
+test("each install button copies its own commands or selects them when the clipboard is blocked", async () => {
+  const page = await visit("/", { width: 320, height: 640 });
+  for (const name of ["install", "queue"]) {
+    const [commands, copied, selected] = await page(`(async () => {
+      const button = $("copy-${name}");
+      const code = $("commands-${name}");
+      button.scrollIntoView();
+      await until(() => !button.closest("astro-island").hasAttribute("ssr"));
+      let copied;
+      navigator.clipboard.writeText = async (value) => { copied = value; };
+      button.click();
+      await until(() => button.textContent.includes("Copied"));
+      navigator.clipboard.writeText = async () => { throw new Error("Permission denied"); };
+      button.click();
+      await until(() => document.activeElement === code && $("status-${name}").textContent.includes("manually"));
+      return [code.textContent, copied, window.getSelection().toString()];
+    })()`);
+    assert.match(commands, name === "install" ? /git clone.* && cd mori/ : /job-queue < examples\/job-queue\.in/);
+    assert.equal(copied, commands, name);
+    assert.equal(selected, commands, name);
+  }
 });
 
 test("no word runs into a name or a link", async () => {

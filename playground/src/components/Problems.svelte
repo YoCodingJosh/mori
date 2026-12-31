@@ -27,7 +27,7 @@
     <li
       class={[
         "border-l-4 px-5 py-2.5 not-first:mt-0.5",
-        problem.severity === "error" ? "border-maple bg-[#f3e6e1]" : "border-ginkgo bg-[#f7efd8]",
+        problem.severity === "error" ? "border-maple bg-error" : "border-ginkgo bg-warning",
       ]}
     >
       <Button look="plain" onclick={() => ongo(problem)}>

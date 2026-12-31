@@ -104,7 +104,12 @@ export async function open({ address }, url, viewport) {
       socket.send(JSON.stringify({ id: last, method, params }));
     });
   if (viewport) {
-    await send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false });
+    const { media, ...size } = viewport;
+    if (media) {
+      const features = Object.entries(media).map(([name, value]) => ({ name, value }));
+      await send("Emulation.setEmulatedMedia", { features });
+    }
+    await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1, mobile: false });
   }
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {

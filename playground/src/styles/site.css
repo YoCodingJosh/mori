@@ -36,6 +36,9 @@
   --color-ginkgo: #f3bd1d;
   --color-maple: #a5341c;
   --color-paper: #f8fbf9;
+  --color-ink: var(--color-soil);
+  --color-error: #f3e6e1;
+  --color-warning: #f7efd8;
 
   --font-serif: "Zen Old Mincho", "Hiragino Mincho ProN", Georgia, serif;
   --font-sans: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
@@ -62,14 +65,38 @@
 @layer base {
   html {
     color-scheme: light;
+    @media (width < 30rem) {
+      --spacing-header: 3.5rem;
+    }
     /* What a link leads to stops below the header, not under it. */
     &:has(.site-header) {
       scroll-padding-top: var(--spacing-header);
     }
   }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --color-paper: #0d2026;
+    --color-mist: #142c32;
+    --color-haze: #213e46;
+    --color-ink: #edf3eb;
+    --color-cedar: #b3dfc9;
+    --color-moss: #98bfaf;
+    --color-lichen: #b1cacf;
+    --color-soil: #091a20;
+    --color-maple: #ffab90;
+    --color-error: #412825;
+    --color-warning: #40341e;
+  }
+  /* Soil is always a dark backdrop. Keep the text and controls on it pale. */
+  html[data-theme="dark"] .bg-soil {
+    --color-mist: #dceae5;
+  }
+  html[data-theme="dark"] img[src="/logo.svg"] {
+    filter: brightness(0) invert(95%);
+  }
   body {
     background: var(--color-paper);
-    color: var(--color-soil);
+    color: var(--color-ink);
     font: 400 1.125rem/1.65 var(--font-sans);
     /* A short page still has its footer at the bottom of the window. */
     display: flex;
@@ -106,6 +133,16 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 2px var(--color-soil);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    button, a {
+      transition: background-color 150ms, color 150ms, border-color 150ms;
+    }
+  }
+}
+
+/* Neither control can change the page when scripts are disabled. */
+html:not([data-theme]) :is(#toggle-theme, #toggle-motion) {
+  display: none;
 }
 
 @layer components {
@@ -146,7 +183,8 @@
   --string: #8f3a16;
   --number: #7a4d00;
 }
-.code-on-soil {
+.code-on-soil,
+:root[data-theme="dark"] {
   --comment: var(--color-lichen);
   --keyword: #7fd6b4;
   --type: #cdbcf0;

@@ -430,7 +430,7 @@
     resize: none;
     background: transparent;
     color: transparent;
-    caret-color: var(--color-soil);
+    caret-color: var(--color-ink);
   }
   textarea::selection {
     background: color-mix(in srgb, var(--color-ginkgo) 45%, transparent);
