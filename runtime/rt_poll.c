@@ -30,12 +30,12 @@
 struct mori_socket {
   int fd;
   bool closed;
+  bool added; /* epoll knows its descriptor */
+  bool copied; /* a private copy of standard input */
   struct mori_socket *next; /* in its holder's list, or among those freed during a poll */
   mori_socket **held;       /* that list, so closing can leave it */
   mori_wait *wait;          /* the operation parked on it, if one is */
-  bool writing;
-  bool added; /* epoll knows its descriptor */
-  bool copied; /* another descriptor names the same open file */
+  mori_socket *next_reader; /* other processes parked on the same input */
 };
 
 /* The poller, and the descriptor that ends a wait in it early: an eventfd on Linux, and a
@@ -50,6 +50,7 @@ static int wake_write = -1;
 #endif
 static bool wake_sent, blocked;
 static mori_socket *freed; /* while a thread is blocked in the poller */
+static mori_socket *readers;
 
 #ifndef MORI_EPOLL
 /* On Darwin a zero timespec can still put the thread to sleep. kevent64 has
@@ -172,6 +173,11 @@ static void leave_holder(mori_socket *s) {
 static void unwait(mori_socket *s, bool settle) {
   mori_wait *w = s->wait;
   if (w == NULL) return;
+  if (s->copied) {
+    mori_socket **at = &readers;
+    while (*at != s) at = &(*at)->next_reader;
+    *at = s->next_reader;
+  }
   s->wait = NULL;
   __atomic_fetch_sub(&waiting, 1, __ATOMIC_RELAXED);
   if (settle) mori_wait_settle(w, MORI_READY);
@@ -261,7 +267,6 @@ static int park(mori_socket *s, bool writing, int64_t deadline) {
   mori_wait w;
   mori_wait_begin(&w);
   s->wait = &w;
-  s->writing = writing;
   __atomic_fetch_add(&waiting, 1, __ATOMIC_RELAXED);
   mori_sched_poke();
   int outcome = mori_wait_park(&w, deadline);
@@ -286,18 +291,28 @@ int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline) {
   return outcome;
 }
 
+/* Reading one descriptor can drain every copy. A single read can contain
+   several lines, so all the other readers must check the buffer again,
+   even those whose events the poller has yet to collect. */
+void mori_input_wake(void) {
+  while (readers != NULL) unwait(readers, true);
+}
+
 /* Each wait has a copy of the descriptor, so several processes can wait at once, and the end of one
-   closes only its own. `fd` stays blocking: other programs may share it, as a shell does. */
+   closes only its own. `fd` stays blocking: other programs may share it, as a shell does.
+   The caller holds the runtime lock from checking the buffer through parking. */
 bool mori_input_wait(int fd) {
   int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
   if (copy < 0) return false;
-  bool took = mori_lock_once();
   mori_socket *s = hold(copy, mori_running());
   s->copied = true;
   bool watched = arm(s, false);
-  if (watched) park(s, false, -1);
+  if (watched) {
+    s->next_reader = readers;
+    readers = s;
+    park(s, false, -1);
+  }
   mori_socket_free(s);
-  mori_unlock_if(took);
   return watched;
 }
 

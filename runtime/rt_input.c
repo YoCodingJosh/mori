@@ -54,37 +54,47 @@ static bool readable(int timeout) {
   return poll(&fd, 1, timeout) != 0 && !(fd.revents == 0);
 }
 
-typedef enum { READ, WOULD_WAIT, NO_ROOM } got;
-
-/* Reads what is there now, if anything is. */
-static got read_some(void) {
-  if (!readable(0)) return WOULD_WAIT;
-  if (!make_room()) return NO_ROOM;
-  ssize_t n = read(STDIN_FILENO, input.text->data + input.stop, input.cap - input.stop);
-  if (n > 0) input.stop += (size_t)n;
-  else if (n < 0 && errno == EINTR) return READ;
-  else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return WOULD_WAIT;
-  else input.ended = true;
-  return READ;
-}
-
-/* Lets go of the lock and waits until there is something to read. Where the poller cannot say so,
-   and in a callback from C, which cannot wait (D0121), this thread waits. */
-static void wait_for_more(void) {
+/* Only a refill needs the runtime lock. Take it before the input lock:
+   taking it can end this process. A peer may have filled the buffer in
+   between, so check again before parking. From that check until the wait
+   is armed, no other process can start a read. */
+static void more(bool all) {
   pthread_mutex_unlock(&input.lock);
   mori_output_send();
-  if (mori_c_in_callback() || !mori_input_wait(STDIN_FILENO)) readable(-1);
-  pthread_mutex_lock(&input.lock);
-}
-
-/* Reads some, waiting if there is nothing yet. */
-static void more(void) {
-  got g = read_some();
-  if (g == WOULD_WAIT) wait_for_more();
-  if (g == NO_ROOM) {
+  mori_lock();
+  if (pthread_mutex_trylock(&input.lock) != 0) {
+    /* A peer may be in read(). Never hold up the scheduler behind it. */
+    mori_unlock();
+    pthread_mutex_lock(&input.lock);
+    return;
+  }
+  if (input.ended || (!all && input.searched < input.stop)) {
+    mori_unlock();
+    return;
+  }
+  if (!readable(0)) {
+    pthread_mutex_unlock(&input.lock);
+    bool watched = !mori_c_in_callback() && mori_input_wait(STDIN_FILENO);
+    mori_unlock();
+    /* A callback (D0121) or a descriptor the poller refuses has no
+       registered wait to wake. Recheck the shared buffer periodically
+       in case a peer drains the descriptor while this thread polls. */
+    if (!watched) readable(100);
+    pthread_mutex_lock(&input.lock);
+    return;
+  }
+  /* Wake peers before draining the descriptor. They must take the input
+     lock before inspecting the new bytes. Do the I/O without the runtime lock. */
+  mori_input_wake();
+  mori_unlock();
+  if (!make_room()) {
     pthread_mutex_unlock(&input.lock);
     mori_crash(NULL, "out of memory");
   }
+  ssize_t n = read(STDIN_FILENO, input.text->data + input.stop, input.cap - input.stop);
+  if (n > 0) input.stop += (size_t)n;
+  else if (n == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK))
+    input.ended = true;
 }
 
 /* The next line, as String.lines() splits them, or nothing at the end. Lets go of the lock before
@@ -106,7 +116,7 @@ mv mori_p_stdio_read_line(mv stdio) {
       end = next = input.stop;
       break;
     }
-    more();
+    more(false);
   }
   char near[512], *copy = near;
   size_t len = end - input.start;
@@ -134,7 +144,7 @@ mv mori_p_stdio_read_all(mv stdio) {
   (void)stdio;
   static mori_string *volatile all;
   pthread_mutex_lock(&input.lock);
-  while (!input.ended) more();
+  while (!input.ended) more(true);
   size_t len = input.stop - input.start;
   if (len == 0) {
     pthread_mutex_unlock(&input.lock);

@@ -166,6 +166,35 @@ first, this goes on without it, and shows how it ended.
   ["fern", "oak"]
   Some("last")
 
+One read can drain the pipe and put both lines in the runtime's buffer.
+Keep the writer open and send nothing else until both actors have replied.
+An actor that missed the refill would wait for the next write.
+
+  $ cat > pairs.mori <<'MORI'
+  > actor Reader {
+  >   on line(_ stdio: Stdio) -> String? { stdio.read_line() }
+  > }
+  > let readers = (0..<2).map { _ -> spawn Reader() }
+  > for i in 0..<256 {
+  >   let calls = readers.map { reader -> async reader.line(stdin) }
+  >   print("ready")
+  >   let lines = calls.filter_map { it.await() }.sorted()
+  >   if lines != ["#{i}-a", "#{i}-b"] { panic("wrong pair at #{i}: #{lines}") }
+  > }
+  > MORI
+  $ mori build --check-leaks pairs.mori
+  $ MORI_THREADS=4 python3 - <<'PY'
+  > import subprocess
+  > with subprocess.Popen(["timeout", "60", "./pairs"], stdin=subprocess.PIPE,
+  >                       stdout=subprocess.PIPE) as p:
+  >     for i in range(256):
+  >         if p.stdout.readline() != b"ready\n":
+  >             raise SystemExit(f"stopped before pair {i}")
+  >         p.stdin.write(f"{i}-a\n{i}-b\n".encode())
+  >         p.stdin.flush()
+  >     raise SystemExit(p.wait())
+  > PY
+
 A stream is not a list, and where one is needed the fix keeps the values: once, where the name gets
 them, since a second `.to_list()` would find nothing left.
 

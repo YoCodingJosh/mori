@@ -262,8 +262,10 @@ void mori_socket_free(mori_socket *s);
 /* Waits until `s` can be read, or written when `writing`, or until `deadline`, when that is
    not negative. */
 int mori_socket_wait(mori_socket *s, bool writing, int64_t deadline);
-/* Waits until `fd`, which nobody holds, can be read, and says whether the poller can tell. */
+/* Standard input. Both need the runtime lock. Wait for a readable descriptor
+   or for a peer to refill the shared buffer. False if the poller cannot watch it. */
 bool mori_input_wait(int fd);
+void mori_input_wake(void);
 /* Closes and frees each socket in the list `held`, as its life ends (rt_proc.c). */
 void mori_sockets_end(mori_socket **held);
 mori_socket **mori_proc_sockets(mori_proc *p);
