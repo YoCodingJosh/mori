@@ -310,3 +310,50 @@ Reassigning the source leaves the walk intact, and a byte can escape into a map.
   > MORI
   $ mori build --emit-c byte_sum.mori | grep -oE 'mori_(byte_at|p_bytes_to_list)\(' | sort -u
   mori_byte_at(
+
+A numeric filter retains a prefix of a private buffer. The last rejected
+element must stay out of that prefix. Test a named predicate, an early return,
+full and sparse outputs, append after shrinking, and the order of effects.
+
+  $ cat > raw_filter.mori <<'MORI'
+  > fn nonnegative(_ n: Int8) -> Bool { n >= 0 }
+  > fn selected(_ xs: List[UInt64], _ low: UInt64) -> List[UInt64] {
+  >   xs.filter { x ->
+  >     if x < low { return false }
+  >     x.bit_and(1) == 1
+  >   }
+  > }
+  > pub fn main(env: Env) -> Result[(), String] {
+  >   let out = env.stdio
+  >   let ints: List[Int8] = [-128, 127, 0, -1]
+  >   out.print("#{ints.filter(nonnegative)} #{ints}")
+  >   let words: List[UInt64] = [0, 0xffffffffffffffff, 3, 4, 7, 8]
+  >   out.print("#{selected(words, 4)} #{selected([], 0)}")
+  >   let xs = (0..<128).map { i -> UInt16.from(i) }
+  >   var few = xs.filter { x -> x == 7 || x == 126 }
+  >   let alias = few
+  >   few.append(9)
+  >   var none = xs.filter { _ -> false }
+  >   none.append(5)
+  >   let all = xs.filter { _ -> true }
+  >   out.print("#{few} #{alias} #{none} #{all == xs}")
+  >   let floats = [1.5, -0.0, 2.0, -5.0, 3.5]
+  >   let result = floats.filter { x ->
+  >     out.print("keep? #{x}")
+  >     x >= 0.0
+  >   }.map { x ->
+  >     out.print("map #{x}")
+  >     x * 2.0
+  >   }.fold(0.0) { a, b -> a + b }
+  >   out.print("#{result} #{floats}")
+  >   Ok(())
+  > }
+  > MORI
+  $ mori run raw_filter.mori > expected
+  $ mori build --emit-c raw_filter.mori | grep -oE 'mori_list_filter_(put|end)\(' | sort -u
+  mori_list_filter_end(
+  mori_list_filter_put(
+  $ mori build --check-leaks raw_filter.mori && ./raw_filter > actual
+  $ diff expected actual
+  $ mori build --release raw_filter.mori && ./raw_filter > actual
+  $ diff expected actual

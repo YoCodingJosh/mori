@@ -324,6 +324,11 @@ and walk ctx m ~range ~args ~code ~site x rest =
     match code with Moved { fn; _ } -> fn.params | Named fn -> (Hashtbl.find ctx.fns fn).params
   in
   if not range then note ctx over (S_list (static ctx (List.hd (List.rev params))));
+  let raw_list =
+    match Nir.element_static ctx.statics over with
+    | S_float | S_sized _ -> true
+    | S_int | S_string | S_list _ | S_compound | S_immediate | S_other -> false
+  in
   let leave r = Nir.Jump { label = exit; args = [ r ] } in
   let element f = run ctx code f ~site in
   let bool b f = bind ctx "lit" (Nir.Lit (Bool b)) f in
@@ -362,6 +367,21 @@ and walk ctx m ~range ~args ~code ~site x rest =
         | Map | Sorted_by ->
             into_list ~room:true (fun out x ~next ->
                 element [ x ] (fun ~made:_ y -> append ~op:Prim_table.fill out y ~next))
+        | Filter when (not range) && raw_list ->
+            (* A raw number owns no reference. A rejected one can stay in the
+               first unused slot until the next iteration overwrites it. *)
+            bind ctx "out" (prim ?site:site_of_room Prim_table.room_for [ over ]) (fun out ->
+                note ctx out (static ctx over);
+                bind ctx "count" (Nir.Lit (Int 0L)) (fun zero ->
+                    note ctx zero S_int;
+                    let finish count k =
+                      bind ctx "filtered" (prim Prim_table.filter_end [ out; kept_list count ]) k
+                    in
+                    loop ~first:(Some zero) ~finish ~each:(fun count x ~next ->
+                        element [ x ] (fun ~made:_ keep ->
+                            bind ctx "count"
+                              (prim Prim_table.filter_put [ out; kept_list count; x; keep ])
+                              (fun n -> next (Some n))))))
         | Filter ->
             into_list ~room:false (fun out x ~next ->
                 element [ x ] (fun ~made:_ keep ->

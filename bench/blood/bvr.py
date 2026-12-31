@@ -109,6 +109,71 @@ def rewrite_keys(source, target, index, lookup_index):
     target.write_text(text)
 
 
+def set_checksum(suite, row, checksum):
+    sums = suite.with_name("sums.tsv")
+    updated, count = re.subn(rf"^{row}\t\d+$", f"{row}\t{checksum}", sums.read_text(), flags=re.M)
+    if count != 1:
+        raise ValueError(f"expected one {row} checksum")
+    sums.write_text(updated)
+
+
+def random_writes(rows, suite, target, width):
+    """Write five million values to one map and check all the final values in key order."""
+    mori = f"""fn map_insert(_ n: Int) -> UInt64 {{
+  var m: Map[Int, Int] = %{{}}
+  var seed: UInt64 = 912
+  for i in 0..<n {{
+    seed = lcg(seed)
+    let key = seed.shr(32).to_int() % {width}
+    m[key] = i + 1
+  }}
+  var h = UInt64.from(m.length())
+  for k in 0..<{width} {{
+    h = fold(h, UInt64.from(m.get(k) ?? 0))
+  }}
+  h
+}}"""
+    blood = f"""pub fn row_std_map_insert_u64(n: u64) -> u64 {{
+    let m: std.Map<u64, u64> = std.Map.new<u64, u64>();
+    let seed: u64 = 912;
+    for i: u64 in 0..n {{
+        let key: u64 = (lcg_raw(mut seed) >> 32) % {width};
+        m.insert(key, i + 1)
+    }};
+    let h: u64 = m.len();
+    for k: u64 in 0..{width} {{
+        let hit: u64 = try {{ m.get(k)? }} catch {{ _ => 0 }};
+        h = fold(h, hit)
+    }};
+    h
+}}"""
+    for source, output, body, old_size in (
+        (rows, target, mori, "4194304"),
+        (suite, suite, blood, "N_STD_MAP_INSERT_U64"),
+    ):
+        name = body.split("fn ", 1)[1].split("(", 1)[0]
+        call = f"{name}({old_size})"
+        text = source.read_text()
+        head = body.splitlines()[0]
+        if text.count(head) != 1 or text.count(call) != 1:
+            raise ValueError(f"expected one {name} definition and call in {source}")
+        start = text.index(head)
+        end = text.index("\n}", start) + 2
+        text = text[:start] + body + text[end:]
+        output.write_text(text.replace(call, f"{name}(5000000)"))
+
+    # Compute the independent reference with a flat list, outside the timed region.
+    last = [0] * width
+    seed, mask = 912, (1 << 64) - 1
+    for i in range(1, 5000001):
+        seed = (6364136223846793005 * seed + 1442695040888963407) & mask
+        last[(seed >> 32) % width] = i
+    h = sum(v != 0 for v in last)
+    for value in last:
+        h = ((h ^ value) * 0x100000001b3) & mask
+    set_checksum(suite, "map_insert_u64", h)
+
+
 def join_lengths(rows, suite, target):
     """Keep str_join's joins and length fold, omitting the per-byte fold in both copies."""
     for source, output, loop in (
@@ -131,14 +196,10 @@ def join_lengths(rows, suite, target):
     h = 0xcbf29ce484222325
     for i in range(200000):
         h = ((h ^ lengths[i & 63] ^ i) * 0x100000001b3) & 0xffffffffffffffff
-    sums = suite.with_name("sums.tsv")
-    updated, count = re.subn(r"^str_join\t\d+$", f"str_join\t{h}", sums.read_text(), flags=re.M)
-    if count != 1:
-        raise ValueError("expected one str_join checksum")
-    sums.write_text(updated)
+    set_checksum(suite, "str_join", h)
 
 
-def build(tmp, source, blood, baseline, control=None):
+def build(tmp, source, blood, baseline, control=None, random_width=None):
     # BVR is outside Blood's default workspace. Supply just its manifest and
     # local dependencies. The optional control changes only temporary copies.
     for member in ("bench/bvr", "pkg/tls", "pkg/verify"):
@@ -151,7 +212,10 @@ def build(tmp, source, blood, baseline, control=None):
         '    entry: "bench.bvr.suite.main"\n    deps: [Dep { name: "tls", caps: [.Fs] }]\n}\n'
     )
     rows = HERE.parent / "rows.mori"
-    if control == "join_length_control":
+    if random_width:
+        random_writes(rows, tmp / "bench/bvr/suite.blood", tmp / "rows.mori", random_width)
+        rows = tmp / "rows.mori"
+    elif control == "join_length_control":
         join_lengths(rows, tmp / "bench/bvr/suite.blood", tmp / "rows.mori")
         rows = tmp / "rows.mori"
     elif control:
@@ -225,13 +289,15 @@ def main():
                            const="nonlinear_insert_control", help="vary the step within each pass")
     selection.add_argument("--shuffled-insert", dest="control", action="store_const",
                            const="shuffled_insert_control", help="shuffle each of 16 passes over 256 keys")
+    selection.add_argument("--random-writes", type=int, choices=(256, 100000),
+                           help="make five million writes to this many random integer keys")
     parser.add_argument("--runs", type=int, default=21, help="rounds after one warm-up round")
     parser.add_argument("--samples", type=Path, help="save per-process medians in milliseconds")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
     rows = tuple(dict.fromkeys(args.row)) if args.row else ROWS
-    if args.control:
+    if args.control or args.random_writes:
         rows = ("str_join",) if args.control == "join_length_control" else ("map_insert_u64",)
     binary = shutil.which(args.blood)
     if not binary:
@@ -251,7 +317,7 @@ def main():
     checksums = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        build(tmp, args.source, blood, args.baseline, args.control)
+        build(tmp, args.source, blood, args.baseline, args.control, args.random_writes)
         sums = (tmp / "bench/bvr/sums.tsv").read_text().splitlines()
         expected = dict(line.split("\t") for line in sums if line and not line.startswith("#"))
         if not set(rows).issubset(expected):
@@ -261,7 +327,7 @@ def main():
         for name in rows:
             trial = trial_for(tmp, name, expected[name])
             samples = collect(versions, args.runs, rng, trial)
-            label = args.control or name
+            label = f"random_{args.random_writes}" if args.random_writes else args.control or name
             results[label] = samples
             checksums[label] = expected[name]
             times = {k: median(v) for k, v in samples.items()}

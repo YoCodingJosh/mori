@@ -1035,6 +1035,18 @@ mv mori_list_append_range(mv xs, int64_t *counter, int64_t last);
 /* The same of what a raw list with this [aux] holds. */
 mv mori_list_push_raw(mv xs, uint8_t aux, mv bits);
 
+/* Walk gives a numeric filter one slot per input, so the count before this
+   element is always in bounds. Advance only for a match. The length stays
+   local to the loop until mori_list_filter_end publishes the result. */
+static inline int64_t mori_list_filter_put(mv xs, int64_t n, mv bits, mv keep) {
+#ifdef MORI_CHECK_LEAKS
+  if (!mori_unique(xs) || (uint64_t)n >= MORI_BLOCK(xs)->cap)
+    mori_crash(NULL, "internal error: invalid filter output");
+#endif
+  MORI_FIELDS(xs)[n] = bits;
+  return n + (keep == MORI_TRUE);
+}
+
 /* Walk gives map and sorted_by a private output with one slot per input.
    Only the caller's loop can see it until all the slots are filled. */
 static inline mv mori_list_fill_number(mv xs, uint8_t aux, mv bits) {

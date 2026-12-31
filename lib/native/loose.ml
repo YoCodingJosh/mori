@@ -181,6 +181,22 @@ let of_block t forms b =
     (func t f ~signature:(sprintf "%s %s(mv b)" name f) ~forms ~switch:"MORI_BLOCK(b)->tag" each)
     b
 
+(* A small Int has a one in its low bit. When every old field is small there is
+   nothing to drop, and when every new value fits there is nothing to allocate.
+   The caller has already checked the list and the old element for uniqueness. *)
+let small_int_write (f : Nir.form) =
+  if doubles f.shape <> [] || List.length f.held < 2 || not (List.for_all (( = ) Nir.Int) f.held)
+  then ""
+  else
+    let each fmt = List.mapi (fun i _ -> sprintf fmt i) f.held in
+    let old = String.concat " & " (each "MORI_FIELDS(b)[%d]") in
+    let fits = String.concat " && " (each "mori_fits(v.f%d)") in
+    let stores =
+      List.mapi (fun i _ -> sprintf "      MORI_FIELDS(b)[%d] = mori_small(v.f%d);\n" i i) f.held
+    in
+    sprintf "    if (MORI_LIKELY(mori_is_small(%s) && %s)) {\n%s      return xs;\n    }\n" old fits
+      (String.concat "" stores)
+
 (** The list [xs] with the struct [v], which has one form, at [k]: written over the fields of the
     block there, when nothing else holds the list or that block, so no block is made (D0136). Where
     another constructor stands there, its memory is taken if it fits (D0134). Consumes both. *)
@@ -203,7 +219,7 @@ let set t forms ~xs ~k ~site v =
       \ %s\n\
       \  return mori_list_set_i(xs, k, b, site);"
       kind tag
-      (String.concat "" (List.mapi write f.held))
+      (small_int_write f ^ String.concat "" (List.mapi write f.held))
       kind tag (List.length f.held) (filled forms f "v")
   in
   let f = name ^ "_set" in

@@ -201,6 +201,7 @@ mv mori_p_shr(mv a, mv count, const char *site);
 mv mori_p_list_of(uint32_t n, const mv *items);
 mv mori_list_of_doubles(uint32_t n, const double *items);
 mv mori_list_room_for(mv c, const char *site);
+mv mori_list_filter_end(mv xs, int64_t count, uint8_t aux);
 mv mori_list_of_sized(uint8_t which, uint32_t n, const int64_t *items);
 mv mori_p_list_get(mv xs, mv i);
 mv mori_p_list_show(mv dict, mv xs);
@@ -269,7 +270,7 @@ typedef struct {
   union {
     struct {
       uint32_t nslots; /* with slots, a power of two at least twice cap */
-      uint8_t shift;   /* how far to shift a hash to get its home slot */
+      uint8_t shift;   /* shift a hash by this much, or 0 to use the key as the slot */
       bool narrow;     /* slots hold uint16_t instead of uint32_t */
       uint16_t step_change; /* change in update_step, only for narrow slots */
     };

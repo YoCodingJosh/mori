@@ -8,7 +8,8 @@
    small Int keys, the first key and the stride give the position directly, even with gaps.
    If the spacing changes but the direction holds, entries can still append in order.
    A few binary searches cost less than building an index for a short-lived map.
-   Otherwise an open-addressed table of slots finds each entry. Each slot holds a
+   Otherwise a table indexes the entries. Nonnegative integers that fit can
+   address the slots directly. Other keys use open addressing. Each slot holds a
    position plus one, or 0 when empty. A parallel array caches hashes starting
    with the first key that isn't a small Int.
 
@@ -226,18 +227,58 @@ static uint32_t empty_slot(const mori_map *m, uint64_t hash) {
   return s;
 }
 
-static void index_entries(mori_map *m) {
-  m->last_update = 0;
-  m->update_step = 0;
-  m->step_change = 0;
+static void hash_entries(mori_map *m) {
+  m->shift = 64 - __builtin_ctz(m->nslots);
   memset(m->slots, 0, index_bytes(m));
   for (uint32_t i = m->head; i < m->used; i++)
     if (live(m, i)) set_slot(m, empty_slot(m, key_hash(m, i)), i + 1);
 }
 
+/* When every key fits, use the key itself as the slot. Keep the pairs in
+   insertion order and spend exactly the same space as a hashed index.
+   Only try this on a rebuild: an out-of-range key can force at most one
+   switch back to hashing between rebuilds. */
+static bool keys_fit_slots(const mori_map *m) {
+  if (m->hashes) return false;
+  /* Without a hash cache all live keys are small Ints. */
+  for (uint32_t i = m->head; i < m->used; i++)
+    if (live(m, i) && (uint64_t)mori_small_value(m->pairs[2 * i]) >= m->nslots) return false;
+  return true;
+}
+
+static void index_entries(mori_map *m) {
+  m->last_update = 0;
+  m->update_step = 0;
+  m->step_change = 0;
+  if (keys_fit_slots(m)) {
+    m->shift = 0;
+    memset(m->slots, 0, index_bytes(m));
+    for (uint32_t i = m->head; i < m->used; i++)
+      if (live(m, i)) set_slot(m, (uint32_t)mori_small_value(m->pairs[2 * i]), i + 1);
+  } else hash_entries(m);
+}
+
+static inline bool fits_slot(const mori_map *m, mv k) {
+  return mori_is_small(k) && (uint64_t)mori_small_value(k) < m->nslots;
+}
+
+/* Check the pending key too, including when growth just rebuilt the index. */
+static inline void prepare_slot(mori_map *m, mv k) {
+  if (!m->shift && !fits_slot(m, k)) hash_entries(m);
+}
+
 /* The entry holding k, or -1. On a miss, tell put where to insert. The first
    gap is reusable only after ruling out an equal key further along the probe. */
 static int64_t probe(const mori_map *m, mv k, uint64_t h, uint32_t *vacant) {
+  if (!m->shift) {
+    if (!fits_slot(m, k)) return -1;
+    uint32_t pos = (uint32_t)mori_small_value(k);
+    if (vacant) *vacant = pos;
+    COUNT_PROBE();
+    uint32_t entry = slot_at(m, pos);
+    if (entry && live(m, entry - 1)) return entry - 1;
+    return -1;
+  }
   uint32_t mask = m->nslots - 1, gap = UINT32_MAX;
   for (uint32_t s = home(m, h);; s = (s + 1) & mask) {
     COUNT_PROBE();
@@ -283,7 +324,6 @@ static void resize_index(mori_map *m, bool cache) {
   if (!m->slots || slots != m->nslots || narrow != m->narrow) {
     m->narrow = narrow;
     m->nslots = slots;
-    m->shift = 64 - __builtin_ctz(slots);
     m->slots = mori_grow(m->slots, index_bytes(m));
   }
 }
@@ -453,9 +493,34 @@ static inline void record_update(mori_map *m, int32_t previous, uint32_t i) {
   m->last_update = i + 1;
 }
 
-/* An immediate Int compares by its word. Without deletions we can follow
-   collisions to the first match or empty slot without tracking gaps or
-   restarting the search. Leave dropping an old block to the general path.
+/* An immediate Int compares by its word. With no gaps the first empty
+   slot ends the search. Only a writer needs its position on a miss. */
+static inline __attribute__((always_inline)) uint32_t
+probe_int(const mori_map *m, mv k, uint64_t h, uint32_t *slot) {
+  uint32_t mask = m->nslots - 1, pos = home(m, h), entry;
+  COUNT_PROBE();
+#if defined(__aarch64__)
+  /* On Apple silicon skipping the first collision without a branch pays for small
+     tables. Keep the loop for wide slots, where waiting on the first
+     pair can stall on a cache miss. Position zero is live when used > 0. */
+  if (m->used && m->narrow) {
+    entry = slot_at(m, pos);
+    uint32_t first = entry ? entry - 1 : 0;
+    uint32_t advance = (uint32_t)(entry != 0) & (m->pairs[2 * first] != k);
+    pos = (pos + advance) & mask;
+    if (advance) COUNT_PROBE();
+  }
+#endif
+  while ((entry = slot_at(m, pos)) != 0) {
+    if (m->pairs[2 * (entry - 1)] == k) return entry;
+    pos = (pos + 1) & mask;
+    COUNT_PROBE();
+  }
+  if (slot) *slot = pos;
+  return 0;
+}
+
+/* Leave dropping an old block to the general path.
    Align the hot entry so changes in unrelated generated code don't shift
    the first checks across a fetch boundary on Apple silicon. */
 __attribute__((aligned(64))) mv mori_map_put_i(mv v, int64_t key, mv x) {
@@ -490,22 +555,31 @@ __attribute__((aligned(64))) mv mori_map_put_i(mv v, int64_t key, mv x) {
       }
       m->last_update = 0;
     }
-    uint64_t h = hash_int(key);
-    uint32_t mask = m->nslots - 1, pos = home(m, h), entry;
-    COUNT_PROBE();
-    /* Branch on each key. Computing the next slot from the comparison instead
-       makes every probe wait for a pair, which a large map seldom has in cache. */
-    while ((entry = slot_at(m, pos)) != 0) {
-      uint32_t i = entry - 1;
-      if (m->pairs[2 * i] == k) {
-        if (mori_is_ptr(m->pairs[2 * i + 1])) return mori_p_map_set(v, k, x);
-        m->h.tag = 0;
-        record_update(m, previous, i);
-        m->pairs[2 * i + 1] = x;
-        return v;
+    if (!m->shift) {
+      if ((uint64_t)key < m->nslots) {
+        COUNT_PROBE();
+        uint32_t entry = slot_at(m, (uint32_t)key);
+        if (entry && !mori_is_ptr(m->pairs[2 * entry - 1])) {
+          m->h.tag = 0;
+          m->pairs[2 * entry - 1] = x;
+          return v;
+        }
+        if (!entry && m->used < m->h.cap) {
+          set_slot(m, (uint32_t)key, mori_map_append(m, k, x) + 1);
+          return v;
+        }
       }
-      pos = (pos + 1) & mask;
-      COUNT_PROBE();
+      return mori_p_map_set(v, k, x);
+    }
+    uint64_t h = hash_int(key);
+    uint32_t pos, entry = probe_int(m, k, h, &pos);
+    if (entry) {
+      uint32_t i = entry - 1;
+      if (mori_is_ptr(m->pairs[2 * i + 1])) return mori_p_map_set(v, k, x);
+      m->h.tag = 0;
+      record_update(m, previous, i);
+      m->pairs[2 * i + 1] = x;
+      return v;
     }
     if (m->used < m->h.cap) {
       append_indexed(m, k, x, h, pos);
@@ -522,6 +596,7 @@ static inline __attribute__((always_inline)) uint32_t put_indexed(mori_map *m, m
     if (m->used == m->h.cap) grow(m);
     make_index(m);
   }
+  prepare_slot(m, k);
   if (!m->hashes && !mori_is_small(k)) cache_hashes(m);
   uint64_t h = lookup_hash(k);
   uint32_t slot;
@@ -541,7 +616,8 @@ static inline __attribute__((always_inline)) uint32_t put_indexed(mori_map *m, m
     /* The slot count can stay the same while the positions widen. */
     if (m->nslots != old_slots || m->narrow != old_narrow) {
       index_entries(m);
-      slot = empty_slot(m, h);
+      prepare_slot(m, k);
+      slot = m->shift ? empty_slot(m, h) : (uint32_t)mori_small_value(k);
     }
   }
   return append_indexed(m, k, x, h, slot);
@@ -648,10 +724,15 @@ const mv *mori_map_next(mv v, uint32_t *cursor) {
 
 /* The value under [k], borrowed, or 0. */
 mv mori_map_find(mv v, mv k) {
-  int64_t at = find(MAP(v), k);
+  mori_map *m = MAP(v);
+  if (m->slots && m->shift && !m->hashes && mori_is_small(k) && m->used == m->h.n) {
+    uint32_t entry = probe_int(m, k, hash_int(mori_small_value(k)), NULL);
+    return entry ? m->pairs[2 * entry - 1] : 0;
+  }
+  int64_t at = find(m, k);
   if (at < 0) return 0;
   remember(k, (uint32_t)at);
-  return MAP(v)->pairs[2 * at + 1];
+  return m->pairs[2 * at + 1];
 }
 
 /* {1 The prelude's methods} */

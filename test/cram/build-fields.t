@@ -672,3 +672,58 @@ Mori value. Then the function owns it, so that the number made one for the call 
   4611686018427387905 -1
   $ mori dump native mixed.mori | grep ' turn(' | sed -E 's#/[0-9]+##g'
   f1 turn(a:(con#0 value)|(con#1) b:(con#0 value)|(con#1) left:int) -> int:
+
+Several Int fields can share a tag test. The first shift leaves the original list alone.
+The second keeps one element shared and crosses the small Int limits in both directions.
+
+  $ cat > points.mori <<'MORI'
+  > type Point = { x: Int, y: Int, dx: Int, dy: Int } derive(Show)
+  > fn shift(_ points: List[Point]) -> List[Point] {
+  >   var ps = points
+  >   for i in 0..<ps.length() {
+  >     let p = ps[i]
+  >     let x = p.x + p.dx
+  >     let y = p.y + p.dy
+  >     ps[i] = Point { x, y, dx: -p.dx, dy: -p.dy }
+  >   }
+  >   ps
+  > }
+  > let edge = 4611686018427387903
+  > let original = [
+  >   Point { x: 4, y: -8, dx: 1, dy: 3 },
+  >   Point { x: 0, y: 2, dx: edge + 1, dy: 1 },
+  >   Point { x: -8, y: 10, dx: -1, dy: 0 },
+  >   Point { x: edge, y: -edge - 1, dx: 1, dy: -1 },
+  >   Point { x: edge + 1, y: 0, dx: -2, dy: edge + 3 },
+  > ]
+  > let first = shift(original)
+  > print("#{original} #{first}")
+  > let kept = first[0]
+  > let second = shift(first)
+  > print("#{kept} #{second}")
+  > MORI
+  $ mori build --emit-c points.mori | grep -c 'mori_is_small(MORI_FIELDS'
+  2
+  $ mori run points.mori > run.txt
+  $ mori build --check-leaks points.mori && ./points > built.txt
+  $ diff run.txt built.txt
+
+A checked operation between two reads still crashes at its own site.
+
+  $ cat > overflow.mori <<'MORI'
+  > type Pair = { x: Int, y: Int }
+  > fn read(_ ps: List[Pair]) -> Int {
+  >   let p = ps[0]
+  >   let first = p.x * 4
+  >   first + p.y
+  > }
+  > print("#{read([Pair { x: 4611686018427387903, y: -1 }])}")
+  > MORI
+  $ mori run overflow.mori > run.txt 2>&1
+  [101]
+  $ mori build --release --check-leaks overflow.mori
+  $ ./overflow > built.txt 2>&1
+  [101]
+  $ diff run.txt built.txt && head -2 built.txt
+  crash: integer overflow
+    at overflow.mori:4:15 in read(_:)

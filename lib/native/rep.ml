@@ -148,6 +148,7 @@ let counts =
     "Bytes.length()";
     "Match.start()";
     "List.count(_:)";
+    "List.filter_put";
     "List[Int].sum()";
     "trace.enter";
     "iter.succ";

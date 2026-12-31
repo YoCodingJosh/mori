@@ -314,6 +314,24 @@ mv mori_list_room_for(mv c, const char *site) {
   return out;
 }
 
+/* Give a sparse filter back without retaining a large unused tail. Only
+   raw numbers went into the buffer, so a discarded slot owns nothing. */
+mv mori_list_filter_end(mv xs, int64_t count, uint8_t aux) {
+  mori_block *b = MORI_BLOCK(xs);
+#ifdef MORI_CHECK_LEAKS
+  if (!mori_unique(xs) || (uint64_t)count > b->cap || aux < MORI_DOUBLES)
+    mori_crash(NULL, "internal error: invalid filter length");
+#endif
+  uint32_t n = (uint32_t)count;
+  if (b->cap > 16 && n < b->cap / 2) {
+    b = mori_grow_block(b, sizeof(mori_block) + (size_t)n * sizeof(mv));
+    b->cap = n;
+  }
+  b->n = n;
+  b->aux = n ? aux : MORI_FLAT;
+  return MORI_VALUE(b);
+}
+
 static mv range_list(mv r, mv f, const char *site) {
   int64_t first, last;
   mv out = mori_list_room_for(r, site);

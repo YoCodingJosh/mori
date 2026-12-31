@@ -545,6 +545,17 @@ let comparison n a b op =
   | Whole | Whole_sized (I8 | I16 | I32 | U8 | U16 | U32) -> Printf.sprintf "%s %s %s" a op b
   | Whole_sized U64 -> Printf.sprintf "(uint64_t)%s %s (uint64_t)%s" a op b
 
+(* The output of a filter over raw numbers. Its type also says how to
+   store the input element, even where the predicate takes a boxed one. *)
+let filter_slot ctx xs =
+  match Nir.element_static ctx.statics_of xs with
+  | S_float -> ("MORI_DOUBLES", fun v -> Printf.sprintf "mori_double_bits(%s)" (as_float ctx v))
+  | S_sized s ->
+      ( Printf.sprintf "MORI_SIZED_LIST(%s)" (which s),
+        fun v -> Printf.sprintf "(mv)%s" (as_number ctx (Whole_sized s) v) )
+  | S_int | S_string | S_list _ | S_compound | S_immediate | S_other ->
+      Ice.fail "Emit: expected a filter of raw numbers"
+
 (* A primitive the runtime has an unboxed form of, given its operands' reps; [None] when the
    Mori-value form is needed. *)
 let unboxed ctx x (p : Prim_table.entry) vs at =
@@ -702,6 +713,12 @@ let unboxed ctx x (p : Prim_table.entry) vs at =
         (Owned
            (sprintf "mori_list_of_sized(%s, %d, (const int64_t[]){%s})" (which s) (List.length vs)
               items))
+  | "List.filter_put", [ xs; n; v; keep ] ->
+      let _, bits = filter_slot ctx xs in
+      Some (i64 (sprintf "%s(%s, %s, %s, %s)" p.c (var xs) (as_int ctx n) (bits v) (var keep)))
+  | "List.filter_end", [ xs; n ] ->
+      let aux, _ = filter_slot ctx xs in
+      Some (Owned (sprintf "%s(%s, %s, %s)" p.c (var xs) (as_int ctx n) aux))
   | "List.fill", [ xs; v ] when is_int ctx v ->
       Some (Owned (sprintf "mori_list_fill_number(%s, MORI_FLAT, %s)" (var xs) (boxed ctx v)))
   | "List.fill", [ xs; v ] when is_float ctx v ->
@@ -1325,9 +1342,58 @@ let float_search ctx (p : Float_search.plan) =
   write "      ++%s;\n    }\n" i;
   write "  }\n#endif\n"
 
+(* Read several Int fields of a block with one tag test. The low bit survives
+   the AND exactly when every field is small. Look through a few operations
+   on plain integers, which can neither change the fields nor free the block.
+   Both branches do the same arithmetic in order, including overflow checks. *)
+let int_fields ctx f (target : Nir.var) (b : Nir.body) =
+  let rec gather left fields writes (b : Nir.body) =
+    let finish () =
+      match fields with
+      | [] | [ _ ] -> None
+      | _ ->
+          let writes = List.rev writes in
+          pr ctx "  if (MORI_LIKELY(mori_is_small(%s))) {\n" (String.concat " & " fields);
+          List.iter (fun write -> write true) writes;
+          pr ctx "  } else {\n";
+          List.iter (fun write -> write false) writes;
+          pr ctx "  }\n";
+          Some b
+    in
+    match b with
+    | Let (x, e, tail) when left > 0 && is_int ctx x -> (
+        let normal () = traced_expr ctx f x e in
+        let arithmetic () = gather (left - 1) fields ((fun _ -> normal ()) :: writes) tail in
+        match e with
+        | Proj { target = y; index; double = false; borrow = _ } when y.id = target.id ->
+            let field = Printf.sprintf "MORI_FIELDS(%s)[%d]" (var target) index in
+            let read small =
+              if small then assign ctx x (i64 (Printf.sprintf "mori_small_value(%s)" field))
+              else normal ()
+            in
+            let fields = if List.mem field fields then fields else field :: fields in
+            gather (left - 1) fields (read :: writes) tail
+        | Lit (Int _) -> arithmetic ()
+        | Prim { prim; args; site = _ }
+          when List.mem_assoc prim.name int_arithmetic && List.for_all (is_int ctx) args ->
+            arithmetic ()
+        | Proj _ | Lit _ | Prim _ | Make _ | Update _ | Call _ | Apply _ | Closure _ | Fn_value _
+        | Global _ | Captured _ | Vacate _ | Reset _ | Reuse _ ->
+            finish ())
+    | Let _ | Join _ | Jump _ | If _ | Switch _ | Return _ | Panic _ | Inc _ | Dec _ -> finish ()
+  in
+  gather 8 [] [] b
+
 let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   let recur = body ctx f targets copy in
   match b with
+  | Let (x, (Proj { target; index = _; double = false; borrow = _ } as e), rest)
+    when is_int ctx x && rep ctx target = Nir.Boxed -> (
+      match int_fields ctx f target b with
+      | Some tail -> recur tail
+      | None ->
+          traced_expr ctx f x e;
+          recur rest)
   | Let (x, e, rest) ->
       (match copy with
       | General p ->
@@ -1457,10 +1523,11 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   | Dec (x, rest) ->
       (match forms ctx x with
       | Some forms -> pr ctx "  %s\n" (Loose.drop ctx.loose forms (var x))
-      | None ->
-          pr ctx "  %s(%s);\n"
-            (if Hashtbl.mem ctx.tokens x.id then "mori_token_free" else "mori_drop")
-            (var x));
+      | None when Hashtbl.mem ctx.tokens x.id ->
+          (* A value held as fields hands over no memory. Let C erase the
+             empty token's release, including inside a recursive call. *)
+          pr ctx "  if (%s) mori_token_free(%s);\n" (var x) (var x)
+      | None -> pr ctx "  mori_drop(%s);\n" (var x));
       recur rest
 
 (* Inline one level of the proven-safe body. This exposes base cases and
@@ -1861,6 +1928,7 @@ let pointer_fn b (f : Mori_core.Ir.pointer_fn) =
         (c_type t) name (c_type t) (of_c t "x")
 
 let program ~file (p : Nir.program) =
+  let p = { p with fns = Countdown.functions ~reps:p.reps ~mentions p.fns } in
   let ctx =
     {
       out = Buffer.create 65536;

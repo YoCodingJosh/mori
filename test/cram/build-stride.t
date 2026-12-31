@@ -294,15 +294,57 @@ Replacing heap values must release only the updated copy's values.
   $ mori build --check-leaks cycles.mori && ./cycles > actual
   $ diff expected actual
 
+Dense keys in arbitrary order can use the key as an index into the slots.
+Check a prefix removal, an interior gap and reinsertion, then force hashing
+on separate copies with a negative, sparse or boxed key. Map equality must
+work in both directions even when only one side uses hashes.
+
+  $ cat > slots.mori <<'MORI'
+  > var m: Map[Int, Int] = %{}
+  > for i in 0..<256 { m[(i * 73) % 256] = i }
+  > for i in 0..<4096 {
+  >   let k = (i * i + i / 7) % 256
+  >   m[k] = i
+  > }
+  > let before = m
+  > m.remove(0)
+  > m.remove(37)
+  > print("#{m.get(0)} #{m.get(37)} #{before[0]} #{before[37]}")
+  > m[37] = 9223372036854775807
+  > m[0] = 123
+  > m[37] = 456
+  > print("#{m.keys().drop(254)} #{m[0]} #{m[37]}")
+  > for k in [-1, 4294967296, 9223372036854775807] {
+  >   var other = m
+  >   if other.get(k) != None { panic("false hit") }
+  >   other[k] = -9
+  >   if other.remove(k) != Some(-9) { panic("lost key") }
+  >   print("#{other == m} #{m == other} #{other[0]} #{other[37]}")
+  > }
+  > // The fifth key can fit the old index, only the new index, or neither.
+  > for key in [15, 16, 63, 64, -1, 4294967296, 9223372036854775807] {
+  >   var full: Map[Int, Int] = %{}
+  >   for i in [1, 0, 3, 2] { full[i] = i }
+  >   full[key] = -7
+  >   if full.length() != 5 || full[key] != -7 { panic("lost new key") }
+  >   for i in 0..<4 { if full[i] != i { panic("lost old key") } }
+  >   print("#{full.keys()}")
+  > }
+  > MORI
+  $ mori run slots.mori > expected
+  $ mori build --check-leaks slots.mori && ./slots > actual
+  $ diff expected actual
+
+Use sparse keys so the updates exercise prediction in a hashed index.
 The update positions advance by 3, 27, 19, 11, then repeat modulo 32.
 The step changes by the same amount each time. Count probes to check
 that most writes bypass the index, allowing for construction and collisions.
 
   $ cat > steps.mori <<'MORI'
   > var m: Map[Int, Int] = %{}
-  > for i in 0..<32 { m[(3 * i) % 32] = 0 }
-  > for i in 0..<8192 { m[(5 * i + 4 * i * i) % 32] = i }
-  > print("#{m.length()} #{m[31]}")
+  > for i in 0..<32 { m[((3 * i) % 32) * 1009] = 0 }
+  > for i in 0..<8192 { m[((5 * i + 4 * i * i) % 32) * 1009] = i }
+  > print("#{m.length()} #{m[31 * 1009]}")
   > MORI
   $ CFLAGS="$CFLAGS -DMORI_COUNT_PROBES" mori build --check-leaks steps.mori
   $ ./steps 2> probes.txt
@@ -344,3 +386,25 @@ with a removed prefix and cached hashes back into 32,768 positions.
   $ mori build --check-leaks positions.mori && ./positions
   None 0 -1 2770 [30001, 30000]
   33 -33 32768 32767 None
+
+Repeat the width transition with sparse keys. Remove an interior entry,
+then reinsert it after the slot width has changed.
+
+  $ cat > sparse.mori <<'MORI'
+  > var m: Map[Int, Int] = %{}
+  > for i in 0..<32767 { m[i.bit_xor(1) * 65537] = i }
+  > let saved = m
+  > m[32766 * 65537] = 32767
+  > m[32769 * 65537] = 32768
+  > for i in 0..<32769 {
+  >   let k = i.bit_xor(1) * 65537
+  >   if m[k] != i || (i < 32767 && saved[k] != i) { panic("lost key") }
+  > }
+  > let k = 17 * 65537
+  > print("#{m.remove(k)} #{m.get(k)}")
+  > m[k] = 73
+  > print("#{saved[k]} #{m[k]} #{m.keys().drop(32768)}")
+  > MORI
+  $ mori build --check-leaks sparse.mori && ./sparse
+  Some(16) None
+  16 73 [1114129]

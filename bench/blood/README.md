@@ -1,5 +1,15 @@
 # Mori and Blood on Apple silicon
 
+**[Shuffled writes, error propagation, filters and particles](shuffled-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-shuffled.json)
+
+Mori led on 8 of 13 shared BVR rows on the M4 Pro. By geometric mean,
+it took 17.3% less time than Blood 0.0.28. Mori won all 51 rounds of
+shuffled writes, down from 17.833 to 14.005 ms against Blood's 16.424 ms.
+The [runner](bvr.py) also accepts `--random-writes 256` or
+`--random-writes 100000` for five million writes with full readback.
+
+## String joining
+
 **[String joining against Blood 0.0.28](join-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-join.json)
 
 Mori took 12.201 ms for 200,000 joins and their byte checksums, down

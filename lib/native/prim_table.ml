@@ -153,6 +153,11 @@ let room_for = prim ~site:true "List.room_for" "mori_list_room_for"
 (* An append to the private output of [room_for]. Keep the same ownership and boxed
    fallback as an ordinary append. Emit can store raw numbers directly. *)
 let fill = { appended with name = "List.fill" }
+
+(* A numeric filter writes into its private buffer, borrowing it until the
+   last step gives the retained prefix back as a list. *)
+let filter_put = prim "List.filter_put" "mori_list_filter_put"
+let filter_end = prim ~consumes:(Positions [ 0 ]) "List.filter_end" "mori_list_filter_end"
 let trace_enter = prim ~site:true "trace.enter" "mori_enter"
 let trace_leave = prim "trace.leave" "mori_leave"
 
