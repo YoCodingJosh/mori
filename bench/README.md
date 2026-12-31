@@ -637,6 +637,59 @@ and after:
 | `actor-churn drop 1 200000` | 331.6 / 480.4 | 317.1 / 417.7 |
 | `http-churn drop 1 10000`   | 392.7 / 528.2 | 409.5 / 484.5 |
 
+### The soak before a release
+
+`bench/soak/soak.py` runs two servers of `notes-soak.mori`, a small notes service, under the same steady
+traffic for three days. One of them also gets requests that crash, about one a second: half crash the
+request's handler, and half an actor that it called. Every answer is checked. PLAN.md has the gate.
+
+```sh
+./_build/default/bin/main.exe build --release bench/soak/notes-soak.mori -o notes-soak
+python3 bench/soak/soak.py --server ./notes-soak --hours 72 --out results
+```
+
+The first soak ran from 28 to 31 December 2026 on a Raspberry Pi 5 (4 cores, 8 GB, 16 KB pages, Debian 13,
+Linux 6.18, GCC 14.2), with the release's Linux arm64 binary of `d174b40` and 200 requests a second to each
+server, each on a connection of its own:
+
+|                                        |     Steady |   Crashing |
+| -------------------------------------- | ---------: | ---------: |
+| Right answers                          | 51,839,996 | 51,839,996 |
+| Wrong answers                          |          0 |          0 |
+| Crashes asked for                      |          0 |    277,216 |
+| Resident after 1 hour (KiB)            |      4,609 |      6,227 |
+| ... 6 hours                            |      5,384 |     15,178 |
+| ... 12 hours                           |      5,611 |     25,480 |
+| ... 24 hours                           |      6,023 |     45,873 |
+| ... 48 hours                           |      6,401 |     86,907 |
+| ... 72 hours                           |      6,440 |    127,048 |
+| Typical minute, median / p99 (ms)      | 0.33 / 0.38 | 0.31 / 0.35 |
+| Worst minute, median / p99 (ms)        | 0.35 / 0.67 | 0.32 / 0.60 |
+| Slowest answer (ms)                    |       6.32 |       5.77 |
+
+- **It passes the gate.** After the first 24 hours the steady server grew by 417 KiB, where the gate allows
+  1 MB, and the crashing one by 450 bytes a crash, where it allows 500.
+- **The gate was reworded during the run**, on 29 December. It had asked for level memory after the first
+  hour, which the steady server would have failed. Its threads keep the small blocks they free, and the
+  process keeps the memory of their highest points, so it grew by 378 KiB on the second day and 39 on the
+  third.
+- **What a crash leaves is never freed** (D0107), so the crashing server grows at a constant rate, by about
+  40 MB a day at one crash a second.
+- **It does not cover the release.** Maps, string joins and the code generator changed after `d174b40`, and
+  this service uses all three. The runtime that is released gets a soak of its own.
+
+A shorter run on 29 December looked at what the steady server holds, with a runtime changed to report it:
+52.1 million requests in 761 seconds from 4 clients with no limit on their rate, on x86-64 with
+`MORI_THREADS=4`. No answer was wrong. Live memory is what is in use, less the stores of freed blocks:
+
+| Requests (millions) | Live (MB) | Stores (MB) | Free heap (MB) | Private (MB) |
+| ------------------: | --------: | ----------: | -------------: | -----------: |
+|                 6.9 |      1.44 |        1.88 |           0.66 |         4.28 |
+|                21.1 |      1.49 |        2.08 |           0.76 |         4.67 |
+|                52.1 |      1.47 |        2.05 |           1.04 |         4.86 |
+
+What is live stays level, so the growth is in the stores and the heap around them.
+
 ## macOS on Apple silicon
 
 These runs used an Apple M4 Pro with 24 GiB of memory on macOS 27.2.1. All Mori
