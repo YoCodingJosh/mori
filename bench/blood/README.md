@@ -1,5 +1,14 @@
 # Mori and Blood on Apple silicon
 
+**[Particles and heapsort against Blood 0.0.28](particles-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-particles.json)
+
+On the M4 Pro, Mori won all 21 rounds of particles and heapsort at
+the original sizes. Particles fell from 152.242 to 64.882 ms and
+heapsort from 98.676 to 56.909 ms. Blood took 99.120 and 61.367 ms,
+respectively. Blood had the lower median on two of the four alternate sizes.
+
+## Shuffled writes and numeric filters
+
 **[Shuffled writes, error propagation, filters and particles](shuffled-0.0.28.md)** · [Raw samples](m4-pro-0.0.28-shuffled.json)
 
 Mori led on 8 of 13 shared BVR rows on the M4 Pro. By geometric mean,

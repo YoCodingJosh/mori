@@ -15,7 +15,8 @@
    A loop Bounds has a plan for is written twice (D0097). Its label tests the plan's
    precondition, marked likely, and goes on to the fast copy, `L<n>f`, when it holds, or to
    the general copy, `L<n>s`, which is the loop as it would be without a plan. The fast copy
-   reads and writes its lists without checks. A write that leaves its list holding a block goes
+   skips checks the plan covers, keeping bounds checks on arbitrary indices.
+   A write that leaves its list holding a block goes
    on to the same point of the general copy, `A<x>` after the let of [x], and the loop finishes
    there; that exit comes after the write, as gcc keeps a loop's values in registers only
    when nothing between a read and the next write can leave the loop for code that goes on. *)
@@ -818,26 +819,44 @@ let generic ctx (x : Nir.var) (p : Prim_table.entry) vs at =
 
 (** {1 A loop's fast copy} *)
 
+(* A plain Int loaded from a flat list is always a small Int. Keeping
+   its tagged word lets us order and move such elements directly. *)
+let tagged ctx (p : Bounds.plan) (v : Nir.var) = is_int ctx v && Nir.Vars.mem v.id p.direct
+
 (* Whether [x]'s let is a write the fast copy of [p] can leave after: one of a value that may
    be a block, to a list of values. *)
 let leaves ctx (p : Bounds.plan) (x : Nir.var) (e : Nir.expr) =
   match Bounds.prim_of e with
   | Some ("List.set", [ _; _; v ]) when not (Nir.Ints.mem x.id p.raw) -> (
       match rep ctx v with
-      | Int | Sized _ | Float | Boxed -> true
+      | Int -> not (tagged ctx p v)
+      | Sized _ | Float | Boxed -> true
       | Immediate -> false
       | Fields _ -> not_a_value v)
   | Some _ | None -> false
 
 (* [x]'s let in the fast copy of [p], when it differs from the general copy: a read or write
-   with no check, or a string comparison with no call that gcc must assume writes memory.
+   with fewer checks, or a comparison made directly on the loaded words.
    Says whether it wrote one. *)
 let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
+  (match e with
+  | Prim { args = xs :: i :: _; site = at; _ } when Nir.Vars.mem x.Nir.id p.checked ->
+      pr ctx "  mori_list_check(%s, %s, %s);\n" (var xs) (var i) (site ctx at)
+  | _ -> ());
   let int_read xs i =
-    i64 (Printf.sprintf "mori_small_value(MORI_FIELDS(%s)[%s])" (var xs) (as_int ctx i))
+    (match p.descent with
+    | Some { read; _ } when read = x ->
+        (* Two levels below siblings k and k+1 are slots 4*k+3 through
+           4*k+10. Fetch the first of them while choosing a child. *)
+        pr ctx "  uint64_t ahead%d = 4 * (uint64_t)%s + 3;\n" x.id (var i);
+        pr ctx "  if (ahead%d < mori_length(%s)) __builtin_prefetch(MORI_FIELDS(%s) + ahead%d);\n"
+          x.id (var xs) (var xs) x.id
+    | _ -> ());
+    pr ctx "  mv word%d = MORI_FIELDS(%s)[%s];\n" x.Nir.id (var xs) (as_int ctx i);
+    i64 (Printf.sprintf "mori_small_value(word%d)" x.id)
   in
   match Bounds.prim_of e with
-  | Some ("List.index", [ xs; i ]) when Nir.Vars.mem x.Nir.id p.unchecked ->
+  | Some ("List.index", [ xs; i ]) when Nir.Vars.mem x.Nir.id p.direct ->
       assign ctx x
         (if is_int ctx x then int_read xs i
          else
@@ -852,7 +871,7 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
                (Boxed | Int | Sized _ | Float | Immediate | Fields _) ) ->
                element ctx (rep ctx x) xs (as_int ctx i));
       true
-  | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.unchecked ->
+  | Some ("List.index (borrowed)", [ xs; i ]) when Nir.Vars.mem x.id p.direct ->
       assign ctx x
         (if is_int ctx x then int_read xs i
          else Borrowed (Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i)));
@@ -866,13 +885,14 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
       pr ctx "  MORI_FIELDS(%s)[%s] = %s;\n  %s = %s;\n" (var xs) (as_int ctx i) bits (var x)
         (var xs);
       true
-  | Some ("List.set", [ xs; i; v ]) when Nir.Vars.mem x.id p.unchecked ->
+  | Some ("List.set", [ xs; i; v ]) when Nir.Vars.mem x.id p.direct ->
       (* The list is unique and holds no block, so the old element needs no drop. A value
          that would make it hold one is written, and the loop goes on in the general copy. *)
       let field = Printf.sprintf "MORI_FIELDS(%s)[%s]" (var xs) (as_int ctx i) in
       (* The check comes after the write: gcc keeps a loop's values in registers only when
          nothing between a read and the write after it can leave the loop. *)
       (match rep ctx v with
+      | Int when tagged ctx p v -> pr ctx "  %s = word%d;\n  %s = %s;\n" field v.id (var x) (var xs)
       | Int ->
           pr ctx "  %s = mori_small(%s);\n  %s = %s;\n" field (var v) (var x) (var xs);
           pr ctx "  if (MORI_UNLIKELY(!mori_fits(%s))) {\n" (var v);
@@ -884,6 +904,10 @@ let fast ctx (p : Bounds.plan) x (e : Nir.expr) =
           pr ctx "    MORI_BLOCK(%s)->aux = 0;\n    goto A%d;\n  }\n" (var xs) x.id
       | Immediate -> pr ctx "  %s = %s;\n  %s = %s;\n" field (var v) (var x) (var xs)
       | Fields _ -> not_a_value v);
+      true
+  | Some (op, [ a; b ]) when List.mem op Rep.orderings && tagged ctx p a && tagged ctx p b ->
+      (* Signed 2*n+1 has the same order as n across the full tagged range. *)
+      assign ctx x (boolean (Printf.sprintf "(int64_t)word%d %s (int64_t)word%d" a.id op b.id));
       true
   | Some ((("==" | "!=") as op), [ a; b ]) when Nir.Vars.mem x.id p.strings ->
       (* gcc must assume an ordinary call writes memory, which would keep it from holding
@@ -1384,6 +1408,50 @@ let int_fields ctx f (target : Nir.var) (b : Nir.body) =
   in
   gather 8 [] [] b
 
+(* Amortize packing over several passes, limiting temporary storage to
+   8 MiB. A bounds failure stays in the normal loop, at its original read.
+   Scratch belongs to this process and holds no counted references. *)
+let record_sweep ctx f (p : Record_loop.plan) ~leave =
+  let write fmt = pr ctx fmt in
+  let xs = var p.xs and n = var p.length and i = var p.index in
+  let step = var p.counter and last = var p.last in
+  let forms = [ p.form ] in
+  let t = Loose.ctype ctx.loose forms and size = List.length p.form.held in
+  let rec operation (op : Record_loop.op) =
+    match op with
+    | Read (x, index) -> write "  %s = records[%s].f%d;\n" (var x) i index
+    | Compute (x, e) -> traced_expr ctx f x e
+    | Bind assignments -> List.iter (fun (x, v) -> write "  %s = %s;\n" (var x) (var v)) assignments
+    | Branch (cond, yes, no) ->
+        write "  if (%s == MORI_TRUE) {\n" (var cond);
+        List.iter operation yes;
+        write "  } else {\n";
+        List.iter operation no;
+        write "  }\n"
+    | Store v -> write "  records[%s] = %s;\n" i (var v)
+  in
+  Option.iter (fun (x, e) -> traced_expr ctx f x e) p.prepare;
+  write
+    "  if (%s > 0 && %s <= %d && %s <= mori_length(%s) && %s <= %s && (uint64_t)%s - (uint64_t)%s \
+     >= 7) {\n"
+    n n (1048576 / size) n xs step last last step;
+  write "    _Static_assert(sizeof(%s) == %d * sizeof(mv), \"plain Int fields\");\n" t size;
+  write "    mv scratch = mori_list_alloc((uint32_t)%s * %d);\n    MORI_BLOCK(scratch)->n = 0;\n" n
+    size;
+  write "    %s *records = (%s *)MORI_FIELDS(scratch);\n" t t;
+  write "    for (int64_t k = 0; k < %s; ++k) {\n      mv b = MORI_FIELDS(%s)[k];\n" n xs;
+  List.iteri
+    (fun j _ -> write "      records[k].f%d = mori_unbox_int(MORI_FIELDS(b)[%d]);\n" j j)
+    p.form.held;
+  write "    }\n    for (;;) {\n      for (%s = 0; %s < %s; ++%s) {\n" i i n i;
+  List.iter operation p.update;
+  write "      }\n      if (%s == %s) break;\n      ++%s;\n    }\n" step last step;
+  write "    for (int64_t k = 0; k < %s; ++k) %s = %s;\n" n xs
+    (Loose.set ctx.loose forms ~xs ~k:"k" ~site:(site ctx p.site) "records[k]");
+  write "    mori_drop(scratch);\n";
+  leave p.exit;
+  write "  }\n"
+
 let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
   let recur = body ctx f targets copy in
   match b with
@@ -1398,7 +1466,7 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
       (match copy with
       | General p ->
           traced_expr ctx f x e;
-          if Nir.Vars.mem x.id p.unchecked && leaves ctx p x e then pr ctx " A%d:;\n" x.id
+          if Nir.Vars.mem x.id p.direct && leaves ctx p x e then pr ctx " A%d:;\n" x.id
       | Fast p -> if not (fast ctx p x e) then traced_expr ctx f x e
       | Plain -> traced_expr ctx f x e);
       recur rest
@@ -1422,9 +1490,20 @@ let rec body ctx (f : Nir.fn) targets copy (b : Nir.body) =
           pr ctx "    goto L%df;\n  }\n L%ds:;\n" label label;
           body ctx f targets (General p) handler;
           pr ctx " L%df:;\n" label;
+          (* Give C the range of the parent before it computes either
+             child. If the guess fails, run the original iteration. *)
+          Option.iter
+            (fun (d : Bounds.descent) ->
+              pr ctx "  if ((uint64_t)%s >= mori_length(%s)) goto L%ds;\n" (var d.parent)
+                (var d.list) label)
+            p.descent;
           body ctx f targets (Fast p) handler
       | (Plain | General _ | Fast _), _ ->
           pr ctx " %s:;\n" (label_name copy label);
+          if copy = Plain then
+            Option.iter
+              (fun p -> record_sweep ctx f p ~leave:recur)
+              (Record_loop.find ~mentions ctx.reps label params handler);
           Option.iter
             (fun (xs, i, last) ->
               pr ctx "  %s = mori_list_append_range(%s, &%s, %s);\n" (var xs) (var xs) (var i)

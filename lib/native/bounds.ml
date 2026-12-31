@@ -1,4 +1,4 @@
-(* Bounds: the loops whose list reads and writes need no bounds check (D0097).
+(* Bounds: the loops whose list reads and writes can share checks (D0097).
 
    gcc keeps a value that a loop writes and reads back, as levenshtein's `curr[j - 1]`, in a
    register only when nothing between the read and the write can leave the loop, and every
@@ -11,6 +11,9 @@
    fast copy without those checks, which runs when the precondition holds. In the fast copy,
    a write that would leave its list holding a block, which a plain number never does, finishes the loop in the general copy,
    and strings are compared without a call that gcc must assume writes memory.
+
+   Where a loop both reads and writes Ints at arbitrary indices, keep the
+   bounds checks but still check flatness and uniqueness once per loop.
 
    A list keeps its length through the loop when it is a parameter of the loop, carried
    unchanged or written in place by `xs[i] = x`, or a value from before the loop; and when,
@@ -33,6 +36,9 @@ type elements =
   | Values  (** Mori values, none of them a block *)
   | Raw of raw  (** plain numbers in place of values *)
 
+type descent = { list : Nir.var; parent : Nir.var; read : Nir.var }
+(** An array-backed binary tree. The loop carries [parent] and reads both children. *)
+
 type plan = {
   label : int;  (** the loop's join point *)
   labels : int list;  (** its own and those of the join points inside it *)
@@ -42,7 +48,10 @@ type plan = {
       (** lists the loop writes in place: unique as it starts, and holding these *)
   flat : (Nir.var * elements) list;  (** lists it reads numbers from: holding these as it starts *)
   spans : span list;
-  unchecked : Nir.Vars.t;  (** the reads and writes the fast copy makes without a check *)
+  direct : Nir.Vars.t;
+      (** the reads and writes the fast copy makes without a representation check *)
+  checked : Nir.Vars.t;  (** those direct accesses that still need an index check *)
+  descent : descent option;
   raw : raw Nir.Ints.t;  (** those of them on a raw list, and what it holds *)
   strings : Nir.Vars.t;
       (** the string comparisons the fast copy makes with no call gcc must assume writes memory *)
@@ -355,6 +364,35 @@ let comparisons ~statics l =
     l.defs;
   !found
 
+(* Array-backed trees read siblings at 2*i+1 and 2*i+2. A hint for
+   descendants only needs to be plausible: we still check every index
+   before reading it. Avoid hinting on regular, sequential scans. *)
+let descent l params counter list accesses =
+  let literal v n = match def l v with Some (Lit (Int m)) -> m = n | _ -> false in
+  let operand op n v =
+    match Option.bind (def l v) prim_of with
+    | Some (name, [ a; b ]) when op = name ->
+        if literal a n then Some b else if literal b n then Some a else None
+    | _ -> None
+  in
+  let reads =
+    List.filter_map
+      (fun a ->
+        match Option.bind (def l a.x) prim_of with
+        | Some ("List.index", [ _; k ]) when a.at = None -> Some (a.x, k)
+        | _ -> None)
+      accesses
+  in
+  List.find_map
+    (fun (read, left) ->
+      match Option.bind (operand "+" 1L left) (operand "*" 2L) with
+      | Some parent
+        when parent <> counter && List.mem parent params && is_int l parent
+             && List.exists (fun (_, k) -> operand "+" 1L k = Some left) reads ->
+          Some { list; parent; read }
+      | _ -> None)
+    reads
+
 let plan ~reps ~statics (label, (params : Nir.var list), handler) =
   let inside =
     List.fold_left
@@ -463,6 +501,16 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
         | Some ("List.set", [ _; _; v ]) -> Nir.held_as_fields reps v
         | Some _ | None -> false
       in
+      (* An index chosen by the elements of the list may vary arbitrarily. When
+         a loop both reads and writes Ints, hoisting the tests for flatness and
+         uniqueness alone can pay for another copy. Check the index at each
+         original access, keeping its crash site. *)
+      let int_access a =
+        match prim_of (Hashtbl.find defs a.x.id) with
+        | Some ("List.set", [ _; i; v ]) -> is_int l i && is_int l v
+        | Some ("List.index", [ _; i ]) -> is_int l i && is_int l a.x
+        | Some _ | None -> false
+      in
       let classes = List.sort_uniq compare (List.map (fun a -> class_of a.list) all) in
       let usable =
         List.filter_map
@@ -471,7 +519,10 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
             let writes = List.exists (fun a -> a.name = "List.set") mine in
             match root c with
             | Some (r, is_param)
-              when List.for_all (fun a -> Option.is_some a.at && not (stores_block a)) mine
+              when (List.for_all (fun a -> Option.is_some a.at && not (stores_block a)) mine
+                   || writes
+                      && List.exists (fun a -> List.mem a.name reads) mine
+                      && List.for_all int_access mine)
                    && (not (Hashtbl.mem escaping c))
                    && ((not writes) || (is_param && not (Hashtbl.mem shared c))) ->
                 Some ((r, elements c), writes, mine)
@@ -503,10 +554,11 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
                        && match elements with Raw _ -> true | Values -> is_int l a.x)
                      mine)
           in
-          let ids of_ =
+          let ids keep =
             List.fold_left
-              (fun s (_, _, mine) -> List.fold_left (fun s a -> Nir.Vars.add a.x.id s) s mine)
-              Nir.Vars.empty of_
+              (fun s (_, _, mine) ->
+                List.fold_left (fun s a -> if keep a then Nir.Vars.add a.x.id s else s) s mine)
+              Nir.Vars.empty usable
           in
           Some
             {
@@ -517,7 +569,13 @@ let plan ~reps ~statics (label, (params : Nir.var list), handler) =
               written;
               flat;
               spans;
-              unchecked = ids usable;
+              direct = ids (fun _ -> true);
+              checked = ids (fun a -> Option.is_none a.at);
+              descent =
+                List.find_map
+                  (function
+                    | (xs, Values), true, mine -> descent l params counter xs mine | _ -> None)
+                  usable;
               raw =
                 List.fold_left
                   (fun found ((_, elements), _, mine) ->

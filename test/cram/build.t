@@ -477,6 +477,112 @@ from a masked index can take it below zero.
     at masked.mori:17:29
   [101]
 
+A loop that reads and writes Ints through changing indices still checks each
+access. Compare and swap at both ends of the tagged range, with a shared
+list and with boxed integers. Adding one to the largest tagged integer
+must return to the general loop at the next statement.
+
+  $ cat > chase.mori <<'MORI'
+  > fn reorder(_ items: List[Int], _ start: Int, _ steps: Int) -> List[Int] {
+  >   var xs = items
+  >   var k = start
+  >   for i in 0..<steps {
+  >     let j = (k * 3 + 1) % 7
+  >     let a = xs[k]
+  >     let b = xs[j]
+  >     if a > b {
+  >       xs[k] = b
+  >       xs[j] = a
+  >     }
+  >     k = j
+  >   }
+  >   xs
+  > }
+  > fn add(_ input: List[Int], _ steps: Int) -> List[Int] {
+  >   var xs = input
+  >   var k = 1
+  >   for i in 0..<steps {
+  >     let old = xs[k]
+  >     k = 3 - k
+  >     xs[k] = old + 1
+  >   }
+  >   xs
+  > }
+  > if env.args.get(0) == Some("read") {
+  >   print("#{reorder([2, 8, -9], 0, 4)}")
+  > } else if env.args.get(0) == Some("write") {
+  >   print("#{add([0, 1], 4)}")
+  > } else {
+  >   let high = 4611686018427387903
+  >   let low = -4611686018427387904
+  >   let shared = [high, low, 2, 1, 0, -2, -1]
+  >   print("#{reorder(shared, 0, 8)} #{shared}")
+  >   print("#{reorder([high, low, 2, 1, 0, -2, -1], 0, 8)}")
+  >   print("#{reorder([high + 1, low - 1, 2, 1, 0, -2, -1], 0, 8)}")
+  >   print("#{add([0, high, 0], 4)}")
+  > }
+  > MORI
+  $ mori build --emit-c chase.mori > chase.c
+  $ grep -c 'mori_list_check(' chase.c
+  6
+  $ grep -c '(int64_t)word[0-9]* > (int64_t)word' chase.c
+  1
+  $ mori run chase.mori > expected
+  $ mori build --check-leaks chase.mori && ./chase > actual
+  $ diff expected actual
+  $ ./chase read
+  crash: index 4 is out of bounds for a list of length 3
+    at chase.mori:7:13 in reorder(_:_:_:)
+    at chase.mori:27:12
+  [101]
+  $ ./chase write
+  crash: index 2 is out of bounds for a list of length 2
+    at chase.mori:22:5 in add(_:_:)
+    at chase.mori:29:12
+  [101]
+
+Descend a tree stored as a list. The hint for descendants cannot turn an
+early exit or an absent right sibling into a bad read. An invalid parent
+must still fail at the first offending operation in the original loop.
+
+  $ cat > tree.mori <<'MORI'
+  > fn descend(_ items: List[Int], _ start: Int, _ end: Int) -> List[Int] {
+  >   var xs = items
+  >   var k = start
+  >   for i in 0..<12 {
+  >     let left = k * 2 + 1
+  >     if left >= end { break }
+  >     let j = if left + 1 < end && xs[left] > xs[left + 1] { left + 1 } else { left }
+  >     xs[k] = xs[j]
+  >     k = j
+  >   }
+  >   xs
+  > }
+  > let start = match env.args.get(0) {
+  >   Some("negative") -> -1
+  >   Some("overflow") -> 9223372036854775807
+  >   _ -> 0
+  > }
+  > print("#{descend([9, -3, 1, 0, -6, 4], start, 6)}")
+  > print("#{descend([2, 3], 0, 2)} #{descend([3], 1, 1)}")
+  > print("#{descend((0..<512).map { i -> -i }, 0, 512)[0]}")
+  > MORI
+  $ mori build --emit-c tree.mori | grep -c '__builtin_prefetch'
+  1
+  $ mori run tree.mori > expected
+  $ mori build --check-leaks tree.mori && ./tree > actual
+  $ diff expected actual
+  $ ./tree negative
+  crash: index -1 is out of bounds for a list of length 6
+    at tree.mori:7:34 in descend(_:_:_:)
+    at tree.mori:18:10
+  [101]
+  $ ./tree overflow
+  crash: integer overflow
+    at tree.mori:5:16 in descend(_:_:_:)
+    at tree.mori:18:10
+  [101]
+
 A single masked store can run four steps together, including repeated indices.
 Check each possible tail length, a shared list, negative counters and both limits
 of the tagged representation. The first multiplication that overflows and the

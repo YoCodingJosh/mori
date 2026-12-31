@@ -727,3 +727,72 @@ A checked operation between two reads still crashes at its own site.
   $ diff run.txt built.txt && head -2 built.txt
   crash: integer overflow
     at overflow.mori:4:15 in read(_:)
+
+Several passes over the same prefix can keep the records as plain Int fields.
+Exercise both sides of the pass threshold, empty prefixes, untouched suffixes,
+a wide integer, an alias of the list and two shared elements. Each counter
+takes part in the calculation.
+
+  $ cat > sweep.mori <<'MORI'
+  > type Pair = { x: Int, y: Int } derive(Show)
+  > fn visit(_ a: List[Pair], _ n: Int, _ passes: Int) -> List[Pair] {
+  >   var ps = a
+  >   for step in 0..<passes {
+  >     for i in 0..<n {
+  >       let p = ps[i]
+  >       var x = p.x + i
+  >       let y = p.y + step
+  >       if x < 0 { x = -x }
+  >       ps[i] = Pair { x, y }
+  >     }
+  >   }
+  >   ps
+  > }
+  > let large = 4611686018427387903
+  > let p = Pair { x: -large, y: large }
+  > let original = [p, p, Pair { x: large + 10, y: -large - 100 }]
+  > for passes in [0, 2, 7, 8, 12] {
+  >   for n in [-1, 0, 1, 2, 3] {
+  >     let first = visit(original, n, passes)
+  >     let kept = first[1]
+  >     let second = visit(first, n, passes)
+  >     print("#{original} #{kept} #{second}")
+  >   }
+  > }
+  > MORI
+  $ mori build --emit-c sweep.mori | grep -c 'records = '
+  1
+  $ mori run sweep.mori > expected
+  $ mori build --check-leaks sweep.mori && ./sweep > actual
+  $ diff expected actual
+
+With a changing prefix or a read of a neighbor, a visit needs its ordinary
+list operations. The list's own length, however, is invariant.
+
+  $ sed 's/0\.\.<n/0..<ps.length()/' sweep.mori > whole.mori
+  $ mori build --emit-c whole.mori | grep -c 'records = '
+  1
+  $ mori run whole.mori > expected
+  $ mori build --check-leaks whole.mori && ./whole > actual
+  $ diff expected actual
+  $ sed 's/0\.\.<n/0..<step/' sweep.mori > changing.mori
+  $ sed 's/let p = ps\[i\]/let p = ps[0]/' sweep.mori > neighbor.mori
+  $ for f in changing neighbor; do mori build --emit-c "$f.mori" | grep -c 'records = ' || true; done
+  0
+  0
+
+Overflow in a later pass and a read past the end still fail at the same
+source sites. The bounds failure takes the ordinary path.
+
+  $ sed '/^let large/,$d' sweep.mori > wide.mori
+  $ echo 'print("#{visit([Pair { x: 0, y: 9223372036854775797 }], 1, 20)}")' >> wide.mori
+  $ sed 's/1, 20/2, 20/' wide.mori > short.mori
+  $ for f in wide short; do
+  >   mori run "$f.mori" > expected 2>&1 || test "$?" = 101 || exit 1
+  >   mori build --release --check-leaks "$f.mori" || exit 1
+  >   "./$f" > actual 2>&1 || test "$?" = 101 || exit 1
+  >   diff expected actual || exit 1
+  >   head -1 actual
+  > done
+  crash: integer overflow
+  crash: index 1 is out of bounds for a list of length 1

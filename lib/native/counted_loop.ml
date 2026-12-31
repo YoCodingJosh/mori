@@ -97,7 +97,9 @@ let masked_store (p : Bounds.plan) params handler =
               Prim { prim; args = [ a; b ]; _ },
               Let (out, Prim { prim = set; args = [ target; k; v ]; _ }, Jump j) )
           when prim.name = "Int.bit_and(_:)" && set.name = "List.set" && target = xs && at = k
-               && v = i && Vars.mem out.id p.unchecked && j.label = next
+               && v = i && Vars.mem out.id p.direct
+               && (not (Vars.mem out.id p.checked))
+               && j.label = next
                && j.args = List.map (fun x -> if x = xs then out else x) carried -> (
             match constant literals index a b with
             | Some mask when mask >= 0L -> Some (xs, stride, mask)
