@@ -542,6 +542,33 @@ test("a failed retest cannot leave the old tree and its actions on the fixed pro
   assert.ok(await page('!$("why") && !$("share-run") && $("report").checkVisibility()'));
 });
 
+test("a replay that fails, or whose seed passes, shows why", async () => {
+  const page = await visit("/");
+  const raced = await runRace(page, "run");
+  assert.equal(await page('$("report").checkVisibility()'), false);
+  // This seed gives a schedule that loses no update.
+  await page(`globalThis.post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message) {
+      post.call(this, { ...message, seed: "0000000000000001" });
+    }; undefined`);
+  const passed = await runRace(page, "replay");
+  assert.match(passed.story, /^Seed [0-9a-f]{16} didn’t reproduce the lost update/);
+  assert.match(passed.report, /1 passed, 0 failed/);
+  assert.ok(await page('$("report").checkVisibility()'));
+  await page(`Worker.prototype.postMessage = function () {
+    this.dispatchEvent(new MessageEvent("message", { data: { type: "failed", message: "Test interrupted" } }));
+  }; undefined`);
+  const broken = await runRace(page, "replay");
+  assert.match(broken.story, /couldn’t finish/);
+  assert.match(broken.report, /Test interrupted/);
+  assert.ok(await page('$("report").checkVisibility()'));
+  // The run that found the race is still there to replay, and the output folds away again.
+  await page("Worker.prototype.postMessage = post; undefined");
+  const replayed = await runRace(page, "replay");
+  assert.deepEqual([replayed.passed, replayed.failed], [raced.passed, 1]);
+  assert.equal(await page('$("report").checkVisibility()'), false);
+});
+
 test("a page says so when Mori cannot load", async () => {
   const broken = await serve(root + "playground/dist", "/mori/main.bc.wasm.assets/");
   try {

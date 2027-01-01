@@ -34,6 +34,8 @@
   /** Keep the original run number even when replaying it on its own. */
   let lost = $state<ReturnType<typeof failingRun>>(null);
   let report = $state({ text: "", failed: false });
+  /** The trees can't show an error, or a seed that passed, so the output opens to explain it. */
+  let unexplained = $state(false);
   let story = $state("Ada and Grace each add one to a counter. Does it always reach two?");
   const source = $derived(isFixed ? fixed : racing);
   const waits = $derived(running || !ready);
@@ -59,6 +61,7 @@
   function unavailable(error: unknown) {
     story = "The simulation couldn’t finish here. You can also run it on the command line.";
     report = { text: `Mori could not run here: ${(error as Error).message}`, failed: true };
+    unexplained = true;
   }
 
   // Loading starts early but not first, so the page draws before it.
@@ -95,6 +98,7 @@
       : isFixed ? "Testing the new add handler…" : "Testing the original counter…";
     expanded = false;
     report = { text: "", failed: false };
+    unexplained = false;
     // Clear the previous result even if the worker cannot run the new program.
     if (!only) forest.clear();
     // On small screens keep the controls, the trees and the result together.
@@ -103,9 +107,13 @@
     try {
       const { printed, failure } = await test(only);
       if (only) {
-        if (!failure || failure.seed !== only) throw new Error("This seed didn’t reproduce the failure.");
-        await forest.fall();
-        story = `Seed ${only} reproduced the lost update. The counter ended at 1 again.`;
+        if (failure?.seed === only) {
+          await forest.fall();
+          story = `Seed ${only} reproduced the lost update. The counter ended at 1 again.`;
+        } else {
+          story = `Seed ${only} didn’t reproduce the lost update. The full output is below.`;
+          unexplained = true;
+        }
       } else if (failure) {
         await forest.grow(failure.run - 1);
         await forest.fall();
@@ -241,7 +249,7 @@
       <a href="/docs#explore">Explore schedules</a>
     </div>
   </div>
-  <details class="border-t border-lichen/30" open={report.failed && !lost}>
+  <details class="border-t border-lichen/30" open={unexplained}>
     <summary class="w-fit cursor-pointer py-4 text-base font-bold">
       {report.text ? "Full test and output" : "Full test"} <span class="ml-2 font-mono font-normal text-lichen">counter.mori</span>
     </summary>
