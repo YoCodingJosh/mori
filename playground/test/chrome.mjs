@@ -59,7 +59,14 @@ export async function launch() {
   const profile = mkdtempSync(join(tmpdir(), "mori-playground-"));
   const chrome = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${profile}`],
+    [
+      "--headless=new",
+      "--no-first-run",
+      // Linux's scrollbars take 15px from the page, so a 320px phone would be 305px wide.
+      "--hide-scrollbars",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+    ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
   const address = await new Promise((resolve, reject) => {
