@@ -363,10 +363,16 @@ test("a supervised room restarts empty and accepts a new guest through the same 
 
 test("the manual clock spends and refills tokens, and the playground reproduces those requests", async () => {
   const page = await demo("simulated-time");
+  // The link is the same element throughout, and leads somewhere new after each press.
   const press = (id) => page(`(async () => {
+    const link = $("clock-play");
+    const before = link.href;
     $("clock-${id}").click();
     await Promise.resolve();
-    return [$("clock-time").textContent, $("clock-tokens").textContent, $("clock-marks")?.textContent ?? ""];
+    const shown = [$("clock-time").textContent, $("clock-tokens").textContent, $("clock-marks")?.textContent ?? ""];
+    await until(() => link.href !== before);
+    if (!link.isConnected) throw new Error("the playground link was replaced");
+    return shown;
   })()`);
   assert.deepEqual(await press("send"), ["00:00:00", "0 of 3 tokens", "+++--"]);
   assert.deepEqual(await press("send"), ["00:00:00", "0 of 3 tokens", "-----"]);
@@ -374,8 +380,8 @@ test("the manual clock spends and refills tokens, and the playground reproduces 
   assert.deepEqual(await press("send"), ["00:00:01", "0 of 3 tokens", "+----"]);
   assert.deepEqual(await press("hour"), ["01:00:01", "3 of 3 tokens", ""]);
   assert.deepEqual(await press("send"), ["01:00:01", "0 of 3 tokens", "+++--"]);
-  await page(`until(() => $("clock-play")?.hash.startsWith("#p="))`);
   const hash = await page('$("clock-play").hash');
+  assert.ok(hash.startsWith("#p="));
   const { input, source } = await decode(hash);
   assert.equal(source, examples["rate-limiter"].source);
   assert.equal(input, "try 5\ntry 5\nwait 1s\ntry 5\nwait 1h\ntry 5\n");

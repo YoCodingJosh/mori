@@ -20,10 +20,23 @@
   let story = $state(prompt);
   let input = $state("");
   const example = "/play?example=rate-limiter";
-  // The same events on stdin reproduce the whole session, including rejected requests.
-  const link = $derived(input
-    ? encode({ version, file: "rate-limiter.mori", source, input, mode: "run" }).then((hash) => "/play" + hash)
-    : example);
+  /** Where the playground link leads, or null when this browser couldn't make one for the session. */
+  let link = $state<string | null>(example);
+
+  // The same events on stdin reproduce the whole session, including rejected requests. The last
+  // link stays until the next is ready, so it doesn't vanish and return with each click.
+  $effect(() => {
+    if (!input) {
+      link = example;
+      return;
+    }
+    let latest = true;
+    encode({ version, file: "rate-limiter.mori", source, input, mode: "run" }).then(
+      (hash) => { if (latest) link = "/play" + hash; },
+      () => { if (latest) link = null; },
+    );
+    return () => { latest = false; };
+  });
   const time = $derived(
     [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60]
       .map((part) => String(part).padStart(2, "0"))
@@ -82,11 +95,9 @@
     </div>
     <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-base">
       <Button id="clock-reset" look="plain" onclick={reset}>Start over</Button>
-      {#await link then href}
-        <a id="clock-play" {href}>Open in playground{#if input}<span class="sr-only"> with this input</span>{/if}</a>
-      {:catch}
-        <a href={example}>Open original example</a>
-      {/await}
+      <a id="clock-play" href={link ?? example}>
+        {link ? "Open in playground" : "Open original example"}{#if link && input}<span class="sr-only"> with this input</span>{/if}
+      </a>
     </div>
   </div>
 
