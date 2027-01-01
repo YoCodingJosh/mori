@@ -2,15 +2,46 @@
 // One thing about Mori: its heading and text on one side, and what the `code` slot shows beside.
 interface Props {
   title: string;
+  illustration: "crane" | "brush";
 }
-const { title } = Astro.props;
+const { title, illustration } = Astro.props;
 ---
 
 <section
   class="grid items-start gap-x-[clamp(2rem,6vw,6rem)] gap-y-8 px-edge pt-section wide:grid-cols-[2fr_3fr]"
 >
   <div class="min-w-0">
-    <h2 class="text-heading">{title}</h2>
+    <div class="flex flex-row-reverse items-center justify-between gap-4 wide:flex-col wide:items-start">
+      <svg class="w-[clamp(5rem,22vw,8rem)] shrink-0 wide:w-36" aria-hidden="true" viewBox="0 0 160 92">
+        {illustration === "crane" ? (
+          <>
+            <!-- A square of folded paper, repeating the shapes in the program. -->
+            <circle cx="103" cy="38" r="31" class="fill-ginkgo/80" />
+            <path class="fill-haze" d="M12 68H69L88 71 23 72ZM91 72H158L145 75H91ZM47 81H116L92 84H41Z" />
+            <path class="fill-cedar" d="M4 39 72 51 75 66ZM73 64 117 20 143 39 118 30 95 67Z" />
+            <path class="fill-moss" d="M88 48 80 67 36 4Z" />
+            <path fill="#689f8e" d="M57 49 36 4 80 67Z" />
+            <path class="fill-cedar" d="M51 53 89 44 104 56 72 71Z" />
+            <path fill="#81afa1" d="M72 71 105 55 154 35 91 70Z" />
+            <path fill="#366958" d="M72 71 94 53 154 35Z" />
+            <path class="fill-lichen" d="M72 71 51 53 8 47Z" />
+          </>
+        ) : (
+          <>
+            <!-- Two sheets, a vermilion seal and a bamboo brush. -->
+            <path class="fill-moss" d="M5 72 32 19 133 33 100 91Z" />
+            <path class="fill-haze" d="M7 64 40 13 138 30 103 84Z" />
+            <path class="fill-cedar" d="M28 59Q56 13 56 37L54 46Q83 19 63 53Q76 44 82 49Q73 49 61 60Q54 63 62 44Q42 65 48 43Q52 28 28 59Z" />
+            <path fill="#ae4229" fill-rule="evenodd" d="M86 56 101 59 94 71 79 68ZM88 59 83 66 93 68 97 61ZM89 61 94 62 92 66 87 65Z" />
+            <path class="fill-cedar" d="M89 46Q105 19 117 30Q114 42 89 46Z" />
+            <path fill="#cf8224" d="M108 27 149 2 155 10 114 35Z" />
+            <path class="fill-ginkgo" d="M111 26 149 2 152 6 113 30Z" />
+            <path class="fill-ink" d="M104 30 114 24 120 32 110 38Z M147 3 151 1 157 9 153 11Z" />
+          </>
+        )}
+      </svg>
+      <h2 class="text-heading">{title}</h2>
+    </div>
     <div class="*:my-[1.1rem]"><slot /></div>
   </div>
   <div class="min-w-0"><slot name="code" /></div>

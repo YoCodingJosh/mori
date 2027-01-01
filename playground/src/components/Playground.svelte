@@ -6,7 +6,7 @@
   import Problems from "./Problems.svelte";
   import Tabs from "./Tabs.svelte";
 
-  /** `children` is the logo, which needs no script. */
+  /** The logo, title and theme switch. */
   const { children }: { children: Snippet } = $props();
 
   const session = new Session();
@@ -49,14 +49,13 @@
 
 <svelte:window {onkeydown} onhashchange={() => session.restore()} />
 
-<header class="flex flex-wrap items-center gap-x-6 gap-y-3 bg-mist px-5 py-2.5">
+<header class="flex flex-wrap items-center gap-x-4 gap-y-2 bg-mist px-3 py-2.5 phone:px-5 wide:gap-x-5">
   {@render children()}
-  <h1 class="text-xl">Playground</h1>
-  <label class="inline-flex min-w-0 items-center gap-2">
+  <label class="inline-flex min-w-0 items-center gap-2 max-phone:w-full">
     Example
     <select
       id="example"
-      class="{field} min-w-0 max-w-60"
+      class="{field} min-w-0 max-phone:flex-1 phone:max-w-60"
       value={session.example}
       onchange={(event) => session.pick(event.currentTarget.value)}
     >
@@ -73,7 +72,7 @@
     <a href="/docs/std" target="_blank">Standard library</a>
     <a href="/licenses" target="_blank">Licenses</a>
   </nav>
-  <div class="flex flex-wrap items-center gap-2 wide:ml-auto">
+  <div class="flex flex-wrap items-center gap-2 max-[24rem]:[&_button]:px-2 max-phone:[&_button]:min-h-11 wide:ml-auto">
     {#each [["run", "Run"], ["test", "Test"]] as const as [mode, title] (mode)}
       <Button
         id={mode}
@@ -106,7 +105,7 @@
         </Button>
       {/if}
       {#if session.seed}
-        <span class="bg-ginkgo px-2.5 py-0.5">
+        <span class="bg-ginkgo px-2.5 py-0.5 text-soil">
           <span id="seed-text">Replaying seed {session.seed}</span>
           <Button id="unseed" look="plain" onclick={() => session.unseed()}>Use every schedule</Button>
         </span>

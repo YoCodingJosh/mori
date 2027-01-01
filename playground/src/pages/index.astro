@@ -1,14 +1,21 @@
 ---
 import Code from "../components/Code.astro";
+import Commands from "../components/Commands.svelte";
+import Diagnostic from "../components/Diagnostic.svelte";
 import Footer from "../components/Footer.astro";
 import Header from "../components/Header.astro";
 import Point from "../components/Point.astro";
 import Race from "../components/Race.svelte";
+import Riverside from "../components/Riverside.astro";
+import SimulatedTime from "../components/SimulatedTime.svelte";
+import Supervision from "../components/Supervision.svelte";
+import reference from "../generated/std.json";
 import Page from "../layouts/Page.astro";
+import { chatRoom, rateLimiter, typo } from "../lib/demos.ts";
 import { sourceOf } from "../lib/programs.ts";
-import { report } from "../lib/report.ts";
 import { binariesAvailable, downloads, repository } from "../lib/site.ts";
 
+const diagnostic = await typo();
 const install = `git clone ${repository} && cd mori
 opam switch create . ocaml-base-compiler.5.5.2 --no-install
 opam install . --deps-only --with-test --with-dev-setup --locked
@@ -26,58 +33,47 @@ const queue = `dune exec mori -- build examples/job-queue.mori -o job-queue
   <Header />
 
   <main>
-    <Race client:load racing={sourceOf("counter")} fixed={sourceOf("counter-fixed")}>
-      <div
-        class="grid items-center gap-x-gutter gap-y-2 px-edge pt-[clamp(0.5rem,12svh-4rem,3rem)] pb-2 phone:gap-y-4 wide:grid-cols-2"
-      >
-        <div>
-          <h1 class="text-hero">Meet Mori <span lang="ja" class="text-cedar">森</span></h1>
-          <p class="mt-2 max-w-[36ch] text-[clamp(1.125rem,2vw,1.75rem)] leading-snug font-bold text-balance max-[22rem]:text-base/5 phone:mt-3">
-            A statically typed language for concurrent software.
-          </p>
-        </div>
-        <div>
-          <p class="text-[clamp(1rem,1.5vw,1.3rem)] leading-normal">
-            Share immutable values. Keep state inside lightweight actors. Build native
-            binaries. Replay a failing simulation with one seed.
-          </p>
-          <p class="mt-2 text-base/6 text-cedar phone:mt-4">
-            Experimental · {binariesAvailable
-              ? <a href={downloads}>Download Mori</a>
-              : <a href="#install">Build from source</a>}
-          </p>
-        </div>
-      </div>
+    <Race client:load racing={sourceOf("counter")} fixed={sourceOf("counter-fixed")} version={reference.version}>
+      <h1 class="text-hero">Meet Mori <span lang="ja" class="text-cedar">森</span></h1>
+      <p class="mt-2 max-w-[36ch] text-[clamp(1.125rem,2vw,1.75rem)] leading-snug font-bold text-balance max-[22rem]:text-base/5 phone:mt-3 [&_a]:decoration-moss/70 [&_a:hover]:decoration-current">
+        A <a href="#diagnostics">statically typed</a> language for <a href="#supervision">concurrent software</a>.
+      </p>
+      <p class="mt-2 text-base/6 text-cedar phone:mt-4">
+        Experimental · {binariesAvailable
+          ? <a href={downloads}>Download Mori</a>
+          : <a href="#install">Build from source</a>}
+      </p>
     </Race>
 
-    <section class="bg-mist px-edge py-10 wide:py-14" aria-labelledby="programs">
-      <h2 id="programs" class="text-heading">Run Mori in your browser</h2>
-      <ul class="mt-6 grid gap-x-gutter gap-y-6 wide:mt-9 wide:grid-cols-3">
-        <li>
-          <h3 class="text-xl font-bold"><a href="/play?example=job-queue">Run a job queue</a></h3>
-          <p class="mt-2">
-            Split seven jobs among three workers. <code>Task.await_all</code> returns the results
-            in the order you sent the jobs, even if the workers finish out of order.
-          </p>
-        </li>
-        <li>
-          <h3 class="text-xl font-bold"><a href="/play?example=chat-room">Test a chat room</a></h3>
-          <p class="mt-2">
-            A whisper to a missing guest crashes the room. See how a supervisor restarts it
-            with an empty guest list and the same actor reference.
-          </p>
-        </li>
-        <li>
-          <h3 class="text-xl font-bold"><a href="/play?example=rate-limiter">Try a rate limiter</a></h3>
-          <p class="mt-2">
-            Change <code>wait 1s</code> to <code>wait 1h</code> in the input. An hour passes
-            on the limiter’s clock in the time it takes to run the script.
-          </p>
-        </li>
-      </ul>
-    </section>
+    <div id="programs" class="bg-mist px-edge">
+      <nav
+        aria-label="Interactive examples"
+        class="grid grid-cols-[auto_1fr] items-center gap-x-4 border-b border-moss/35 py-3 text-base phone:gap-x-8 wide:flex [&_a]:py-2.5"
+      >
+        <a href="#supervision">Actor supervision</a>
+        <a href="#simulated-time">Simulated time</a>
+        <a href="#diagnostics">Compiler diagnostics</a>
+        <a class="wide:ml-auto" href="/play?example=job-queue">Run a job queue</a>
+      </nav>
+      <div class="py-10 wide:py-16">
+        <Supervision client:visible {...chatRoom()} />
+      </div>
+    </div>
 
-    <Point title="Share values, keep state local">
+    <div class="code-on-soil bg-soil px-edge py-10 text-mist wide:py-16">
+      <SimulatedTime
+        client:visible
+        results={rateLimiter()}
+        source={sourceOf("rate-limiter")}
+        version={reference.version}
+      />
+    </div>
+
+    <div class="px-edge pt-10 wide:pt-16">
+      <Diagnostic client:visible {...diagnostic} />
+    </div>
+
+    <Point title="Share values, keep state local" illustration="crane">
       <p>
         A <code>Shape</code> is either a circle or a rectangle. Add a triangle and Mori’s
         type checker shows you where your <code>match</code> needs a new case.
@@ -92,24 +88,7 @@ const queue = `dune exec mori -- build examples/job-queue.mori -o job-queue
       <Code slot="code" program="tally" />
     </Point>
 
-    <Point title="Catch a typo before you run the code">
-      <p>
-        Mori’s static type checker even knows the names of your regex groups. This pattern
-        captures <code>user</code> and <code>host</code>. Write <code>m.usr</code> and Mori
-        suggests <code>m.user</code>.
-      </p>
-      <p>
-        The compiler includes the edit in its error report. Editors and coding agents can
-        read it as JSON and apply the fix.
-      </p>
-      <p><a href="/play?example=parse">Apply the fix in the playground</a></p>
-      <Fragment slot="code">
-        <Code program="parse" />
-        <pre class="code bg-soil px-6 py-5 text-mist" set:text={report("parse")} />
-      </Fragment>
-    </Point>
-
-    <Point title="Give a function just enough access">
+    <Point title="Give a function just enough access" illustration="brush">
       <p>
         A function that reads your notes only needs access to one directory. In Mori, you
         pass that access as a value called a capability. The same idea works for the network,
@@ -146,20 +125,24 @@ const queue = `dune exec mori -- build examples/job-queue.mori -o job-queue
           <a href={`${repository}/blob/main/editors/vscode/README.md`}>VS Code and Neovim</a>.
         </p>
       </div>
-      <div class="min-w-0 space-y-4">
-        <pre class="code bg-soil p-4 text-mist phone:px-6" set:text={install} />
-        <p>Now compile and run the <a href="/play?example=job-queue">job queue</a> on your machine.</p>
-        <pre class="code bg-soil p-4 text-mist phone:px-6" set:text={queue} />
+      <div class="grid min-w-0 grid-cols-1 gap-4">
+        <Commands client:visible name="install" label="Build and run" commands={install} />
+        <p>
+          Now compile and run the <a href="/play?example=job-queue">job queue</a> on your machine.
+          Its three workers can finish in any order. <code>Task.await_all</code> returns the results in job order.
+        </p>
+        <Commands client:visible name="queue" label="Job queue" commands={queue} />
         <p><a href="/docs#explore">Explore simulated schedules with the interpreter</a></p>
       </div>
     </section>
 
-    <aside class="space-y-4 px-edge py-10 text-center wide:py-16">
+    <aside class="space-y-4 px-edge pt-10 pb-4 text-center wide:pt-16">
       <p class="mx-auto max-w-[46ch] font-serif text-[clamp(1.375rem,2.4vw,2rem)] leading-snug font-bold text-balance">
         The goal is to write Mori like Ruby, type-check it like OCaml, run it like C, and let it crash like Erlang.
       </p>
       <a class="inline-block" href="/about">Why Mori works this way</a>
     </aside>
+    <Riverside />
   </main>
 
   <Footer />

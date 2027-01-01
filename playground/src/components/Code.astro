@@ -9,4 +9,4 @@ interface Props {
 const html = highlight(sourceOf(Astro.props.program).trimEnd());
 ---
 
-<pre class="code bg-mist px-6 py-5" set:html={html} />
+<pre class="code bg-mist px-4 py-5 wrap-anywhere whitespace-pre-wrap phone:px-6" set:html={html} />

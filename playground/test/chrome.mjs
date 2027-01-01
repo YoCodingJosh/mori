@@ -59,7 +59,14 @@ export async function launch() {
   const profile = mkdtempSync(join(tmpdir(), "mori-playground-"));
   const chrome = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${profile}`],
+    [
+      "--headless=new",
+      "--no-first-run",
+      // Linux's scrollbars take 15px from the page, so a 320px phone would be 305px wide.
+      "--hide-scrollbars",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+    ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
   const address = await new Promise((resolve, reject) => {
@@ -104,7 +111,12 @@ export async function open({ address }, url, viewport) {
       socket.send(JSON.stringify({ id: last, method, params }));
     });
   if (viewport) {
-    await send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false });
+    const { media, ...size } = viewport;
+    if (media) {
+      const features = Object.entries(media).map(([name, value]) => ({ name, value }));
+      await send("Emulation.setEmulatedMedia", { features });
+    }
+    await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1, mobile: false });
   }
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {

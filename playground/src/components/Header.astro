@@ -1,5 +1,6 @@
 ---
 import Logo from "./Logo.astro";
+import ThemeToggle from "./ThemeToggle.astro";
 import { repository } from "../lib/site.ts";
 
 interface Props {
@@ -9,13 +10,14 @@ const { current } = Astro.props;
 ---
 
 <header
-  class="site-header sticky top-0 z-20 flex flex-wrap items-center gap-2 bg-mist px-edge py-4 max-[22rem]:px-3 max-phone:[&_img]:w-[21vw]"
+  class="site-header sticky top-0 z-20 flex min-h-14 flex-wrap items-center gap-x-2 bg-mist px-edge max-[22rem]:px-3 phone:min-h-header phone:gap-x-4"
 >
   <Logo />
-  <nav class="ml-auto flex gap-3 text-base max-[25rem]:gap-2 max-[25rem]:text-sm phone:gap-5 phone:text-lg wide:gap-6 *:aria-[current]:font-bold">
+  <nav class="ml-auto flex items-center gap-2 text-sm min-[26rem]:gap-3 min-[26rem]:text-base min-[35rem]:gap-5 min-[35rem]:text-lg wide:gap-6 *:py-2 *:aria-[current]:font-bold">
     <a href="/play">Playground</a>
     <a href="/docs" aria-current={current === "docs" ? "page" : undefined}>Docs</a>
     <a href="/about" aria-current={current === "about" ? "page" : undefined}>About</a>
     <a href={repository}>GitHub</a>
   </nav>
+  <ThemeToggle />
 </header>

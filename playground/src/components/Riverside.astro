@@ -1,0 +1,189 @@
+<!-- The bridge and lantern stay in the central crop on a phone. -->
+<svg
+  class="riverside"
+  aria-hidden="true"
+  viewBox="0 0 1440 192"
+  preserveAspectRatio="xMidYMax slice"
+>
+  <defs>
+    <linearGradient id="river-water" x2="0" y2="1">
+      <stop stop-color="var(--water)" />
+      <stop offset=".65" stop-color="var(--deep)" />
+      <stop offset="1" stop-color="var(--bank)" />
+    </linearGradient>
+    <radialGradient id="river-light">
+      <stop stop-color="var(--color-ginkgo)" stop-opacity=".5" />
+      <stop offset="1" stop-color="var(--color-ginkgo)" stop-opacity="0" />
+    </radialGradient>
+    <path id="river-cedar" d="M0 0-2-15-15-13-6-34-12-32-4-52-9-49-3-69-6-67 0-100 7-67 4-68 9-47 4-50 13-30 6-33 16-13 2-15 2 0Z" />
+    <g id="river-grove">
+      <use href="#river-cedar" transform="translate(0 1) scale(.55 .59)" />
+      <use href="#river-cedar" transform="translate(11 4) scale(.74 .87)" />
+      <use href="#river-cedar" transform="translate(22 0) scale(.51 .48)" />
+      <use href="#river-cedar" transform="translate(32 1) scale(.67 .69)" />
+      <use href="#river-cedar" transform="translate(45 0) scale(.41 .42)" />
+    </g>
+    <path id="river-pine" d="M-42 1Q-37-5-31-4Q-30-10-20-8Q-17-15-7-12Q2-22 12-13Q21-15 25-8Q33-9 35-4L43 0 35 0 38 3 23 2Q13 6 3 3L-9 6-7 3-26 5-24 2Z" />
+    <path id="river-reeds" d="M-15 0Q-20-11-31-14Q-17-12-11-6L-16-21Q-8-14-7-5Q-4-20 0-28L-2-5Q7-19 13-20Q6-14 2-4L19-13 8 1Z" />
+    <g id="river-post">
+      <path d="M-2 1V-27H2V1Z M-3-23V-26H3V-23Z" />
+      <path fill="var(--timber)" d="M-3-27Q-3-30 0-32Q3-30 3-27Z" />
+      <path stroke="var(--gold)" stroke-width="1.5" d="M-2-26H2" />
+    </g>
+    <g id="river-railing">
+      <use href="#river-post" x="50" y="5.78" />
+      <use href="#river-post" x="100" y="23.11" />
+      <use href="#river-post" x="150" y="52" />
+      <path stroke="var(--rail)" stroke-width="2.5" d="M25 2V-21 M75 14V-10 M125 37V13" />
+    </g>
+    <g id="river-bridge">
+      <g stroke="var(--timber)" stroke-width="5" fill="none">
+        <path d="M613 151V118L631 110 651 143V101M827 151V118L809 110 789 143V101" />
+        <path stroke-width="3" d="M608 129H656M784 129H832M615 117L648 129M825 117L792 129" />
+      </g>
+      <path fill="var(--timber)" d="M564 139Q720 28 876 139L872 151Q720 44 568 151Z" />
+      <path fill="none" stroke="var(--rail)" stroke-width="1.5" d="M580 134Q720 45 860 134" />
+      <path fill="none" stroke="var(--rail)" stroke-width="4" d="M564 139Q720 28 876 139M563 116Q720 4 877 116" />
+      <path fill="none" stroke="var(--rail)" stroke-width="2" d="M570 128Q720 24 870 128" />
+      <path fill="none" stroke="var(--gold)" stroke-width="1" d="M563 114Q720 2 877 114" />
+      <g fill="var(--rail)" transform="translate(720 87)">
+        <use href="#river-post" />
+        <use href="#river-railing" />
+        <use href="#river-railing" transform="scale(-1 1)" />
+      </g>
+    </g>
+    <clipPath id="river-ripples">
+      <path d="M560 145H880V149H560ZM568 151H865V157H568ZM591 158H878V161H591ZM563 164H835V168H563ZM607 170H844V172H607ZM580 175H856V176H580Z" />
+    </clipPath>
+  </defs>
+
+  <!-- A snow line and thin bands of cloud break up the distant ridge. -->
+  <path fill="var(--color-mist)" d="M0 93 104 69 150 74 249 52 317 60 411 32 478 57 518 55 622 84 706 74 793 88 910 47 977 59 1056 42 1139 65 1260 38 1317 52 1440 26V121H0Z" />
+  <path fill="var(--color-haze)" d="M122 101Q293 86 394 25L417 24Q472 61 607 101L673 117H107Z" />
+  <path fill="var(--color-paper)" d="M349 50 393 23 418 22 465 52 425 35 434 47 414 34 410 43 402 32 373 50 384 37Z" />
+  <path fill="var(--color-paper)" opacity=".77" d="M103 68 278 64 296 61H377L331 66 386 68 237 70ZM839 76 966 69 1189 72 1053 74 1023 77Z" />
+  <path fill="var(--ridge)" d="M0 70Q74 45 144 76T320 87L366 77 430 83 484 73 559 89 597 86 712 110 850 82 948 86 1034 61 1119 81 1186 75Q1296 45 1440 58V123H0Z" />
+  <path fill="var(--color-mist)" d="M348 95Q483 87 618 99L743 108H526ZM670 101 918 94 979 100 788 101 736 106Z" />
+  <path fill="var(--distant)" d="M0 73Q124 49 285 94T563 99Q650 117 797 112T1006 94Q1062 100 1194 83T1440 74V128H0Z" />
+  <g fill="var(--distant)">
+    <use href="#river-grove" transform="translate(421 110) scale(.44 .38)" />
+    <use href="#river-grove" transform="translate(458 108) scale(.53 .31)" />
+    <use href="#river-grove" transform="translate(572 114) scale(-.74 .32)" />
+    <use href="#river-grove" transform="translate(727 115) scale(.32 .18)" />
+    <use href="#river-grove" transform="translate(840 114) scale(.6 .25)" />
+    <use href="#river-grove" transform="translate(1105 101) scale(-.89 .5)" />
+  </g>
+
+  <path fill="url(#river-water)" d="M0 119H1440V192H0Z" />
+  <g fill="var(--shine)" opacity=".65">
+    <path d="M490 119H920L640 121ZM602 125H758L685 127ZM704 132H821L763 133ZM602 136H713L650 138Z" />
+    <path class="drift" d="M684 142H766L715 144ZM611 153H672L643 155ZM692 164H752L719 165ZM792 159H868L832 161Z" />
+  </g>
+  <g clip-path="url(#river-ripples)" opacity=".46">
+    <use href="#river-bridge" transform="translate(0 245) scale(1 -.72)" />
+  </g>
+  <use href="#river-bridge" />
+
+  <!-- The two banks frame the open span. -->
+  <g fill="var(--near)">
+    <path d="M0 72 45 69 146 93 214 91 313 115 433 112 503 129 566 132 610 148 0 156ZM1440 71 1303 92 1210 79 1153 109 1045 104 960 124 897 125 836 146H1440Z" />
+    <use href="#river-grove" transform="translate(183 126) scale(-1.25 1.33)" />
+    <use href="#river-grove" transform="translate(192 125) scale(.83 .95)" />
+    <use href="#river-grove" transform="translate(284 130) scale(-.87 .56)" />
+    <use href="#river-grove" transform="translate(461 132) scale(-.9 .72)" />
+    <use href="#river-grove" transform="translate(1087 128) scale(.83 .7)" />
+    <use href="#river-grove" transform="translate(1235 114) scale(1.1 1.16)" />
+    <use href="#river-grove" transform="translate(1345 110) scale(-1.45 .84)" />
+  </g>
+  <path fill="var(--moss)" d="M0 89Q139 83 311 128T557 132L583 136 600 152 386 169H0ZM866 135Q917 123 1009 138T1197 124L1440 88V192H1022L819 153 852 149Z" />
+
+  <!-- A crooked trunk carries flat sprays of pine needles over the right approach. -->
+  <g fill="var(--pine)">
+    <path d="M997 148Q949 140 948 116Q948 105 931 98Q907 88 919 64L898 52 870 57 858 48 875 53 899 47 921 58 928 38 919 24 934 36 930 58 947 47 973 46 948 52 928 69Q914 85 943 92L973 76 981 63 980 78 953 98Q961 106 963 117Q967 130 999 136L1018 143ZM918 75 884 82 861 73 884 78 920 68ZM919 62 887 30 865 29 891 27 925 60Z" />
+    <use href="#river-pine" transform="translate(908 26) scale(1.15 .98)" />
+    <use href="#river-pine" transform="translate(859 48) scale(-1.13 1.1)" />
+    <use href="#river-pine" transform="translate(971 48) scale(1.21 1.24)" />
+    <use href="#river-pine" transform="translate(864 74) scale(.82 .78)" />
+    <use href="#river-pine" transform="translate(989 69) scale(.94 .95)" />
+    <use href="#river-pine" transform="translate(1015 84) scale(-.8 .87)" />
+    <path fill="var(--near)" d="M973 132Q958 128 956 111L938 96Q957 102 960 114ZM928 54 932 40 928 36 930 42Z" />
+  </g>
+  <g fill="var(--ink)">
+    <use href="#river-cedar" transform="translate(67 129) scale(1.5 1.18)" />
+    <use href="#river-grove" transform="translate(110 132) scale(-1.28 .89)" />
+    <use href="#river-grove" transform="translate(380 151) scale(1 .94)" />
+    <use href="#river-cedar" transform="translate(423 152) scale(1.24 1.23)" />
+    <use href="#river-grove" transform="translate(460 149) scale(-.66 .62)" />
+    <use href="#river-grove" transform="translate(1173 139) scale(-1.12 .86)" />
+    <use href="#river-grove" transform="translate(1361 134) scale(1.28 1.36)" />
+  </g>
+
+  <g transform="translate(528 133)">
+    <circle cy="-32" r="40" fill="url(#river-light)" />
+    <path fill="var(--timber)" d="M-12 0-10-5-4-8-3-19-12-21-15-25H-9V-38H-17Q-9-40-3-46L0-52 3-46Q9-40 17-38H9V-25H15L12-21 3-19 4-8 10-5 12 0Z" />
+    <path fill="var(--color-ginkgo)" d="M-6-35H-1V-26H-6ZM1-35H6V-26H1Z" />
+  </g>
+  <path fill="var(--ink)" d="M0 108Q155 102 333 143L407 132 487 146 504 135 539 131 566 137 587 144 611 158 572 161 536 174H0ZM839 149 870 136 952 134 993 143 1052 136Q1202 151 1440 105V184H1003L907 164 860 166 808 157Z" />
+  <path fill="var(--moss)" d="M484 146 511 136 553 137 572 141 525 139ZM869 141 897 137 934 140 984 153 923 145 908 146Z" />
+  <path fill="var(--bank)" d="M0 129 111 117 155 132 261 137 364 159 415 155 429 148 448 151 457 157 513 158 553 166 600 166 669 190H795L861 175 901 178 949 159 971 157 1008 161 1060 152 1098 127 1144 144 1184 146 1305 126 1440 118V192H0Z" />
+  <path fill="var(--ink)" d="M621 168 632 162 644 165 649 169ZM778 173 786 166 797 165 809 172Z" />
+  <g fill="var(--bank)">
+    <use href="#river-reeds" transform="translate(226 142) scale(1.3 1)" />
+    <use href="#river-reeds" transform="translate(474 161) scale(.95 .68)" />
+    <use href="#river-reeds" transform="translate(570 169) scale(-.48 .6)" />
+    <use href="#river-reeds" transform="translate(969 161) scale(-1.1 .86)" />
+    <use href="#river-reeds" transform="translate(1175 149) scale(-1.3 1.05)" />
+    <use href="#river-reeds" transform="translate(1204 146) scale(.8 .6)" />
+  </g>
+  <path fill="var(--shine)" opacity=".55" d="M564 162H617L584 163ZM608 170H661L625 171ZM760 174H830L793 176ZM814 162H863L839 163Z" />
+</svg>
+
+<style>
+  .riverside {
+    --ridge: var(--color-lichen);
+    --distant: #7ca596;
+    --near: #507e6e;
+    --moss: #32604f;
+    --ink: #1f463c;
+    --pine: var(--ink);
+    --bank: var(--color-soil);
+    --water: #cde1db;
+    --deep: #558174;
+    --shine: var(--color-paper);
+    --rail: #a44228;
+    --timber: #422f27;
+    --gold: #edb965;
+    display: block;
+    width: 100%;
+    height: max(8.5rem, 13.33334vw);
+    background: var(--color-paper);
+  }
+  :global(html[data-theme="dark"]) .riverside {
+    --ridge: #2c515a;
+    --distant: #386069;
+    --near: #22474f;
+    --moss: #173841;
+    --ink: #102c33;
+    --pine: #315660;
+    --bank: #091a20;
+    --water: #497579;
+    --deep: #204550;
+    --shine: #9acac6;
+    --rail: #c27150;
+    --timber: #201f25;
+    --gold: #ffd08e;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .drift {
+      animation: drift 7s ease-in-out infinite alternate;
+    }
+    :global(html[data-motion="paused"]) .drift {
+      animation-play-state: paused;
+    }
+  }
+  @keyframes drift {
+    to {
+      transform: translateX(12px);
+    }
+  }
+</style>

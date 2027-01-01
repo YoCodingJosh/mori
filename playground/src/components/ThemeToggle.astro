@@ -1,0 +1,28 @@
+<button
+  id="toggle-theme"
+  type="button"
+  aria-label="Dark mode"
+  aria-pressed="false"
+  class="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-cedar hover:bg-haze"
+>
+  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 28 28" fill="currentColor">
+    <g class="moon">
+      <path d="M12 3A11 11 0 1 0 25 16 9 9 0 0 1 12 3Z" />
+      <path d="M20 2Q20 8 25 8Q20 8 20 14Q20 8 15 8Q20 8 20 2Z" />
+    </g>
+    <g class="sun fill-ginkgo stroke-ginkgo" stroke-width="1.8" stroke-linecap="round">
+      <circle cx="14" cy="14" r="5.5" />
+      <path d="M14 2v2m0 20v2M2 14h2m20 0h2M5.5 5.5 7 7m14 14 1.5 1.5M5.5 22.5 7 21M21 7l1.5-1.5" />
+    </g>
+  </svg>
+</button>
+
+<style>
+  .sun,
+  :global(html[data-theme="dark"]) .moon {
+    display: none;
+  }
+  :global(html[data-theme="dark"]) .sun {
+    display: block;
+  }
+</style>
