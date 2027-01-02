@@ -3,7 +3,8 @@
 [mori-lang.org](https://mori-lang.org) includes a runnable race, a
 [tour of Mori’s design](https://mori-lang.org/about), a
 [getting started guide](https://mori-lang.org/docs), a
-[tour of the language](https://mori-lang.org/docs/tour), the
+[tour of the language](https://mori-lang.org/docs/tour),
+[benchmarks](https://mori-lang.org/docs/benchmarks), the
 [standard library's reference](https://mori-lang.org/docs/std) and a
 [playground](https://mori-lang.org/play). Mori runs in the browser as WebAssembly (D0142).
 
@@ -90,6 +91,8 @@ npm run build && npm test && npm run deploy
   without starting another WebAssembly worker.
 - `src/samples/tour/` is the language tour's programs, which `src/lib/tour.ts` runs when the site is built,
   so the output on the page is Mori's.
+- `src/pages/docs/benchmarks.astro` reads its figures from a results file in `../bench/`. A test checks
+  that `../docs/benchmarks.md` has the same ones.
 - `src/styles/site.css` names the site's colors, type and spaces for Tailwind.
 - `src/lib/appearance.js` sets the theme and motion before the page is drawn. `Page.astro`
   includes this script and its hash in the page’s content security policy.

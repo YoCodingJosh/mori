@@ -1,0 +1,173 @@
+---
+// The figures and the prose match docs/benchmarks.md. Update both together.
+import results from "../../../../bench/results-2027-01-02.json";
+import Footer from "../../components/Footer.astro";
+import Header from "../../components/Header.astro";
+import Timings from "../../components/Timings.astro";
+import Page from "../../layouts/Page.astro";
+import { repository } from "../../lib/site.ts";
+
+const files = `${repository}/blob/main`;
+const contents = [
+  ["summary", "At a glance"],
+  ["native", "C and Go"],
+  ["messages", "Messages"],
+  ["blood", "Blood"],
+  ["bvr", "Blood’s suite"],
+  ["interpreted", "Python and Ruby"],
+  ["method", "How we measured"],
+];
+const commands = `dune build --profile release
+python3 bench/compare.py input.txt
+python3 bench/blood/compare.py --blood /path/to/blood --runs 15
+python3 bench/blood/bvr.py /path/to/blood-source --blood /path/to/blood --runs 11`;
+---
+
+<Page
+  title="Mori benchmarks"
+  description="How fast Mori runs beside C, Go and Blood when built, and beside Python and Ruby when interpreted."
+>
+  <Header current="docs" />
+  <main
+    class="mx-auto grid content-start max-w-[72rem] gap-10 px-edge py-10 wide:grid-cols-[1fr_3fr] wide:gap-gutter wide:py-16"
+  >
+    <div>
+      <nav aria-label="On this page" class="wide:sticky wide:top-[calc(var(--spacing-header)+2rem)]">
+        <h1 class="text-[clamp(2.5rem,4vw,3.25rem)]">Benchmarks</h1>
+        <ul class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-base wide:flex-col wide:gap-y-2">
+          {contents.map(([name, title]) => <li><a href={`#${name}`}>{title}</a></li>)}
+        </ul>
+      </nav>
+    </div>
+
+    <article class="min-w-0 space-y-12 *:scroll-mt-8 *:space-y-4">
+      <section id="summary">
+        <p>
+          These small programs ran on one cloud machine on 2 January 2027. They show where Mori is
+          quick and where it has work to do. They don’t predict the speed of a whole application.
+        </p>
+        <ul class="list-disc space-y-2 pl-5">
+          <li>
+            <strong>C:</strong> built Mori stayed within 2.5× of C on every row. Leaving out the two
+            rows where Mori’s compiler removes or batches work, it took 1.57× as long on average.
+          </li>
+          <li>
+            <strong>Go:</strong> on those same nine rows, built Mori took 1.09× as long as Go. Passing
+            messages between actors, it was 1.8× to 2.7× as fast as goroutines.
+          </li>
+          <li>
+            <strong>Blood:</strong> Mori was faster on 19 of the 22 programs in its own paired suite.
+            On 13 workloads taken from Blood’s suite, the two were level on average (1.02×).
+          </li>
+          <li>
+            <strong>Python and Ruby:</strong> the interpreter took 1.65× as long as Python and 1.30×
+            as long as Ruby.
+          </li>
+        </ul>
+        <p>A ratio below 1× means Mori took less time. Averages are geometric means of the ratios.</p>
+      </section>
+
+      <section id="native">
+        <h2 class="text-heading">{results.native.title}</h2>
+        <Timings table={results.native} />
+        <p>
+          Two rows flatter Mori. For Fibonacci the compiler proves the recursion safe, and GCC then
+          removes most of the repeated calls. For Mandelbrot the compiler evaluates eight points at
+          once with vector instructions. <code>tak</code> is the better guide to what an ordinary
+          call costs.
+        </p>
+        <p>
+          The averages without those two rows count the list-update program three times. Counting it
+          once, Mori took 1.79× as long as C and 1.12× as long as Go. C is built at <code>-O2</code>
+          and Mori’s generated C at <code>-O3</code>. With C at <code>-O3</code> too, the average over
+          the nine rows was 1.68×.
+        </p>
+      </section>
+
+      <section id="messages">
+        <h2 class="text-heading">{results.messages.title}</h2>
+        <p>
+          Each run passes a million messages around a ring. Mori uses an actor for each relay and Go
+          uses a goroutine with a channel. The times include starting the relays.
+        </p>
+        <Timings table={results.messages} />
+      </section>
+
+      <section id="blood">
+        <h2 class="text-heading">{results.blood.title}</h2>
+        <p>
+          <a href="https://github.com/anomalyco/blood">Blood</a> is a pre-alpha systems language.
+          These pairs live in <a href={`${files}/bench/blood/README.md`}>Mori’s repository</a>, and
+          Mori’s compiler has been tuned against many of them. The suite also repeats some workloads
+          at several sizes, so its average of 0.38× says more about this selection than about the
+          two languages.
+        </p>
+        <Timings table={results.blood} />
+        <p>
+          Every program ran on one thread except the row marked 8 threads, which had four CPUs to run
+          on. The smallest maps finish in under a millisecond, so startup is much of their time.
+        </p>
+      </section>
+
+      <section id="bvr">
+        <h2 class="text-heading">{results.bvr.title}</h2>
+        <p>
+          These 13 workloads come from Blood’s own suite. Mori was faster on 6 and Blood on 5. The other two were within 1% of each other.
+        </p>
+        <Timings table={results.bvr} />
+        <p>
+          Appending to a growing list is Mori’s weakest row. Most of that time goes to the system
+          handing over fresh memory. When glibc was told to keep freed blocks, the row took 2 to
+          2.5 ms in a separate check. Mori doesn’t set that, because keeping the blocks holds on to
+          more memory. Without this row the average is 0.87×.
+        </p>
+      </section>
+
+      <section id="interpreted">
+        <h2 class="text-heading">{results.interpreted.title}</h2>
+        <p><code>mori run</code> is the interpreter used for development and tests.</p>
+        <Timings table={results.interpreted} />
+        <p>
+          The interpreter beat Python and Ruby only on Fibonacci. It falls furthest behind when
+          updating a long list, where each update copies part of the list so that other references
+          keep the old value. Python and Ruby change their lists in place. Ruby’s YJIT compiler is
+          off by default. With it on, Mori took 3.72× as long on average.
+        </p>
+      </section>
+
+      <section id="method">
+        <h2 class="text-heading">How we measured</h2>
+        <ul class="list-disc space-y-2 pl-5">
+          <li>
+            A cloud VM with 4 Intel Xeon vCPUs and 16 GB of memory, running Ubuntu 24.04 on x86-64.
+            Some rows varied by more than 30% between runs, so treat small gaps as ties.
+          </li>
+          <li>
+            Mori at commit <code>411074d</code>, GCC 13.3.0, Go 1.27.5, Blood 0.0.30, CPython 3.14.11
+            and Ruby 4.1.0.
+          </li>
+          <li>
+            Each figure is a median wall time, including startup and excluding compilation. Blood’s
+            suite times the work inside the process. Every output was checked.
+          </li>
+          <li>
+            Built programs ran 7 to 15 rounds after a warm-up. Interpreted programs ran 3 rounds,
+            and the 88-word row ran once.
+          </li>
+        </ul>
+        <p>
+          The <a href={`${files}/docs/benchmarks.md`}>full write-up</a> and
+          <a href={`${files}/bench/samples-2027-01-02.json`}>raw samples</a> have the details. The
+          <a href={`${files}/bench/README.md`}>benchmark notes</a> cover other machines, memory use
+          and a three-day soak test.
+        </p>
+        <p>
+          To run them yourself, <a href="/docs#local">build Mori</a> and follow the
+          <a href={`${files}/bench/README.md#comparing-languages`}>instructions</a>.
+        </p>
+        <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6" set:text={commands} />
+      </section>
+    </article>
+  </main>
+  <Footer />
+</Page>

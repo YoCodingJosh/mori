@@ -1,0 +1,45 @@
+---
+// A table of benchmark times, with the fastest in each row in bold.
+interface Props {
+  table: {
+    title: string;
+    unit: string;
+    columns: string[];
+    ratios: string[];
+    rows: { label: string; times: number[]; ratios: number[] }[];
+  };
+}
+const { table } = Astro.props;
+const unit = table.unit === "s" ? "seconds" : "milliseconds";
+const show = (time: number) => time.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: time < 10 ? 2 : 1 });
+---
+
+<p class="text-base text-moss" aria-hidden="true">Time in {unit}. Lower is faster, and the fastest is in bold.</p>
+<div class="overflow-x-auto" role="region" aria-label={table.title} tabindex="0">
+  <table class="w-full border-separate border-spacing-0 text-base leading-snug tabular-nums">
+    <caption class="sr-only">Time in {unit}. Lower is faster, and the fastest is in bold.</caption>
+    <thead class="bg-mist">
+      <tr>
+        <th scope="col" class="sticky left-0 bg-mist p-2 text-left">Workload</th>
+        {table.columns.map((column) => <th scope="col" class="p-2 text-right">{column}</th>)}
+        {table.ratios.map((other) => <th scope="col" class="p-2 text-right whitespace-nowrap">Mori / {other}</th>)}
+      </tr>
+    </thead>
+    <tbody>
+      {
+        table.rows.map((row) => {
+          const fastest = Math.min(...row.times);
+          return (
+            <tr class="*:border-b *:border-haze">
+              <th scope="row" class="sticky left-0 min-w-32 bg-paper p-2 text-left font-normal">{row.label}</th>
+              {row.times.map((time) => (
+                <td class="p-2 text-right">{time === fastest ? <strong>{show(time)}</strong> : show(time)}</td>
+              ))}
+              {row.ratios.map((ratio) => <td class="p-2 text-right">{ratio.toFixed(2)}×</td>)}
+            </tr>
+          );
+        })
+      }
+    </tbody>
+  </table>
+</div>

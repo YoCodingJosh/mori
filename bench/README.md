@@ -1,5 +1,8 @@
 # Benchmarks
 
+For a short, current comparison with C, Go, Blood, Python and Ruby, see
+[docs/benchmarks.md](../docs/benchmarks.md). This page keeps the history and the details.
+
 ## Calls and allocation
 
 Two programs measure what most code does all the time:
