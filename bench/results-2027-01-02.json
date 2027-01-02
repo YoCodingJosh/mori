@@ -1,0 +1,750 @@
+{
+ "native": {
+  "id": "native",
+  "title": "Built Mori, C and Go",
+  "unit": "ms",
+  "columns": [
+   "Mori",
+   "C",
+   "Go"
+  ],
+  "ratios": [
+   "C",
+   "Go"
+  ],
+  "rows": [
+   {
+    "label": "Recursive calls (tak 30 20 10)",
+    "key": "tak 30 20 10",
+    "times": [
+     237.67,
+     142.02,
+     130.45
+    ],
+    "ratios": [
+     1.67,
+     1.82
+    ]
+   },
+   {
+    "label": "Build and walk 40 trees of depth 17",
+    "key": "trees 40 17",
+    "times": [
+     410.46,
+     235.97,
+     323.79
+    ],
+    "ratios": [
+     1.74,
+     1.27
+    ]
+   },
+   {
+    "label": "Fibonacci, sum below 37",
+    "key": "fibonacci 37",
+    "times": [
+     4.05,
+     55.22,
+     202.12
+    ],
+    "ratios": [
+     0.07,
+     0.02
+    ]
+   },
+   {
+    "label": "Update a list, 100 × 100,000",
+    "key": "loops 40 100 100000",
+    "times": [
+     32.25,
+     32.05,
+     32.9
+    ],
+    "ratios": [
+     1.01,
+     0.98
+    ]
+   },
+   {
+    "label": "Update a list, 1,000 × 10,000",
+    "key": "loops 40 1000 10000",
+    "times": [
+     32.17,
+     32.0,
+     32.73
+    ],
+    "ratios": [
+     1.01,
+     0.98
+    ]
+   },
+   {
+    "label": "Update a list, 10,000 × 1,000",
+    "key": "loops 40 10000 1000",
+    "times": [
+     32.22,
+     32.07,
+     32.8
+    ],
+    "ratios": [
+     1.0,
+     0.98
+    ]
+   },
+   {
+    "label": "Edit distance, 60 words",
+    "key": "levenshtein 60 words",
+    "times": [
+     20.69,
+     8.33,
+     20.52
+    ],
+    "ratios": [
+     2.48,
+     1.01
+    ]
+   },
+   {
+    "label": "Edit distance, 88 words",
+    "key": "levenshtein 88 words",
+    "times": [
+     962.79,
+     437.21,
+     1257.47
+    ],
+    "ratios": [
+     2.2,
+     0.77
+    ]
+   },
+   {
+    "label": "Mandelbrot, 400 × 400",
+    "key": "mandelbrot 400",
+    "times": [
+     8.99,
+     40.32,
+     41.05
+    ],
+    "ratios": [
+     0.22,
+     0.22
+    ]
+   },
+   {
+    "label": "Five bodies, 1,000,000 steps",
+    "key": "nbody 1000000",
+    "times": [
+     96.56,
+     53.5,
+     87.09
+    ],
+    "ratios": [
+     1.8,
+     1.11
+    ]
+   },
+   {
+    "label": "Matrix multiply, 400 × 400",
+    "key": "matmul 400",
+    "times": [
+     101.81,
+     50.06,
+     91.68
+    ],
+    "ratios": [
+     2.03,
+     1.11
+    ]
+   }
+  ]
+ },
+ "messages": {
+  "id": "messages",
+  "title": "Messages between actors",
+  "unit": "ms",
+  "columns": [
+   "Mori, 1 thread",
+   "Go, 1 thread",
+   "Mori, 4 threads",
+   "Go, 4 threads"
+  ],
+  "ratios": [],
+  "rows": [
+   {
+    "label": "1 token, 1,000 actors",
+    "key": "1000 1 1000000",
+    "times": [
+     110.15,
+     257.59,
+     136.6,
+     246.95
+    ],
+    "ratios": []
+   },
+   {
+    "label": "100 tokens, 1,000 actors",
+    "key": "1000 100 10000",
+    "times": [
+     111.78,
+     210.32,
+     94.5,
+     190.63
+    ],
+    "ratios": []
+   },
+   {
+    "label": "1,000 tokens, 100,000 actors",
+    "key": "100000 1000 1000",
+    "times": [
+     290.46,
+     789.76,
+     185.19,
+     379.07
+    ],
+    "ratios": []
+   }
+  ]
+ },
+ "blood": {
+  "id": "blood",
+  "title": "Mori and Blood programs",
+  "unit": "ms",
+  "columns": [
+   "Mori",
+   "Blood"
+  ],
+  "ratios": [
+   "Blood"
+  ],
+  "rows": [
+   {
+    "label": "Fibonacci, sum below 37",
+    "key": "fibonacci 37 (1T)",
+    "times": [
+     3.69,
+     182.8
+    ],
+    "ratios": [
+     0.02
+    ]
+   },
+   {
+    "label": "Mandelbrot, 800 × 800",
+    "key": "mandelbrot 800 (1T)",
+    "times": [
+     32.99,
+     155.91
+    ],
+    "ratios": [
+     0.21
+    ]
+   },
+   {
+    "label": "Mandelbrot, 8 workers, 1 thread",
+    "key": "parallel 8 grid 800 (1T)",
+    "times": [
+     37.81,
+     156.56
+    ],
+    "ratios": [
+     0.24
+    ]
+   },
+   {
+    "label": "Mandelbrot, 8 workers, 8 threads",
+    "key": "parallel 8 grid 800 (8T)",
+    "times": [
+     11.94,
+     43.49
+    ],
+    "ratios": [
+     0.27
+    ]
+   },
+   {
+    "label": "Split 64 KiB of text, 5,000 times",
+    "key": "bulk split 256 256 5000 (1T)",
+    "times": [
+     57.88,
+     57.83
+    ],
+    "ratios": [
+     1.0
+    ]
+   },
+   {
+    "label": "JSON-quote 64 KiB, count length",
+    "key": "bulk encode 256 256 3000 (1T)",
+    "times": [
+     18.3,
+     33.2
+    ],
+    "ratios": [
+     0.55
+    ]
+   },
+   {
+    "label": "JSON-quote 32 bytes",
+    "key": "encode short 400000 (1T)",
+    "times": [
+     14.6,
+     26.64
+    ],
+    "ratios": [
+     0.55
+    ]
+   },
+   {
+    "label": "JSON-quote 64 KiB of ASCII",
+    "key": "encode ascii 3000 (1T)",
+    "times": [
+     22.79,
+     37.55
+    ],
+    "ratios": [
+     0.61
+    ]
+   },
+   {
+    "label": "JSON-quote 64 KiB of mixed text",
+    "key": "encode mixed 3000 (1T)",
+    "times": [
+     49.4,
+     115.78
+    ],
+    "ratios": [
+     0.43
+    ]
+   },
+   {
+    "label": "Hex-encode 64 KiB, count length",
+    "key": "bulk hex 256 256 4000 (1T)",
+    "times": [
+     24.21,
+     12.84
+    ],
+    "ratios": [
+     1.88
+    ]
+   },
+   {
+    "label": "Hex-encode 32 bytes",
+    "key": "hex 32 400000 (1T)",
+    "times": [
+     5.24,
+     8.71
+    ],
+    "ratios": [
+     0.6
+    ]
+   },
+   {
+    "label": "Hex-encode 64 KiB",
+    "key": "hex 65536 4000 (1T)",
+    "times": [
+     33.96,
+     23.7
+    ],
+    "ratios": [
+     1.43
+    ]
+   },
+   {
+    "label": "Decode 100,000 JSON lines",
+    "key": "events (1T)",
+    "times": [
+     15.51,
+     24.68
+    ],
+    "ratios": [
+     0.63
+    ]
+   },
+   {
+    "label": "Decode them with keys reversed",
+    "key": "events reversed (1T)",
+    "times": [
+     18.63,
+     30.93
+    ],
+    "ratios": [
+     0.6
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 5,000 keys",
+    "key": "drain 5000 (1T)",
+    "times": [
+     0.62,
+     0.75
+    ],
+    "ratios": [
+     0.83
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 10,000 keys",
+    "key": "drain 10000 (1T)",
+    "times": [
+     0.71,
+     1.01
+    ],
+    "ratios": [
+     0.7
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 20,000 keys",
+    "key": "drain 20000 (1T)",
+    "times": [
+     0.84,
+     1.53
+    ],
+    "ratios": [
+     0.55
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 100,000 keys",
+    "key": "drain 100000 (1T)",
+    "times": [
+     1.75,
+     7.7
+    ],
+    "ratios": [
+     0.23
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 200,000 keys",
+    "key": "drain 200000 (1T)",
+    "times": [
+     2.86,
+     17.01
+    ],
+    "ratios": [
+     0.17
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 400,000 keys",
+    "key": "drain 400000 (1T)",
+    "times": [
+     5.15,
+     39.45
+    ],
+    "ratios": [
+     0.13
+    ]
+   },
+   {
+    "label": "Fill and drain a map of 1,000,000 keys",
+    "key": "drain 1000000 (1T)",
+    "times": [
+     13.7,
+     110.19
+    ],
+    "ratios": [
+     0.12
+    ]
+   },
+   {
+    "label": "Move a 4,096-key window 1,000,000 times",
+    "key": "churn 1000000 4096 (1T)",
+    "times": [
+     6.16,
+     36.58
+    ],
+    "ratios": [
+     0.17
+    ]
+   }
+  ]
+ },
+ "bvr": {
+  "id": "bvr",
+  "title": "Workloads from Blood’s suite",
+  "unit": "ms",
+  "columns": [
+   "Mori",
+   "Blood"
+  ],
+  "ratios": [
+   "Blood"
+  ],
+  "rows": [
+   {
+    "label": "Sum a list",
+    "key": "vec_sum_i64",
+    "times": [
+     1.28,
+     1.14
+    ],
+    "ratios": [
+     1.12
+    ]
+   },
+   {
+    "label": "Append to a growing list",
+    "key": "vec_push",
+    "times": [
+     9.89,
+     1.51
+    ],
+    "ratios": [
+     6.57
+    ]
+   },
+   {
+    "label": "Overwrite list elements",
+    "key": "vec_index_write",
+    "times": [
+     1.11,
+     1.11
+    ],
+    "ratios": [
+     1.0
+    ]
+   },
+   {
+    "label": "Sort integers",
+    "key": "vec_sort_u64",
+    "times": [
+     1.84,
+     1.41
+    ],
+    "ratios": [
+     1.31
+    ]
+   },
+   {
+    "label": "Heapsort by hand",
+    "key": "heapsort",
+    "times": [
+     170.86,
+     140.07
+    ],
+    "ratios": [
+     1.22
+    ]
+   },
+   {
+    "label": "Update particle records",
+    "key": "particles",
+    "times": [
+     137.38,
+     124.55
+    ],
+    "ratios": [
+     1.1
+    ]
+   },
+   {
+    "label": "Hand-written hash table",
+    "key": "hashmap",
+    "times": [
+     11.47,
+     14.94
+    ],
+    "ratios": [
+     0.77
+    ]
+   },
+   {
+    "label": "Filter, map and fold",
+    "key": "closure_hof_chain",
+    "times": [
+     1.22,
+     1.27
+    ],
+    "ratios": [
+     0.96
+    ]
+   },
+   {
+    "label": "Pass errors up through calls",
+    "key": "fails_propagate",
+    "times": [
+     2.06,
+     3.04
+    ],
+    "ratios": [
+     0.68
+    ]
+   },
+   {
+    "label": "Service dispatch (plain arithmetic in Mori)",
+    "key": "service_dispatch",
+    "times": [
+     7.52,
+     7.52
+    ],
+    "ratios": [
+     1.0
+    ]
+   },
+   {
+    "label": "Insert integer keys into a map",
+    "key": "map_insert_u64",
+    "times": [
+     11.38,
+     30.29
+    ],
+    "ratios": [
+     0.38
+    ]
+   },
+   {
+    "label": "Count words in a map",
+    "key": "map_count_words",
+    "times": [
+     8.08,
+     12.29
+    ],
+    "ratios": [
+     0.66
+    ]
+   },
+   {
+    "label": "Join strings",
+    "key": "str_join",
+    "times": [
+     15.3,
+     18.71
+    ],
+    "ratios": [
+     0.82
+    ]
+   }
+  ]
+ },
+ "interpreted": {
+  "id": "interpreted",
+  "title": "Interpreted Mori, Python and Ruby",
+  "unit": "s",
+  "columns": [
+   "Mori",
+   "Python",
+   "Ruby",
+   "Ruby with YJIT"
+  ],
+  "ratios": [
+   "Python",
+   "Ruby"
+  ],
+  "rows": [
+   {
+    "label": "Recursive calls (tak 30 20 10)",
+    "key": "tak 30 20 10",
+    "times": [
+     3.53,
+     2.62,
+     2.63,
+     0.39
+    ],
+    "ratios": [
+     1.35,
+     1.34
+    ]
+   },
+   {
+    "label": "Build and walk 40 trees of depth 17",
+    "key": "trees 40 17",
+    "times": [
+     1.96,
+     1.31,
+     1.42,
+     0.49
+    ],
+    "ratios": [
+     1.5,
+     1.38
+    ]
+   },
+   {
+    "label": "Fibonacci, sum below 37",
+    "key": "fibonacci 37",
+    "times": [
+     3.51,
+     3.88,
+     3.77,
+     0.49
+    ],
+    "ratios": [
+     0.91,
+     0.93
+    ]
+   },
+   {
+    "label": "Update a list, 100 × 100,000",
+    "key": "loops 40 100 100000",
+    "times": [
+     0.74,
+     0.35,
+     0.57,
+     0.4
+    ],
+    "ratios": [
+     2.12,
+     1.29
+    ]
+   },
+   {
+    "label": "Update a list, 1,000 × 10,000",
+    "key": "loops 40 1000 10000",
+    "times": [
+     0.83,
+     0.35,
+     0.59,
+     0.35
+    ],
+    "ratios": [
+     2.39,
+     1.41
+    ]
+   },
+   {
+    "label": "Update a list, 10,000 × 1,000",
+    "key": "loops 40 10000 1000",
+    "times": [
+     1.1,
+     0.34,
+     0.59,
+     0.33
+    ],
+    "ratios": [
+     3.25,
+     1.88
+    ]
+   },
+   {
+    "label": "Edit distance, 60 words",
+    "key": "levenshtein 60 words",
+    "times": [
+     1.06,
+     0.76,
+     1.01,
+     0.39
+    ],
+    "ratios": [
+     1.39,
+     1.05
+    ]
+   },
+   {
+    "label": "Edit distance, 88 words",
+    "key": "levenshtein 88 words",
+    "times": [
+     74.44,
+     55.75,
+     57.06,
+     20.44
+    ],
+    "ratios": [
+     1.34,
+     1.3
+    ]
+   }
+  ]
+ }
+}

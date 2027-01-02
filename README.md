@@ -161,7 +161,7 @@ the behavior under test.
 - [url-shortener](examples/url-shortener.mori) is the design's web service. Run it with
   `demo` to play a client against its own server, or without to serve on port 8080.
 - The [design](docs/design.md), [grammar](docs/grammar.md) and [decision records](docs/decisions.md)
-  explain the language. See the [benchmarks](bench/README.md) for performance measurements.
+  explain the language. See the [benchmarks](docs/benchmarks.md) for how Mori compares with other languages.
 
 ## Working on the compiler
 

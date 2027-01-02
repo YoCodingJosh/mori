@@ -180,7 +180,7 @@ const modules = readdirSync(root + "playground/dist/docs/std")
   .map((file) => "/docs/std/" + file.slice(0, -".html".length));
 
 test("every link in the docs leads somewhere", async () => {
-  const pages = await Promise.all(["/docs", "/docs/tour", "/docs/std", ...modules].map(async (path) => {
+  const pages = await Promise.all(["/docs", "/docs/tour", "/docs/benchmarks", "/docs/std", ...modules].map(async (path) => {
     const page = await visit(path);
     return page(`({ path: ${JSON.stringify(path)}, ids: [...document.querySelectorAll("[id]")].map((e) => e.id),
       links: [...document.querySelectorAll("a[href]")].map((a) => a.href) })`);
@@ -196,6 +196,20 @@ test("every link in the docs leads somewhere", async () => {
     if (origin !== here || !pathname.startsWith("/docs")) continue;
     assert.ok(ids.has(pathname), link);
     if (hash) assert.ok(ids.get(pathname).has(decodeURIComponent(hash.slice(1))), link);
+  }
+});
+
+test("the benchmarks page shows the figures in docs/benchmarks.md", async () => {
+  const tables = Object.values(JSON.parse(read("bench/results-2027-01-02.json")));
+  const written = read("docs/benchmarks.md").split("\n").filter((line) => line.startsWith("| "));
+  const page = await visit("/docs/benchmarks");
+  for (const { id, rows } of tables) {
+    const shown = await page(`[...$("${id}").querySelectorAll("tbody tr")].map((row) => row.cells.length)`);
+    assert.equal(shown.length, rows.length, id);
+    for (const { label, times, ratios } of rows) {
+      const figures = [...times.map((t) => t.toFixed(2)), ...ratios.map((r) => r.toFixed(2) + "×")].join(" | ");
+      assert.ok(written.some((line) => line.startsWith(`| ${label}`) && line.endsWith(`| ${figures} |`)), label);
+    }
   }
 });
 
@@ -251,7 +265,7 @@ test("the reference's search finds a name in another module", async () => {
 });
 
 test("the header stays at the top, and the footer is never above the window's bottom", async () => {
-  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/json", "/licenses", "/404"]) {
+  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/benchmarks", "/docs/std", "/docs/std/json", "/licenses", "/404"]) {
     for (const viewport of [{ width: 360, height: 700 }, { width: 1280, height: 720 }, { width: 2560, height: 2400 }]) {
       const page = await visit(path, viewport);
       const seen = await page(`(async () => {
@@ -271,7 +285,7 @@ test("the header stays at the top, and the footer is never above the window's bo
 });
 
 test("a link to a place in a page stops below the header", async () => {
-  for (const place of ["/docs#tests", "/docs/std/prelude#String.starts_with"]) {
+  for (const place of ["/docs#tests", "/docs/benchmarks#method", "/docs/std/prelude#String.starts_with"]) {
     for (const width of [360, 1280]) {
       const page = await visit(place, { width, height: 700 });
       const gap = await page(`(async () => {
@@ -288,7 +302,7 @@ test("a link to a place in a page stops below the header", async () => {
 });
 
 test("About and the docs fit a phone", async () => {
-  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/std", "/docs/std/http", "/docs/std/prelude", "/licenses"]) {
+  for (const path of ["/", "/about", "/docs", "/docs/tour", "/docs/benchmarks", "/docs/std", "/docs/std/http", "/docs/std/prelude", "/licenses"]) {
     const page = await visit(path, { width: 360, height: 700 });
     const over = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
     assert.equal(await page(over), 0, path);

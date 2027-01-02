@@ -32,6 +32,7 @@ counter.set(seen + 1)`;
           <li><a href="#tests">Replay a race</a></li>
           <li><a href="#local">Build locally</a></li>
           <li><a href="#explore">Explore schedules</a></li>
+          <li><a href="#benchmarks">Benchmarks</a></li>
           <li><a href="#reference">Reference</a></li>
         </ul>
       </nav>
@@ -132,6 +133,19 @@ counter.set(seen + 1)`;
           from a link.
         </p>
         <pre class="code bg-soil p-4 whitespace-pre-wrap text-mist phone:px-6">dune exec mori -- test --explore 10s examples/chat-room.mori</pre>
+      </section>
+
+      <section id="benchmarks">
+        <h2 class="text-heading">Benchmarks</h2>
+        <p>
+          <code>mori build</code> makes a native binary, and <code>mori run</code> interprets the same
+          program. The <a href="/docs/benchmarks">benchmarks</a> time built programs beside C, Go and
+          Blood, and interpreted ones beside Python and Ruby.
+        </p>
+        <p>
+          On one cloud machine, built Mori stayed within 2.5× of C and was close to Go on average.
+          The interpreter took 1.65× as long as Python and 1.30× as long as Ruby.
+        </p>
       </section>
 
       <section id="reference">
