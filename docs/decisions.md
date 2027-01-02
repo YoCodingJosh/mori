@@ -4177,6 +4177,8 @@ Swift, Go and Rust. From D0011 on, each record comes from a corpus program that 
   - Each server counts its own connections, so two busy ones can still run out together. They then
     wait and try again.
   - A program that uses up its descriptors itself has a server that waits without saying so.
+  - macOS closes a waiting connection when `accept` finds no descriptor for it, where Linux leaves it in
+    the queue. So a server looks for a free descriptor before each `accept`.
 
 ## D0164 · A directory handle follows a symlink only while it stays inside
 

@@ -26,6 +26,16 @@ of them however few connections it means to hold.
   > def status(s):
   >     return s.recv(1000).split(b"\r\n")[0].decode()
   > 
+  > def waits(s):
+  >     s.setblocking(False)
+  >     try:
+  >         s.recv(1)
+  >     except BlockingIOError:
+  >         return True
+  >     except ConnectionResetError:
+  >         pass
+  >     return False
+  > 
   > def test(name, command, say):
   >     server = subprocess.Popen(command + [name], preexec_fn=limit, close_fds=False)
   >     try:
@@ -41,6 +51,7 @@ of them however few connections it means to hold.
   >         idle = [ask(half) for _ in range(150)]
   >         time.sleep(0.5)
   >         say(f"running with {len(idle)} idle connections: {server.poll() is None}")
+  >         say(f"none of them dropped: {all(waits(s) for s in idle)}")
   >         for s in idle:
   >             s.close()
   >         start = time.monotonic()
@@ -77,6 +88,7 @@ of them however few connections it means to hold.
   $ python3 idle.py
   run
     running with 150 idle connections: True
+    none of them dropped: True
     once they close: HTTP/1.1 200 OK
     at once: True
     beside a slow client: HTTP/1.1 200 OK
@@ -85,6 +97,7 @@ of them however few connections it means to hold.
     an answer nobody took was dropped: True
   built
     running with 150 idle connections: True
+    none of them dropped: True
     once they close: HTTP/1.1 200 OK
     at once: True
     beside a slow client: HTTP/1.1 200 OK

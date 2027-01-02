@@ -125,12 +125,23 @@ let listen (s : Proc.t) ~holder port =
 (* What the system says when it has no room for another connection now, but may once others close. *)
 let out_of_room = function Unix.EMFILE | ENFILE | ENOBUFS | ENOMEM -> true | _ -> false
 
+(* Whether the system has room for another connection, found by opening a socket and closing it.
+   [accept] cannot be what finds out: macOS takes the connection off the queue before it looks for a
+   descriptor, and closes the connection when there is none. *)
+let has_room () =
+  match Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 with
+  | fd ->
+      Unix.close fd;
+      true
+  | exception Unix.Unix_error (e, _, _) -> not (out_of_room e)
+
 (** The descriptor of the next connection waiting on the listening [socket], non-blocking, for the
     caller to hold at once: [`Closed] when [socket] has closed, and [`No_room] when the system
     cannot take one now. The connection still waits then, so [socket] stays ready to read, and only
     time can say when to try again. *)
 let rec accept (s : Proc.t) (socket : Proc.socket) =
   if socket.closed then Ok `Closed
+  else if not (has_room ()) then Ok `No_room
   else
     match Unix.accept ~cloexec:true socket.fd with
     | fd, _ ->

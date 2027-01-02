@@ -882,6 +882,16 @@ static bool out_of_room(int e) {
   return e == EMFILE || e == ENFILE || e == ENOBUFS || e == ENOMEM;
 }
 
+/* Whether the system has room for another connection, found by opening a socket and closing it.
+   accept cannot be what finds out: macOS takes the connection off the queue before it looks for a
+   descriptor, and closes the connection when there is none. */
+static bool has_room(void) {
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) return !out_of_room(errno);
+  close(fd);
+  return true;
+}
+
 /* How long a server with no room for another connection waits before it looks again. The
    connection still waits, so the listener stays ready to read, and only time can say when. */
 #define NO_ROOM_PAUSE INT64_C(10000000)
@@ -892,7 +902,7 @@ static int accept_next(server *sv, uint32_t most, char **why) {
   mori_socket *listener = sv->listener;
   for (;;) {
     if (mori_socket_closed(listener)) return -1;
-    if (__atomic_load_n(&sv->open, __ATOMIC_RELAXED) >= most) {
+    if (__atomic_load_n(&sv->open, __ATOMIC_RELAXED) >= most || !has_room()) {
       mori_sleep(NO_ROOM_PAUSE);
       continue;
     }
